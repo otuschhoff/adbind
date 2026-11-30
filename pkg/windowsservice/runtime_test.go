@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -224,6 +226,68 @@ func TestLateInitializationAndNonCooperativeDrainRetainOwnership(t *testing.T) {
 			t.Fatal("completed late work did not release ownership")
 		}
 	}
+}
+
+type runtimeTestRelease func() error
+
+func (release runtimeTestRelease) Close() error { return release() }
+
+func TestRuntimeCanceledStartupClosesLateEngineBeforePlatformRelease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		returnEngine := make(chan struct{})
+		finishClose := make(chan struct{})
+		returned := make(chan error, 1)
+		var events []string
+		record := func(event string) { events = append(events, event) }
+		go func() {
+			returned <- run(ctx, Options{StartTimeout: time.Second, ShutdownTimeout: time.Second},
+				func(context.Context) (Engine, error) {
+					record("factory entered")
+					<-returnEngine
+					return &testEngine{close: func(drain context.Context) error {
+						record("engine closing")
+						if drain.Err() != nil {
+							t.Error("late engine received canceled drain context")
+						}
+						<-finishClose
+						record("engine closed")
+						return nil
+					}}, nil
+				}, func(*runtimeOwner) (io.Closer, error) {
+					record("platform acquired")
+					return runtimeTestRelease(func() error { record("platform released"); return nil }), nil
+				}, record)
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-returned:
+			if !errors.Is(err, context.Canceled) {
+				t.Error("startup did not preserve cancellation:", err)
+			}
+		default:
+			t.Error("startup did not return while the factory was blocked")
+		}
+		want := []string{"starting", "platform acquired", "factory entered"}
+		if !slices.Equal(events, want) {
+			t.Errorf("before late result: %v, want %v", events, want)
+		}
+		close(returnEngine)
+		synctest.Wait()
+		want = append(want, "engine closing")
+		if !slices.Equal(events, want) {
+			t.Errorf("during late drain: %v, want %v", events, want)
+		}
+		close(finishClose)
+		synctest.Wait()
+		want = append(want, "engine closed", "platform released")
+		if !slices.Equal(events, want) {
+			t.Errorf("after late drain: %v, want %v", events, want)
+		}
+	})
 }
 
 func TestStatusAndResponseShapesAreBoundedAndExplicit(t *testing.T) {

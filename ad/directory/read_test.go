@@ -123,6 +123,25 @@ func TestRootDSEOwnsValues(t *testing.T) {
 	}
 }
 
+func TestRootDSERequestAndErrorBoundary(t *testing.T) {
+	want := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=*)",
+		[]string{"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext", "dnsHostName", "supportedControl"}, nil)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cause := errors.New("fixture canceled")
+	cancel(cause)
+	calls := 0
+	entry, err := RootDSE(ctx, searchFunc(func(gotCtx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
+		calls++
+		if gotCtx != ctx || !reflect.DeepEqual(request, want) {
+			t.Errorf("search did not preserve context or exact request: %+v", request)
+		}
+		return []adldap.Entry{{}}, errors.Join(gotCtx.Err(), context.Cause(gotCtx))
+	}))
+	if entry != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, cause) || calls != 1 {
+		t.Fatalf("entry=%v error=%v calls=%d; want one search and both cancellation causes", entry, err, calls)
+	}
+}
+
 func TestMetadataRefusesPartialAndNonRootResults(t *testing.T) {
 	cause := errors.New("metadata outage")
 	for _, test := range []struct {

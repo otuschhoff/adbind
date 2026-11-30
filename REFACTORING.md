@@ -202,7 +202,7 @@ Reproduce the offline sample:
 ```sh
 GOWORK=off go test ./pkg/protocol ./pkg/dns ./pkg/persist ./pkg/domain \
   -run '^$' \
-  -bench '^(BenchmarkLargeGroupSerialization|BenchmarkMemoryCache_Get|BenchmarkMemoryHostCache_Get|BenchmarkStoreLookup|BenchmarkIdentityCandidateRetention)$' \
+  -bench '^(BenchmarkLargeGroupSerialization|BenchmarkMemoryCache_Get|BenchmarkMemoryHostCache_Get|BenchmarkStoreLookup|BenchmarkIdentityCandidateRetention|BenchmarkIdentityRebuildStages)$' \
   -benchmem -count=5 -cpu=1 -benchtime=250ms
 (cd ad && GOWORK=off go test ./internal/route -run '^$' \
   -bench '^BenchmarkHealthChurn$' -benchmem -count=5 -cpu=1 -benchtime=250ms)
@@ -279,6 +279,75 @@ tracks before advancing.
   contracts, a reproducible measurement or a confirmed finding, as applicable.
   Keep an intentionally failing reproducer out of a green baseline commit;
   attach its exact command and observed failure to the handoff.
+
+#### RP0 baseline receipt
+
+Source `d150f5c01c69ff14dc43fd3fa8248677590ffffa`, plus the RP0 test-only
+changes; Go 1.26.11, Linux amd64, `GOWORK=off GOPROXY=off`. No production
+files, API, manifests, wire contracts or qualification gates changed.
+
+| Transition | Linux evidence (`cmd/adbind`, `pkg/reconfigure`) | Windows evidence (`pkg/windowsservice`, portable fixtures) |
+|---|---|---|
+| Publication and readiness | `TestLinuxRuntimeOutageReloadAndSessionRetirement`: published generation, listener operation and health recovery are distinct. | `TestReadinessDoesNotTrustReportedReadinessOrRawErrors`: running phase, listener bind and health do not imply the same readiness. |
+| Startup failure | `TestLinuxPartialStartupRollsBackOwnedResources`: owned startup resources roll back; a separate persistence test preserves foreign ownership. | `TestLifecycleCancellationFailureAndBoundedDrain`: startup failure and bounded cleanup. |
+| Rejected or late reload | `TestFailedReloadPreservesGenerationAndBorrowersDrain`: failed replacement leaves the active generation intact. | `TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard`: late replacement must not release diagnostics or the instance guard prematurely. |
+| Stop during startup / late completion | No SCM-style asynchronous engine-factory handoff. Characterize in-flight configuration work and bounded owner drain rather than requiring identical startup phase names. | `TestRuntimeCanceledStartupClosesLateEngineBeforePlatformRelease`: deterministic halt before factory return, then blocked drain; no `running` publication, exactly one engine close before platform release. |
+| Repeated close / retirement | `TestLinuxRuntimeShutdownRetainsOwnershipUntilDisposal`: blocked cleanup retains the lock; once joined, repeat close does not dispose the candidate again and the lock is reacquirable. | `TestGenerationEngineRetainsDiagnosticsUntilFinalDrain` and the late initialization/drain fixture cover retained ownership; do not assume Windows close publication follows the Linux sequence. |
+
+`gopls references` confirmed `linux_run.go` as the Linux engine composition
+caller, `runtime.go` as the Windows service engine startup owner and both
+ordinary and raced SDK facade reads as RootDSE callers. The matrix supports
+reviewing a narrow retirement helper, not combining the readiness policies.
+
+| Directory owner | Observed requests and result contract |
+|---|---|
+| `ad/directory.RootDSE` | One unpaged base search, size 2, server time limit 0, `(objectClass=*)`, no controls; asks for `defaultNamingContext`, `configurationNamingContext`, `rootDomainNamingContext`, `dnsHostName`, `supportedControl`. Requires one empty-DN entry; the primitive does not require each field. `SingleValue` is separate. Returns owned bytes; search errors (including cancellation) beat partial data. No dial or credentials in the primitive. |
+| `pkg/windowsjoin.confirmRoot` | One unpaged base search, size 2, server time limit 5, same filter; requests `defaultNamingContext`, `dnsHostName`. Requires both singular and equal to the selected base and host (case-insensitive), with empty entry DN. Uses the caller's connection; `directorySearch` collapses ambiguous/referral/search failures into its proof error, unlike the SDK. |
+| `pkg/sspimachine.verifyDirectory` | On a successful protected bind, root base search followed by one machine subtree search on the same connection; each size 1, server time limit 2, outer 5s budget. Root asks for the same two fields as join. Machine asks for `objectClass`, `objectGUID`, `objectSid`, `sAMAccountName`, `userAccountControl` with critical valueless AD domain-scope control (`1.2.840.113556.1.4.1339`). Wrong root prevents the second search; invalid proof is a transport protection error. |
+| `pkg/windowsjoin.parseObject` | Binary GUID/SID and single SAM/UAC also participate in join authority, but join additionally requests revision, KVNO, encryption types and description. Existing binary and ambiguity tests are the oracle. Do not copy join-only checks into SDK transport or treat the SSPI projection as interchangeable. |
+
+The shared literals are AD protocol vocabulary; `directory`, the join
+adapter and the SSPI proof currently own different projections. Keep filter
+escaping, per-operation bounds, pinned verification, error identity and the
+test literals independent of future shared definitions.
+
+The serial five-run allocation suite above was repeated with `-p=1`.
+End-to-end at 10K was 22,466,890–22,466,901 B/op and 516,649–516,650
+allocs/op; at 100K it was 213,972,176–213,972,192 B/op and 5,163,416
+allocs/op. The new stage benchmark uses 5,002 local records from the same
+10K mixed-domain fixture. Each operation covers the entire local set:
+
+| `BenchmarkIdentityRebuildStages` | B/op | allocs/op |
+|---|---:|---:|
+| `scan_decode` (paged cache scan, decode and cache-owner validation) | 14,686,832–14,686,837 | 365,927 |
+| `domain_from_dn` (extra domain check on already-decoded records) | 2,040,816–2,040,817 | 115,046 |
+| `index_records` (fresh index, including key normalization) | 5,722,232–5,722,235 | 35,158 |
+
+The stages are localization probes, not additive shares or live-heap
+measurements. The extra domain check is a measurable RP5 candidate only if
+a later change preserves malformed-DN and cross-domain refusal. RP6 is
+optional; the sampled persist, Winbind, DNS-hit and route counts stayed
+within the rounded prior baseline.
+
+| Deferred finding | RP0 disposition |
+|---|---|
+| R4 | Configured scoped gate and expanded analyzer policy are different. No new expansion was attempted; establish an expanded exact-source inventory before proposing a policy change. |
+| R7/R11 | `go test -short -run '^TestLinuxProtectedLDAPExecutable/certificate-cli$' ./cmd/adbind`: the offline CLI fixture passes a relative state path and can exit with `instance directory must be a clean absolute path`. `go test -short -run '^TestLinuxSSSDOnlyMixedAndPendingEndpoints$' ./cmd/adbind`: both enumeration variants reported zero leases/bytes at the assertion. Both were seen before edits; address separately without weakening path or accounting checks. |
+| R8 | The bounded fixture checks fencing; `TestIdentityAvailabilityEnvelope` is opt-in. Repeat the controlled continuous-write/refresh campaign before setting availability or recovery targets. This phase did not run the large availability envelope. |
+| R12 | `TestSoftwareProfileBudgetThroughASAndTGS` and `TestReadProfileLongBudgetReallyExceedsLegacyFiveSeconds` cover selected long operations on current source. A matched independent short/long acquisition waiter case is still a follow-up; do not reassert a universal hard ceiling. |
+| R13 | Current `validateAddresses` unmaps before checking unspecified/multicast. `TestPinnedInvalidAddressesRejectedBeforeDial` covers both explicit input and resolver results with dial/admission counts. Do not reopen this pinned-path defect without a different reproduced path. |
+
+Focused lifecycle and directory race checks passed eight repetitions.
+The full SDK short suite, scoped vet and configured new-diff lint,
+Windows amd64 test compilation and release-package tests passed. The broader
+root package run is not green: besides the pre-existing
+CLI/SSSD results above, seven `pkg/reconfigure` cases initially failed
+trusted-parent checks with group-writable fixture directories on both
+candidate and baseline; the full package passed after setting `umask 077`.
+Native Windows/SCM/SSPI, live AD and external release gates were not run.
+Rollback is a single revert of this test/evidence commit. Next eligible
+units are RP1, RP2 and RP5 after maintainer review and a green focused
+baseline for the exact path selected; no later phase is approved here.
 
 ### RP1: Extract one daemon lifecycle primitive
 

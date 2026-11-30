@@ -3,9 +3,13 @@ package windowsjoin
 import (
 	"encoding/binary"
 	"errors"
+	"net"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 )
 
@@ -32,6 +36,106 @@ func replaceAttribute(entry *ldap.Entry, name string, values []string) {
 			entry.Attributes[index] = replacement.Attributes[0]
 			return
 		}
+	}
+}
+
+func TestConfirmRootSingleSearchAndNamingCardinality(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		values []string
+		wantOK bool
+	}{
+		{"single", []string{"DC=EXAMPLE,DC=TEST"}, true},
+		{"missing", nil, false},
+		{"duplicate", []string{"DC=example,DC=test", "DC=example,DC=test"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, peer := net.Pipe()
+			defer func() {
+				if err := peer.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			conn := ldap.NewConn(client, false)
+			conn.SetTimeout(5 * time.Second)
+			conn.Start()
+			result := make(chan error, 1)
+			finished := make(chan struct{})
+			defer func() {
+				if err := conn.Close(); err != nil {
+					t.Error(err)
+				}
+				<-finished
+			}()
+			go func() {
+				defer close(finished)
+				result <- confirmRoot(conn, Plan{BaseDN: "DC=example,DC=test", Server: "dc.example.test"})
+			}()
+			request, err := ber.ReadPacket(peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(request.Children) != 2 || request.Children[1].Tag != ldap.ApplicationSearchRequest {
+				t.Fatalf("want one unpaged LDAP search, got %#v", request.Children)
+			}
+			search := request.Children[1]
+			if len(search.Children) != 8 || search.Children[0].Value != "" ||
+				search.Children[1].Value != int64(ldap.ScopeBaseObject) ||
+				search.Children[2].Value != int64(ldap.NeverDerefAliases) ||
+				search.Children[3].Value != int64(2) || search.Children[4].Value != int64(5) ||
+				search.Children[5].Value != false || !slices.EqualFunc(search.Children[7].Children,
+				[]string{"defaultNamingContext", "dnsHostName"}, func(p *ber.Packet, name string) bool { return p.Value == name }) {
+				t.Fatal("unexpected pinned join RootDSE request")
+			}
+			filter, err := ldap.DecompileFilter(search.Children[6])
+			if err != nil || filter != "(objectClass=*)" {
+				t.Fatalf("filter = %q, err=%v", filter, err)
+			}
+			entry := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "entry")
+			entry.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "DN"))
+			attributes := ber.NewSequence("attributes")
+			for _, attr := range []struct {
+				name   string
+				values []string
+			}{
+				{"defaultNamingContext", tt.values},
+				{"dnsHostName", []string{"DC.EXAMPLE.TEST"}},
+			} {
+				field := ber.NewSequence("attribute")
+				field.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, attr.name, "name"))
+				values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
+				for _, value := range attr.values {
+					values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, value, "value"))
+				}
+				field.AppendChild(values)
+				attributes.AppendChild(field)
+			}
+			entry.AppendChild(attributes)
+			done := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultDone, nil, "done")
+			done.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, ldap.LDAPResultSuccess, "success"))
+			for range 2 {
+				done.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+			}
+			for _, reply := range []*ber.Packet{entry, done} {
+				message := ber.NewSequence("response")
+				message.AppendChild(request.Children[0])
+				message.AppendChild(reply)
+				if _, err := peer.Write(message.Bytes()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case err := <-result:
+				if (err == nil) != tt.wantOK {
+					t.Fatalf("confirm root: %v, want success=%t", err, tt.wantOK)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("one reply did not complete RootDSE verification")
+			}
+		})
 	}
 }
 
