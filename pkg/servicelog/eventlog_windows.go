@@ -159,6 +159,7 @@ func (api *eventAPI) closeEvent(handle uintptr) error {
 }
 
 func (api *eventAPI) queryChannel(operation string, filter channelQuery, direction uintptr) (uintptr, error) {
+	// #nosec G103 -- EvtQuery consumes the NUL-terminated UTF-16 query during the call.
 	query, _, err := api.query.Call(0, 0, uintptr(unsafe.Pointer(filter.text)),
 		evtQueryChannelPath|direction)
 	if query == 0 {
@@ -177,6 +178,7 @@ func (api *eventAPI) nextEvent(ctx context.Context, handle uintptr, wait bool) (
 	if wait {
 		timeout = uint32(pollInterval / time.Millisecond)
 	}
+	// #nosec G103 -- EvtNext receives typed output slots for one handle and the DWORD count.
 	ok, _, err := api.next.Call(handle, 1, uintptr(unsafe.Pointer(&event)), uintptr(timeout), 0, uintptr(unsafe.Pointer(&returned)))
 	mode := "pull"
 	if wait {
@@ -268,6 +270,7 @@ func (api *eventAPI) renderXML(handle uintptr, flags uintptr, limit uint32) ([]b
 
 func (api *eventAPI) renderXMLBuffer(operation string, handle, flags uintptr, buffer *uint16, size uint32) (uint32, error) {
 	var used, count uint32
+	// #nosec G103 -- EvtRender receives nil/zero for sizing or a buffer of size bytes, plus two DWORD outputs.
 	ok, _, err := api.render.Call(0, handle, flags, uintptr(size),
 		uintptr(unsafe.Pointer(buffer)), uintptr(unsafe.Pointer(&used)), uintptr(unsafe.Pointer(&count)))
 	if ok == 0 {
@@ -423,6 +426,7 @@ func (api *eventAPI) startSubscription(ctx context.Context, source string, filte
 	traceNative(ctx, args)
 	// The documented pull protocol waits for this manual-reset signal,
 	// drains EvtNext until NO_MORE_ITEMS, resets, then waits again.
+	// #nosec G103 -- EvtSubscribe consumes the UTF-16 query during setup; pull mode has no callback context.
 	subscription, _, callErr := api.subscribe.Call(0, uintptr(signal), 0,
 		uintptr(unsafe.Pointer(filter.text)), start, 0, 0, uintptr(flags))
 	args.Operation, args.Subscription = "EvtSubscribe", subscription

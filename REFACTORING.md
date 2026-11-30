@@ -1155,6 +1155,72 @@ Uncapped lint, excluding variable `gomoddirectives` reports, went from
 5 to 3 on Linux amd64 and from 22 to 21 on Windows amd64. No new
 reports appeared. Focused handoff, syslog, and planning link tests passed.
 
+**Configured lint cleanup, batch 60: accepted godbus interface exceptions.**
+The InfoPipe dispatcher implements the exact interface-return signatures
+required by godbus for object, interface, and method lookup. Keep each
+`ireturn` exception on its required method rather than changing the
+dispatcher or the global lint configuration. Admission and caller
+authorization still precede request interpretation. Windows native
+`gosec` reports are outside this batch.
+
+Uncapped lint, excluding variable `gomoddirectives` reports, went from
+3 to 0 on Linux amd64 and from 21 to 18 on Windows amd64. Only the
+three acknowledged reports disappeared. InfoPipe tests, race tests,
+and planning link tests passed.
+
+**Configured lint cleanup, batch 61: accepted Windows fixture exceptions.**
+The stale Event Log bookmark fixture passes UTF-16 XML to
+`EvtCreateBookmark`. The installer access-denial fixture passes one SID
+entry and receives one token handle from `CreateRestrictedToken`. Each
+`G103` annotation is scoped to its native test call. The calls and test
+assertions are unchanged; production native reports remain visible.
+
+Uncapped lint, excluding variable `gomoddirectives` reports, stayed at
+0 on Linux amd64 and went from 18 to 15 on Windows amd64. Only the
+three acknowledged reports disappeared. Both affected Windows amd64
+test suites cross-compiled; neither was run on Windows.
+
+**Configured lint cleanup, batch 62: accepted Windows ABI exceptions.**
+`GetProcessHandleCount` writes one DWORD into a Go `uint32`. The domain
+queries keep their original native buffer ownership: `NetApiBufferFree`
+receives the original join-name allocation address, and the primary
+domain query returns an OS-owned pointer released by `DsRoleFreeMemory`
+after decoding. Each `G103` annotation is scoped to its conversion.
+The calls, ownership, and error handling are unchanged.
+
+Uncapped lint, excluding variable `gomoddirectives` reports, stayed at
+0 on Linux amd64 and went from 15 to 11 on Windows amd64. Only the
+four acknowledged reports disappeared. Domain and process accounting
+tests cross-compiled for Windows amd64; they were not run on Windows.
+
+**Configured lint cleanup, batch 63: accepted Windows Event Log ABI exceptions.**
+`EvtQuery` and `EvtSubscribe` take NUL-terminated UTF-16 structured
+queries. `EvtNext` receives output slots for one handle and its count.
+`EvtRender` receives either nil with a zero size for sizing or a
+size-capped UTF-16 buffer, plus two DWORD outputs. Each `G103` annotation
+is scoped to the corresponding call. Buffer sizing, handle ownership,
+error handling, and subscription behavior are unchanged.
+
+Uncapped lint, excluding variable `gomoddirectives` reports, stayed at
+0 on Linux amd64 and went from 11 to 4 on Windows amd64. Only the
+seven acknowledged reports disappeared. Service logging tests passed
+on Linux and cross-compiled for Windows amd64; they were not run on
+Windows.
+
+**Configured lint cleanup, batch 64: accepted Windows identity ABI exceptions.**
+The domain-name reader copies a live Windows-owned UTF-16 string one
+code unit at a time, stopping at NUL or the existing 256-unit scan cap.
+`RtlCreateServiceSid` receives the counted UTF-16 service name, an
+aligned SID buffer, and a DWORD size. The returned SID shape is still
+validated before use. The two call-site `G103` annotations cover four
+reports without changing the decoding or SID derivation behavior.
+
+Uncapped lint across the root application packages, excluding variable
+`gomoddirectives` reports, stayed at 0 on Linux amd64 and went from 4
+to 0 on Windows amd64. Portable join tests passed on Linux. Both
+affected test suites cross-compiled for Windows amd64 but were not
+run on Windows.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

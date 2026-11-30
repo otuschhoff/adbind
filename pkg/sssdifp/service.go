@@ -266,13 +266,19 @@ func (s *Service) rejectLoop() {
 
 // LookupObject routes every path to the service so it can authorize the caller
 // before resolving the object.
+//
+//nolint:ireturn // godbus.Handler requires a dbus.ServerObject return.
 func (s *Service) LookupObject(dbus.ObjectPath) (dbus.ServerObject, bool) { return s, true }
 
 // LookupInterface defers interface selection to the authenticated dispatcher.
+//
+//nolint:ireturn // godbus.ServerObject requires a dbus.Interface return.
 func (s *Service) LookupInterface(string) (dbus.Interface, bool) { return s, true }
 
 // LookupMethod routes every method name to the same dispatcher, which checks
 // the allowlist after caller authorization.
+//
+//nolint:ireturn // godbus.Interface requires a dbus.Method return.
 func (s *Service) LookupMethod(string) (dbus.Method, bool) { return s, true }
 
 // NumArguments reports zero reflected arguments because DecodeArguments

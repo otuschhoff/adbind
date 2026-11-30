@@ -25,6 +25,7 @@ func boundedNativeName(pointer *uint16) (string, error) {
 	var units []uint16
 	const maxNameUnits uintptr = 256
 	for index := range maxNameUnits {
+		// #nosec G103 -- Read the live OS-owned UTF-16 string one unit at a time, stopping at NUL or the scan cap.
 		value := *(*uint16)(unsafe.Add(unsafe.Pointer(pointer), index*2))
 		if value == 0 {
 			if len(units) == 0 {

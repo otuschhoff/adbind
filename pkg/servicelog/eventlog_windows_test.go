@@ -616,6 +616,7 @@ func testMissingNativeBookmark(ctx context.Context, t *testing.T, source string,
 		t.Fatal(err)
 	}
 	api := openFixtureEventAPI(t)
+	// #nosec G103 -- EvtCreateBookmark reads the fixture's UTF-16 XML during this call.
 	bookmark, _, callErr := api.createBookmark.Call(uintptr(unsafe.Pointer(text)))
 	if bookmark == 0 {
 		t.Fatal(nativeError("EvtCreateBookmark stale fixture", callErr))
