@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/shutdown"
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -134,9 +135,7 @@ type linuxEngine struct {
 	observer          func() error
 	profiler          *http.Server
 	socketDone        chan error
-	closeOnce         sync.Once
-	closed            chan struct{}
-	closeErr          error
+	shutdown          shutdown.Drain
 	background        []<-chan struct{}
 	automount         *automount.Worker
 }
@@ -148,7 +147,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
-		watchDone: make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
+		watchDone: make(chan struct{}), shutdown: shutdown.New(), socketDone: make(chan error, 1),
 	}
 	engine.ctx, engine.cancel = context.WithCancel(ctx)
 	defer func() {
@@ -974,33 +973,28 @@ func (engine *linuxEngine) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("linux shutdown requires a deadline context")
 	}
-	engine.closeOnce.Do(func() {
-		engine.cancel()
-		go engine.drainAndRelease(ctx)
-	})
-	select {
-	case <-engine.closed:
-		return engine.closeErr
-	case <-ctx.Done():
-		engine.overrun.Store(true)
-		return fmt.Errorf("linux runtime drain exceeded its shutdown budget: %w", ctx.Err())
+	completed, err := engine.shutdown.Wait(ctx, engine.cancel, func() error { return engine.drainAndRelease(ctx) })
+	if completed {
+		return err //nolint:wrapcheck // Preserve the adapter's existing cleanup result.
 	}
+	engine.overrun.Store(true)
+	return fmt.Errorf("linux runtime drain exceeded its shutdown budget: %w", err)
 }
 
-func (engine *linuxEngine) drainAndRelease(ctx context.Context) {
-	defer close(engine.closed)
+func (engine *linuxEngine) drainAndRelease(ctx context.Context) error {
 	var wait sync.WaitGroup
 	var mu sync.Mutex
+	var closeErr error
 	engine.startDrain(func(cleanup func() error) {
 		wait.Go(func() {
 			err := cleanup()
 			mu.Lock()
-			engine.closeErr = errors.Join(engine.closeErr, err)
+			closeErr = errors.Join(closeErr, err)
 			mu.Unlock()
 		})
 	})
 	wait.Wait()
-	engine.releaseOwnership(ctx)
+	return engine.releaseOwnership(ctx, closeErr)
 }
 
 func linuxReloadDiagnostic(message string) string {
@@ -1058,24 +1052,25 @@ func (engine *linuxEngine) startDrain(closeResource func(func() error)) {
 	}
 }
 
-func (engine *linuxEngine) releaseOwnership(ctx context.Context) {
+func (engine *linuxEngine) releaseOwnership(ctx context.Context, closeErr error) error {
 	if engine.host != nil {
 		restoreErr := engine.host.Close()
-		engine.closeErr = errors.Join(engine.closeErr, restoreErr)
+		closeErr = errors.Join(closeErr, restoreErr)
 		if restoreErr == nil && engine.cfg.HostIntegration.SSH {
-			engine.closeErr = errors.Join(engine.closeErr, hostconfig.ValidateAndReloadSSH(ctx))
+			closeErr = errors.Join(closeErr, hostconfig.ValidateAndReloadSSH(ctx))
 		}
 	}
 	if engine.releaseTopology != nil {
 		engine.releaseTopology()
 	}
 	if engine.stores != nil {
-		engine.closeErr = errors.Join(engine.closeErr, engine.stores.Close())
+		closeErr = errors.Join(closeErr, engine.stores.Close())
 	}
 	if engine.logger != nil {
-		engine.closeErr = errors.Join(engine.closeErr, engine.logger.CloseContext(context.Background()))
+		closeErr = errors.Join(closeErr, engine.logger.CloseContext(context.Background()))
 	}
 	if engine.lock != nil {
-		engine.closeErr = errors.Join(engine.closeErr, engine.lock.Close())
+		closeErr = errors.Join(closeErr, engine.lock.Close())
 	}
+	return closeErr
 }
