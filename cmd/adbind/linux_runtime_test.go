@@ -377,14 +377,21 @@ func TestLinuxRuntimeShutdownRetainsOwnershipUntilDisposal(t *testing.T) {
 	source := &linuxFixtureSource{cfg: cfg, version: 1}
 	block, entered := make(chan struct{}), make(chan struct{})
 	var once sync.Once
+	var closes atomic.Int32
 	engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
 		return func(_ context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
 			candidate, err := fixtureGeneration(engine, cfg, true)
-			candidate.Close = func() error { once.Do(func() { close(entered) }); <-block; return nil }
+			candidate.Close = func() error {
+				closes.Add(1)
+				once.Do(func() { close(entered) })
+				<-block
+				return nil
+			}
 			return candidate, err
 		}
 	})
-	defer close(block)
+	var unblock sync.Once
+	defer unblock.Do(func() { close(block) })
 	waitLinux(t, func() bool { return engine.manager.Status().Generation == 2 }, "fixture generation")
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -395,11 +402,31 @@ func TestLinuxRuntimeShutdownRetainsOwnershipUntilDisposal(t *testing.T) {
 	if time.Since(start) > 500*time.Millisecond || !engine.overrun.Load() {
 		t.Fatal("shutdown did not enforce the single budget")
 	}
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("candidate cleanup did not start")
+	}
 	if lock, err := lockLinuxInstance(engine.state); err == nil {
 		closeLinuxFixture(t, lock)
 		t.Fatal("failed drain released private instance ownership")
 	}
+	unblock.Do(func() { close(block) })
+	join, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	for range 2 {
+		if err := engine.Close(join); err != nil {
+			t.Fatal("join completed drain:", err)
+		}
+	}
+	if got := closes.Load(); got != 1 {
+		t.Fatalf("candidate closed %d times, want one", got)
+	}
+	lock, err := lockLinuxInstance(engine.state)
+	if err != nil {
+		t.Fatal("completed drain did not release ownership:", err)
+	}
+	closeLinuxFixture(t, lock)
 }
 
 func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {

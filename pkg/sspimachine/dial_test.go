@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,6 +160,9 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		if len(request.Children) != expected || request.Children[1].Tag != 3 {
 			return errors.New("expected first application operation to be LDAP search")
 		}
+		if projectionErr := checkFixtureDirectorySearch(query, request.Children[1]); projectionErr != nil {
+			return projectionErr
+		}
 		if query == 1 {
 			controls := request.Children[2]
 			if controls.ClassType != ber.ClassContext || controls.Tag != 0 || len(controls.Children) != 1 {
@@ -215,6 +219,29 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		return nil
 	}
 	return err
+}
+
+func checkFixtureDirectorySearch(query int, search *ber.Packet) error {
+	if query >= 2 {
+		return nil
+	}
+	base, scope := "", int64(ldap.ScopeBaseObject)
+	attributes := []string{"defaultNamingContext", "dnsHostName"}
+	if query == 1 {
+		base, scope = "DC=example,DC=test", ldap.ScopeWholeSubtree
+		attributes = []string{"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl"}
+	}
+	if len(search.Children) != 8 || search.Children[0].Value != base ||
+		search.Children[1].Value != scope || search.Children[2].Value != int64(ldap.NeverDerefAliases) ||
+		search.Children[3].Value != int64(1) || search.Children[4].Value != int64(2) || search.Children[5].Value != false {
+		return fmt.Errorf("unexpected SSPI directory search limits or scope at operation %d", query)
+	}
+	if !slices.EqualFunc(search.Children[7].Children, attributes, func(field *ber.Packet, name string) bool {
+		return field.Value == name
+	}) {
+		return fmt.Errorf("unexpected directory projection at operation %d; want %v", query, attributes)
+	}
+	return nil
 }
 
 func readFixtureQuery(conn io.Reader, protection string, source *fakeProvider) (*ber.Packet, error) {
