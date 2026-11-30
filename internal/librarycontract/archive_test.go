@@ -96,7 +96,7 @@ func testDirectoryArchiveConsumer(t *testing.T, feature string) {
 	proxy.cache = filepath.Join(t.TempDir(), "empty-module-cache")
 	consumer := t.TempDir()
 	filename := feature + "_test.go"
-	fixtures, err := os.ReadFile(filepath.Join(proxy.root, "ad", "directory", filename))
+	fixtures, err := openFixtureRoot(t, proxy.root).ReadFile(filepath.Join("ad", "directory", filename))
 	if err != nil {
 		t.Fatal(err)
 	}

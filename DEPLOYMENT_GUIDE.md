@@ -1236,7 +1236,8 @@ requires administrator provisioning outside this repository:
    protected refs. Merely naming an environment in YAML does not establish an
    approval policy. Review the dispatched ref before approving execution.
 2. Register a dedicated, trusted, preferably ephemeral Linux amd64 runner with
-   labels **`self-hosted, linux, x64, adbind-query-fixtures`**. Do not expose this
+   labels **`self-hosted, linux, x64, adbind-query-fixtures`** and GitHub Actions
+   Runner v2.327.1 or later for the Node.js 24 actions. Do not expose this
    Docker-capable runner to pull requests or unrelated workloads. Restore the
    eight exact immutable image IDs and both extraction trees described above;
    the workflow neither pulls replacement images nor treats missing fixtures
