@@ -30,8 +30,8 @@ func TestTrustDiagnosticsPreserveSnapshot(t *testing.T) {
 		t.Fatalf("diagnostic file load changed trust: %v", err)
 	}
 
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	if removeErr := os.Remove(path); removeErr != nil {
+		t.Fatal(removeErr)
 	}
 	fromPEM, err := ldap.NewTrustFromPEMWithDiagnostics(policy, body, warnf)
 	if err != nil || fromPEM == nil || !fromPEM.Matches(policy) || fromPEM.Fingerprint() != baseline.Fingerprint() {
