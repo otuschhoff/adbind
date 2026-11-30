@@ -60,9 +60,11 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 			if stage == "source" && !errors.Is(err, cause) {
 				t.Fatalf("source cause lost: %v", err)
 			}
-			if persist.Global() != nil {
-				t.Fatal("failed startup retained persistent ownership")
+			store, err := persist.Open(filepath.Join(state, "db"))
+			if err != nil {
+				t.Fatalf("failed startup retained persistent ownership: %v", err)
 			}
+			closeLinuxFixture(t, store)
 			lock, err := lockLinuxInstance(state)
 			if err != nil {
 				t.Fatalf("failed startup retained instance lock: %v", err)
@@ -112,23 +114,28 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 
 func TestLinuxRejectedStartupPreservesForeignPersistenceOwner(t *testing.T) {
 	cfg, _ := runtimeFixture(t, false, false)
-	store, err := persist.InitializeGlobal(t.TempDir())
+	stores := new(persist.Owner)
+	store, err := stores.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		if closeErr := persist.CloseGlobal(); closeErr != nil {
+		if closeErr := stores.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	}()
+	var candidateStore *persist.Store
 	engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{
 		StateDirectory: filepath.Join(privateFixtureDirectory(t), "instance"),
 		Source: func(context.Context) (reconfigure.Snapshot, error) {
 			return reconfigure.Snapshot{Config: cfg.Snapshot()}, nil
 		},
-		Factory: func(*linuxEngine) reconfigure.Prepare { return nil },
+		Factory: func(engine *linuxEngine) reconfigure.Prepare {
+			candidateStore = engine.stores.Active()
+			return nil
+		},
 	})
-	if engine != nil || err == nil || persist.Global() != store {
+	if engine != nil || err == nil || candidateStore == nil || candidateStore == store || stores.Active() != store {
 		t.Fatalf("foreign owner displaced: %v %v", engine, err)
 	}
 	if err := store.SetJSON("synthetic", "still usable"); err != nil {

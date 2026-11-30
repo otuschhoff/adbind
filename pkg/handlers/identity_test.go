@@ -142,14 +142,12 @@ func TestEnumerationPackingRetainsFull32BitIDs(t *testing.T) {
 func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 	for _, raw := range []string{"", "broken", "1001tail", "0", "4294967295"} {
 		t.Run(raw, func(t *testing.T) {
-			if err := persist.CloseGlobal(); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
+			stores := new(persist.Owner)
+			if _, err := stores.Open(t.TempDir()); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := persist.CloseGlobal(); err != nil {
+				if err := stores.Close(); err != nil {
 					t.Error(err)
 				}
 			})
@@ -157,10 +155,10 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 				"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {raw},
 				"gidNumber": {"1002"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 			})
-			if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+			if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 				t.Fatal(err)
 			}
-			d, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			d, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -207,14 +205,12 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 }
 
 func TestWireConversionRetainsFull32BitID(t *testing.T) {
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
+	stores := new(persist.Owner)
+	if _, err := stores.Open(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -222,10 +218,10 @@ func TestWireConversionRetainsFull32BitID(t *testing.T) {
 		"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"4294967294"},
 		"gidNumber": {"65536"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 	})
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	d, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}

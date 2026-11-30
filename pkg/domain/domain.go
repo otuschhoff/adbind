@@ -27,7 +27,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -235,7 +234,7 @@ func New(cfg Config) (*Domain, error) {
 	}
 
 	if cfg.KerberosOwner == nil {
-		cfg.KerberosOwner = new(krb5.Owner)
+		cfg.KerberosOwner = krb5.NewOwnerWithPersistence(cfg.CacheWriter.State.Persistence())
 	}
 	d := &Domain{domainState: &domainState{
 		dnsDomain:          dnsDomain,
@@ -255,12 +254,13 @@ func New(cfg Config) (*Domain, error) {
 		dnSAMVerifyPending: make(map[string]struct{}),
 		dnSAMVerifyLast:    make(map[string]time.Time),
 		domainInfoCache:    make(map[string]*Info),
-		idx:                newIndex(dnsDomain, persist.Global()),
+		idx:                newIndex(dnsDomain, nil),
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	d.machineService = cfg.MachineService
 	d.idx.metrics = cfg.Metrics
 	d.idx.cacheState = cfg.CacheWriter.State
+	d.idx.stores = cfg.CacheWriter.State.Persistence()
 	if d.machineService == nil {
 		service, err := cfg.KerberosOwner.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
 		if err != nil {

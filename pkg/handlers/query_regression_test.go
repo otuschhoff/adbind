@@ -86,7 +86,7 @@ func TestProductionGroupCannotDropAnUnresolvedMember(t *testing.T) {
 		"objectClass": {"group"}, "sAMAccountName": {"extra"}, "gidNumber": {"2002"}, "objectSid": {"S-1-5-21-5-7-6-2002"},
 		"member": {"CN=alice,DC=example,DC=test", "CN=missing,DC=example,DC=test"},
 	})
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{State: h.domainObj.LDAPCacheState()}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	response, err := h.handleGetGrGid(&protocol.WinbinddRequest{GID: 2002})
@@ -105,7 +105,7 @@ func TestProductionSIDAdaptersPreserveCorruptionAndDoNotCopyReplayTails(t *testi
 			t.Fatalf("typed SID projection/replay isolation: %+v %v", response, err)
 		}
 	}
-	if err := persist.Global().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
+	if err := h.domainObj.LDAPCacheState().ActiveStore().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	ridReq := &protocol.WinbinddRequest{CommandData: make([]byte, 256)}

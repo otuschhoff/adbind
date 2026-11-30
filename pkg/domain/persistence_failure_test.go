@@ -14,13 +14,13 @@ import (
 func TestDomainListsRejectPartialCorruptCache(t *testing.T) {
 	for _, list := range []string{"users", "groups"} {
 		t.Run(list, func(t *testing.T) {
-			resetFixtureGlobalStore(t)
-			store, err := persist.InitializeGlobal(t.TempDir())
+			stores := new(persist.Owner)
+			store, err := stores.Open(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { closeFixtureGlobalStore(t) })
-			domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			t.Cleanup(func() { closeFixtureStore(t, stores) })
+			domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -32,7 +32,7 @@ func TestDomainListsRejectPartialCorruptCache(t *testing.T) {
 					"objectClass": {"group"}, "sAMAccountName": {"aaa"}, "gidNumber": {"1002"},
 				})
 			}
-			if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
+			if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.SetJSON("ldap:obj:v2:example.test:cn=zzz,"+domain.baseDN, "corrupt shape"); err != nil {
@@ -112,20 +112,20 @@ func TestFutureIndexTimestampIsNotACompletedRefresh(t *testing.T) {
 }
 
 func TestGroupInventoryDoesNotDependOnOptionalDiskHints(t *testing.T) {
-	resetFixtureGlobalStore(t)
-	store, err := persist.InitializeGlobal(t.TempDir())
+	stores := new(persist.Owner)
+	store, err := stores.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { closeFixtureGlobalStore(t) })
-	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	t.Cleanup(func() { closeFixtureStore(t, stores) })
+	domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	entry := ldap.NewEntry("CN=group,"+domain.baseDN, map[string][]string{
 		"objectClass": {"group"}, "sAMAccountName": {"group"}, "gidNumber": {"1002"},
 	})
-	if saveErr := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, nil); saveErr != nil {
+	if saveErr := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, nil); saveErr != nil {
 		t.Fatal(saveErr)
 	}
 	if deleteErr := store.DeletePrefix("ldap:idx:v2:"); deleteErr != nil {

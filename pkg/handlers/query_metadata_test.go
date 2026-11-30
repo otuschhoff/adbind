@@ -17,7 +17,7 @@ func TestProductionMetadataCannotPublishStaleSummaries(t *testing.T) {
 	entry := ldap.NewEntry("DC=example,DC=test", map[string][]string{
 		"objectClass": {"domainDNS"}, "netBIOSName": {"EXAMPLE"}, "objectSid": {"S-1-5-21-5-7-6"},
 	})
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{State: h.domainObj.LDAPCacheState()}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range []func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error){h.handleDomainName, h.handleDomainInfo} {
@@ -25,7 +25,7 @@ func TestProductionMetadataCannotPublishStaleSummaries(t *testing.T) {
 			t.Fatalf("warm metadata: result=%d err=%v", response.Result, err)
 		}
 	}
-	if err := persist.Global().SetJSON("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "corrupt"); err != nil {
+	if err := h.domainObj.LDAPCacheState().ActiveStore().SetJSON("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range []func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error){h.handleDomainName, h.handleDomainInfo} {
@@ -78,7 +78,7 @@ func TestProductionXIDBatchesRejectMalformedAndAmbiguousInputs(t *testing.T) {
 	entry := ldap.NewEntry("CN=primary,DC=example,DC=test", map[string][]string{
 		"objectClass": {"group"}, "sAMAccountName": {"primary"}, "gidNumber": {"1001"}, "objectSid": {"S-1-5-21-5-7-6-2001"},
 	})
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{State: h.domainObj.LDAPCacheState()}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	if response, err := h.handleXIDsToSIDs(&protocol.WinbinddRequest{ExtraData: []byte("B1001\n\x00")}); response.Result != protocol.WinbindResultError || len(response.ExtraData) != 0 || identityquery.CodeOf(err) != identityquery.Ambiguous {

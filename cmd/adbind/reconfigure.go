@@ -152,7 +152,7 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 
 func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool), enumeration *identityquery.EnumerationAccounting) reconfigure.Prepare {
 	if options.KerberosOwner == nil {
-		options.KerberosOwner = new(krb5.Owner)
+		options.KerberosOwner = krb5.NewOwnerWithPersistence(options.CacheWriter.State.Persistence())
 	}
 	template.KerberosOwner = options.KerberosOwner
 	setup := reloadGeneration{
@@ -328,7 +328,17 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 }
 
 func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Context, []byte) ([]byte, error), func(context.Context, []byte, string) ([]byte, string, string, error), error) {
-	privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{Metrics: g.options.Metrics, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: g.options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: g.template.DebugDNSCache, DebugLookups: g.template.DebugDNSLookups, DebugManager: g.options.DebugDNSMgr})
+	privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{
+		Metrics:              g.options.Metrics,
+		Persistence:          g.options.CacheWriter.State.Persistence(),
+		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+		BootstrapFallbackDNS: g.options.DNSBootstrapFallback,
+		PrimaryDomain:        cfg.Domain.DNSDomain,
+		DebugCache:           g.template.DebugDNSCache,
+		DebugLookups:         g.template.DebugDNSLookups,
+		DebugManager:         g.options.DebugDNSMgr,
+	})
 	routes := make(map[string][]string)
 	for _, name := range dcrouter.GetKnownDomains() {
 		if err := configureReloadDNSSite(privateDNS, name); err != nil {

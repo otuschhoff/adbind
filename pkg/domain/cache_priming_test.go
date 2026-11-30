@@ -2,13 +2,12 @@ package domain
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -123,15 +122,17 @@ func TestGetDCsPrefersBestRatedDC(t *testing.T) {
 	}
 }
 
-func TestListTrustedDomainsForWinbindBuildsOrderedEntries(t *testing.T) {
-	resetFixtureGlobalStore(t)
-	defer closeFixtureGlobalStore(t)
-	storeDir := t.TempDir()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
-	}
+func cachePrimingDomain(t *testing.T) *Domain {
+	t.Helper()
+	return &Domain{domainState: &domainState{
+		dnsDomain: "testdomain.local",
+		watchedDN: make(map[string]struct{}),
+		cfg:       Config{CacheWriter: ldapcache.Writer{State: openDomainCache(t)}},
+	}}
+}
 
-	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}}
+func TestListTrustedDomainsForWinbindBuildsOrderedEntries(t *testing.T) {
+	d := cachePrimingDomain(t)
 	d.UpsertObjectRecord("CN=domain,DC=testdomain,DC=local", map[string][]string{
 		"objectClass": {"top", "domainDNS"},
 		"netbiosname": {"TESTDOMAIN"},
@@ -173,14 +174,7 @@ func TestListTrustedDomainsForWinbindBuildsOrderedEntries(t *testing.T) {
 }
 
 func TestCheckMachineAccountUsesCachedSIDs(t *testing.T) {
-	resetFixtureGlobalStore(t)
-	defer closeFixtureGlobalStore(t)
-	storeDir := t.TempDir()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
-	}
-
-	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}}
+	d := cachePrimingDomain(t)
 	d.UpsertObjectRecord("DC=testdomain,DC=local", map[string][]string{
 		"objectClass": {"top", "domainDNS"},
 		"objectSid":   {"S-1-5-21-5-7-6-400"},
@@ -215,14 +209,7 @@ func TestCheckMachineAccountUsesCachedSIDs(t *testing.T) {
 }
 
 func TestResolveWinbindDomainSummaryUsesCachedValues(t *testing.T) {
-	resetFixtureGlobalStore(t)
-	defer closeFixtureGlobalStore(t)
-	storeDir := t.TempDir()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
-	}
-
-	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}}
+	d := cachePrimingDomain(t)
 	d.UpsertObjectRecord("DC=testdomain,DC=local", map[string][]string{
 		"objectClass": {"top", "domainDNS"},
 		"objectSid":   {"S-1-5-21-5-7-6-400"},

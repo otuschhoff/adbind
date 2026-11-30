@@ -24,7 +24,7 @@ type persistedKrbExpiry struct {
 }
 
 // TicketMetadataCache reads ticket expiration metadata from Kerberos clients.
-type TicketMetadataCache struct{}
+type TicketMetadataCache struct{ stores *persist.Owner }
 
 // NewTicketCache creates the Kerberos ticket metadata cache.
 func NewTicketCache() *TicketMetadataCache { return &TicketMetadataCache{} }
@@ -44,7 +44,7 @@ func (tc *TicketMetadataCache) GetTicketExpiry(value *client.Client, spn string)
 	request, realm := splitSPNRealm(spn)
 	for _, entry := range entries {
 		if strings.EqualFold(entry.SPN, request) && (realm == "" || strings.EqualFold(entry.Realm, realm)) && time.Now().Before(entry.EndTime) {
-			persistDisplayExpiry(persist.Global(), identity, entry)
+			persistDisplayExpiry(tc.stores.Active(), identity, entry)
 			return entry.EndTime, true
 		}
 	}
@@ -62,7 +62,7 @@ func (tc *TicketMetadataCache) GetTGTExpiry(value *client.Client, realm string) 
 	}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.SPN, "krbtgt/") && strings.EqualFold(entry.Realm, realm) && time.Now().Before(entry.EndTime) {
-			persistDisplayExpiry(persist.Global(), identity, entry)
+			persistDisplayExpiry(tc.stores.Active(), identity, entry)
 			return entry.EndTime, true
 		}
 	}

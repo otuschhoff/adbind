@@ -14,7 +14,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -143,6 +142,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	// singleton DNS resolver. Initialize it before restore to avoid startup panics.
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		Metrics:              opts.Metrics,
+		Persistence:          opts.CacheWriter.State.Persistence(),
 		CacheLimits:          dnsLimits,
 		NegativeTTL:          domainCfg.NegativeDNSCacheTTL,
 		FallbackWait:         domainCfg.DNSFallbackWait,
@@ -153,8 +153,8 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		BootstrapFallbackDNS: domainCfg.DNSBootstrapFallback,
 	})
 
-	if persist.Global() != nil {
-		if restoreErr := dcrouter.RestoreStateFromPersist(); restoreErr != nil {
+	if stores := opts.CacheWriter.State.Persistence(); stores.Active() != nil {
+		if restoreErr := dcrouter.RestoreStateFromPersist(stores); restoreErr != nil {
 			logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", restoreErr)
 		}
 		dns.RefreshGlobalResolverDomainServersFromTopology()
@@ -219,6 +219,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		Metrics:              opts.Metrics,
+		Persistence:          opts.CacheWriter.State.Persistence(),
 		CacheLimits:          dnsLimits,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
@@ -228,8 +229,8 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: opts.DNSBootstrapFallback,
 	})
-	if persist.Global() != nil {
-		if restoreErr := dcrouter.RestoreStateFromPersist(); restoreErr != nil {
+	if stores := opts.CacheWriter.State.Persistence(); stores.Active() != nil {
+		if restoreErr := dcrouter.RestoreStateFromPersist(stores); restoreErr != nil {
 			logging.Warnf("[DOMAIN] DC restore skipped: %v", restoreErr)
 		}
 		dns.RefreshGlobalResolverDomainServersFromTopology()

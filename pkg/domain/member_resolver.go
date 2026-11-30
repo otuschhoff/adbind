@@ -14,7 +14,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 )
 
@@ -112,7 +111,7 @@ func (d *Domain) samAccountNameByDN(ctx context.Context, dn string) string {
 }
 
 func (d *Domain) cachedSAMAccountNameByDN(ctx context.Context, dn string) string {
-	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
+	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
 	if err != nil || !found {
 		return ""
 	}
@@ -146,7 +145,7 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if parseErr != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return 0, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
-	rec, found, loadErr := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
+	rec, found, loadErr := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
 	if loadErr != nil {
 		return 0, fmt.Errorf("cached DN mapping: %w", withIdentityStoreContextCause(ctx, loadErr))
 	}
@@ -369,7 +368,7 @@ func (d *Domain) verifyDNIndexMappings(ctx context.Context, dn string) {
 }
 
 func (d *Domain) verifyCachedDNIndexMappings(ctx context.Context, dn string, indexed dnIndexHints) bool {
-	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
+	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
 	if err != nil || !found {
 		return false
 	}
@@ -455,7 +454,7 @@ func (d *Domain) searchMatchingDN(
 	if err := ldapContextError(ctx); err != nil {
 		return nil, err
 	}
-	if persist.Global() != nil {
+	if d.identityStore() != nil {
 		// The cache owner reports write failures; hints remain best-effort.
 		_ = d.cfg.CacheWriter.SaveProjectedEntry(client.ServerHost(), entry, req.Attributes)
 	}

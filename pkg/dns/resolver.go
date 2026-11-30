@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -27,7 +26,7 @@ type CachingResolver struct {
 func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg *Config) *CachingResolver {
 	return &CachingResolver{
 		metrics:   cfg.Metrics,
-		wire:      newWireCache(persist.Global(), cfg.CacheLimits),
+		wire:      newOwnedWireCache(cfg.Persistence, cfg.CacheLimits),
 		cache:     cache,
 		hostCache: hostCache,
 		tiers:     tiers,

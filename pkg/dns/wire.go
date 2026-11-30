@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -51,16 +52,18 @@ func NewCacheLimits(entries, bytes int) (CacheLimits, error) {
 type wireEntry = core.Entry
 
 type wireCache struct {
+	mu                   sync.Mutex
+	owner                *persist.Owner
 	core                 *core.Cache
 	now                  func() time.Time
 	store                *persist.Store
 	maxEntries, maxBytes int
 }
 
-type wireStore struct{ cache *wireCache }
+type wireStore struct{ db *persist.Store }
 
 func (store wireStore) GetJSON(key string, value any) (bool, error) {
-	found, err := store.cache.store.GetJSON(key, value)
+	found, err := store.db.GetJSON(key, value)
 	if err != nil {
 		return found, fmt.Errorf("read persisted DNS wire entry: %w", err)
 	}
@@ -68,14 +71,14 @@ func (store wireStore) GetJSON(key string, value any) (bool, error) {
 }
 
 func (store wireStore) DeletePrefix(prefix string) error {
-	if err := store.cache.store.DeletePrefix(prefix); err != nil {
+	if err := store.db.DeletePrefix(prefix); err != nil {
 		return fmt.Errorf("delete persisted DNS wire entries: %w", err)
 	}
 	return nil
 }
 
 func (store wireStore) SetJSONBounded(key, prefix string, value any, expiry time.Time, entries, bytes int) error {
-	if err := store.cache.store.SetJSONBounded(key, prefix, value, expiry, entries, bytes); err != nil {
+	if err := store.db.SetJSONBounded(key, prefix, value, expiry, entries, bytes); err != nil {
 		return fmt.Errorf("write bounded DNS wire entry: %w", err)
 	}
 	return nil
@@ -86,11 +89,22 @@ func newWireCache(store *persist.Store, limits CacheLimits) *wireCache {
 	if limits != (CacheLimits{}) {
 		cache.maxEntries, cache.maxBytes = limits.entries, limits.bytes
 	}
+	cache.core = cache.newCore(store)
+	return cache
+}
+
+func newOwnedWireCache(owner *persist.Owner, limits CacheLimits) *wireCache {
+	cache := newWireCache(owner.Active(), limits)
+	cache.owner = owner
+	return cache
+}
+
+func (cache *wireCache) newCore(store *persist.Store) *core.Cache {
 	var adapter core.Store
 	if store != nil {
-		adapter = wireStore{cache}
+		adapter = wireStore{db: store}
 	}
-	cache.core = core.NewCache(adapter, core.CacheOptions{
+	return core.NewCache(adapter, core.CacheOptions{
 		MaxEntries: cache.maxEntries, MaxBytes: cache.maxBytes, Now: func() time.Time { return cache.now() },
 		Report: func(operation string, err error) {
 			if errors.Is(err, core.ErrCorrupt) {
@@ -108,17 +122,30 @@ func newWireCache(store *persist.Store, limits CacheLimits) *wireCache {
 			store.ReportFailure(persist.DNSWire, action, err)
 		},
 	})
-	return cache
 }
 
-func negativeCacheable(err error) bool          { return core.NegativeCacheable(err) }
-func (cache *wireCache) removeName(name string) { cache.core.Invalidate(name) }
+func negativeCacheable(err error) bool { return core.NegativeCacheable(err) }
+
+// activeCore pins one store for a lookup and discards the old in-memory view on rotation.
+func (cache *wireCache) activeCore() *core.Cache {
+	if cache.owner == nil {
+		return cache.core
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if store := cache.owner.Active(); store != cache.store {
+		cache.store, cache.core = store, cache.newCore(store)
+	}
+	return cache.core
+}
+
+func (cache *wireCache) removeName(name string) { cache.activeCore().Invalidate(name) }
 func (cache *wireCache) get(key string, limits ...time.Duration) (*dnsmessage.Message, bool) {
-	return cache.core.Get(key, limits...)
+	return cache.activeCore().Get(key, limits...)
 }
 
 func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Duration) {
-	cache.core.Put(key, message, ttl)
+	cache.activeCore().Put(key, message, ttl)
 }
 
 func guardedDNSDial(ctx context.Context, network, address string) (net.Conn, error) {
@@ -140,7 +167,7 @@ func exchangeWire(ctx context.Context, server string, question dnsmessage.Questi
 
 func (r *CachingResolver) dnsCore() *core.Resolver {
 	return &core.Resolver{
-		Cache: r.wire.core, Fallback: r.fallback, NegativeTTL: r.negTTL, Dial: guardedDNSDial,
+		Cache: r.wire.activeCore(), Fallback: r.fallback, NegativeTTL: r.negTTL, Dial: guardedDNSDial,
 		Plan: func(name string) ([]string, []string) {
 			preferred, fallback, _ := r.tiers.LookupPlanWithReason(normalizeDomainKey(name))
 			return filterDialableDNSServersWithProbe(preferred, r.hasIPv6), filterDialableDNSServersWithProbe(fallback, r.hasIPv6)

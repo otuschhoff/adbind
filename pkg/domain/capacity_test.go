@@ -52,20 +52,18 @@ func capacityDomain(tb testing.TB, count int) *Domain {
 
 func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldapcache.Policy) *Domain {
 	tb.Helper()
-	if err := persist.CloseGlobal(); err != nil {
-		tb.Fatal(err)
-	}
-	state := new(ldapcache.State)
+	stores := new(persist.Owner)
+	state := ldapcache.NewState(stores)
 	if err := state.ConfigurePolicy(policy); err != nil {
 		tb.Fatal(err)
 	}
 	directory := tb.TempDir()
 	tb.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			tb.Error(err)
 		}
 	})
-	store, err := persist.InitializeGlobal(directory)
+	store, err := stores.Open(directory)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -108,7 +106,7 @@ func BenchmarkIdentityCapacity(b *testing.B) {
 		if !b.Run(strconv.Itoa(count), func(b *testing.B) {
 			d := capacityDomain(b, count)
 			b.Logf("Go=%s CPUs=%d mixed-domain objects=%d TTL=1h benchmark-only", runtime.Version(), runtime.NumCPU(), count+2)
-			info, err := os.Stat(d.idx.store.Dir())
+			info, err := os.Stat(d.identityStore().Dir())
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -187,7 +185,7 @@ func BenchmarkIdentityRefresh(b *testing.B) {
 						return
 					case <-ticker.C:
 						entry := posixEntry("user000000", "user", "100000", "200000", "S-1-5-21-5-7-6-100000")
-						if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
+						if err := d.cfg.CacheWriter.SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
 							b.Error(err)
 							return
 						}

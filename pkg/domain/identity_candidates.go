@@ -75,7 +75,10 @@ func (d *domainState) identityStore() *persist.Store {
 	if d != nil && d.idx != nil && d.idx.store != nil {
 		return d.idx.store
 	}
-	return persist.Global()
+	if d == nil {
+		return nil
+	}
+	return d.LDAPCacheState().ActiveStore()
 }
 
 func identityChanged() error {

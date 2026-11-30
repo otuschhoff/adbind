@@ -48,6 +48,7 @@ type routerRegistry struct {
 	debugEnabled  bool
 	primaryDomain string
 	sites         siteState
+	persistence   *persistenceBinding
 }
 
 var registry = routerRegistry{

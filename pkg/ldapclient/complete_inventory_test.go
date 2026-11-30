@@ -8,6 +8,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -30,19 +31,18 @@ func TestCompleteUserInventoryDropsPartialPageAndKeepsLDAPCause(t *testing.T) {
 
 func TestCompleteInventoryDoesNotInvalidateItselfOrPersistPartialCoverage(t *testing.T) {
 	contractHostTrust(t)
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
+	stores := new(persist.Owner)
+	if _, err := stores.Open(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
 	client := contractReadClient(t, func(packet *ber.Packet) []byte { return contractReadResponse(t, packet) })
-	revision, query := persist.Global().Revision(), client.LDAPCacheState().QueryRevision()
+	client.cacheWriter = ldapcache.Writer{State: ldapcache.NewState(stores)}
+	revision, query := stores.Active().Revision(), client.LDAPCacheState().QueryRevision()
 	for range 2 {
 		users, err := client.WithContext(t.Context()).CompletePOSIXUsers(4096, 512<<10)
 		if err != nil || len(users) != 1 || users[0].UID != 65536 {
@@ -53,7 +53,7 @@ func TestCompleteInventoryDoesNotInvalidateItselfOrPersistPartialCoverage(t *tes
 			t.Fatal(groups, err)
 		}
 	}
-	if revision != persist.Global().Revision() || query != client.LDAPCacheState().QueryRevision() {
+	if revision != stores.Active().Revision() || query != client.LDAPCacheState().QueryRevision() {
 		t.Fatal("complete inventory populated optional persistence and invalidated itself")
 	}
 }

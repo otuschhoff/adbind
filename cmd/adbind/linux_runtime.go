@@ -107,9 +107,11 @@ type linuxEngine struct {
 	lock              *os.File
 	logger            *logging.Logger
 	restore           func() error
-	store             *persist.Store
+	stores            *persist.Owner
+	releaseTopology   func()
+	releaseDNS        func()
 	persistenceHealth *persist.HealthTracker
-	ldapCache         ldapcache.State
+	ldapCache         *ldapcache.State
 	records           logging.RecordRegistry
 	host              *hostconfig.Manager
 	manager           *reconfigure.Manager
@@ -143,10 +145,13 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		return nil, err
 	}
 	health := new(persist.HealthTracker)
+	stores := new(persist.Owner)
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
 		persistenceHealth: health,
-		metrics:           stats.NewCollector(health, persist.Global),
+		stores:            stores,
+		ldapCache:         ldapcache.NewState(stores),
+		metrics:           stats.NewCollector(health, stores.Active),
 		watchDone:         make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
 	}
 	engine.ctx, engine.cancel = context.WithCancel(ctx)
@@ -247,9 +252,6 @@ func (engine *linuxEngine) bindRuntime(cfg *config.Config, settings config.Linux
 }
 
 func (engine *linuxEngine) openPersistentCache() error {
-	if persist.Global() != nil {
-		return errors.New("persistent cache is already owned by another runtime")
-	}
 	cacheDirectory := filepath.Join(engine.state, "db")
 	if privateLinuxDirectoryErr := privateLinuxDirectory(cacheDirectory); privateLinuxDirectoryErr != nil {
 		return privateLinuxDirectoryErr
@@ -265,8 +267,7 @@ func (engine *linuxEngine) openPersistentCache() error {
 	} else if !errors.Is(lstatErr, os.ErrNotExist) {
 		return fmt.Errorf("stat persistent cache file: %w", lstatErr)
 	}
-	var err error
-	engine.store, err = persist.InitializeGlobal(cacheDirectory, persist.WithHealth(engine.persistenceHealth))
+	_, err := engine.stores.Open(cacheDirectory, persist.WithHealth(engine.persistenceHealth))
 	if err != nil {
 		return fmt.Errorf("initialize Linux persistent cache: %w", err)
 	}
@@ -286,27 +287,29 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 	if limitsErr != nil {
 		return fmt.Errorf("configure Linux DNS cache limits: %w", limitsErr)
 	}
-	dns.InitializeGlobalResolver(dns.ResolverOptions{
+	engine.releaseDNS = dns.BindGlobalResolver(dns.ResolverOptions{
 		Metrics:              engine.metrics,
+		Persistence:          engine.stores,
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 	})
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
-	if dcrouterRestoreStateFromPersistErr := dcrouter.RestoreStateFromPersist(); dcrouterRestoreStateFromPersistErr != nil {
+	engine.releaseTopology = dcrouter.BindPersistence(engine.stores)
+	if dcrouterRestoreStateFromPersistErr := dcrouter.RestoreStateFromPersist(engine.stores); dcrouterRestoreStateFromPersistErr != nil {
 		return fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)
 	}
 	if opts.FlushLDAP {
-		if flushErr := (ldapcache.Writer{State: &engine.ldapCache, Health: engine.persistenceHealth}).FlushAll(); flushErr != nil {
+		if flushErr := (ldapcache.Writer{State: engine.ldapCache, Health: engine.persistenceHealth}).FlushAll(); flushErr != nil {
 			return fmt.Errorf("flush Linux LDAP cache: %w", flushErr)
 		}
-		if indexesErr := engine.store.DeletePrefix("domain:idx:"); indexesErr != nil {
+		if indexesErr := engine.stores.Active().DeletePrefix("domain:idx:"); indexesErr != nil {
 			return fmt.Errorf("flush Linux domain indexes: %w", indexesErr)
 		}
 	}
 	if opts.FlushDNS {
-		if flushErr := dns.FlushPersistentCaches(engine.store); flushErr != nil {
+		if flushErr := dns.FlushPersistentCaches(engine.stores.Active()); flushErr != nil {
 			return fmt.Errorf("flush Linux persistent DNS cache: %w", flushErr)
 		}
 	}
@@ -1061,8 +1064,14 @@ func (engine *linuxEngine) releaseOwnership(ctx context.Context) {
 			engine.closeErr = errors.Join(engine.closeErr, hostconfig.ValidateAndReloadSSH(ctx))
 		}
 	}
-	if engine.store != nil {
-		engine.closeErr = errors.Join(engine.closeErr, persist.CloseGlobal())
+	if engine.releaseTopology != nil {
+		engine.releaseTopology()
+	}
+	if engine.releaseDNS != nil {
+		engine.releaseDNS()
+	}
+	if engine.stores != nil {
+		engine.closeErr = errors.Join(engine.closeErr, engine.stores.Close())
 	}
 	if engine.restore != nil {
 		engine.closeErr = errors.Join(engine.closeErr, engine.restore())

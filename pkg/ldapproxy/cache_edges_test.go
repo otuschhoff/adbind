@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -197,12 +198,13 @@ func TestCacheNegativeReuseIsFiveSecondsAndNeverPrimaryOrNested(t *testing.T) {
 }
 
 func TestCacheUserSnapshotsNeverEnterPersistentObjectOrIndexes(t *testing.T) {
-	store, err := persist.InitializeGlobal(t.TempDir())
+	stores := new(persist.Owner)
+	store, err := stores.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if closeErr := persist.CloseGlobal(); closeErr != nil {
+		if closeErr := stores.Close(); closeErr != nil {
 			t.Error(closeErr)
 		}
 	})
@@ -210,6 +212,7 @@ func TestCacheUserSnapshotsNeverEnterPersistentObjectOrIndexes(t *testing.T) {
 		return successfulEntry("alice"), nil
 	}}
 	b, _, options := cachingBackend(t)
+	b.cacheState = ldapcache.NewState(stores)
 	cacheRead(t, b, backendQuery(), &authorization{identity: "alice", sessions: []readSession{session}}, options)
 	err = store.IterateJSONPrefix("ldap:", func() any { return &map[string]any{} }, func(string, any) error { return errors.New("authorization-scoped data persisted") })
 	if err != nil {

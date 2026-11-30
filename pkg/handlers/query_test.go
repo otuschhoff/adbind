@@ -25,13 +25,11 @@ func closeHandlerFixture(t *testing.T, closeResource func() error) {
 
 func productionQueryHandler(t *testing.T) *Handler {
 	t.Helper()
-	if err := persist.CloseGlobal(); err != nil {
+	stores := new(persist.Owner)
+	if _, err := stores.Open(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeHandlerFixture(t, persist.CloseGlobal) })
+	t.Cleanup(func() { closeHandlerFixture(t, stores.Close) })
 	entries := []*ldap.Entry{
 		ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{
 			"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"1001"}, "gidNumber": {"2001"},
@@ -47,11 +45,11 @@ func productionQueryHandler(t *testing.T) *Handler {
 		}),
 	}
 	for _, entry := range entries {
-		if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	d, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	d, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +155,7 @@ func TestProductionQueryFailuresCannotBecomeReplayAbsenceOrPartialSIDSuccess(t *
 	if sids != nil || identityquery.CodeOf(err) != identityquery.Unavailable {
 		t.Fatalf("token failure became POSIX-derived partial success: %v %v", sids, err)
 	}
-	if err := persist.Global().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
+	if err := h.domainObj.LDAPCacheState().ActiveStore().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	if user, _, _, err := h.getUserByNameTimed("alice"); user != nil || !errors.Is(err, persist.ErrCorrupt) {

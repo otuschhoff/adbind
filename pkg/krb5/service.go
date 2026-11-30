@@ -14,6 +14,7 @@ import (
 
 	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	keytabcompat "github.com/otuschhoff/adbind/ad/compat/keytab"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -50,10 +51,10 @@ type Service struct {
 	closed                                       bool
 }
 
-func newService(routes topology) *Service {
+func newService(routes topology, stores *persist.Owner) *Service {
 	return &Service{
 		topology: routes, cache: NewMemoryClientCache(), config: NewConfigBuilder(),
-		ticketCache: NewTicketCache(), cacheKeys: make(map[string]string),
+		ticketCache: &TicketMetadataCache{stores: stores}, cacheKeys: make(map[string]string),
 	}
 }
 

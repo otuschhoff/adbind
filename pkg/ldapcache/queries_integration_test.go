@@ -36,17 +36,18 @@ func TestQueryRecordExactAccountingThreshold(t *testing.T) {
 }
 
 func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
-	_, err := persist.InitializeGlobal(filepath.Join(t.TempDir(), "cache.db"))
+	stores := new(persist.Owner)
+	_, err := stores.Open(filepath.Join(t.TempDir(), "cache.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	state := new(State)
-	other := new(State)
+	state := NewState(stores)
+	other := NewState(stores)
 	writer := Writer{State: state}
 	snapshot := querySnapshot("CN=alice,DC=example,DC=test")
 	for _, observe := range []struct {
@@ -70,7 +71,7 @@ func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
 			}
 		})
 	}
-	if err := persist.CloseGlobal(); err != nil {
+	if err := stores.Close(); err != nil {
 		t.Fatal(err)
 	}
 	before := state.QueryRevision()

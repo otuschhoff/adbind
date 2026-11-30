@@ -43,9 +43,28 @@ type Policy struct {
 // State owns policy, query invalidation, and debug settings shared by one runtime.
 // The zero value uses the default policy.
 type State struct {
+	stores   *persist.Owner
 	policy   atomic.Pointer[Policy]
 	revision atomic.Uint64
 	debug    atomic.Bool
+}
+
+// NewState binds LDAP cache operations to the runtime's active store.
+func NewState(stores *persist.Owner) *State {
+	return &State{stores: stores}
+}
+
+// ActiveStore returns the store currently in use, or nil without persistence.
+func (s *State) ActiveStore() *persist.Store {
+	return s.Persistence().Active()
+}
+
+// Persistence returns the runtime owner shared with other cache consumers.
+func (s *State) Persistence() *persist.Owner {
+	if s == nil {
+		return nil
+	}
+	return s.stores
 }
 
 // DefaultPolicy returns the built-in limits, independent of process configuration.
@@ -162,7 +181,7 @@ func keyForDN(dn string) string {
 // LoadObjectRecordByDN loads a cached/persisted record by DN.
 // Returns (record, found, error).
 func (s *State) LoadObjectRecordByDN(dn string, metrics ...*stats.Collector) (ObjectRecord, bool, error) {
-	return s.LoadObjectRecordByDNFromStoreContext(context.Background(), persist.Global(), dn, metrics...)
+	return s.LoadObjectRecordByDNFromStoreContext(context.Background(), s.ActiveStore(), dn, metrics...)
 }
 
 // LoadObjectRecordByDNFromStoreContext keeps point reads on the scan owner's store.
@@ -215,7 +234,7 @@ func (s *State) LoadObjectRecordByDNFromStoreContext(ctx context.Context, store 
 // IterateObjectRecords iterates over all persisted LDAP object records.
 // Expired records (if any) are skipped/cleaned up by the persistence layer.
 func (s *State) IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
-	return s.IterateObjectRecordsFromStore(persist.Global(), onRecord)
+	return s.IterateObjectRecordsFromStore(s.ActiveStore(), onRecord)
 }
 
 // IterateObjectRecordsFromStore binds a scan to its owner's store lifetime.
@@ -275,8 +294,22 @@ func (s *State) iterateObjectRecordsPrefix(ctx context.Context, store *persist.S
 
 // Writer carries the runtime diagnostics even when no store is active.
 type Writer struct {
+	store  *persist.Store
 	State  *State
 	Health *persist.HealthTracker
+}
+
+// ForStore pins writes in a multi-step operation to the store it started on.
+func (w Writer) ForStore(store *persist.Store) Writer {
+	w.store = store
+	return w
+}
+
+func (w Writer) activeStore() *persist.Store {
+	if w.store != nil {
+		return w.store
+	}
+	return w.State.ActiveStore()
 }
 
 func (w Writer) report(store *persist.Store, op persist.Operation, err error) {
@@ -298,7 +331,7 @@ func (w Writer) SaveEntries(dc string, entries []*ldap.Entry) {
 // FlushAll removes all persisted LDAP object cache entries.
 func (w Writer) FlushAll() (err error) {
 	w.State.InvalidateQueries()
-	store := persist.Global()
+	store := w.activeStore()
 	defer func() { w.report(store, persist.Clear, err) }()
 	if store == nil {
 		return nil
@@ -313,7 +346,7 @@ func (w Writer) FlushAll() (err error) {
 
 // SaveEntry is best-effort; durable workflows must use SaveProjectedEntry.
 func (w Writer) SaveEntry(dc string, entry *ldap.Entry) {
-	if persist.Global() == nil {
+	if w.activeStore() == nil {
 		return
 	}
 	_ = w.SaveProjectedEntry(dc, entry, nil)
@@ -359,7 +392,7 @@ func clearProjectedAttributes(record *ObjectRecord, dc string, projection []stri
 // transaction. An empty projection merges observations without clearing
 // unreturned attributes. It returns persist.ErrUnavailable if there is no store.
 func (w Writer) SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) (err error) {
-	store := persist.Global()
+	store := w.activeStore()
 	defer func() { w.report(store, persist.Write, err) }()
 	defer w.State.InvalidateQueries()
 	if store == nil {
@@ -649,7 +682,7 @@ func (w Writer) DeleteRecord(dn string) error {
 
 // DeleteRecords removes a bounded batch and its indexes in one durable transaction.
 func (w Writer) DeleteRecords(dns []string) (err error) {
-	store := persist.Global()
+	store := w.activeStore()
 	defer func() { w.report(store, persist.Delete, err) }()
 	if len(dns) == 0 || len(dns) > 128 {
 		return fmt.Errorf("LDAP cache deletion requires between 1 and 128 records")
@@ -688,7 +721,11 @@ func (s *State) FindDN(domain, attribute, value string, metrics ...*stats.Collec
 
 // FindDNWithError distinguishes an ordinary hint miss from failed persistence.
 func (s *State) FindDNWithError(domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
-	store := persist.Global()
+	return s.FindDNFromStore(s.ActiveStore(), domain, attribute, value, metrics...)
+}
+
+// FindDNFromStore resolves and verifies an index hint in the same store.
+func (s *State) FindDNFromStore(store *persist.Store, domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
 	result, err := s.findDN(store, domain, attribute, value, metrics...)
 	store.ReportFailure(persist.LDAPIndex, persist.Read, err)
 	return result, err
@@ -706,7 +743,7 @@ func (s *State) findDN(store *persist.Store, domain, attribute, value string, me
 	if !found {
 		return "", nil
 	}
-	record, found, err := s.LoadObjectRecordByDN(dn, metrics...)
+	record, found, err := s.LoadObjectRecordByDNFromStoreContext(context.Background(), store, dn, metrics...)
 	if err != nil {
 		return "", err
 	}

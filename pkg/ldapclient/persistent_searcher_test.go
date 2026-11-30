@@ -27,8 +27,8 @@ const (
 func TestSuccessfulLiveSearchSurvivesCacheWriteFailure(t *testing.T) {
 	const closedCode = "closed"
 	health := new(persist.HealthTracker)
-	store := openPersistentTestStore(t, persist.WithHealth(health))
-	if err := store.Close(); err != nil {
+	state := openPersistentTestStore(t, persist.WithHealth(health))
+	if err := state.ActiveStore().Close(); err != nil {
 		t.Fatal(err)
 	}
 	var before uint64
@@ -37,7 +37,7 @@ func TestSuccessfulLiveSearchSurvivesCacheWriteFailure(t *testing.T) {
 			before = row.Failures
 		}
 	}
-	runPersistentTestSearch(t, nil, nil)
+	runPersistentTestSearch(t, state, nil, nil)
 	for _, row := range health.Snapshot(true).Failures {
 		if row.Area == "ldap_object" && row.Operation == "write" && row.ErrorCode == closedCode && row.Failures == before+1 {
 			return
@@ -58,10 +58,10 @@ func TestPersistentSearcherCacheAdmission(t *testing.T) {
 		{name: "repeated membership", referrals: nil, memberNames: []string{"memberOf", "MEMBEROF"}, wantCache: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			openPersistentTestStore(t)
+			state := openPersistentTestStore(t)
 
-			runPersistentTestSearch(t, tt.referrals, tt.memberNames)
-			_, cached, err := new(ldapcache.State).LoadObjectRecordByDN(persistentTestDN)
+			runPersistentTestSearch(t, state, tt.referrals, tt.memberNames)
+			_, cached, err := state.LoadObjectRecordByDN(persistentTestDN)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,24 +72,22 @@ func TestPersistentSearcherCacheAdmission(t *testing.T) {
 	}
 }
 
-func openPersistentTestStore(t *testing.T, opts ...persist.OpenOption) *persist.Store {
+func openPersistentTestStore(t *testing.T, opts ...persist.OpenOption) *ldapcache.State {
 	t.Helper()
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := persist.InitializeGlobal(t.TempDir(), opts...)
+	stores := new(persist.Owner)
+	_, err := stores.Open(t.TempDir(), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	return store
+	return ldapcache.NewState(stores)
 }
 
-func runPersistentTestSearch(t *testing.T, referrals, memberNames []string) {
+func runPersistentTestSearch(t *testing.T, state *ldapcache.State, referrals, memberNames []string) {
 	t.Helper()
 	left, right := net.Pipe()
 	connection := ldap.NewConn(left, false)
@@ -113,7 +111,7 @@ func runPersistentTestSearch(t *testing.T, referrals, memberNames []string) {
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	searcher := newPersistentSearcher(connection, "dc.example.test", false, nil, ldapcache.Writer{})
+	searcher := newPersistentSearcher(connection, "dc.example.test", false, nil, ldapcache.Writer{State: state})
 	request := ldap.NewSearchRequest(
 		"DC=example,DC=test",
 		ldap.ScopeWholeSubtree,

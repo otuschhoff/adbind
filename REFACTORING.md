@@ -1019,6 +1019,21 @@ cross-compilation passed. Checkout permissions and Unix socket path
 limits blocked some Linux startup and reload tests. Native Windows and
 live AD operations were not run. The nested SDK was unchanged.
 
+**Configured lint cleanup, batch 51:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+13 to 12 on Linux amd64 and from 29 to 28 on Windows amd64. No new
+findings or suppressions.
+
+An application-owned persistent cache replaces the process singleton.
+Readers follow active-store rotation. A refresh started against a
+retired store cannot write into its replacement, and query freshness
+checks reject snapshots from the retired store.
+
+Offline tests, targeted race tests, root vet, and Windows amd64 build
+and test cross-compilation passed. Checkout permissions and Unix socket
+path limits blocked some Linux startup rollback tests. Native Windows
+tests and live AD operations were not run. The nested SDK was unchanged.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

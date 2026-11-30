@@ -10,7 +10,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -55,7 +54,7 @@ func TestQueryFenceAndMetadataDoNotPromoteStaleMemory(t *testing.T) {
 	entry = ldap.NewEntry(entry.DN, map[string][]string{
 		"objectClass": {"domainDNS"}, "objectSid": {"S-1-5-21-3-6-5"}, "netBIOSName": {"SECOND"},
 	})
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := d.cfg.CacheWriter.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := fence(); !errors.Is(err, ldapattr.ErrIdentityChanged) {
@@ -80,7 +79,7 @@ func TestQueryFenceAndMetadataDoNotPromoteStaleMemory(t *testing.T) {
 			t.Fatalf("cached metadata ignored cancellation: %v", err)
 		}
 	}
-	if err := persist.Global().SetJSON("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "broken"); err != nil {
+	if err := d.identityStore().SetJSON("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "broken"); err != nil {
 		t.Fatal(err)
 	}
 	if value, err := d.GetNetbiosName(); value != "" || !errors.Is(err, persist.ErrCorrupt) {
@@ -115,7 +114,7 @@ func TestStrictMemberResolutionPreservesCancellation(t *testing.T) {
 func TestStrictMemberResolutionChecksCancellationBeforeCacheRead(t *testing.T) {
 	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
 	d := identityDomain(t, user)
-	if err := persist.Global().Close(); err != nil {
+	if err := d.identityStore().Close(); err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("caller stopped before reading member record")
@@ -153,7 +152,7 @@ func TestStrictMemberResolutionRejectsHintsClassesForeignAndCorruptRecords(t *te
 	if _, err := d.WithContext(ctx).ResolveMemberName(user.DN); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled member accepted: %v", err)
 	}
-	if err := persist.Global().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
+	if err := d.identityStore().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	if name, err := d.ResolveMemberName(user.DN); name != "" || !errors.Is(err, persist.ErrCorrupt) {

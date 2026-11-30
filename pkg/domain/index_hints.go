@@ -381,12 +381,12 @@ func (i *index) admitHint(value any) bool {
 	return true
 }
 
-func (i *index) persistHint(key string, value any) error {
+func (i *index) persistHint(store *persist.Store, key string, value any) error {
 	if !strings.HasPrefix(key, idxListUsersMetaKey) && !strings.HasPrefix(key, idxListGroupsMetaKey) {
 		return nil
 	}
-	err := i.store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(i.cacheState.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
-	i.store.ReportFailure(persist.DomainIndex, persist.Write, err)
+	err := store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(i.cacheState.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
+	store.ReportFailure(persist.DomainIndex, persist.Write, err)
 	if err != nil {
 		return fmt.Errorf("persist index freshness hint: %w", err)
 	}

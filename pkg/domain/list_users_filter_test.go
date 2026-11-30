@@ -179,8 +179,8 @@ func TestListGroupEligibilityValidatesGroupTypeShape(t *testing.T) {
 				t.Errorf("live group eligibility = %t, want %t", got, tt.want)
 			}
 
-			identityDomain(t, entry)
-			cached, found, err := new(ldapcache.State).LoadObjectRecordByDN(entry.DN)
+			d := identityDomain(t, entry)
+			cached, found, err := d.LDAPCacheState().LoadObjectRecordByDN(entry.DN)
 			if err != nil || !found {
 				t.Fatalf("cached group found = %t, error = %v", found, err)
 			}

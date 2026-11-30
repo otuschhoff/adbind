@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	bolterrors "go.etcd.io/bbolt/errors"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -18,19 +19,17 @@ import (
 )
 
 func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	store, initErr := persist.InitializeGlobal(t.TempDir())
+	stores := new(persist.Owner)
+	store, initErr := stores.Open(t.TempDir())
 	if initErr != nil {
 		t.Fatal(initErr)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +105,7 @@ func TestRefreshPreservesGroupTypeForInventory(t *testing.T) {
 	if rootReads != 2 || pages != 1 {
 		t.Errorf("refresh made %d rootDSE reads and %d page searches, want 2 and 1", rootReads, pages)
 	}
-	rec, found, err := new(ldapcache.State).LoadObjectRecordByDN(entry.DN)
+	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDN(entry.DN)
 	if err != nil || !found {
 		t.Fatalf("cached group found = %t, error = %v", found, err)
 	}
@@ -143,20 +142,18 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 		writeFailure, "rename", tombstone, corruptTombstoneIndex,
 	} {
 		t.Run(scenario, func(t *testing.T) {
-			if err := persist.CloseGlobal(); err != nil {
-				t.Fatal(err)
-			}
 			directory := t.TempDir()
-			store, initErr := persist.InitializeGlobal(directory)
+			stores := new(persist.Owner)
+			store, initErr := stores.Open(directory)
 			if initErr != nil {
 				t.Fatal(initErr)
 			}
 			t.Cleanup(func() {
-				if err := persist.CloseGlobal(); err != nil {
+				if err := stores.Close(); err != nil {
 					t.Error(err)
 				}
 			})
-			domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,7 +164,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				t.Fatal(checkpointErr)
 			}
 			oldDN := "CN=old," + domain.baseDN
-			if saveErr := (ldapcache.Writer{}).SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshProjection()); saveErr != nil {
+			if saveErr := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshProjection()); saveErr != nil {
 				t.Fatal(saveErr)
 			}
 			if scenario == corruptTombstoneIndex {
@@ -211,17 +208,17 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			}
 			err = domain.refreshWithSearcher(ctx, host, search, current)
 			if scenario == cancelOnReply || scenario == cancelOnCommit {
-				assertCanceledRefreshPage(t, oldDN, "CN=new,"+domain.baseDN, err, cause)
+				assertCanceledRefreshPage(t, domain.LDAPCacheState(), oldDN, "CN=new,"+domain.baseDN, err, cause)
 			}
 			if scenario == corruptTombstoneIndex && !errors.Is(err, persist.ErrCorrupt) {
 				t.Fatalf("corrupt tombstone index appeared to resolve: %v", err)
 			}
 			if scenario == writeFailure {
-				if closeErr := persist.CloseGlobal(); closeErr != nil {
+				if closeErr := stores.Close(); closeErr != nil {
 					t.Fatal(closeErr)
 				}
 				var reopenErr error
-				store, reopenErr = persist.InitializeGlobal(directory)
+				store, reopenErr = stores.Open(directory)
 				if reopenErr != nil {
 					t.Fatal(reopenErr)
 				}
@@ -235,10 +232,10 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				if err != nil || actual.USN != 2 {
 					t.Fatalf("successful refresh: checkpoint=%v err=%v", actual, err)
 				}
-				if _, found, readErr := new(ldapcache.State).LoadObjectRecordByDN(oldDN); readErr != nil || found {
+				if _, found, readErr := domain.LDAPCacheState().LoadObjectRecordByDN(oldDN); readErr != nil || found {
 					t.Fatalf("removed identity retained: found = %t, error = %v", found, readErr)
 				}
-				if dn := new(ldapcache.State).FindDN(domain.dnsDomain, "samaccountname", "old"); dn != "" {
+				if dn := domain.LDAPCacheState().FindDN(domain.dnsDomain, "samaccountname", "old"); dn != "" {
 					t.Fatal("old index retained")
 				}
 			default:
@@ -263,15 +260,15 @@ func cancelAtPageCommit(cancel func()) func() bool {
 	}
 }
 
-func assertCanceledRefreshPage(t *testing.T, oldDN, newDN string, err, cause error) {
+func assertCanceledRefreshPage(t *testing.T, state *ldapcache.State, oldDN, newDN string, err, cause error) {
 	t.Helper()
 	if !errors.Is(err, context.Canceled) || !errors.Is(err, cause) {
 		t.Errorf("refresh = %v; want cancellation status and caller cause", err)
 	}
-	if _, found, readErr := new(ldapcache.State).LoadObjectRecordByDN(oldDN); !found || readErr != nil {
+	if _, found, readErr := state.LoadObjectRecordByDN(oldDN); !found || readErr != nil {
 		t.Errorf("canceled refresh lost original record: found=%t err=%v", found, readErr)
 	}
-	if _, found, readErr := new(ldapcache.State).LoadObjectRecordByDN(newDN); found || readErr != nil {
+	if _, found, readErr := state.LoadObjectRecordByDN(newDN); found || readErr != nil {
 		t.Errorf("canceled refresh published new record: found=%t err=%v", found, readErr)
 	}
 }
@@ -457,7 +454,7 @@ func TestRefreshValidatesAllEntryDNsBeforeApplyingTombstones(t *testing.T) {
 				invalid = ldap.NewEntry(tt.dn, nil)
 			}
 			checkRefreshRejectsPageEntries(t, d, []*ldap.Entry{tombstone, invalid})
-			checkRefreshPageRecord(t, old.DN, true)
+			checkRefreshPageRecord(t, d, old.DN, true)
 		})
 	}
 }
@@ -537,8 +534,8 @@ func TestRefreshRejectsInvalidPageBeforePersistence(t *testing.T) {
 			if rootReads != 1 || pages != tt.wantPages {
 				t.Errorf("refresh made %d rootDSE reads and %d page searches; want 1 and %d", rootReads, pages, tt.wantPages)
 			}
-			checkRefreshPageRecord(t, bad.DN, false)
-			checkRefreshPageRecord(t, good.DN, tt.wantPages == 2)
+			checkRefreshPageRecord(t, d, bad.DN, false)
+			checkRefreshPageRecord(t, d, good.DN, tt.wantPages == 2)
 		})
 	}
 }
@@ -552,32 +549,52 @@ func checkInvalidRefreshPage(t *testing.T, d *Domain, search refreshSearch, want
 	}
 	key := checkpointPrefix + d.dnsDomain + ":" + host + ":" + strings.ToLower(d.baseDN)
 	var checkpoint refreshCheckpoint
-	if found, err := persist.Global().GetJSON(key, &checkpoint); err != nil || found {
+	if found, err := d.identityStore().GetJSON(key, &checkpoint); err != nil || found {
 		t.Errorf("checkpoint found = %t, error = %v; want no checkpoint", found, err)
 	}
 }
 
-func checkRefreshPageRecord(t *testing.T, dn string, want bool) {
+func checkRefreshPageRecord(t *testing.T, d *Domain, dn string, want bool) {
 	t.Helper()
-	if _, found, err := new(ldapcache.State).LoadObjectRecordByDN(dn); err != nil || found != want {
+	if _, found, err := d.LDAPCacheState().LoadObjectRecordByDN(dn); err != nil || found != want {
 		t.Errorf("record %q found = %t, error = %v; want found = %t", dn, found, err, want)
 	}
 }
 
-func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
-	if err := persist.CloseGlobal(); err != nil {
+func TestRefreshPageCannotWriteIntoReplacementStore(t *testing.T) {
+	t.Parallel()
+	d := identityDomain(t)
+	stores := d.LDAPCacheState().Persistence()
+	page := refreshScan{host: "dc.example.test", store: stores.Active(), seen: make(map[string]bool)}
+	if err := stores.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, initErr := persist.InitializeGlobal(t.TempDir())
+	if _, err := stores.Open(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	entry := posixEntry("retired", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+	if err := d.applyRefreshPage(page, []*ldap.Entry{entry}); !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
+		t.Fatalf("retired refresh returned %v, want closed store", err)
+	}
+	checkRefreshPageRecord(t, d, entry.DN, false)
+	if err := d.cfg.CacheWriter.SaveProjectedEntry(page.host, entry, refreshProjection()); err != nil {
+		t.Fatal(err)
+	}
+	checkRefreshPageRecord(t, d, entry.DN, true)
+}
+
+func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
+	stores := new(persist.Owner)
+	store, initErr := stores.Open(t.TempDir())
 	if initErr != nil {
 		t.Fatal(initErr)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -655,7 +672,7 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 	if count, err := store.CountPrefix("ldap:obj:v2:example.test:"); err != nil || count != 1 {
 		t.Fatal("batched full refresh retained removed identities", count, err)
 	}
-	if dn := new(ldapcache.State).FindDN("example.test", "samaccountname", "user1100"); dn != "" {
+	if dn := domain.LDAPCacheState().FindDN("example.test", "samaccountname", "user1100"); dn != "" {
 		t.Fatal("batched full refresh retained removed index", dn)
 	}
 	if err := domain.refreshWithSearcher(context.Background(), host, resetSearch, func() bool { return true }); err != nil {
@@ -664,7 +681,7 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 	if domain.lastUSN[host] != 5 {
 		t.Fatal("invocation reset not adopted")
 	}
-	if _, found, _ := new(ldapcache.State).LoadObjectRecordByDN("CN=user0000," + domain.baseDN); found {
+	if _, found, _ := domain.LDAPCacheState().LoadObjectRecordByDN("CN=user0000," + domain.baseDN); found {
 		t.Fatal("reset retained removed identity")
 	}
 	if err := domain.refreshWithSearcher(context.Background(), "stale.example.test", resetSearch, func() bool { return false }); err == nil {

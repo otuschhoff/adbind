@@ -48,15 +48,13 @@ func TestRouterGlobalDebugAndRegistration(t *testing.T) {
 
 func TestRouterRestoreInheritsGlobalDebug(t *testing.T) {
 	isolateRouterRegistry(t)
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := persist.InitializeGlobal(t.TempDir())
+	stores := new(persist.Owner)
+	store, err := stores.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -64,7 +62,7 @@ func TestRouterRestoreInheritsGlobalDebug(t *testing.T) {
 		t.Fatal(err)
 	}
 	SetDCRouterDebug(true)
-	if err := RestoreStateFromPersist(); err != nil {
+	if err := RestoreStateFromPersist(stores); err != nil {
 		t.Fatal(err)
 	}
 	r := GetDomainRouter("restore.invalid")

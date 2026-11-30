@@ -104,8 +104,8 @@ func TestPOSIXIDByDNValidatesBaseReplyBeforeCaching(t *testing.T) {
 			if got := searches.Load(); got != 1 {
 				t.Errorf("searches = %d; want 1", got)
 			}
-			checkDNVerificationCachedRecord(t, dn, tt.wantErr == nil)
-			checkDNVerificationCachedRecord(t, otherDN, false)
+			checkDNVerificationCachedRecord(t, d, dn, tt.wantErr == nil)
+			checkDNVerificationCachedRecord(t, d, otherDN, false)
 		})
 	}
 }
@@ -139,11 +139,11 @@ func assertCanceledDNMapping(t *testing.T, id uint32, err, status, cause error) 
 }
 
 func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
-	resetFixtureGlobalStore(t)
-	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	stores := new(persist.Owner)
+	defer closeFixtureStore(t, stores)
+	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("stores.Open() error = %v", err)
 	}
 
 	dn := "CN=alice,DC=testdomain,DC=local"
@@ -152,9 +152,9 @@ func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
 		{Name: "objectClass", Values: []string{"top", "person", "user"}},
 		{Name: "sAMAccountName", Values: []string{"alice_new"}},
 	}
-	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveEntry("dc1.testdomain.local", userEntry)
 
-	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestGetSAMAccountNameByDNCanceledCacheHit(t *testing.T) {
 			user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
 			d := identityDomain(t, user)
 			if !tt.durable {
-				d.idx.store = nil
+				d.idx.stores = nil
 			}
 			parent, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -243,7 +243,7 @@ func TestGetSAMAccountNameByDNValidatesLiveReply(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := identityDomain(t)
-			d.idx.store = nil // Observe hint updates independently of object-cache writes.
+			d.idx.stores = nil // Observe hint updates independently of object-cache writes.
 			searches := installDNVerificationTestClient(t, d, tt.entries, tt.refer)
 			if got := d.GetSAMAccountNameByDN(dn); got != tt.want {
 				t.Errorf("name = %q; want %q", got, tt.want)
@@ -254,8 +254,8 @@ func TestGetSAMAccountNameByDNValidatesLiveReply(t *testing.T) {
 			if got := searches.Load(); got != 1 {
 				t.Errorf("searches = %d; want 1", got)
 			}
-			checkDNVerificationCachedRecord(t, wrongDN, false)
-			checkDNVerificationCachedRecord(t, equivalentDN, tt.want != "")
+			checkDNVerificationCachedRecord(t, d, wrongDN, false)
+			checkDNVerificationCachedRecord(t, d, equivalentDN, tt.want != "")
 		})
 	}
 }
@@ -265,7 +265,7 @@ func TestDNIndexVerificationCapsPendingWork(t *testing.T) {
 	const overflowDN = "cn=overflow,dc=example,dc=test"
 	const account = "overflow"
 	d := identityDomain(t)
-	d.idx.store = nil
+	d.idx.stores = nil
 	for i := range capacity {
 		d.scheduleDNIndexVerification(t.Context(), fmt.Sprintf("cn=pending-%d,dc=example,dc=test", i))
 	}
@@ -295,7 +295,7 @@ func TestDNIndexVerificationPreservesAdmissionOrder(t *testing.T) {
 	const batchSize = 256
 	const nextDN = "cn=next,dc=example,dc=test"
 	d := identityDomain(t)
-	d.idx.store = nil
+	d.idx.stores = nil
 	dns := make([]string, batchSize+1)
 	for i := range dns {
 		dns[i] = fmt.Sprintf("cn=verify-%d,dc=example,dc=test", i)
@@ -335,7 +335,7 @@ func TestDNIndexVerificationPreservesAdmissionOrder(t *testing.T) {
 
 func TestDNIndexVerificationStartsOneWorker(t *testing.T) {
 	d := identityDomain(t)
-	d.idx.store = nil
+	d.idx.stores = nil
 	synctest.Test(t, func(t *testing.T) {
 		t.Cleanup(func() {
 			if err := d.Close(); err != nil {
@@ -410,7 +410,7 @@ func TestDNIndexVerificationStopsWithDomain(t *testing.T) {
 	const otherName = "other"
 	user := posixEntry(username, "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
 	d := identityDomain(t, user)
-	d.idx.store = nil
+	d.idx.stores = nil
 	d.idx.setDNSAM(user.DN, staleName)
 	if got := d.GetSAMAccountNameByDN(user.DN); got != staleName {
 		t.Fatalf("cached name before shutdown = %q; want old", got)
@@ -465,7 +465,7 @@ func TestDNIndexVerificationCancelsInFlightSearch(t *testing.T) {
 	t.Cleanup(client.Close)
 	d := identityDomain(t)
 	d.dcClients[host] = client
-	d.idx.store = nil
+	d.idx.stores = nil
 	d.idx.setDNSAM(dn, "stale")
 	d.GetSAMAccountNameByDN(dn)
 
@@ -523,7 +523,7 @@ func TestDNIndexVerificationValidatesLDAPResultBeforeCaching(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := identityDomain(t)
 			searches := installDNVerificationTestClient(t, d, tt.entries, tt.refer)
-			d.idx.store = nil
+			d.idx.stores = nil
 			d.idx.setDNSAM(dn, "stale")
 			d.GetSAMAccountNameByDN(dn)
 			d.runDNIndexVerificationBatch(1)
@@ -540,15 +540,15 @@ func TestDNIndexVerificationValidatesLDAPResultBeforeCaching(t *testing.T) {
 				t.Errorf("hints = (%q, %d, %d); want (%q, %d, %d)", sam, uid, gid, wantSAM, wantUID, wantGID)
 			}
 			for _, candidate := range []string{dn, wrongDN, equivalentDN} {
-				checkDNVerificationCachedRecord(t, candidate, tt.valid && candidate == equivalentDN)
+				checkDNVerificationCachedRecord(t, d, candidate, tt.valid && candidate == equivalentDN)
 			}
 		})
 	}
 }
 
-func checkDNVerificationCachedRecord(t *testing.T, dn string, wantRecord bool) {
+func checkDNVerificationCachedRecord(t *testing.T, d *Domain, dn string, wantRecord bool) {
 	t.Helper()
-	_, found, err := new(ldapcache.State).LoadObjectRecordByDNFromStoreContext(t.Context(), persist.Global(), dn)
+	_, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(t.Context(), d.identityStore(), dn)
 	if err != nil || found != wantRecord {
 		t.Errorf("cached %q: found=%t err=%v; want found=%t", dn, found, err, wantRecord)
 	}
@@ -597,15 +597,15 @@ func installDNVerificationTestClient(t *testing.T, d *Domain, entries []*goLDAP.
 }
 
 func TestGetSAMAccountNameByDNIgnoresStaleIndexOnMissingRecord(t *testing.T) {
-	resetFixtureGlobalStore(t)
-	defer closeFixtureGlobalStore(t)
 	storeDir := t.TempDir()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	stores := new(persist.Owner)
+	defer closeFixtureStore(t, stores)
+	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("stores.Open() error = %v", err)
 	}
 
 	dn := "CN=ghost,DC=testdomain,DC=local"
-	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}

@@ -60,12 +60,12 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	cfg = initial.Config
 	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
 	bootstrap.ExternalInfrastructure = true
-	bootstrap.KerberosOwner = new(krb5.Owner)
 	opts.Factory = func(engine *linuxEngine) reconfigure.Prepare {
+		bootstrap.KerberosOwner = krb5.NewOwnerWithPersistence(engine.stores)
 		template.Metrics = engine.metrics
 		bootstrap.Metrics = engine.metrics
 		template.CacheWriter.Health = engine.persistenceHealth
-		template.CacheWriter.State = &engine.ldapCache
+		template.CacheWriter.State = engine.ldapCache
 		bootstrap.CacheWriter = template.CacheWriter
 		template.Records = &engine.records
 		bootstrap.Records = template.Records

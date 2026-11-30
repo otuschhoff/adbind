@@ -39,10 +39,30 @@ type persistedSiteState struct {
 	UpdatedAt      time.Time           `json:"updated_at"`
 }
 
+type persistenceBinding struct {
+	stores *persist.Owner
+}
+
+// BindPersistence connects the shared topology registry's background writes to
+// the runtime that owns the store. Release detaches only this binding.
+func BindPersistence(stores *persist.Owner) func() {
+	binding := &persistenceBinding{stores: stores}
+	registry.mu.Lock()
+	registry.persistence = binding
+	registry.mu.Unlock()
+	return func() {
+		registry.mu.Lock()
+		if registry.persistence == binding {
+			registry.persistence = nil
+		}
+		registry.mu.Unlock()
+	}
+}
+
 // RestoreStateFromPersist hydrates dcrouter internal state from the persistent store.
 // Best-effort: it never returns an error for missing data.
-func RestoreStateFromPersist() error {
-	store := persist.Global()
+func RestoreStateFromPersist(stores *persist.Owner) error {
+	store := stores.Active()
 	if store == nil {
 		return nil
 	}
@@ -186,7 +206,13 @@ func persistedHostOrder(savedOrder []string, entries map[string]routeadapter.Sav
 // PersistStateToPersistStore stores the current dcrouter state into the persistent store.
 // Best-effort: no-op if persistence is disabled.
 func PersistStateToPersistStore() {
-	store := persist.Global()
+	registry.mu.RLock()
+	binding := registry.persistence
+	registry.mu.RUnlock()
+	if binding == nil {
+		return
+	}
+	store := binding.stores.Active()
 	if store == nil {
 		return
 	}

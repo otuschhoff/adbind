@@ -3,16 +3,24 @@ package krb5
 import (
 	"sync"
 	"sync/atomic"
+
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 // Owner scopes Kerberos topology, the reusable service, and legacy proxy
 // listener state to one application or standalone consumer. Its zero value
 // uses the standard DC router.
 type Owner struct {
+	stores      *persist.Owner
 	topology    topology
 	serviceOnce sync.Once
 	service     *Service
 	proxies     atomic.Int64
+}
+
+// NewOwnerWithPersistence uses the runtime cache for display-only ticket metadata.
+func NewOwnerWithPersistence(stores *persist.Owner) *Owner {
+	return &Owner{stores: stores}
 }
 
 // NewOwner uses provider for KDC routing, or the standard DC router if nil.
@@ -24,7 +32,7 @@ func NewOwner(provider TopologyProvider) *Owner {
 // service is responsible for shutting it down when done.
 func (o *Owner) Service() *Service {
 	o.serviceOnce.Do(func() {
-		o.service = newService(o.topology)
+		o.service = newService(o.topology, o.stores)
 	})
 	return o.service
 }

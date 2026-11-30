@@ -72,7 +72,7 @@ func profilerHandler() http.Handler {
 }
 
 func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool, writer ldapcache.Writer) bool {
-	store, err := persist.InitializeGlobal("", persist.WithHealth(writer.Health))
+	store, err := writer.State.Persistence().Open("", persist.WithHealth(writer.Health))
 	if err != nil {
 		logger.Warnf("Persistent cache disabled: %v", err)
 		return false
@@ -343,7 +343,8 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	if mirrorPath := logger.MirrorFilePath(); mirrorPath != "" {
 		logger.Infof("Log mirroring enabled: %s", mirrorPath)
 	}
-	cacheState := new(ldapcache.State)
+	stores := new(persist.Owner)
+	cacheState := ldapcache.NewState(stores)
 	cacheState.SetDebug(opts.debugLDAPCache)
 
 	if opts.pprofEnabled {
@@ -372,12 +373,13 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	health := new(persist.HealthTracker)
 	writer := ldapcache.Writer{State: cacheState, Health: health}
 	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache, writer) {
-		defer closeLegacyCache(logger)
+		defer closeLegacyCache(logger, stores)
+		defer dcrouter.BindPersistence(stores)()
 	}
 
 	statsStop := make(chan struct{})
 	defer close(statsStop)
-	metrics := stats.NewCollector(health, persist.Global)
+	metrics := stats.NewCollector(health, stores.Active)
 	go metrics.StartPeriodicStatsLogger(statsStop)
 	if opts.logDCStats {
 		go metrics.StartPeriodicDCStatsLoggerWithInterval(time.Duration(opts.logDCStatsIntvl)*time.Second, statsStop)
@@ -395,8 +397,8 @@ func shutdownLegacyKerberos(owner *krb5.Owner) {
 	}
 }
 
-func closeLegacyCache(logger *logging.Logger) {
-	if err := persist.CloseGlobal(); err != nil {
+func closeLegacyCache(logger *logging.Logger, stores *persist.Owner) {
+	if err := stores.Close(); err != nil {
 		logger.Warnf("Persistent cache close failed: %v", err)
 	}
 }
@@ -452,7 +454,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		return err
 	}
 	records := new(logging.RecordRegistry)
-	kerberos := new(krb5.Owner)
+	kerberos := krb5.NewOwnerWithPersistence(writer.State.Persistence())
 	defer shutdownLegacyKerberos(kerberos)
 	ldapConfig := ldapclient.Config{
 		Metrics:                  metrics,
