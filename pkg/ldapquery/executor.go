@@ -421,7 +421,8 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 			return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		seen[group.GID] = struct{}{}
-		if err := checkEnumerationSID(entry, seenSIDs); err != nil {
+		// The group converter already validated and canonicalized this SID.
+		if err := recordEnumerationSID(group.SID, seenSIDs); err != nil {
 			return nil, err
 		}
 		groups = append(groups, group)
@@ -437,6 +438,13 @@ func checkEnumerationSID(entry *ldap.Entry, seen map[string]struct{}) error {
 	}
 	if err != nil {
 		return fmt.Errorf("read enumerated object SID: %w", err)
+	}
+	return recordEnumerationSID(sid, seen)
+}
+
+func recordEnumerationSID(sid string, seen map[string]struct{}) error {
+	if sid == "" {
+		return nil
 	}
 	if _, duplicate := seen[sid]; duplicate {
 		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}

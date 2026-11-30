@@ -141,6 +141,20 @@ Legacy Winbind remains the compatibility exception for parent creation
 
 ## Heap allocation baseline
 
+The offline `BenchmarkDirectoryListGroups` uses prebuilt LDAP entries with
+binary SIDs and measures query construction and mapping, not LDAP I/O or wire
+decoding. On Linux amd64 with Go 1.26.11 (`-cpu=1`, eight runs), avoiding
+temporary attribute slices, reusing the validated SID for duplicate checks,
+and formatting binary SIDs in a bounded stack buffer reduced the 1,000-row
+case from 17,024 to 2,024 allocs/op and from 534.1 to 198.1 KiB/op. These are
+allocation churn measurements, not retained heap or production latency.
+Reproduce with:
+
+```sh
+go test ./pkg/ldap -run '^$' -bench '^BenchmarkDirectoryListGroups$' \
+  -benchmem -cpu=1 -count=8 -benchtime=150ms
+```
+
 Linux amd64, Go 1.26.11, QEMU Virtual CPU 2.5+, `-cpu=1`, five runs,
 `-benchtime=250ms -benchmem`, no integration flags. Ranges below are observed
 runs; no before/after improvement is claimed. `allocs/op` counts heap

@@ -149,6 +149,54 @@ func TestPOSIXAttributeCardinalityAndCase(t *testing.T) {
 	}
 }
 
+func TestSingleAttributeValueSources(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		attrs []*ldap.EntryAttribute
+		want  string
+		err   error
+	}{
+		{
+			name: "decoded values take precedence",
+			attrs: []*ldap.EntryAttribute{
+				{Name: "OBJECTSID", Values: []string{"decoded"}, ByteValues: [][]byte{[]byte("ignored")}},
+				{Name: "objectSid;binary", Values: []string{"optioned"}},
+				nil,
+			},
+			want: "decoded",
+		},
+		{
+			name: "empty description does not count",
+			attrs: []*ldap.EntryAttribute{
+				{Name: "objectSid"},
+				{Name: "OBJECTSID", ByteValues: [][]byte{{0, 0xff}}},
+			},
+			want: "\x00\xff",
+		},
+		{
+			name:  "single empty value is missing",
+			attrs: []*ldap.EntryAttribute{{Name: "objectSid", Values: []string{""}}},
+			err:   ErrMissingMapping,
+		},
+		{
+			name: "empty value still counts toward ambiguity",
+			attrs: []*ldap.EntryAttribute{
+				{Name: "objectSid", Values: []string{""}},
+				{Name: "OBJECTSID", ByteValues: [][]byte{{0, 0xff}}},
+			},
+			err: ErrAmbiguousMapping,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := SingleAttribute(&ldap.Entry{Attributes: tc.attrs}, "objectSid")
+			if got != tc.want || !errors.Is(err, tc.err) {
+				t.Fatalf("SingleAttribute = %q, %v; want %q, %v", got, err, tc.want, tc.err)
+			}
+		})
+	}
+}
+
 func TestIdentitySIDContract(t *testing.T) {
 	for raw, want := range map[string]string{
 		"S-1-5-21-5-7-6-1001":                              "S-1-5-21-5-7-6-1001",
@@ -166,6 +214,18 @@ func TestIdentitySIDContract(t *testing.T) {
 		if sid, err := CanonicalSID(raw); sid != "" || !errors.Is(err, ErrInvalidMapping) {
 			t.Fatalf("malformed SID %q accepted: %q %v", raw, sid, err)
 		}
+	}
+}
+
+func TestExtractSIDMaximumComponents(t *testing.T) {
+	t.Parallel()
+	raw := [8 + 15*4]byte{1, 15}
+	for i := 2; i < len(raw); i++ {
+		raw[i] = 0xff
+	}
+	want := "S-1-281474976710655" + strings.Repeat("-4294967295", 15)
+	if got := ExtractSID(string(raw[:])); got != want {
+		t.Fatalf("ExtractSID = %q, want %q", got, want)
 	}
 }
 
