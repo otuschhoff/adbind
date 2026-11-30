@@ -82,7 +82,7 @@ func qualifyNativeNegativeInputs(t *testing.T, original Options, fixtureRoot, bo
 				if readConfigErr != nil {
 					t.Fatal(readConfigErr)
 				}
-				if _, enableErr := enableNative(t.Context(), opts, paths, nil); enableErr == nil || !strings.Contains(enableErr.Error(), "unrelated existing service") {
+				if _, enableErr := enableNative(t.Context(), nil, opts, paths, nil); enableErr == nil || !strings.Contains(enableErr.Error(), "unrelated existing service") {
 					t.Fatal("unrelated service was not refused", enableErr)
 				}
 				after, readAfterErr := service.Config()
@@ -92,7 +92,7 @@ func qualifyNativeNegativeInputs(t *testing.T, original Options, fixtureRoot, bo
 				return
 			}
 			start := time.Now()
-			result, err := enableNative(t.Context(), opts, paths, nil)
+			result, err := enableNative(t.Context(), nil, opts, paths, nil)
 			switch kind {
 			case "dry-run":
 				if err != nil || !result.DryRun || result.Plan == nil {

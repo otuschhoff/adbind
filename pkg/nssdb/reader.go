@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const (
@@ -52,8 +53,8 @@ func entryNames(entry *ldap.Entry) (string, []string, error) {
 }
 
 // ReadServices reads and validates all services beneath base from one protected census.
-func ReadServices(ctx context.Context, session directoryquery.Session, base string) ([]Service, error) {
-	groups, err := directoryquery.Read(ctx, session, base, serviceProfile(), projectServiceEntry)
+func ReadServices(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Service, error) {
+	groups, err := directoryquery.Read(ctx, appLogger, session, base, serviceProfile(), projectServiceEntry)
 	if err != nil {
 		return nil, fmt.Errorf("read directory service census: %w", err)
 	}
@@ -95,8 +96,8 @@ func projectServiceEntry(entry *ldap.Entry) ([]Service, error) {
 }
 
 // ReadHosts reads and validates all hosts beneath base from one protected census.
-func ReadHosts(ctx context.Context, session directoryquery.Session, base string) ([]Host, error) {
-	records, err := directoryquery.Read(ctx, session, base, hostProfile(), func(entry *ldap.Entry) (Host, error) {
+func ReadHosts(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Host, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, base, hostProfile(), func(entry *ldap.Entry) (Host, error) {
 		name, aliases, err := entryNames(entry)
 		if err != nil {
 			return Host{}, err
@@ -119,8 +120,8 @@ func ReadHosts(ctx context.Context, session directoryquery.Session, base string)
 }
 
 // ReadNetworks reads and validates all networks beneath base from one protected census.
-func ReadNetworks(ctx context.Context, session directoryquery.Session, base string) ([]Network, error) {
-	records, err := directoryquery.Read(ctx, session, base, networkProfile(), func(entry *ldap.Entry) (Network, error) {
+func ReadNetworks(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Network, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, base, networkProfile(), func(entry *ldap.Entry) (Network, error) {
 		name, aliases, err := entryNames(entry)
 		if err != nil {
 			return Network{}, err

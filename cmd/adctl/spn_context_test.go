@@ -13,7 +13,7 @@ import (
 func TestSPNCommandCancellationPrecedesCredentialsAndConfig(t *testing.T) {
 	for _, args := range [][]string{{"add", "HTTP/host.example.com"}, {"list"}, {"del", "HTTP/host.example.com"}} {
 		t.Run(args[0], func(t *testing.T) {
-			cmd := newSPNCmd()
+			cmd := newSPNCmd(nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			var output bytes.Buffer

@@ -53,7 +53,7 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 	const source = `C:\ProgramData\adbind-w20-4924-1791825932236428400\ADBW20T01\machine.keytab`
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	before, err := Inspect(ctx, ManageOptions{Name: name, Timeout: 10 * time.Second})
+	before, err := Inspect(ctx, nil, ManageOptions{Name: name, Timeout: 10 * time.Second})
 	if err != nil || before.Installed || before.SCMState != "not-installed" {
 		t.Fatal("isolated service and managed roots must be absent; refuse pre-existing instances", err)
 	}
@@ -88,7 +88,7 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 		defer stop()
-		view, inspectErr := Inspect(cleanup, ManageOptions{Name: name, Timeout: 10 * time.Second})
+		view, inspectErr := Inspect(cleanup, nil, ManageOptions{Name: name, Timeout: 10 * time.Second})
 		if inspectErr != nil {
 			t.Error("cannot prove isolated installation ownership; preserve evidence rather than delete", inspectErr)
 			return
@@ -100,7 +100,7 @@ func TestW20ManualDedicatedServiceIdentity(t *testing.T) {
 				t.Error("isolated cleanup identity changed; no deletion permitted")
 				return
 			}
-			if _, disableErr := Disable(cleanup, ManageOptions{Name: name, Timeout: 30 * time.Second}); disableErr != nil {
+			if _, disableErr := Disable(cleanup, nil, ManageOptions{Name: name, Timeout: 30 * time.Second}); disableErr != nil {
 				t.Error("isolated service cleanup stop/disable failed", disableErr)
 				return
 			}

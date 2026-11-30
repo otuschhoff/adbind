@@ -78,12 +78,12 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				upstream := ldaptest.StartMachine(t, kt, protectedFixtureResponse)
+				upstream := ldaptest.StartMachine(nil, t, kt, protectedFixtureResponse)
 				caPath := filepath.Join(filepath.Dir(path), "ca.pem")
 				if writeFileErr := root.WriteFile("ca.pem", upstream.CAPEM, 0o600); writeFileErr != nil {
 					t.Fatal(writeFileErr)
 				}
-				preflight, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+				preflight, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 					Server: upstream.URL, DNSDomain: "example.test", BaseDN: "dc=example,dc=test",
 					TLSCAFile: caPath, Protection: protection, UseTLS: protection == "tls",
 					KerberosKeytab: cfg.Kerberos.Keytab, KerberosPrincipal: cfg.Kerberos.Principal,

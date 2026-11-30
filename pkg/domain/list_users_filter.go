@@ -50,7 +50,7 @@ func isEligibleListUserWithPOSIXRecord(rec ldapcache.ObjectRecord) bool {
 	return true
 }
 
-func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
+func isEligibleListGroupRecord(appLogger *logging.Logger, rec ldapcache.ObjectRecord) bool {
 	attrs := rec.Attributes
 	if len(attrs) == 0 {
 		return false
@@ -71,7 +71,7 @@ func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
 
 	const groupType = "groupType"
 	if err := ldapattr.RejectRangedAttributes(entry, groupType); err != nil {
-		logging.Debugf("[DOMAIN] Excluding group from name inventory: %v", err)
+		appLogger.Debugf("[DOMAIN] Excluding group from name inventory: %v", err)
 		return false
 	}
 	raw, err := ldapattr.SingleAttribute(entry, groupType)
@@ -79,7 +79,7 @@ func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
 		return true
 	}
 	if err != nil {
-		logging.Debugf("[DOMAIN] Excluding group from name inventory: %v", err)
+		appLogger.Debugf("[DOMAIN] Excluding group from name inventory: %v", err)
 		return false
 	}
 	raw = strings.TrimSpace(raw)

@@ -9,6 +9,8 @@ import (
 
 // ManagedClient is the main LDAP client implementing the Client interface.
 type ManagedClient struct {
+	logger *logging.Logger
+
 	conn ConnProvider
 
 	// Embed the narrow interfaces rather than their implementations: only
@@ -22,13 +24,14 @@ type ManagedClient struct {
 }
 
 // NewClient creates a new LDAP client with all components initialized.
-func NewClient(conn ConnProvider, metrics ...*stats.Collector) *ManagedClient {
-	searcher := NewSearcher(conn, metrics...)
-	userSearcher := NewUserSearcher(conn, searcher)
-	groupSearcher := NewGroupSearcher(conn, searcher)
-	sidResolver := NewSIDResolver(conn, searcher)
+func NewClient(appLogger *logging.Logger, conn ConnProvider, metrics ...*stats.Collector) *ManagedClient {
+	searcher := NewSearcher(appLogger, conn, metrics...)
+	userSearcher := NewUserSearcher(appLogger, conn, searcher)
+	groupSearcher := NewGroupSearcher(appLogger, conn, searcher)
+	sidResolver := NewSIDResolver(appLogger, conn, searcher)
 
 	return &ManagedClient{
+		logger:        appLogger,
 		conn:          conn,
 		Searcher:      searcher,
 		UserSearcher:  userSearcher,
@@ -80,6 +83,6 @@ func (c *ManagedClient) SetDebug(enabled bool) {
 		sidResolver.SetDebug(enabled)
 	}
 	if enabled {
-		logging.Info("[LDAP-CLIENT] Debug logging enabled")
+		c.logger.Info("[LDAP-CLIENT] Debug logging enabled")
 	}
 }

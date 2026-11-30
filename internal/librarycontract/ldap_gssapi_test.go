@@ -36,7 +36,7 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 				t.Fatal(writeErr)
 			}
 			clear(body)
-			machine := ldaptest.StartMachine(t, kt, func(request *ber.Packet, principal string) []byte {
+			machine := ldaptest.StartMachine(nil, t, kt, func(request *ber.Packet, principal string) []byte {
 				if request.Children[1].Tag != ldap.ApplicationSearchRequest {
 					return nil
 				}

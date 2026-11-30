@@ -85,7 +85,7 @@ func TestProtectedReadRequiresCompleteStableInventories(t *testing.T) {
 					sourceRecord("child", 2, []string{"(HOST,-,*)", "(,,)"}, nil),
 					sourceRecord("empty", 3, nil, nil)), nil
 			}}
-			got, err := Read(t.Context(), session, sourceBase, name)
+			got, err := Read(t.Context(), nil, session, sourceBase, name)
 			if name == "absent" {
 				if got != nil || !errors.Is(err, ErrNotFound) {
 					t.Fatal("absence was not authoritative", got, err)
@@ -176,7 +176,7 @@ func TestReadRejectsIncompleteCorruptAndRetiredSources(t *testing.T) {
 				}
 				return result, nil
 			}
-			if got, err := Read(t.Context(), session, sourceBase, "root"); got != nil || err == nil || errors.Is(err, ErrNotFound) {
+			if got, err := Read(t.Context(), nil, session, sourceBase, "root"); got != nil || err == nil || errors.Is(err, ErrNotFound) {
 				t.Fatal("source failure became absence/partial success", got, err)
 			}
 			if iteration > 4 {
@@ -190,7 +190,7 @@ func TestReadCancellationAndInvalidRequests(t *testing.T) {
 	session := &fixtureSession{search: func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return terminal(), nil }}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := Read(ctx, session, sourceBase, "root"); got != nil || err == nil {
+	if got, err := Read(ctx, nil, session, sourceBase, "root"); got != nil || err == nil {
 		t.Fatal("cancelled source returned success", got, err)
 	}
 
@@ -198,10 +198,10 @@ func TestReadCancellationAndInvalidRequests(t *testing.T) {
 		t.Fatal("cancelled source borrowed LDAP work")
 	}
 	//lint:ignore SA1012 Verify explicit nil-context refusal at the source boundary.
-	if _, err := Read(nil, session, sourceBase, "root"); !errors.Is(err, ldapattr.ErrInvalidMapping) { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
+	if _, err := Read(nil, nil, session, sourceBase, "root"); !errors.Is(err, ldapattr.ErrInvalidMapping) { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal(err)
 	}
-	if _, err := Read(t.Context(), nil, sourceBase, "root"); err == nil {
+	if _, err := Read(t.Context(), nil, nil, sourceBase, "root"); err == nil {
 		t.Fatal("missing session accepted")
 	}
 }

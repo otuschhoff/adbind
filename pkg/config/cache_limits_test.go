@@ -47,7 +47,7 @@ func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		profile = WindowsProxyProfile
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte("runtime: {profile: " + profile + "}\ndomain: {dns_domain: example.test}\n"))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte("runtime: {profile: "+profile+"}\ndomain: {dns_domain: example.test}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestCacheLimitsPartialDefaultsPreserveExplicitValues(t *testing.T) {
 		}
 	}
 	for _, value := range []string{"9223372036854775808", "-9223372036854775809", "18446744073709551615"} {
-		if cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\ncache_limits: {ldap_ttl_seconds: " + value + "}\n")); err == nil || cfg != nil {
+		if cfg, err := ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\ncache_limits: {ldap_ttl_seconds: "+value+"}\n")); err == nil || cfg != nil {
 			t.Fatalf("out-of-range YAML integer accepted: %s %+v %v", value, cfg, err)
 		}
 	}

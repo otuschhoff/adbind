@@ -34,7 +34,7 @@ import (
 func TestOptimizeSiteDNSPublishesOnlyLiveLookups(t *testing.T) {
 	for _, mode := range []string{"success", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
-			tiers := dns.NewServerTierManager(0)
+			tiers := dns.NewServerTierManager(nil, 0)
 			domain := mode + ".site-optimization.invalid"
 			const site = "Test, Site"
 			prior := []string{"192.0.2.1"}
@@ -245,7 +245,7 @@ func TestADClientSetupCancellation(t *testing.T) {
 			})
 			done := make(chan error, 1)
 			go func() {
-				client, err := NewADClientContext(ctx, config)
+				client, err := NewADClientContext(ctx, nil, config)
 				if client != nil {
 					client.Close()
 				}
@@ -308,7 +308,7 @@ func TestADClientSetupSocketDeadline(t *testing.T) {
 			t.Parallel()
 
 			var binds, reads atomic.Int32
-			peer := ldaptest.Start(t, "deadline.example.test", func(packet *ber.Packet) []byte {
+			peer := ldaptest.Start(nil, t, "deadline.example.test", func(packet *ber.Packet) []byte {
 				switch packet.Children[1].Tag { //nolint:exhaustive // Only bind and search are expected on this fixture.
 				case ldap.ApplicationBindRequest:
 					binds.Add(1)
@@ -343,7 +343,7 @@ func TestADClientSetupSocketDeadline(t *testing.T) {
 			})
 			deadline := time.Now().Add(4 * time.Second)
 			ctx, cancel := context.WithDeadline(t.Context(), deadline)
-			client, err := NewADClientContext(ctx, cfg)
+			client, err := NewADClientContext(ctx, nil, cfg)
 			cancel()
 			if client != nil {
 				t.Cleanup(client.Close)
@@ -483,7 +483,7 @@ func startAuthDeadlinePeer(t *testing.T, host string, wantBinds int32) *ldaptest
 			t.Errorf("binds=%d want=%d plaintext=%d", binds.Load(), wantBinds, peer.PlainOperations.Load())
 		}
 	})
-	peer = ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+	peer = ldaptest.Start(nil, t, host, func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationBindRequest {
 			t.Error("unexpected LDAP operation")
 			return nil
@@ -561,7 +561,7 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 			t.Errorf("close fixture pipe: %v", err)
 		}
 	}()
-	conn, ok := newLoggingConn(left, dir, &records).(*loggingConn)
+	conn, ok := newLoggingConn(nil, left, dir, &records).(*loggingConn)
 	if !ok {
 		t.Fatal("logging connection has unexpected type")
 	}
@@ -606,7 +606,7 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 		}
 		assertPrivateCaptureFile(t, file)
 	}
-	failed := newPacketCapture("TX", t.TempDir(), &records)
+	failed := newPacketCapture(nil, "TX", t.TempDir(), &records)
 	if failed.file != nil {
 		t.Fatal("unsafe directory must disable capture, not fall back to stdout")
 	}

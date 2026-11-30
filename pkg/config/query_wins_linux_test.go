@@ -23,12 +23,12 @@ func TestWINSExplicitLiteralSourceAndReverseAuthority(t *testing.T) {
 		"{server: '192.0.2.1:137'}", "{server: '192.0.2.1:137', allowed_reverse_networks: []}", "{allowed_reverse_networks: '192.0.2.0/24'}",
 		"{enabled: 'true'}", "{broadcast: true}", "{allowed_reverse_networks: [123]}",
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(winsPlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(winsPlan(policy))); err == nil {
 			t.Fatal("invalid WINS policy", policy)
 		}
 	}
 	for _, budget := range []int64{netutil.FramedQueryConnectionBytes - 1, netutil.FramedQueryConnectionBytes} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget) + winsPlan(winsPolicy)))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget)+winsPlan(winsPolicy)))
 		if (err == nil) != (budget == netutil.FramedQueryConnectionBytes) {
 			t.Fatal("WINS bypassed existing framed admission", budget, err)
 		}
@@ -63,7 +63,7 @@ func TestWINSExplicitLiteralSourceAndReverseAuthority(t *testing.T) {
 			t.Fatal("non-native endpoint advertised WINS", endpoints, err)
 		}
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(winsPlan("{}")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(winsPlan("{}")))
 	if err != nil {
 		t.Fatal(err)
 	}

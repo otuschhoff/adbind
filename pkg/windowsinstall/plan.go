@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
@@ -90,8 +91,8 @@ func ValidateOptions(opts Options) error {
 
 // Prepare reads bounded snapshots. It does not mutate the host or contact AD.
 // The caller owns Close, including on a later inspection or installation error.
-func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPrivate func(string, int64) ([]byte, error)) (_ *Plan, err error) {
-	cfg, err := loadProvisioningConfig(opts, readPrivate)
+func Prepare(appLogger *logging.Logger, opts Options, paths windowsplatform.Paths, shortName string, readPrivate func(string, int64) ([]byte, error)) (_ *Plan, err error) {
+	cfg, err := loadProvisioningConfig(appLogger, opts, readPrivate)
 	if err != nil {
 		return nil, err
 	}
@@ -142,14 +143,14 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	return p, nil
 }
 
-func loadProvisioningConfig(opts Options, readPrivate func(string, int64) ([]byte, error)) (*config.Config, error) {
+func loadProvisioningConfig(appLogger *logging.Logger, opts Options, readPrivate func(string, int64) ([]byte, error)) (*config.Config, error) {
 	if err := ValidateOptions(opts); err != nil {
 		return nil, err
 	}
 	if readPrivate == nil {
 		return nil, errors.New("private-input reader is required")
 	}
-	cfg, err := config.LoadConfigPlan(opts.Config)
+	cfg, err := config.LoadConfigPlan(appLogger, opts.Config)
 	if err != nil {
 		return nil, fmt.Errorf("load installation configuration: %w", err)
 	}

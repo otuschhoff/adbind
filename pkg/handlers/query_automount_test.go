@@ -9,7 +9,7 @@ import (
 )
 
 func TestProductionAutomountProviderIndependentOfSynchronization(t *testing.T) {
-	owner, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	owner, err := domain.New(nil, domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func TestProductionAutomountProviderIndependentOfSynchronization(t *testing.T) {
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{
 			Automount: config.QueryAutomountConfig{Enabled: enabled, Schema: "rfc2307bis", BaseDN: "OU=Maps,DC=example,DC=test", MasterMap: "auto.master"},
 		}}
-		service, err := NewDomainIdentityQueries(owner, cfg)
+		service, err := NewDomainIdentityQueries(nil, owner, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

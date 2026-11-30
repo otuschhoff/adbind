@@ -140,7 +140,7 @@ func TestInheritedPipeProgressChild(t *testing.T) {
 		mode = tgsMode
 		tgs = func(ctx context.Context, progress *diagnosticProgress, _, _ string) (string, error) {
 			cfg, kt, _ := diagnosticKDCFixture(t, "127.0.0.1:88", 1)
-			cl, err := newDiagnosticKerberos("fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
+			cl, err := newDiagnosticKerberos(nil, "fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,7 +154,7 @@ func TestInheritedPipeProgressChild(t *testing.T) {
 			return "unexpected report\n", nil
 		}
 	}
-	cmd := newDiagnosticCommand(runLegacyDiscovery, tgs)
+	cmd := newDiagnosticCommand(nil, runLegacyDiscovery, tgs)
 	args := []string{mode, configFlag, line}
 	if mode == tgsMode {
 		args = append(args, "ldap/dc.example.test")

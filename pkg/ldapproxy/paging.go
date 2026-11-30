@@ -67,7 +67,7 @@ func (c *connection) pinPageLocked(q Query, read *readResult, total int) ([]byte
 		c.work.Release(pageCredit)
 		return nil, denied(52, "could not allocate opaque paging state")
 	}
-	cursor := &readResult{result: &ldap.SearchResult{Controls: read.result.Controls}, lease: read.lease, query: read.query}
+	cursor := &readResult{logger: c.logger, result: &ldap.SearchResult{Controls: read.result.Controls}, lease: read.lease, query: read.query}
 	pin := &pagePin{result: cursor, key: queryKey(q), total: total}
 	c.pages[token] = pin
 	pin.timer = time.AfterFunc(pageLifetime, func() { c.expirePage(token, pin) })

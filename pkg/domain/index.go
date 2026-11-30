@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
@@ -34,6 +35,8 @@ const (
 )
 
 type index struct {
+	logger *logging.Logger
+
 	cacheState *ldapcache.State
 	stores     *persist.Owner
 	metrics    *stats.Collector
@@ -72,8 +75,9 @@ type indexTimestampValue struct {
 	Unix int64 `json:"unix"`
 }
 
-func newIndex(dnsDomain string, store *persist.Store) *index {
+func newIndex(appLogger *logging.Logger, dnsDomain string, store *persist.Store) *index {
 	return &index{
+		logger:       appLogger,
 		dnsDomain:    dnsDomain,
 		store:        store,
 		cacheAt:      time.Now(),
@@ -212,7 +216,7 @@ func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 		dn := i.cacheState.FindDN(i.dnsDomain, "samaccountname", sam, i.metrics)
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
-			return recordPOSIXIDHint(record, "gidNumber")
+			return recordPOSIXIDHint(i.logger, record, "gidNumber")
 		}
 		return 0
 	}
@@ -274,7 +278,7 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 		if !found || !containsFold(record.Attributes["objectclass"], "group") {
 			return groupGIDSummary{}, false
 		}
-		group := recordToGroup(record)
+		group := recordToGroup(i.logger, record)
 		if group == nil {
 			return groupGIDSummary{}, false
 		}
@@ -334,10 +338,10 @@ func (i *index) listStoredGroupSummaries(ctx context.Context) ([]groupGIDSummary
 	store := i.activeStore()
 	var summaries []groupGIDSummary
 	err := i.cacheState.IterateObjectRecordsFromStoreContext(ctx, store, func(record ldapcache.ObjectRecord) error {
-		if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(record) {
+		if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(i.logger, record) {
 			return nil
 		}
-		group := recordToGroup(record)
+		group := recordToGroup(i.logger, record)
 		if group == nil {
 			return nil
 		}
@@ -568,7 +572,7 @@ func (i *index) GetUIDByDN(dn string) uint32 {
 	if store := i.activeStore(); store != nil {
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
-			return recordPOSIXIDHint(record, "uidNumber")
+			return recordPOSIXIDHint(i.logger, record, "uidNumber")
 		}
 		return 0
 	}
@@ -592,7 +596,7 @@ func (i *index) GetGIDByDN(dn string) uint32 {
 	if store := i.activeStore(); store != nil {
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
-			return recordPOSIXIDHint(record, "gidNumber")
+			return recordPOSIXIDHint(i.logger, record, "gidNumber")
 		}
 		return 0
 	}
@@ -665,7 +669,7 @@ func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string,
 		if !containsFold(record.Attributes["objectclass"], class) {
 			return nil
 		}
-		if eligible && ((!groups && !isEligibleListUserRecord(record)) || (groups && !isEligibleListGroupRecord(record))) {
+		if eligible && ((!groups && !isEligibleListUserRecord(record)) || (groups && !isEligibleListGroupRecord(i.logger, record))) {
 			return nil
 		}
 		if name := strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"])); name != "" {

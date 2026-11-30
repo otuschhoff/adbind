@@ -33,7 +33,7 @@ func TestLinuxCommandChecksPolicyWithoutCredentialsOrRuntime(t *testing.T) {
 		"ldap_proxy: {auth: {mode: race, password_cache: {enabled: true}}}\n"+
 		"logging: {file: {enabled: true, path: '"+logPath+"'}}\n")
 	var output bytes.Buffer
-	cmd := newLinuxCommand()
+	cmd := newLinuxCommand(nil)
 	cmd.SetOut(&output)
 	cmd.SetErr(&output)
 	cmd.SetArgs([]string{"--config", path, "--check-config"})
@@ -62,7 +62,7 @@ func TestLinuxCommandRefusesMissingRuntimeInputsBeforeSideEffects(t *testing.T) 
 	root := t.TempDir()
 	logPath, recordPath := filepath.Join(root, "logs", "events.jsonl"), filepath.Join(root, "record")
 	path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\nlisteners: {ldap: {enabled: true, port: 1389}}\n")
-	cmd := newLinuxCommand()
+	cmd := newLinuxCommand(nil)
 	cmd.SetArgs([]string{"--config", path, "--log-file", logPath, "--record-socket", recordPath, "--pprof", "--flush-cache"})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("executable accepted unprovisioned runtime inputs")
@@ -82,7 +82,7 @@ func TestLinuxCommandPolicyCheckRejectsInvalidAndIgnoredInputs(t *testing.T) {
 		"domain: {dns_domain: example.test}\nlisteners: {ldap: {enabled: true}}\nldap: {bind_password: never-print-this}\n",
 	} {
 		var output bytes.Buffer
-		cmd := newLinuxCommand()
+		cmd := newLinuxCommand(nil)
 		cmd.SetOut(&output)
 		cmd.SetErr(&output)
 		cmd.SetArgs([]string{"--config", writeLinuxPlan(t, body), "--check-config"})
@@ -92,7 +92,7 @@ func TestLinuxCommandPolicyCheckRejectsInvalidAndIgnoredInputs(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"--flush-cache"}, {"--log-file", "/missing/events.jsonl"}, {"--gssapi-spn", "override"}, {"extra-argument"}} {
-		cmd := newLinuxCommand()
+		cmd := newLinuxCommand(nil)
 		path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\n")
 		cmd.SetArgs(append([]string{"--config", path, "--check-config"}, args...))
 		if err := cmd.Execute(); err == nil {
@@ -104,7 +104,7 @@ func TestLinuxCommandPolicyCheckRejectsInvalidAndIgnoredInputs(t *testing.T) {
 func TestLinuxCommandPolicyCheckPreservesDefaultWinbindAndOmitsSecrets(t *testing.T) {
 	path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\nldap: {bind_dn: fixture, bind_password: never-print-this}\n")
 	var output bytes.Buffer
-	cmd := newLinuxCommand()
+	cmd := newLinuxCommand(nil)
 	cmd.SetOut(&output)
 	cmd.SetArgs([]string{"--config", path, "--check-config"})
 	if err := cmd.Execute(); err != nil {
@@ -127,7 +127,7 @@ func (failingPlanWriter) Write([]byte) (int, error) { return 0, errors.New("plan
 
 func TestLinuxCommandPolicyCheckReportsOutputFailure(t *testing.T) {
 	path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\n")
-	if err := checkLinuxProxyConfig(path, failingPlanWriter{}); err == nil || !strings.Contains(err.Error(), "plan output unavailable") {
+	if err := checkLinuxProxyConfig(nil, path, failingPlanWriter{}); err == nil || !strings.Contains(err.Error(), "plan output unavailable") {
 		t.Fatal("output failure hidden", err)
 	}
 }
@@ -135,13 +135,13 @@ func TestLinuxCommandPolicyCheckReportsOutputFailure(t *testing.T) {
 func TestLinuxCommandPolicyCheckRejectsShortOutput(t *testing.T) {
 	path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\n")
 	var valid bytes.Buffer
-	if err := checkLinuxProxyConfig(path, &valid); err != nil {
+	if err := checkLinuxProxyConfig(nil, path, &valid); err != nil {
 		t.Fatal(err)
 	}
 	for _, cause := range []error{nil, io.ErrClosedPipe} {
 		for _, offset := range []int{0, 1, valid.Len() / 2, valid.Len() - 1} {
 			writer := &previewOffsetWriter{remaining: offset, cause: cause}
-			cmd := newLinuxCommand()
+			cmd := newLinuxCommand(nil)
 			cmd.SetOut(writer)
 			cmd.SetArgs([]string{"--config", path, "--check-config"})
 			want := cause
@@ -157,7 +157,7 @@ func TestLinuxCommandPolicyCheckRejectsShortOutput(t *testing.T) {
 		}
 	}
 	writer := &previewOffsetWriter{remaining: valid.Len()}
-	if err := checkLinuxProxyConfig(path, writer); err != nil || !bytes.Equal(writer.output.Bytes(), valid.Bytes()) {
+	if err := checkLinuxProxyConfig(nil, path, writer); err != nil || !bytes.Equal(writer.output.Bytes(), valid.Bytes()) {
 		t.Fatalf("complete output failed or changed: %v", err)
 	}
 }
@@ -167,7 +167,7 @@ func TestLinuxCommandRejectsCancelledPlanningBeforeInput(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			cmd := newLinuxCommand()
+			cmd := newLinuxCommand(nil)
 			var output bytes.Buffer
 			cmd.SetOut(&output)
 			cmd.SetArgs([]string{"--config", filepath.Join(t.TempDir(), "absent.yaml"), flag})
@@ -193,7 +193,7 @@ func TestLinuxCommandChecksAutomountPolicyWithoutRuntimeInputs(t *testing.T) {
 				"ldap: {server: 'ldaps://unreachable.example.test:1636', tls_ca_file: '" + trust + "'}\n"
 			path := writeLinuxPlan(t, body)
 			var output bytes.Buffer
-			cmd := newLinuxCommand()
+			cmd := newLinuxCommand(nil)
 			cmd.SetOut(&output)
 			cmd.SetErr(&output)
 			cmd.SetArgs([]string{"--config", path, "--check-config"})
@@ -247,7 +247,7 @@ func TestLinuxCommandAutomountDisabledPlansAreByteIdentical(t *testing.T) {
 	var want string
 	for _, block := range []string{"", "automount_sync: {}\n", "automount_sync: {enabled: false}\n"} {
 		var output bytes.Buffer
-		cmd := newLinuxCommand()
+		cmd := newLinuxCommand(nil)
 		cmd.SetOut(&output)
 		cmd.SetArgs([]string{"--config", writeLinuxPlan(t, base+block), "--check-config"})
 		if err := cmd.Execute(); err != nil {
@@ -267,7 +267,7 @@ func TestLinuxCommandAutomountRuntimeFailsBeforeSideEffects(t *testing.T) {
 	keytab, logPath, record, state := filepath.Join(dir, "missing.keytab"), filepath.Join(dir, "logs", "events.jsonl"),
 		filepath.Join(dir, "record"), filepath.Join(dir, "state")
 	body := "domain: {dns_domain: example.test}\nkerberos: {keytab: '" + keytab + "'}\n" + automountCommandPolicy
-	cmd := newLinuxCommand()
+	cmd := newLinuxCommand(nil)
 	cmd.SetArgs([]string{
 		"--config", writeLinuxPlan(t, body), "--state-directory", state,
 		"--log-file", logPath, "--record-socket", record, "--pprof", "--flush-cache",
@@ -288,7 +288,7 @@ func TestLinuxCommandAutomountInvalidPolicyProducesNoPlan(t *testing.T) {
 		"{base_dn: never-echo-this}", "{allowed_mount_roots: [/]}",
 	} {
 		var output bytes.Buffer
-		cmd := newLinuxCommand()
+		cmd := newLinuxCommand(nil)
 		cmd.SetOut(&output)
 		cmd.SetErr(&output)
 		cmd.SetArgs([]string{"--config", writeLinuxPlan(t, "domain: {dns_domain: example.test}\nautomount_sync: "+block+"\n"), "--check-config"})

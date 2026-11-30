@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -29,11 +28,11 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("empty username in PAM auth request")
 	}
 
-	logging.Infof("PAM authentication request for user: %s", username)
+	h.logger.Infof("PAM authentication request for user: %s", username)
 
 	err := h.authenticateUser(username, password)
 	if err != nil {
-		logging.Infof("Authentication failed for %s: %v", username, err)
+		h.logger.Infof("Authentication failed for %s: %v", username, err)
 		resp := &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -53,7 +52,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return resp, err
 	}
 
-	logging.Infof("Authentication successful for user: %s", username)
+	h.logger.Infof("Authentication successful for user: %s", username)
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
@@ -63,7 +62,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	var pamExtraEntries []string
 	if extraEntries, extraEntriesErr := h.buildPamAuthExtraEntries(username); extraEntriesErr != nil {
-		logging.Infof("PAM auth SID expansion unavailable for %s: %v", username, extraEntriesErr)
+		h.logger.Infof("PAM auth SID expansion unavailable for %s: %v", username, extraEntriesErr)
 	} else if len(extraEntries) > 0 {
 		resp.ExtraData = formatPamAuthExtraData(extraEntries)
 	}
@@ -558,7 +557,7 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 		return h.handleLookupRIDsCompat(req, ridList)
 	}
 
-	logging.Infof("Machine account check requested")
+	h.logger.Infof("Machine account check requested")
 	if h.domainObj == nil {
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("domain object is required")
 	}
@@ -568,7 +567,7 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("machine account check failed: %w", err)
 	}
 
-	logging.Infof("Machine account check ok: domainSID=%s computerSID=%s", domainSID, computerSID)
+	h.logger.Infof("Machine account check ok: domainSID=%s computerSID=%s", domainSID, computerSID)
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
 		StructVersion: 2,

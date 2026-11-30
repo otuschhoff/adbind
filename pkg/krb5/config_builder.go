@@ -13,12 +13,14 @@ import (
 
 // MemoryConfigBuilder implements ConfigBuilder for Kerberos configuration management.
 type MemoryConfigBuilder struct {
+	logger *logging.Logger
+
 	debug atomic.Bool
 }
 
 // NewConfigBuilder creates a new Kerberos configuration builder.
-func NewConfigBuilder() *MemoryConfigBuilder {
-	return &MemoryConfigBuilder{}
+func NewConfigBuilder(appLogger *logging.Logger) *MemoryConfigBuilder {
+	return &MemoryConfigBuilder{logger: appLogger}
 }
 
 // NewConfig creates a fresh in-memory Kerberos configuration.
@@ -43,13 +45,13 @@ func (cb *MemoryConfigBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc str
 		}
 		if slices.Contains(cfg.Realms[i].KDC, kdc) {
 			if cb.debug.Load() {
-				logging.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
+				cb.logger.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
 			}
 			return
 		}
 		cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)
 		if cb.debug.Load() {
-			logging.Infof("[KRB5-CONFIG] Added KDC %s to realm %s", kdc, upperRealm)
+			cb.logger.Infof("[KRB5-CONFIG] Added KDC %s to realm %s", kdc, upperRealm)
 		}
 		return
 	}
@@ -61,7 +63,7 @@ func (cb *MemoryConfigBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc str
 	})
 
 	if cb.debug.Load() {
-		logging.Infof("[KRB5-CONFIG] Created new realm %s with KDC %s", upperRealm, kdc)
+		cb.logger.Infof("[KRB5-CONFIG] Created new realm %s with KDC %s", upperRealm, kdc)
 	}
 }
 
@@ -74,7 +76,7 @@ func (cb *MemoryConfigBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	wasDNS := cfg.LibDefaults.DNSLookupKDC
 	credential.Configure(cfg)
 	if wasDNS && cb.debug.Load() {
-		logging.Info("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
+		cb.logger.Info("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
 	}
 }
 

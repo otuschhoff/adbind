@@ -78,7 +78,7 @@ func TestGSSAPICandidateFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := make([]string, 0, len(tt.candidates))
-			err := runGSSAPICandidates(tt.candidates, "bound", func(spn string) gssapiAttemptResult {
+			err := runGSSAPICandidates(nil, tt.candidates, "bound", func(spn string) gssapiAttemptResult {
 				if len(calls) >= len(tt.outcomes) {
 					t.Fatalf("unexpected attempt for %q", spn)
 				}

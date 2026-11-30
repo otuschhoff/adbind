@@ -27,7 +27,7 @@ func TestWireCachePolicyDefaultsAndBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			resolver := newResolverWithOSLoader(ResolverOptions{CacheLimits: limits}, func() []string { return nil })
+			resolver := newResolverWithOSLoader(nil, ResolverOptions{CacheLimits: limits}, func() []string { return nil })
 			if resolver.wire.maxEntries != tt.wantEntries || resolver.wire.maxBytes != tt.wantBytes {
 				t.Fatalf("got cache bounds %d/%d, want %d/%d",
 					resolver.wire.maxEntries, resolver.wire.maxBytes, tt.wantEntries, tt.wantBytes)

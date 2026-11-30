@@ -28,9 +28,9 @@ func TestProxyListenerDrainParity(t *testing.T) {
 		var err error
 		guard := new(netutil.LoopGuard)
 		if transport == "legacy" {
-			service, err = StartProxyServiceWithForwarder(address.String(), limits, forward)
+			service, err = StartProxyServiceWithForwarder(nil, address.String(), limits, forward)
 		} else {
-			service, err = StartProxyEndpoint(context.Background(), listeners.Endpoint{
+			service, err = StartProxyEndpoint(context.Background(), nil, listeners.Endpoint{
 				Service: "kerberos", Transport: transport, Address: address, Enabled: true,
 			}, limits, guard, forward)
 		}

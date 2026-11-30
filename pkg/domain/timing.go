@@ -222,7 +222,7 @@ func (d *Domain) cachedMemberGIDs(ctx context.Context, memberOf []string, member
 		if err != nil || !found {
 			return nil, err != nil, err
 		}
-		gid, include, err := cachedMembershipGID(entry)
+		gid, include, err := cachedMembershipGID(d.logger, entry)
 		if err != nil {
 			return nil, true, err
 		}
@@ -276,7 +276,7 @@ func (d *Domain) cachedMembershipEntry(ctx context.Context, dn string, memberNam
 	return recordToEntry(rec), true, nil
 }
 
-func cachedMembershipGID(entry *ldap.Entry) (uint32, bool, error) {
+func cachedMembershipGID(appLogger *logging.Logger, entry *ldap.Entry) (uint32, bool, error) {
 	if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
 		return 0, false, fmt.Errorf("check cached group attribute completeness: %w", err)
 	}
@@ -286,7 +286,7 @@ func cachedMembershipGID(entry *ldap.Entry) (uint32, bool, error) {
 	}
 	gid, err := ldapattr.POSIXID(entry, "gidNumber")
 	if errors.Is(err, ldapattr.ErrMissingMapping) {
-		logging.Debugf("[DOMAIN] Excluding non-POSIX membership: %v", err)
+		appLogger.Debugf("[DOMAIN] Excluding non-POSIX membership: %v", err)
 		return 0, false, nil
 	}
 	if err != nil {

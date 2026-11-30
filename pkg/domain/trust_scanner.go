@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // StartTrustDomainScanner starts periodic trusted-domain refresh owned by Domain.
@@ -27,9 +26,9 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 		d.wg.Add(1)
 		go func() {
 			defer d.wg.Done()
-			logging.Infof("[DOMAIN] Starting trust domain scanner (interval=%s)", rescanInterval)
+			d.logger.Infof("[DOMAIN] Starting trust domain scanner (interval=%s)", rescanInterval)
 			d.RefreshTrustedDomains()
-			logging.Infof("[DOMAIN] Initial trust domain scan completed (domain=%s)", d.dnsDomain)
+			d.logger.Infof("[DOMAIN] Initial trust domain scan completed (domain=%s)", d.dnsDomain)
 
 			ticker := time.NewTicker(rescanInterval)
 			defer ticker.Stop()
@@ -38,7 +37,7 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 				case <-ticker.C:
 					d.RefreshTrustedDomains()
 				case <-d.stopCh:
-					logging.Infof("[DOMAIN] Stopping trust domain scanner")
+					d.logger.Infof("[DOMAIN] Stopping trust domain scanner")
 					return
 				}
 			}
@@ -156,7 +155,7 @@ func (d *Domain) RefreshTrustedDomains() {
 	previous := d.TrustedDomainsSnapshot()
 	trusted, err := client.ListTrustedDomains()
 	if err != nil {
-		logging.Infof("[DOMAIN] Failed trusted-domain refresh for %s: %v", d.dnsDomain, err)
+		d.logger.Infof("[DOMAIN] Failed trusted-domain refresh for %s: %v", d.dnsDomain, err)
 		return
 	}
 
@@ -203,7 +202,7 @@ func (d *Domain) warmupNewTrustedDomains(client *ldapclient.ADClient, previous, 
 		if _, alreadyStarted := d.trustedWarmups.LoadOrStore(domain, struct{}{}); alreadyStarted {
 			continue
 		}
-		logging.Infof("[DOMAIN] New trusted domain discovered: %s (starting warmup)", domain)
+		d.logger.Infof("[DOMAIN] New trusted domain discovered: %s (starting warmup)", domain)
 		go client.WarmupTrustedDomain(domain)
 	}
 }

@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-// Logger wraps logging to both stdout and systemd journal
+// Logger owns its configured destinations. A nil logger disables diagnostics
+// without opening a destination; application composition roots supply a logger.
 type Logger struct {
 	mu               sync.Mutex
 	infoLog          *log.Logger
@@ -31,11 +32,6 @@ type Logger struct {
 	journalConnected bool
 	debugEnabled     bool
 	shutdownTimeout  time.Duration
-}
-
-var defaultState struct {
-	mu     sync.Mutex
-	logger *Logger
 }
 
 // Severity levels understood by systemd journal
@@ -66,32 +62,29 @@ const (
 	SevEmerg Severity = 0
 )
 
-// Init initializes the global logger. Should be called early in main().
-// debugFlag enables debug-level logging.
-func Init(debugFlag bool) error {
-	return InitWithOptions(Options{Debug: debugFlag})
-}
-
-// InitWithOptions initializes the global logger with advanced options.
-func InitWithOptions(opts Options) error {
-	defaultState.mu.Lock()
-	defer defaultState.mu.Unlock()
-	if defaultState.logger != nil {
-		return errors.New("logger already initialized; configure logging before first use")
-	}
-	logger, err := NewLoggerWithOptions(opts)
-	if err != nil {
-		return err
-	}
-	defaultState.logger = logger
-	return nil
-}
-
 // NewLogger creates a new logger instance.
 // It detects whether running under systemd and configures output accordingly.
 // debugFlag enables debug-level logging.
 func NewLogger(debugFlag bool) (*Logger, error) {
 	return NewLoggerWithOptions(Options{Debug: debugFlag})
+}
+
+// NewStartupLogger opens the default platform outputs for one command.
+// The command owns the returned logger and must close it before exiting.
+func NewStartupLogger(debug bool) *Logger {
+	logger, err := NewLogger(debug)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to initialize logger: %v\n", err)
+		return nil
+	}
+	return logger
+}
+
+// DrainStartup closes a command-owned logger and reports any drain failure to stderr.
+func (l *Logger) DrainStartup() {
+	if err := l.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to drain logger: %v\n", err)
+	}
 }
 
 // NewLoggerWithOptions creates a new logger instance with advanced options.
@@ -283,91 +276,58 @@ func (l *Logger) newWriter(severity Severity) io.Writer {
 
 // Info logs an info-level message
 func (l *Logger) Info(msg string) {
-	l.infoLog.Println(msg)
+	if l != nil {
+		l.infoLog.Println(msg)
+	}
 }
 
 // Infof logs a formatted info-level message
 func (l *Logger) Infof(format string, args ...interface{}) {
-	l.infoLog.Printf(format, args...)
+	if l != nil {
+		l.infoLog.Printf(format, args...)
+	}
 }
 
 // Warn logs a warn-level message
 func (l *Logger) Warn(msg string) {
-	l.warnLog.Println(msg)
+	if l != nil {
+		l.warnLog.Println(msg)
+	}
 }
 
 // Warnf logs a formatted warn-level message
 func (l *Logger) Warnf(format string, args ...interface{}) {
-	l.warnLog.Printf(format, args...)
+	if l != nil {
+		l.warnLog.Printf(format, args...)
+	}
 }
 
 // Error logs an error-level message
 func (l *Logger) Error(msg string) {
-	l.errorLog.Println(msg)
+	if l != nil {
+		l.errorLog.Println(msg)
+	}
 }
 
 // Errorf logs a formatted error-level message
 func (l *Logger) Errorf(format string, args ...interface{}) {
-	l.errorLog.Printf(format, args...)
+	if l != nil {
+		l.errorLog.Printf(format, args...)
+	}
 }
 
 // Debug logs a debug-level message (only if debug is enabled)
 func (l *Logger) Debug(msg string) {
-	if l.debugEnabled {
+	if l != nil && l.debugEnabled {
 		l.debugLog.Println(msg)
 	}
 }
 
 // Debugf logs a formatted debug-level message (only if debug is enabled)
 func (l *Logger) Debugf(format string, args ...interface{}) {
-	if l.debugEnabled {
+	if l != nil && l.debugEnabled {
 		l.debugLog.Printf(format, args...)
 	}
-}
-
-// BindDefault routes legacy package diagnostics through an explicitly owned
-// logger without transferring its lifetime. Restoration detects owner changes.
-func BindDefault(logger *Logger) (func() error, error) {
-	if logger == nil {
-		return nil, errors.New("default logger binding requires a logger")
-	}
-	defaultState.mu.Lock()
-	previous := defaultState.logger
-	defaultState.logger = logger
-	defaultState.mu.Unlock()
-	var once sync.Once
-	var restoreErr error
-	return func() error {
-		once.Do(func() {
-			defaultState.mu.Lock()
-			defer defaultState.mu.Unlock()
-			if defaultState.logger != logger {
-				restoreErr = errors.New("default logger changed while an explicit owner was active")
-				return
-			}
-			defaultState.logger = previous
-		})
-		return restoreErr
-	}, nil
-}
-
-// Default returns the global logger instance
-func Default() *Logger {
-	defaultState.mu.Lock()
-	defer defaultState.mu.Unlock()
-	if defaultState.logger != nil {
-		return defaultState.logger
-	}
-	logger, err := NewLogger(false)
-	if err != nil {
-		// Do not route through an unvalidated sink or cache a failed initialization.
-		log.Printf("Failed to initialize logger: %v", err)
-		fallback := &Logger{}
-		fallback.initLogWriters()
-		return fallback
-	}
-	defaultState.logger = logger
-	return logger
 }
 
 // multiWriter implements io.Writer and writes to both stdout and journal as needed
@@ -400,6 +360,9 @@ func (l *Logger) writeLegacy(msg string, severity Severity) error {
 
 // Close closes the logger and releases resources
 func (l *Logger) Close() error {
+	if l == nil {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), l.shutdownTimeout)
 	defer cancel()
 	return l.CloseContext(ctx)
@@ -434,7 +397,7 @@ func (l *Logger) SetGeneration(generation uint64) error {
 // Emit ignores debug events when debug logging is disabled. Otherwise it
 // queues the event for structured dispatch or writes its JSON to legacy outputs.
 func (l *Logger) Emit(event Event) error {
-	if event.Severity == SevDebug && !l.debugEnabled {
+	if l == nil || event.Severity == SevDebug && !l.debugEnabled {
 		return nil
 	}
 	if l.dispatcher != nil {
@@ -446,9 +409,6 @@ func (l *Logger) Emit(event Event) error {
 	}
 	return l.writeLegacy(strings.TrimSuffix(record.Line, "\n"), event.Severity)
 }
-
-// Emit routes an event through the default logger and its current output policy.
-func Emit(event Event) error { return Default().Emit(event) }
 
 type consoleSink struct{}
 
@@ -475,46 +435,4 @@ func (l *Logger) MirrorFilePath() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.mirrorFilePath
-}
-
-// Convenience functions that operate on the default logger
-
-// Info logs an info-level message using the default logger
-func Info(msg string) {
-	Default().Info(msg)
-}
-
-// Infof logs a formatted info-level message using the default logger
-func Infof(format string, args ...interface{}) {
-	Default().Infof(format, args...)
-}
-
-// Warn logs a warn-level message using the default logger
-func Warn(msg string) {
-	Default().Warn(msg)
-}
-
-// Warnf logs a formatted warn-level message using the default logger
-func Warnf(format string, args ...interface{}) {
-	Default().Warnf(format, args...)
-}
-
-// Error logs an error-level message using the default logger
-func Error(msg string) {
-	Default().Error(msg)
-}
-
-// Errorf logs a formatted error-level message using the default logger
-func Errorf(format string, args ...interface{}) {
-	Default().Errorf(format, args...)
-}
-
-// Debug logs a debug-level message using the default logger
-func Debug(msg string) {
-	Default().Debug(msg)
-}
-
-// Debugf logs a formatted debug-level message using the default logger
-func Debugf(format string, args ...interface{}) {
-	Default().Debugf(format, args...)
 }

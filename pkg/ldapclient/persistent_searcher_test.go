@@ -74,7 +74,7 @@ func TestPersistentSearcherCacheAdmission(t *testing.T) {
 
 func openPersistentTestStore(t *testing.T, opts ...persist.OpenOption) *ldapcache.State {
 	t.Helper()
-	stores := new(persist.Owner)
+	stores := persist.NewOwner(nil)
 	_, err := stores.Open(t.TempDir(), opts...)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func openPersistentTestStore(t *testing.T, opts ...persist.OpenOption) *ldapcach
 			t.Error(err)
 		}
 	})
-	return ldapcache.NewState(stores)
+	return ldapcache.NewState(nil, stores)
 }
 
 func runPersistentTestSearch(t *testing.T, state *ldapcache.State, referrals, memberNames []string) {
@@ -111,7 +111,7 @@ func runPersistentTestSearch(t *testing.T, state *ldapcache.State, referrals, me
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	searcher := newPersistentSearcher(connection, "dc.example.test", false, nil, ldapcache.Writer{State: state})
+	searcher := newPersistentSearcher(nil, connection, "dc.example.test", false, nil, ldapcache.Writer{State: state})
 	request := ldap.NewSearchRequest(
 		"DC=example,DC=test",
 		ldap.ScopeWholeSubtree,

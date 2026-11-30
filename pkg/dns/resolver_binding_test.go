@@ -18,7 +18,7 @@ func TestResolverRequiresBothTransports(t *testing.T) {
 	if err := probe.Close(); err != nil {
 		t.Fatal(err)
 	}
-	service, err := startResolverService(address, netutil.Limits{}, nil)
+	service, err := startResolverService(nil, address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
 		if service != nil {
 			if closeErr := service.Close(); closeErr != nil {
@@ -39,7 +39,7 @@ func TestResolverRequiresBothTransports(t *testing.T) {
 	if closeErr := occupied.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	service, err = startResolverService(address, netutil.Limits{}, nil)
+	service, err = startResolverService(nil, address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
 		if service != nil {
 			if closeErr := service.Close(); closeErr != nil {
@@ -61,13 +61,13 @@ func TestPrivateDNSResolverRetainsTopologySnapshot(t *testing.T) {
 	t.Parallel()
 
 	provider := &staticDNSProvider{domains: map[string][]string{"example.test": {"192.0.2.1"}}}
-	resolver := NewResolverWithOptions(ResolverOptions{PrimaryDomain: "example.test", Topology: provider})
+	resolver := NewResolverWithOptions(nil, ResolverOptions{PrimaryDomain: "example.test", Topology: provider})
 	provider.domains["example.test"] = []string{"192.0.2.2"}
 	if got := resolver.GetServerTierManager().DomainServers("example.test"); !reflect.DeepEqual(got, []string{"192.0.2.1"}) {
 		t.Fatalf("private resolver adopted unvalidated topology: %v", got)
 	}
 
-	other := NewResolverWithOptions(ResolverOptions{
+	other := NewResolverWithOptions(nil, ResolverOptions{
 		PrimaryDomain: "other.test",
 		Topology:      &staticDNSProvider{domains: map[string][]string{"example.test": {"192.0.2.3"}}},
 	})

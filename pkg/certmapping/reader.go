@@ -10,6 +10,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func certificateProfile() directoryquery.Profile {
@@ -23,8 +24,8 @@ func certificateProfile() directoryquery.Profile {
 
 // Read projects explicit user certificate mappings under base, rejecting
 // computer entries and returning no inventory if validation fails.
-func Read(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
-	records, err := directoryquery.Read(ctx, session, base, certificateProfile(), func(entry *ldap.Entry) (Record, error) {
+func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Record, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, base, certificateProfile(), func(entry *ldap.Entry) (Record, error) {
 		classes := entry.GetEqualFoldAttributeValues("objectClass")
 		hasClass := func(name string) bool {
 			return slices.ContainsFunc(classes, func(value string) bool { return strings.EqualFold(value, name) })

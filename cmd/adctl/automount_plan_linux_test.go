@@ -24,7 +24,7 @@ func TestAutomountPlanUsesLiveBoundaryAndStructuredOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	cmd := newAutomountCommand(automountCommandDependencies{
+	cmd := newAutomountCommand(nil, automountCommandDependencies{
 		root: func() bool { return true },
 		cleanup: func(context.Context) (automount.ReconcileResult, error) {
 			t.Fatal("plan cleaned up")

@@ -127,10 +127,10 @@ func TestWireResolutionSemantics(t *testing.T) {
 		message.Answers = []dnsmessage.Resource{{Header: header, Body: body}}
 		return message
 	})
-	tiers := NewServerTierManager(0)
+	tiers := NewServerTierManager(nil, 0)
 	tiers.SetOSServers([]string{server})
 	resolver := NewResolver(
-		NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute),
+		NewMemoryCache(nil, time.Minute), NewMemoryHostCache(nil, time.Minute),
 		tiers, &Config{NegativeTTL: time.Minute},
 	)
 	now := time.Now()
@@ -210,10 +210,10 @@ func TestWireInvalidationRejectsLatePublication(t *testing.T) {
 		}
 		return &dnsmessage.Message{Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, byte(value)}}}}}
 	})
-	tiers := NewServerTierManager(0)
+	tiers := NewServerTierManager(nil, 0)
 	tiers.SetOSServers([]string{server})
 	resolver := NewResolver(
-		NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute),
+		NewMemoryCache(nil, time.Minute), NewMemoryHostCache(nil, time.Minute),
 		tiers, &Config{NegativeTTL: time.Minute},
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -300,9 +300,9 @@ func singleflightDNSServer(t *testing.T) (string, *atomic.Int64) {
 // for the same service work correctly and return consistent results.
 func TestSingleflight_ConcurrentSRVQueries(t *testing.T) {
 	// Create resolver with real components
-	cache := NewMemoryCache(1 * time.Minute)
-	hostCache := NewMemoryHostCache(1 * time.Minute)
-	tierMgr := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Minute)
+	hostCache := NewMemoryHostCache(nil, 1*time.Minute)
+	tierMgr := NewServerTierManager(nil, 20*time.Millisecond)
 	server, queries := singleflightDNSServer(t)
 	tierMgr.SetOSServers([]string{server})
 
@@ -358,9 +358,9 @@ func TestSingleflight_ConcurrentSRVQueries(t *testing.T) {
 // TestSingleflight_ConcurrentHostQueries verifies that concurrent A/AAAA queries
 // for the same hostname work correctly.
 func TestSingleflight_ConcurrentHostQueries(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Minute)
-	hostCache := NewMemoryHostCache(1 * time.Minute)
-	tierMgr := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Minute)
+	hostCache := NewMemoryHostCache(nil, 1*time.Minute)
+	tierMgr := NewServerTierManager(nil, 20*time.Millisecond)
 	server, queries := singleflightDNSServer(t)
 	tierMgr.SetOSServers([]string{server})
 
@@ -411,9 +411,9 @@ func TestSingleflight_ConcurrentHostQueries(t *testing.T) {
 // TestSingleflight_RealDomain tests with a real domain to ensure singleflight
 // doesn't break normal DNS resolution.
 func TestSingleflight_LocalDomain(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Minute)
-	hostCache := NewMemoryHostCache(1 * time.Minute)
-	tierMgr := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Minute)
+	hostCache := NewMemoryHostCache(nil, 1*time.Minute)
+	tierMgr := NewServerTierManager(nil, 20*time.Millisecond)
 	server, queries := singleflightDNSServer(t)
 	tierMgr.SetOSServers([]string{server})
 
@@ -480,9 +480,9 @@ func TestSingleflight_LocalDomain(t *testing.T) {
 // TestSingleflight_SequentialVsConcurrent demonstrates that singleflight
 // doesn't affect sequential requests (each should get fresh results).
 func TestSingleflight_SequentialVsConcurrent(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Minute)
-	hostCache := NewMemoryHostCache(1 * time.Minute)
-	tierMgr := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Minute)
+	hostCache := NewMemoryHostCache(nil, 1*time.Minute)
+	tierMgr := NewServerTierManager(nil, 20*time.Millisecond)
 	server, _ := singleflightDNSServer(t)
 	tierMgr.SetOSServers([]string{server})
 

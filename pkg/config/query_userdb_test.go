@@ -23,7 +23,7 @@ func TestUserDBProfilesNamespaceAdmissionAndReadOnlyActivation(t *testing.T) {
 			for _, budget := range []int64{netutil.UserDBConnectionBytes - 1, netutil.UserDBConnectionBytes} {
 				body := userDBPlan(profile.ID(), "")
 				body = strings.Replace(body, "  endpoints:", fmt.Sprintf("  enumeration: {enabled: %t}\n  endpoints:", enumeration), 1)
-				cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget) + body))
+				cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget)+body))
 				if (err == nil) != (budget == netutil.UserDBConnectionBytes) {
 					t.Fatal(profile.ID(), budget, err)
 				}
@@ -50,11 +50,11 @@ func TestUserDBProfilesNamespaceAdmissionAndReadOnlyActivation(t *testing.T) {
 		strings.Replace(userDBPlan("fedora44-amd64", ""), "kind: userdb", "kind: userdb-privileged", 1),
 		strings.Replace(userDBPlan("fedora44-amd64", ", service: io.adbind.UserDatabase"), "kind: userdb", "kind: sssd-nss", 1),
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(body)); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(body)); err == nil {
 			t.Fatal("unowned/private/mismatched service namespace accepted", body)
 		}
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(userDBPlan("unknown", "")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(userDBPlan("unknown", "")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestUserDBProfilesNamespaceAdmissionAndReadOnlyActivation(t *testing.T) {
 		t.Fatal("unqualified profile executable", endpoints, err)
 	}
 	body := strings.ReplaceAll(userDBPlan("fedora44-amd64", ", service: io.adbind.Other"), "/io.adbind.UserDatabase", "/io.adbind.Other")
-	if _, err := ParseOfflineConfigPlan([]byte(body)); err != nil {
+	if _, err := ParseOfflineConfigPlan(nil, []byte(body)); err != nil {
 		t.Fatal("explicit owned provider namespace rejected", err)
 	}
 }

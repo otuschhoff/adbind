@@ -21,13 +21,13 @@ func TestSubIDsExplicitPolicyProfileAndAdmission(t *testing.T) {
 		"null", "[]", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
 		"{base_dn: 'OU=SubIDs,DC=child,DC=example,DC=test'}", "{ranges: [1, 2]}", "{enabled: true, schema: ipa-subid-ad}",
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(subidPlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(subidPlan(policy))); err == nil {
 			t.Fatal("invalid source policy", policy)
 		}
 	}
 	reservation := netutil.FramedQueryConnectionBytes + netutil.FramedQuerySubIDWorkingBytes
 	for _, n := range []int64{reservation - 1, reservation} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n) + subidPlan(subidPolicy)))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n)+subidPlan(subidPolicy)))
 		if (err == nil) != (n == reservation) {
 			t.Fatal(n, err)
 		}
@@ -57,7 +57,7 @@ func TestSubIDsExplicitPolicyProfileAndAdmission(t *testing.T) {
 			t.Fatal("disabled unqualified tuple advertised subID availability", endpoints, err)
 		}
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(subidPlan("{}")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(subidPlan("{}")))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,9 +26,9 @@ func TestLegacyFacadeUsesExplicitPOSIXPolicy(t *testing.T) {
 			"uidNumber": {value}, "gidNumber": {value}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 		})
 		source := identitySearchFixture{[]*gldap.Entry{entry}}
-		user := NewUserSearcher(newMockConnProvider(), source)
-		group := NewGroupSearcher(newMockConnProvider(), source)
-		sid := NewSIDResolver(newMockConnProvider(), source)
+		user := NewUserSearcher(nil, newMockConnProvider(), source)
+		group := NewGroupSearcher(nil, newMockConnProvider(), source)
+		sid := NewSIDResolver(nil, newMockConnProvider(), source)
 		checks := []func() error{
 			func() error { _, err := user.GetUserByName("alice"); return err },
 			func() error { _, err := user.GetUserByUID(1001); return err },

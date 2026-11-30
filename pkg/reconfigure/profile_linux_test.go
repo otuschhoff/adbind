@@ -14,7 +14,7 @@ import (
 )
 
 func TestLegacyReconcilerRejectsOptionalLinuxPolicyBeforePreparing(t *testing.T) {
-	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n"))
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestLegacyReconcilerRejectsOptionalLinuxPolicyBeforePreparing(t *testing.T)
 }
 
 func TestReconcilerRoutesAutomountOnlyToSharedRuntime(t *testing.T) {
-	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" +
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\n"+
 		"automount_sync: {enabled: true, base_dn: 'OU=Linux,DC=example,DC=test', allowed_mount_roots: [/home]}\n"))
 	if err != nil {
 		t.Fatal(err)

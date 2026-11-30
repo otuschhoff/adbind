@@ -9,8 +9,8 @@ func TestResolverInstancesKeepIndependentTiers(t *testing.T) {
 	t.Parallel()
 
 	load := func() []string { return []string{"192.0.2.53"} }
-	first := newResolverWithOSLoader(ResolverOptions{PrimaryDomain: "first.invalid"}, load)
-	second := newResolverWithOSLoader(ResolverOptions{PrimaryDomain: "second.invalid"}, load)
+	first := newResolverWithOSLoader(nil, ResolverOptions{PrimaryDomain: "first.invalid"}, load)
+	second := newResolverWithOSLoader(nil, ResolverOptions{PrimaryDomain: "second.invalid"}, load)
 	first.GetServerTierManager().SetDomainServers("first.invalid", []string{"192.0.2.1"})
 	second.GetServerTierManager().SetDomainServers("first.invalid", []string{"192.0.2.2"})
 

@@ -12,14 +12,17 @@ import (
 
 // DirectorySIDResolver implements SIDResolver interface.
 type DirectorySIDResolver struct {
+	logger *logging.Logger
+
 	conn     ConnProvider
 	searcher Searcher
 	debug    bool
 }
 
 // NewSIDResolver creates a new SID resolver.
-func NewSIDResolver(conn ConnProvider, searcher Searcher) *DirectorySIDResolver {
+func NewSIDResolver(appLogger *logging.Logger, conn ConnProvider, searcher Searcher) *DirectorySIDResolver {
 	return &DirectorySIDResolver{
+		logger:   appLogger,
 		conn:     conn,
 		searcher: searcher,
 	}
@@ -28,7 +31,7 @@ func NewSIDResolver(conn ConnProvider, searcher Searcher) *DirectorySIDResolver 
 // LookupSID finds the name and type of a SID.
 func (s *DirectorySIDResolver) LookupSID(sid string) (string, int, error) {
 	if s.debug {
-		logging.Infof("[LDAP-SID] Looking up SID: %s", sid)
+		s.logger.Infof("[LDAP-SID] Looking up SID: %s", sid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -65,7 +68,7 @@ func (s *DirectorySIDResolver) LookupSID(sid string) (string, int, error) {
 	}
 
 	if s.debug {
-		logging.Infof("[LDAP-SID] Found: %s (type=%d)", name, accountType)
+		s.logger.Infof("[LDAP-SID] Found: %s (type=%d)", name, accountType)
 	}
 
 	return name, accountType, nil
@@ -74,7 +77,7 @@ func (s *DirectorySIDResolver) LookupSID(sid string) (string, int, error) {
 // LookupName finds the SID and type of an object by name.
 func (s *DirectorySIDResolver) LookupName(name string) (string, int, error) {
 	if s.debug {
-		logging.Infof("[LDAP-SID] Looking up name: %s", name)
+		s.logger.Infof("[LDAP-SID] Looking up name: %s", name)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -111,7 +114,7 @@ func (s *DirectorySIDResolver) LookupName(name string) (string, int, error) {
 	}
 
 	if s.debug {
-		logging.Infof("[LDAP-SID] Found: %s (type=%d)", sid, accountType)
+		s.logger.Infof("[LDAP-SID] Found: %s (type=%d)", sid, accountType)
 	}
 
 	return sid, accountType, nil
@@ -120,7 +123,7 @@ func (s *DirectorySIDResolver) LookupName(name string) (string, int, error) {
 // SIDToUID converts a SID to a Unix UID.
 func (s *DirectorySIDResolver) SIDToUID(sid string) (uint32, error) {
 	if s.debug {
-		logging.Infof("[LDAP-SID] Converting SID to UID: %s", sid)
+		s.logger.Infof("[LDAP-SID] Converting SID to UID: %s", sid)
 	}
 	uid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).SIDToUID(sid)
 	if err != nil {
@@ -132,7 +135,7 @@ func (s *DirectorySIDResolver) SIDToUID(sid string) (uint32, error) {
 // SIDToGID converts a SID to a Unix GID.
 func (s *DirectorySIDResolver) SIDToGID(sid string) (uint32, error) {
 	if s.debug {
-		logging.Infof("[LDAP-SID] Converting SID to GID: %s", sid)
+		s.logger.Infof("[LDAP-SID] Converting SID to GID: %s", sid)
 	}
 	gid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).SIDToGID(sid)
 	if err != nil {
@@ -144,7 +147,7 @@ func (s *DirectorySIDResolver) SIDToGID(sid string) (uint32, error) {
 // UIDToSID converts a Unix UID to a SID.
 func (s *DirectorySIDResolver) UIDToSID(uid uint32) (string, error) {
 	if s.debug {
-		logging.Infof("[LDAP-SID] Converting UID to SID: %d", uid)
+		s.logger.Infof("[LDAP-SID] Converting UID to SID: %d", uid)
 	}
 	sid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).UIDToSID(uid)
 	if err != nil {
@@ -156,7 +159,7 @@ func (s *DirectorySIDResolver) UIDToSID(uid uint32) (string, error) {
 // GIDToSID converts a Unix GID to a SID.
 func (s *DirectorySIDResolver) GIDToSID(gid uint32) (string, error) {
 	if s.debug {
-		logging.Infof("[LDAP-SID] Converting GID to SID: %d", gid)
+		s.logger.Infof("[LDAP-SID] Converting GID to SID: %d", gid)
 	}
 	sid, err := sidmapper.NewMapper(mappingSearcher{s.searcher}, s.conn.GetBaseDN()).GIDToSID(gid)
 	if err != nil {

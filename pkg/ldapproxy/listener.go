@@ -17,6 +17,8 @@ import (
 
 // Endpoint owns a configured LDAP listener and its admitted connections.
 type Endpoint struct {
+	logger *logging.Logger
+
 	listener   net.Listener
 	work       *netutil.Work
 	failed     chan error
@@ -46,6 +48,7 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 		return nil, fmt.Errorf("open ldap proxy listener: %w", err)
 	}
 	e := &Endpoint{
+		logger:   s.logger,
 		listener: listener, work: netutil.NewWork(s.limits), failed: make(chan error, 1),
 		unregister: guard.Register([]netip.AddrPort{endpoint.Address}),
 	}
@@ -79,9 +82,9 @@ func (e *Endpoint) accept(endpoint listeners.Endpoint, serve func(net.Conn, *net
 			return
 		}
 		if !endpoint.Allows(conn.RemoteAddr()) || !e.work.Add(conn) {
-			logging.Debugf("[LDAP-SVC] peer or connection admission rejected")
+			e.logger.Debugf("[LDAP-SVC] peer or connection admission rejected")
 			if err := conn.Close(); err != nil {
-				logging.Debugf("[LDAP-SVC] rejected connection close failed")
+				e.logger.Debugf("[LDAP-SVC] rejected connection close failed")
 			}
 			continue
 		}

@@ -19,19 +19,19 @@ const (
 	maxSidebandBytes     = 4096
 )
 
-func readXIDsToSIDsSideband(conn net.Conn, reader *bufio.Reader) []byte {
-	return readRequestSideband(conn, reader, protocol.WinbindCmdUnixIDsToSIDs)
+func readXIDsToSIDsSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader) []byte {
+	return readRequestSideband(appLogger, conn, reader, protocol.WinbindCmdUnixIDsToSIDs)
 }
 
-func readLookupRIDSSideband(conn net.Conn, reader *bufio.Reader) []byte {
-	return readRequestSideband(conn, reader, protocol.WinbindCmdCheckMachineAccount)
+func readLookupRIDSSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader) []byte {
+	return readRequestSideband(appLogger, conn, reader, protocol.WinbindCmdCheckMachineAccount)
 }
 
 const compatWinbinddGetSidAliasesCmd uint32 = 46
 
 const compatWinbinddGetSidAliasesCmdV2 uint32 = 47
 
-func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte {
+func readRequestSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader, cmd uint32) []byte {
 	if conn == nil || reader == nil {
 		return nil
 	}
@@ -53,7 +53,7 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 	}
 	defer func() {
 		if err := conn.SetReadDeadline(time.Time{}); err != nil {
-			logging.Debugf("Error clearing winbind sideband read deadline: %v", err)
+			appLogger.Debugf("Error clearing winbind sideband read deadline: %v", err)
 		}
 	}()
 

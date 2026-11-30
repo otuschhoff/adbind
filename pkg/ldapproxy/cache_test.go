@@ -24,7 +24,7 @@ func (c *cacheClock) advance(duration time.Duration) { c.nanos.Add(int64(duratio
 func cachingBackend(t *testing.T, sessions ...readSession) (*Backend, *cacheClock, cacheOptions) {
 	t.Helper()
 	b := backendFixture(sessions...)
-	b.cacheState = new(ldapcache.State)
+	b.cacheState = ldapcache.NewState(nil, nil)
 	clock := &cacheClock{}
 	clock.nanos.Store(time.Now().UnixNano())
 	if err := b.configureCache(ldapcache.Policy{}, clock.now); err != nil {

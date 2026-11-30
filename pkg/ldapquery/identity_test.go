@@ -18,7 +18,7 @@ func TestNameLookupsVerifyReturnedAccountName(t *testing.T) {
 	entry := ldap.NewEntry("CN=bob", map[string][]string{
 		"sAMAccountName": {"bob"}, "uidNumber": {"1001"}, "gidNumber": {"1002"},
 	})
-	q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+	q := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		return &ldap.SearchResult{Entries: []*ldap.Entry{entry}}, nil
 	}), "", 0)
 	if user, err := q.GetUserByName("alice"); user != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) {
@@ -36,7 +36,7 @@ func TestFullLookupsRejectNoninvertibleSIDs(t *testing.T) {
 	other := ldap.NewEntry("CN=bob", map[string][]string{
 		"sAMAccountName": {"bob"}, "uidNumber": {"65538"}, "gidNumber": {"65539"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 	})
-	q := NewQueryExecutor(identitySearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	q := NewQueryExecutor(nil, identitySearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if strings.Contains(req.Filter, "objectSid=") || strings.Contains(req.Filter, "uidNumber=*") || strings.Contains(req.Filter, "gidNumber=*") {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{entry, other}}, nil
 		}
@@ -67,7 +67,7 @@ func TestIdentityLookupsRejectInvalidAndDuplicateResults(t *testing.T) {
 		{Entries: []*ldap.Entry{valid, valid}},
 		{Entries: []*ldap.Entry{ldap.NewEntry("CN=missing", map[string][]string{"sAMAccountName": {"missing"}})}},
 	} {
-		q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "", 0)
+		q := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "", 0)
 		for _, lookup := range []func() error{
 			func() error { _, err := q.GetUserByName("alice"); return err },
 			func() error { _, err := q.GetUserByUID(65536); return err },
@@ -85,7 +85,7 @@ func TestIdentityListsRejectDuplicateIDsAcrossPages(t *testing.T) {
 	entry := ldap.NewEntry("CN=alice", map[string][]string{"sAMAccountName": {"alice"}, "uidNumber": {"1001"}, "gidNumber": {"1002"}})
 	for _, listUsers := range []bool{true, false} {
 		calls := 0
-		q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+		q := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 			calls++
 			page := ldap.NewControlPaging(1)
 			if calls == 1 {
@@ -107,7 +107,7 @@ func TestIdentityListsRejectDuplicateIDsAcrossPages(t *testing.T) {
 
 func TestBindTargetResolutionDoesNotRequirePOSIX(t *testing.T) {
 	entry := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"sAMAccountName": {"alice"}})
-	q := NewQueryExecutor(identitySearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	q := NewQueryExecutor(nil, identitySearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if len(req.Attributes) != 1 || req.Attributes[0] != "distinguishedName" {
 			t.Fatal("bind lookup depends on POSIX attributes")
 		}
@@ -120,7 +120,7 @@ func TestBindTargetResolutionDoesNotRequirePOSIX(t *testing.T) {
 
 func TestNumericLookupRequiresRequestedIDAndWrapsSearchErrors(t *testing.T) {
 	entry := ldap.NewEntry("CN=alice", map[string][]string{"sAMAccountName": {"alice"}, "uidNumber": {"2"}, "gidNumber": {"3"}})
-	q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+	q := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		return &ldap.SearchResult{Entries: []*ldap.Entry{entry}}, nil
 	}), "", 0)
 	if _, err := q.GetUserByUID(1); !errors.Is(err, ldapattr.ErrInvalidMapping) {
@@ -130,7 +130,7 @@ func TestNumericLookupRequiresRequestedIDAndWrapsSearchErrors(t *testing.T) {
 		t.Fatalf("mismatched GID accepted: %v", err)
 	}
 	want := errors.New("search failed")
-	q = NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+	q = NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		return nil, want
 	}), "", 0)
 	if _, err := q.GetUserByName("alice"); !errors.Is(err, want) {
@@ -146,7 +146,7 @@ func TestPOSIXListsExcludeMissingPrimaryGIDButRejectItsUIDCollision(t *testing.T
 			bobID = "65536"
 		}
 		bob := ldap.NewEntry("CN=bob", map[string][]string{"sAMAccountName": {"bob"}, "uidNumber": {bobID}})
-		q := NewQueryExecutor(identitySearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		q := NewQueryExecutor(nil, identitySearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			if req.Filter != "(&(objectClass=user)(uidNumber=*))" {
 				t.Fatal("enumeration hides partially mapped UID owners")
 			}
@@ -169,7 +169,7 @@ func TestBindTargetRejectsInvalidAndAmbiguousDNs(t *testing.T) {
 		{ldap.NewEntry("not a DN", nil)},
 		{ldap.NewEntry("CN=alice", nil), ldap.NewEntry("CN=bob", nil)},
 	} {
-		q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+		q := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 			return &ldap.SearchResult{Entries: entries}, nil
 		}), "", 0)
 		if dn, err := q.UserDNByName("alice"); dn != "" || err == nil {

@@ -105,7 +105,7 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		t.Fatal(writeErr)
 	}
 	clear(body)
-	machine := ldaptest.StartMachineHost(t, kt, host, func(request *ber.Packet, principal string) []byte {
+	machine := ldaptest.StartMachineHost(nil, t, kt, host, func(request *ber.Packet, principal string) []byte {
 		if request.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
 		}

@@ -20,12 +20,12 @@ func TestLinuxGenerationCredentialOwnersAreSharedAndRetiredIndependently(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := ldaptest.StartMachine(t, kt, protectedFixtureResponse)
+	peer := ldaptest.StartMachine(nil, t, kt, protectedFixtureResponse)
 	cfg = cfg.WithLDAPTrust(peer.Trust)
 	cfg.LDAP.Server, cfg.LDAP.BaseDN = peer.URL, "dc=example,dc=test"
 	cfg.Kerberos.KDCOverride = peer.KDC
 	var metrics stats.Collector
-	prepare := generationFactory(ldapclient.Config{Metrics: &metrics}, domain.BootstrapOptions{NoLDAPAutoRefresh: true, Metrics: &metrics},
+	prepare := generationFactory(nil, ldapclient.Config{Metrics: &metrics}, domain.BootstrapOptions{NoLDAPAutoRefresh: true, Metrics: &metrics},
 		nil, nil, false, false, time.Second, t.TempDir(), nil, nil)
 	first, err := prepare(t.Context(), cfg)
 	if err != nil {

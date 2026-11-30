@@ -10,13 +10,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-func loadOSDNSServers() []string {
+func loadOSDNSServers(appLogger *logging.Logger) []string {
 	return loadResolverConfig(func() (io.ReadCloser, error) { return os.Open("/etc/resolv.conf") }, func(err error) {
 		var failure *resolverConfigError
 		stage := "read"
 		if errors.As(err, &failure) {
 			stage = failure.stage
 		}
-		logging.Warnf("[DNS-SERVERS] OS resolver configuration unavailable (stage=%s); using topology/configured fallback where available", stage)
+		appLogger.Warnf("[DNS-SERVERS] OS resolver configuration unavailable (stage=%s); using topology/configured fallback where available", stage)
 	})
 }

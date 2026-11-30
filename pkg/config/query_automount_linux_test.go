@@ -25,12 +25,12 @@ func TestAutofsRequiresIndependentExplicitPolicyAndExactReservation(t *testing.T
 		"{base_dn: 'OU=Maps,DC=child,DC=example,DC=test'}", "{base_dn: 'CN=Maps,DC=example,DC=test'}",
 		"{master_map: 'bad\nname'}", "{enabled: false, arbitrary: true}",
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(autofsPlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(autofsPlan(policy))); err == nil {
 			t.Fatal("invalid autofs source accepted", policy)
 		}
 	}
 	for _, budget := range []int64{netutil.FramedQueryAutofsConnectionBytes - 1, netutil.FramedQueryAutofsConnectionBytes} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget) + autofsPlan(autofsPolicy)))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget)+autofsPlan(autofsPolicy)))
 		if (err == nil) != (budget == netutil.FramedQueryAutofsConnectionBytes) {
 			t.Fatal("exact admission threshold", budget, err)
 		}
@@ -54,12 +54,12 @@ func TestAutofsRequiresIndependentExplicitPolicyAndExactReservation(t *testing.T
 		}
 	}
 	for _, schema := range []string{"rfc2307bis", "nis", "sun"} {
-		if _, err := ParseOfflineConfigPlan([]byte(autofsPlan(strings.Replace(autofsPolicy, "rfc2307bis", schema, 1)))); err != nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(autofsPlan(strings.Replace(autofsPolicy, "rfc2307bis", schema, 1)))); err != nil {
 			t.Fatal(schema, err)
 		}
 	}
 	nss := strings.Replace(autofsPlan(autofsPolicy), "kind: sssd-autofs", "kind: sssd-nss", 1)
-	cfg, err := ParseOfflineConfigPlan([]byte("service_limits: {max_bytes: 2097152}\n" + nss))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte("service_limits: {max_bytes: 2097152}\n"+nss))
 	if err != nil {
 		t.Fatal("NSS inherited autofs admission", err)
 	}

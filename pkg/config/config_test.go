@@ -33,7 +33,7 @@ func TestMandatoryLDAPTLSDefaultsAndMigration(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := LoadConfig(path)
+		cfg, err := LoadConfig(nil, path)
 		if err == nil {
 			if cfg == nil {
 				t.Fatal("configuration load succeeded without a configuration")
@@ -60,7 +60,7 @@ func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 	if err := os.WriteFile(path, []byte("domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config, err := LoadConfig(path)
+	config, err := LoadConfig(nil, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestReloadInputsAreStrictBoundedAndNonblocking(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadConfig(path); err == nil {
+		if _, err := LoadConfig(nil, path); err == nil {
 			t.Fatal("unsafe config input accepted")
 		}
 	}
@@ -139,7 +139,7 @@ func TestReloadInputsAreStrictBoundedAndNonblocking(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadConfig(path); err == nil {
+	if _, err := LoadConfig(nil, path); err == nil {
 		t.Fatal("non-regular config accepted")
 	}
 	for _, override := range []string{"127.0.0.1", "localhost:88", "udp://127.0.0.1:88", "tcp://[::1]:88"} {
@@ -172,8 +172,8 @@ func TestLoadConfigReadErrorCauses(t *testing.T) {
 		name string
 		load func(string) (*Config, error)
 	}{
-		{name: "runtime", load: LoadConfig},
-		{name: "plan", load: LoadConfigPlan},
+		{name: "runtime", load: func(path string) (*Config, error) { return LoadConfig(nil, path) }},
+		{name: "plan", load: func(path string) (*Config, error) { return LoadConfigPlan(nil, path) }},
 	} {
 		t.Run(loader.name, func(t *testing.T) {
 			t.Parallel()
@@ -361,7 +361,7 @@ domain:
 				configPath = "/nonexistent/path/config.yaml"
 			}
 
-			config, err := LoadConfig(configPath)
+			config, err := LoadConfig(nil, configPath)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("LoadConfig() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -375,7 +375,7 @@ domain:
 }
 
 func TestOfflineKerberosDefaults(t *testing.T) {
-	cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.com}\nkerberos: {}\n"))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.com}\nkerberos: {}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +556,7 @@ domain:
 		t.Fatalf("Failed to create test config file: %v", err)
 	}
 
-	config, err := LoadConfig(configPath)
+	config, err := LoadConfig(nil, configPath)
 	if err != nil {
 		t.Fatalf("LoadConfig() failed: %v", err)
 	}

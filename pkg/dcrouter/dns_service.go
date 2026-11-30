@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const (
@@ -29,13 +30,13 @@ func markRoleAfterTCPCheck(router *Router, host string, port uint16, role DCRole
 
 // ResolveDCIPs resolves DC hostnames to IP addresses using DNS.
 // KEPT IN DCROUTER: Context-specific helper for DC operations.
-func ResolveDCIPs(host string) ([]string, error) {
+func ResolveDCIPs(appLogger *logging.Logger, host string) ([]string, error) {
 	if host == "" {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
 	defer cancel()
-	addresses, err := dns.LookupHostCachedContext(ctx, host)
+	addresses, err := dns.LookupHostCachedContext(ctx, appLogger, host)
 	if err != nil {
 		return addresses, fmt.Errorf("resolve domain controller addresses: %w", err)
 	}
@@ -104,7 +105,7 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 
 	router := o.GetDomainRouter(dnsDomain)
 	resolve := func(host string) ([]string, error) { return resolver.LookupHost(ctx, host) }
-	UpdateDomainSRV(router, addrs, resolve, resolver)
+	UpdateDomainSRV(o.logger, router, addrs, resolve, resolver)
 	if err := o.markLDAPCandidates(ctx, router, addrs); err != nil {
 		return "", err
 	}
@@ -132,7 +133,7 @@ func (o *Owner) updateLDAPDiscoverySite(ctx context.Context, domain string, reso
 		return fmt.Errorf("discover ldap site: %w", err)
 	}
 	if siteErr == nil && len(answer.records) > 0 {
-		updateResolvedSite(router, site, answer, resolver)
+		updateResolvedSite(o.logger, router, site, answer, resolver)
 	}
 	return nil
 }
@@ -317,7 +318,7 @@ func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolv
 		return fmt.Errorf("domain name required for discovery")
 	}
 	if resolver == nil {
-		resolver = dns.NewResolverWithOptions(dns.ResolverOptions{PrimaryDomain: domain, Topology: o.DNSProvider(domain)})
+		resolver = dns.NewResolverWithOptions(o.logger, dns.ResolverOptions{PrimaryDomain: domain, Topology: o.DNSProvider(domain)})
 	}
 	router := o.GetDomainRouter(domain)
 	err := router.Discover(ctx, func(ctx context.Context) error {

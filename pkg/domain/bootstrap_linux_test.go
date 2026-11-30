@@ -17,7 +17,7 @@ func TestAutomountMachineReadsDoNotRequireLDAPListener(t *testing.T) {
 		if listener {
 			fields += "listeners: {ldap: {enabled: true}}\n"
 		}
-		cfg, err := config.ParseOfflineConfigPlan([]byte(fields))
+		cfg, err := config.ParseOfflineConfigPlan(nil, []byte(fields))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +37,7 @@ func TestNetgroupMachineReadsRequireExplicitProviderAndNSSOptIn(t *testing.T) {
 	body := "domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nidentity_queries:\n" +
 		"  netgroups: {enabled: true, schema: rfc2307, base_dn: 'OU=Netgroups,DC=example,DC=test'}\n" +
 		"  endpoints:\n    - {name: nss, enabled: true, kind: sssd-nss, profile: debian12-amd64, path: /run/adbind/nss}\n"
-	cfg, err := config.ParseOfflineConfigPlan([]byte(body))
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,19 +58,19 @@ func TestNetgroupMachineReadsRequireExplicitProviderAndNSSOptIn(t *testing.T) {
 }
 
 func TestOptionalLinuxPolicyCannotStartLegacyInfrastructure(t *testing.T) {
-	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\nlisteners: {ldap: {enabled: true}}\n"))
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\nlisteners: {ldap: {enabled: true}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	ctx := context.Background()
-	if instance, err := StartFromApp(ctx, cfg, BootstrapOptions{}); instance != nil || !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) {
+	if instance, err := StartFromApp(ctx, nil, cfg, BootstrapOptions{}); instance != nil || !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) {
 		t.Fatal("legacy domain accepted optional Linux policy", err)
 	}
-	if infrastructure, err := StartInfrastructureWithForwarders(cfg, BootstrapOptions{}, InfrastructureForwarders{}); infrastructure != nil || !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) {
+	if infrastructure, err := StartInfrastructureWithForwarders(nil, cfg, BootstrapOptions{}, InfrastructureForwarders{}); infrastructure != nil || !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) {
 		t.Fatal("legacy listeners accepted optional Linux policy", err)
 	}
-	if instance, err := StartGenerationFromApp(ctx, cfg, BootstrapOptions{}, nil); instance != nil || !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) {
+	if instance, err := StartGenerationFromApp(ctx, nil, cfg, BootstrapOptions{}, nil); instance != nil || !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) {
 		t.Fatal("legacy generation accepted optional Linux policy", err)
 	}
 }

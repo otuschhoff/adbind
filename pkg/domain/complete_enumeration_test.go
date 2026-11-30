@@ -151,13 +151,13 @@ func TestCompleteInventoryColdReadThroughCanPublishStableSnapshot(t *testing.T) 
 	d := identityDomain(t)
 	entry := posixEntry("alice", "user", "20001", "21001", querytest.SID+"-1000")
 	entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{Name: "displayName", Values: []string{"Fresh authoritative census"}})
-	wire := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+	wire := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 			return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 		}
 		return ldaptest.Search(packet, entry)
 	})
-	client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+	client, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 		Server: wire.URL, Trust: wire.Trust, Dialer: wire,
 		BaseDN: "DC=example,DC=test", Isolated: true, AllowAnonymousRootBind: true, PageSize: 2,
 	})

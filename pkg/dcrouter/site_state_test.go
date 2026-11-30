@@ -34,7 +34,7 @@ func (s siteLookupStub) LookupHost(ctx context.Context, name string) ([]string, 
 func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 	for _, mode := range []string{"caller cancellation", "total deadline"} {
 		t.Run(mode, func(t *testing.T) {
-			routing := NewOwner()
+			routing := NewOwner(nil)
 			synctest.Test(t, func(t *testing.T) {
 				const domain = "site-cancel.invalid"
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -110,7 +110,7 @@ func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 }
 
 func TestSiteRefreshDeduplicatesAndPreservesAnswerOrder(t *testing.T) {
-	routing := NewOwner()
+	routing := NewOwner(nil)
 	const domain = "example.invalid"
 	router := routeadapter.NewRouter(routeadapter.Options{Domain: domain})
 	routing.routers[domain] = router
@@ -146,7 +146,7 @@ func TestSiteRefreshDeduplicatesAndPreservesAnswerOrder(t *testing.T) {
 }
 
 func TestSitePreferencePersistenceAndRestore(t *testing.T) {
-	routing := NewOwner()
+	routing := NewOwner(nil)
 
 	storeDir := t.TempDir()
 	stores := new(persist.Owner)
@@ -176,7 +176,7 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	defer release()
 	routing.PersistStateToPersistStore()
 
-	restoredRouting := NewOwner()
+	restoredRouting := NewOwner(nil)
 	_ = stores.Close()
 	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("stores.Open() restore error = %v", err)

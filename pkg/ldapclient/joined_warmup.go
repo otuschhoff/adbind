@@ -20,7 +20,7 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 		return
 	}
 	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
-		logging.Infof("[JOIN-WARMUP] Skipping LDAP TGS warmup for %s (missing kerberos config)", joinedDomain)
+		c.logger.Infof("[JOIN-WARMUP] Skipping LDAP TGS warmup for %s (missing kerberos config)", joinedDomain)
 		return
 	}
 
@@ -39,7 +39,7 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 
 	go func() {
 		if err := discovery.EnsureDomainDiscovered(c.routing, joinedDomain, c.resolver); err != nil {
-			logging.Infof("[JOIN-WARMUP] DiscoverDomain failed for %s: %v", joinedDomain, err)
+			c.logger.Infof("[JOIN-WARMUP] DiscoverDomain failed for %s: %v", joinedDomain, err)
 		}
 
 		router := c.routing.GetDomainRouter(joinedDomain)
@@ -50,15 +50,15 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 
 		seeded := krb5Service.EnsureRealmKDCsFromDomain(joinedRealm, false)
 		if c.debugKrb5 {
-			logging.Infof("[JOIN-WARMUP] Seeded joined realm %s with %d KRB-enabled DCs", joinedRealm, seeded)
-			logging.Infof("[JOIN-WARMUP] Prefetching LDAP TGS for %d LDAP-enabled DCs in %s", len(ldapDCs), joinedDomain)
+			c.logger.Infof("[JOIN-WARMUP] Seeded joined realm %s with %d KRB-enabled DCs", joinedRealm, seeded)
+			c.logger.Infof("[JOIN-WARMUP] Prefetching LDAP TGS for %d LDAP-enabled DCs in %s", len(ldapDCs), joinedDomain)
 		}
 
-		prefetchJoinedLDAPTickets(krb5Service, joinedRealm, ldapDCs, c)
+		prefetchJoinedLDAPTickets(c.logger, krb5Service, joinedRealm, ldapDCs, c)
 	}()
 }
 
-func prefetchJoinedLDAPTickets(service *krb5.Service, realm string, controllers []dcrouter.DC, c *ADClient) {
+func prefetchJoinedLDAPTickets(appLogger *logging.Logger, service *krb5.Service, realm string, controllers []dcrouter.DC, c *ADClient) {
 	sem := make(chan struct{}, max(1, min(8, len(controllers))))
 	var wg sync.WaitGroup
 	for _, dc := range controllers {
@@ -75,12 +75,12 @@ func prefetchJoinedLDAPTickets(service *krb5.Service, realm string, controllers 
 
 			_, _, fromTicketCache, err := service.GetServiceTicket(ticketSPN)
 			if err != nil {
-				logging.Infof("[JOIN-WARMUP] Failed TGS prefetch for %s: %v", ticketSPN, err)
+				appLogger.Infof("[JOIN-WARMUP] Failed TGS prefetch for %s: %v", ticketSPN, err)
 				return
 			}
 			if c.debugKrb5 {
 				expiry, _ := service.GetExpiry(ticketSPN)
-				logging.Infof("[JOIN-WARMUP] Prefetched TGS for %s (cached=%v expires: %s)", ticketSPN, fromTicketCache, FormatKrbExpiry(expiry))
+				appLogger.Infof("[JOIN-WARMUP] Prefetched TGS for %s (cached=%v expires: %s)", ticketSPN, fromTicketCache, FormatKrbExpiry(expiry))
 			}
 		}(ticketSPN)
 	}

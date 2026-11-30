@@ -51,7 +51,7 @@ func TestLiveWireBindProtectedRaceUserSearchAndFailedRebind(t *testing.T) {
 	var fixtures []*ldaptest.Server
 	for index, delay := range []time.Duration{50 * time.Millisecond, 10 * time.Millisecond, -1} {
 		host := []string{"dc1.example.test", "dc2.example.test", "dc3.example.test"}[index]
-		dc := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+		dc := ldaptest.Start(nil, t, host, func(packet *ber.Packet) []byte {
 			tag := packet.Children[1].Tag
 			if tag == ldap.ApplicationSearchRequest {
 				searches.Add(1)
@@ -82,7 +82,7 @@ func TestLiveWireBindProtectedRaceUserSearchAndFailedRebind(t *testing.T) {
 		})
 		fixtures = append(fixtures, dc)
 		candidates = append(candidates, bindCandidate{dc: host, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
-			user, err := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: dc.URL, Trust: dc.Trust, Dialer: dc}, identity, dn, password)
+			user, err := ldapclient.BindProxyUser(ctx, nil, ldapclient.Config{Server: dc.URL, Trust: dc.Trust, Dialer: dc}, identity, dn, password)
 			if err != nil {
 				return nil, err
 			}

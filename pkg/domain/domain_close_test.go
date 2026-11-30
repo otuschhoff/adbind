@@ -61,9 +61,9 @@ func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 			}
 			var resolver *dns.ResolverService
 			if transport == "legacy" {
-				resolver, err = dns.StartResolverServiceWithHandler(dnsAddress.String(), limits, query)
+				resolver, err = dns.StartResolverServiceWithHandler(nil, dnsAddress.String(), limits, query)
 			} else {
-				resolver, err = dns.StartResolverEndpoint(t.Context(), listeners.Endpoint{
+				resolver, err = dns.StartResolverEndpoint(t.Context(), nil, listeners.Endpoint{
 					Service: "dns", Transport: transport, Address: dnsAddress, Enabled: true,
 				}, limits, guard, query)
 			}
@@ -78,9 +78,9 @@ func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 			})
 			var proxy *krb5.ProxyService
 			if transport == "legacy" {
-				proxy, err = krb5.StartProxyServiceWithForwarder(krbAddress.String(), limits, forward)
+				proxy, err = krb5.StartProxyServiceWithForwarder(nil, krbAddress.String(), limits, forward)
 			} else {
-				proxy, err = krb5.StartProxyEndpoint(t.Context(), listeners.Endpoint{
+				proxy, err = krb5.StartProxyEndpoint(t.Context(), nil, listeners.Endpoint{
 					Service: "kerberos", Transport: transport, Address: krbAddress, Enabled: true,
 				}, limits, guard, forward)
 			}
@@ -457,7 +457,7 @@ func TestDomainClosePreservesBorrowedCredentialsAfterChildRetry(t *testing.T) {
 	})
 	cfg := owner.cfg
 	cfg.MachineService = owner.machineService
-	d, err := New(cfg)
+	d, err := New(nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,14 +522,14 @@ func (dialer domainDrainDialer) DialContext(ctx context.Context, network, addres
 func TestDomainCloseRetainsPhysicalLDAPRetirement(t *testing.T) {
 	for _, path := range []string{"candidate", "snapshot", "last-borrower"} {
 		t.Run(path, func(t *testing.T) {
-			server := ldaptest.Start(t, "drain.test", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "drain.test", func(packet *ber.Packet) []byte {
 				return ldaptest.Result(packet, ldap.ApplicationBindResponse, ldap.LDAPResultSuccess)
 			})
 			entered, released := make(chan struct{}), make(chan struct{})
 			var release sync.Once
 			unblock := func() { release.Do(func() { close(released) }) }
 			t.Cleanup(unblock)
-			client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+			client, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 				Server: server.URL, Trust: server.Trust, Isolated: true, AllowAnonymousRootBind: true,
 				Dialer: domainDrainDialer{ContextDialer: server, entered: entered, released: released},
 			})

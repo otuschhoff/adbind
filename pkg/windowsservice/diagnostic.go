@@ -13,11 +13,7 @@ func diagnosticTo(logger *logging.Logger, code string) {
 		ID: logging.EventSink, Severity: logging.SevError,
 		Component: "windowsservice", ErrorCode: code,
 	}
-	emit := logging.Emit
-	if logger != nil {
-		emit = logger.Emit
-	}
-	if err := emit(event); err != nil {
+	if err := logger.Emit(event); err != nil {
 		fmt.Fprintln(os.Stderr, "adbind service diagnostic: code=diagnostic_delivery_failed")
 	}
 }

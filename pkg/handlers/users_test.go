@@ -12,7 +12,7 @@ import (
 
 func TestPasswdReplyWireLayout(t *testing.T) {
 	production := productionQueryHandler(t)
-	legacy := NewHandler(nil, "EXAMPLE", "example.test", 33, nil)
+	legacy := NewHandler(nil, nil, "EXAMPLE", "example.test", 33, nil)
 	legacy.SetDomainObject(production.domainObj)
 	user, err := production.getUserByName("alice")
 	if err != nil || user == nil {

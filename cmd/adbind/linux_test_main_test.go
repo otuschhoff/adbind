@@ -114,7 +114,7 @@ func assertLinuxOfflineHostTrust(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(bundle) {
 		t.Fatalf("offline host CA snapshot is not bounded: %v %v", entries, err)
 	}
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{})
+	trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -100,7 +100,7 @@ func TestTicketMetadataSchemaIsolationAndErasure(t *testing.T) {
 }
 
 func TestTicketDisplayMetadataVersionIdentityAndBounds(t *testing.T) {
-	store, err := persist.Open(t.TempDir())
+	store, err := persist.Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

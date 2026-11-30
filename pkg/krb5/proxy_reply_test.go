@@ -134,6 +134,7 @@ func startProxyReplyTest(
 ) (*ProxyService, string) {
 	t.Helper()
 	service := &ProxyService{
+		logger:  nil,
 		work:    netutil.NewWork(netutil.Limits{RequestTimeout: 100 * time.Millisecond, IOTimeout: 3 * time.Second}),
 		forward: forward,
 		failed:  make(chan error, 1),

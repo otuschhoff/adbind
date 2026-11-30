@@ -51,7 +51,7 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 	var controllers []*ldaptest.Server
 	var candidates []bindCandidate
 	for index, host := range []string{"positive.example.test", "negative.example.test", "faulty.example.test"} {
-		controller := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+		controller := ldaptest.Start(nil, t, host, func(packet *ber.Packet) []byte {
 			tag := packet.Children[1].Tag
 			if tag == ldap.ApplicationSearchRequest {
 				searches.Add(1)
@@ -111,7 +111,7 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 		})
 		controllers = append(controllers, controller)
 		candidates = append(candidates, bindCandidate{dc: host, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
-			session, bindErr := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: controller.URL, Trust: controller.Trust, Dialer: controller}, identity, dn, password)
+			session, bindErr := ldapclient.BindProxyUser(ctx, nil, ldapclient.Config{Server: controller.URL, Trust: controller.Trust, Dialer: controller}, identity, dn, password)
 			if index == 1 && ldap.IsErrorWithCode(bindErr, 49) && !replicated.Load() {
 				close(negativeConfirmed)
 			}
@@ -122,7 +122,7 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 		}})
 	}
 	backend.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) { return candidates, 0, nil }
-	server, err := PrepareWithBackend(config.EffectiveListener{Address: "127.0.0.1", Transports: []string{"tcp"}, TrustedLocal: true},
+	server, err := PrepareWithBackend(nil, config.EffectiveListener{Address: "127.0.0.1", Transports: []string{"tcp"}, TrustedLocal: true},
 		config.EffectiveLDAPProxy{SearchBases: []string{"DC=example,DC=test"}, AllowedAttributes: []string{"cn"}, CacheEnabled: true, Auth: auth.policy},
 		filepath.Join(t.TempDir(), "private"), netutil.Limits{IOTimeout: 2 * time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second}, backend)
 	if err != nil {

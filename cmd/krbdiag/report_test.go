@@ -50,7 +50,7 @@ func testDiagnosticCommandReport(t *testing.T, args []string) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			run := func() (string, error) { return "fixture final report\n", test.operation }
-			command := newDiagnosticCommand(
+			command := newDiagnosticCommand(nil,
 				func(context.Context, *diagnosticProgress, string, bool) (string, error) { return run() },
 				func(context.Context, *diagnosticProgress, string, string) (string, error) { return run() },
 			)

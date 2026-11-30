@@ -44,7 +44,7 @@ func TestJoinedIdentityProtectedReadRejectsChangedAuthority(t *testing.T) {
 			if kind == "DN" {
 				entry.DN = "CN=FOREIGN,CN=Computers,DC=example,DC=test"
 			}
-			server := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 				if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 					return nil
 				}
@@ -84,7 +84,7 @@ func TestJoinedIdentityProtectedReadRejectsChangedAuthority(t *testing.T) {
 }
 
 func TestJoinedIdentityCannotUseAnonymousAuthority(t *testing.T) {
-	_, err := NewADClientContext(context.Background(), Config{AllowAnonymousRootBind: true, JoinIdentity: &keytabutil.JoinIdentity{}})
+	_, err := NewADClientContext(context.Background(), nil, Config{AllowAnonymousRootBind: true, JoinIdentity: &keytabutil.JoinIdentity{}})
 	if err == nil || !strings.Contains(err.Error(), "machine-key authentication") {
 		t.Fatal("ownership was checked without machine authentication", err)
 	}

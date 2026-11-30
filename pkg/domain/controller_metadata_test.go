@@ -19,7 +19,7 @@ func TestNativeMetadataUsesProtectedRequestScopedFacts(t *testing.T) {
 	for _, mode := range []string{"native", "mixed", "missing-capability", "wrong-owner", "wrong-dn", "invalid-mode", "missing-mode", "wrong-class", "denied", "duplicate"} {
 		t.Run(mode, func(t *testing.T) {
 			const base = "DC=testdomain,DC=local"
-			fixture := ldaptest.Start(t, "dc.testdomain.local", func(packet *ber.Packet) []byte {
+			fixture := ldaptest.Start(nil, t, "dc.testdomain.local", func(packet *ber.Packet) []byte {
 				if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				}
@@ -67,7 +67,7 @@ func TestNativeMetadataUsesProtectedRequestScopedFacts(t *testing.T) {
 				}
 				return ldaptest.Search(packet, entry)
 			})
-			client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+			client, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 				Server: fixture.URL, Trust: fixture.Trust, Dialer: fixture, BaseDN: base,
 				Isolated: true, AllowAnonymousRootBind: true,
 			})

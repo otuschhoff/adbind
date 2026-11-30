@@ -186,11 +186,11 @@ func (b *Backend) cacheLookup(scope, key [32]byte, q Query, negativeTTL time.Dur
 	return ldapcache.QuerySnapshot{}, false
 }
 
-func cachedResult(snapshot ldapcache.QuerySnapshot) (*readResult, error) {
+func cachedResult(appLogger *logging.Logger, snapshot ldapcache.QuerySnapshot) (*readResult, error) {
 	if snapshot.Code != 0 {
 		return nil, denied(snapshot.Code, "cached directory object not found")
 	}
-	return &readResult{result: ldapcache.CloneResult(snapshot.Result)}, nil
+	return &readResult{logger: appLogger, result: ldapcache.CloneResult(snapshot.Result)}, nil
 }
 
 type cacheMiss struct {
@@ -288,7 +288,7 @@ func (b *Backend) storeCacheMiss(worker context.Context, user *authorization, op
 	}
 	current, currentGeneration, currentDirectoryRevision, scopeErr := b.cacheScope(options, user)
 	if scopeErr != nil || current != miss.scope || currentGeneration != miss.generation {
-		logging.Warnf("[LDAP-PROXY] Directory lookup invalidated: pool_changed=%t directory_revision=%d->%d policy_generation=%d authority_invalid=%t",
+		b.logger.Warnf("[LDAP-PROXY] Directory lookup invalidated: pool_changed=%t directory_revision=%d->%d policy_generation=%d authority_invalid=%t",
 			currentGeneration != miss.generation, miss.directoryRevision, currentDirectoryRevision, options.generation, scopeErr != nil)
 		return nil, denied(52, "directory cache generation changed during lookup")
 	}
@@ -311,7 +311,7 @@ func (b *Backend) checkedCachedResult(ctx context.Context, scope [32]byte, optio
 	if err != nil || current != scope || b.cache.Revision() != snapshot.Revision {
 		return nil, denied(52, "directory cache context changed")
 	}
-	return cachedResult(snapshot)
+	return cachedResult(b.logger, snapshot)
 }
 
 func (b *Backend) configureCache(policy ldapcache.Policy, now func() time.Time) error {

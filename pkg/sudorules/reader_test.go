@@ -96,7 +96,7 @@ func sourceEntry(name string) *ldap.Entry {
 
 func TestSudoCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 	session := &sourceSession{entries: []*ldap.Entry{sourceEntry("a")}}
-	records, err := Read(t.Context(), session, sourceBase)
+	records, err := Read(t.Context(), nil, session, sourceBase)
 	if err != nil || len(records) != 1 || session.scans != 2 {
 		t.Fatal(records, err)
 	}
@@ -108,7 +108,7 @@ func TestSudoCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 		t.Fatal("source not detached")
 	}
 	empty := &sourceSession{}
-	if records, err := Read(t.Context(), empty, sourceBase); err != nil || len(records) != 0 || empty.scans != 2 {
+	if records, err := Read(t.Context(), nil, empty, sourceBase); err != nil || len(records) != 0 || empty.scans != 2 {
 		t.Fatal("absence without complete source", records, err)
 	}
 }
@@ -155,7 +155,7 @@ func TestSudoSourceFailuresNeverReturnPartialRules(t *testing.T) {
 			case "invalid-time":
 				entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{Name: "sudoNotAfter", Values: []string{"bad"}})
 			}
-			if records, err := Read(t.Context(), session, sourceBase); records != nil || err == nil {
+			if records, err := Read(t.Context(), nil, session, sourceBase); records != nil || err == nil {
 				t.Fatal("source failure became policy/absence", records, err)
 			}
 			if session.scans > directoryquery.MaxScans {

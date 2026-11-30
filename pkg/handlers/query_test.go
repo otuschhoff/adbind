@@ -25,7 +25,7 @@ func closeHandlerFixture(t *testing.T, closeResource func() error) {
 
 func productionQueryHandler(t *testing.T) *Handler {
 	t.Helper()
-	stores := new(persist.Owner)
+	stores := persist.NewOwner(nil)
 	if _, err := stores.Open(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
@@ -45,15 +45,15 @@ func productionQueryHandler(t *testing.T) *Handler {
 		}),
 	}
 	for _, entry := range entries {
-		if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	d, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	d, err := domain.New(nil, domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := NewDomainHandler(d, &authSpy{}, "EXAMPLE", "example.test", 33, nil)
+	h, err := NewDomainHandler(nil, d, &authSpy{}, "EXAMPLE", "example.test", 33, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestProductionQueryRoutingPreservesQualifiersAndMemberships(t *testing.T) {
 
 func TestCompatibilityPointLookupWireParity(t *testing.T) {
 	production := productionQueryHandler(t)
-	legacy := NewHandler(nil, "EXAMPLE", "example.test", 33, nil)
+	legacy := NewHandler(nil, nil, "EXAMPLE", "example.test", 33, nil)
 	legacy.SetDomainObject(production.domainObj)
 	nameRequest := func(name string) protocol.WinbinddRequest {
 		field := make([]byte, 256)

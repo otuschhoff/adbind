@@ -24,7 +24,7 @@ func TestSIDLookupErrorsAndMalformedResults(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, cause := range []error{context.Canceled, errors.New("directory unavailable")} {
-				l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return nil, cause }), "DC=test", "")
+				l := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return nil, cause }), "DC=test", "")
 				if err := test.get(l); !errors.Is(err, cause) {
 					t.Fatalf("cause lost: %v", err)
 				}
@@ -36,7 +36,7 @@ func TestSIDLookupErrorsAndMalformedResults(t *testing.T) {
 				{Entries: []*ldap.Entry{ldap.NewEntry("CN=a", nil), ldap.NewEntry("CN=b", nil)}},
 				{Entries: []*ldap.Entry{ldap.NewEntry("CN=a", nil)}},
 			} {
-				l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "DC=test", "")
+				l := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }), "DC=test", "")
 				if err := test.get(l); err == nil {
 					t.Fatalf("malformed or ambiguous identity accepted: %+v", result)
 				}
@@ -51,7 +51,7 @@ func TestTokenMembershipFailsClosedAtEveryStage(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			cause := errors.New("token read unavailable")
 			calls := 0
-			l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+			l := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 				calls++
 				entry := ldap.NewEntry("CN=alice,DC=test", map[string][]string{"objectSid": {target}, "tokenGroups": {"S-1-5-43"}})
 				result := &ldap.SearchResult{Entries: []*ldap.Entry{entry}}
@@ -89,7 +89,7 @@ func TestTokenMembershipFailsClosedAtEveryStage(t *testing.T) {
 func TestSIDNameValidControlsAndEscaping(t *testing.T) {
 	raw := string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 42, 0, 0, 0})
 	for _, class := range []string{"user", "group", "USER", "GROUP"} {
-		l := NewLookup(membershipSearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		l := NewLookup(nil, membershipSearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			if r.BaseDN != "DC=test" || r.Scope != ldap.ScopeWholeSubtree ||
 				(r.Filter != "(objectSid=S-1-5-42)" && r.Filter != "(sAMAccountName=ali\\2ace)") {
 				t.Errorf("lookup request: %+v", r)
@@ -113,7 +113,7 @@ func TestSIDNameValidControlsAndEscaping(t *testing.T) {
 func TestTokenIdentityValidationAndDNFallback(t *testing.T) {
 	for _, scenario := range []string{"foreign-sid", "invalid-dn", "missing-dn", "fallback-dn", "no-aliases", "invalid-input"} {
 		calls := 0
-		l := NewLookup(membershipSearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		l := NewLookup(nil, membershipSearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			calls++
 			dn, sid := "CN=alice,DC=test", "S-1-5-42"
 			if calls == 1 {
@@ -166,7 +166,7 @@ func TestAliasExpansionFailureAndValidControls(t *testing.T) {
 	} {
 		calls := 0
 		cause := errors.New("alias read failed")
-		l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+		l := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 			calls++
 			if calls < 3 {
 				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=alice,DC=test",
@@ -237,7 +237,7 @@ func TestTokenMembershipBinaryTextAndDeduplication(t *testing.T) {
 	target := "S-1-5-42"
 	raw := string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 43, 0, 0, 0})
 	for _, tokens := range [][]string{nil, {raw, "S-1-5-43", target}} {
-		l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+		l := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=alice,DC=test",
 				map[string][]string{"objectSid": {target}, "tokenGroups": tokens})}}, nil
 		}), "DC=test", "")
@@ -252,7 +252,7 @@ func TestTokenMembershipBinaryTextAndDeduplication(t *testing.T) {
 }
 
 func TestMembershipAndLookupAttributeNamesAreCaseInsensitive(t *testing.T) {
-	l := NewLookup(membershipSearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	l := NewLookup(nil, membershipSearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if strings.Contains(r.Filter, "objectClass=group") {
 			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=devs,DC=test", map[string][]string{
 				"OBJECTSID": {"S-1-5-43"}, "GROUPTYPE": {"-2147483644"},
@@ -275,7 +275,7 @@ func TestMembershipAndLookupAttributeNamesAreCaseInsensitive(t *testing.T) {
 
 func TestTokenDNFallbackRejectsAmbiguity(t *testing.T) {
 	calls := 0
-	l := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+	l := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		calls++
 		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{
 			"objectSid": {"S-1-5-42"}, "distinguishedName": {"CN=alice,DC=test", "CN=bob,DC=test"},

@@ -13,7 +13,7 @@ import (
 
 func TestLinuxCachePeerRefusesUnimplementedMetadata(t *testing.T) {
 	peer := &linuxCachePeer{}
-	server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 		return peer.reply(packet, "machine")
 	})
 	conn, err := ldap.DialURL(server.URL)

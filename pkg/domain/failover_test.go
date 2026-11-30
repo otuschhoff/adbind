@@ -137,9 +137,9 @@ func TestWithLDAPFailoverReturnsParallelSuccess(t *testing.T) {
 type errString string
 
 func newFailoverDomain() (*Domain, error) {
-	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err == nil {
-		d.router = dcrouter.NewRouter()
+		d.router = dcrouter.NewRouter(nil)
 	}
 	return d, err
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const publicKeyOID = "1.3.6.1.4.1.24552.500.1.1.1.13"
@@ -41,17 +42,17 @@ func hostProfile() directoryquery.Profile {
 
 // ReadUsers reads explicit keys under base through a current protected
 // machine session, excluding computer entries from the user projection.
-func ReadUsers(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
-	return read(ctx, session, base, false)
+func ReadUsers(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Record, error) {
+	return read(ctx, appLogger, session, base, false)
 }
 
 // ReadHosts reads explicit keys and aliases from computer entries under
 // base through a current protected machine session.
-func ReadHosts(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
-	return read(ctx, session, base, true)
+func ReadHosts(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Record, error) {
+	return read(ctx, appLogger, session, base, true)
 }
 
-func read(ctx context.Context, session directoryquery.Session, base string, host bool) ([]Record, error) {
+func read(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string, host bool) ([]Record, error) {
 	if ctx == nil || session == nil {
 		return nil, errors.New("SSH source requires context and protected machine session")
 	}
@@ -72,7 +73,7 @@ func read(ctx context.Context, session directoryquery.Session, base string, host
 	if host {
 		profile, nameAttribute, validate = hostProfile(), "dNSHostName", ValidateHosts
 	}
-	records, err := directoryquery.Read(ctx, session, base, profile, func(entry *ldap.Entry) (*Record, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, base, profile, func(entry *ldap.Entry) (*Record, error) {
 		return projectRecord(entry, nameAttribute, host, validate)
 	})
 	if err != nil {

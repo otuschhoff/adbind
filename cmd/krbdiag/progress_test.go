@@ -32,7 +32,7 @@ func TestProgressOrderingAndSeal(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, kt, _ := diagnosticKDCFixture(t, "127.0.0.1:88", 1)
-	cl, err := newDiagnosticKerberos("fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
+	cl, err := newDiagnosticKerberos(nil, "fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestFirstProgressFailureStopsConfiguration(t *testing.T) {
 			t.Parallel()
 			sinkErr := errors.New("failed progress sink")
 			out := &progressTestWriter{err: sinkErr, calls: 0}
-			cmd := newDiagnosticCommand(runLegacyDiscovery, runTGS)
+			cmd := newDiagnosticCommand(nil, runLegacyDiscovery, runTGS)
 			cmd.SetErr(out)
 			args := []string{mode, configFlag, "nonexistent-config.yaml"}
 			if mode == tgsMode {
@@ -81,10 +81,10 @@ func TestKerberosProgressFailureStopsFallbackAndJoinsCleanup(t *testing.T) {
 	operationErr := errors.New("fixture operation failed")
 	cleanupErr := errors.New("fixture cleanup failed")
 	attempts := 0
-	cmd := newDiagnosticCommand(runLegacyDiscovery,
+	cmd := newDiagnosticCommand(nil, runLegacyDiscovery,
 		func(ctx context.Context, progress *diagnosticProgress, _, _ string) (_ string, err error) {
 			cfg, kt, _ := diagnosticKDCFixture(t, "127.0.0.1:88", 1)
-			cl, err := newDiagnosticKerberos("fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
+			cl, err := newDiagnosticKerberos(nil, "fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
 			if err != nil {
 				return "", err
 			}
@@ -135,10 +135,10 @@ func TestDestroyProgressFailureSuppressesSuccess(t *testing.T) {
 	t.Parallel()
 	sinkErr := errors.New("destroy log failed")
 	out := &progressTestWriter{err: sinkErr, calls: 0}
-	cmd := newDiagnosticCommand(runLegacyDiscovery,
+	cmd := newDiagnosticCommand(nil, runLegacyDiscovery,
 		func(_ context.Context, progress *diagnosticProgress, _, _ string) (string, error) {
 			cfg, kt, _ := diagnosticKDCFixture(t, "127.0.0.1:88", 1)
-			cl, err := newDiagnosticKerberos("fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
+			cl, err := newDiagnosticKerberos(nil, "fixture", "EXAMPLE.TEST", kt, cfg, progress.client)
 			if err != nil {
 				return "", err
 			}

@@ -29,7 +29,7 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	domain, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestRefreshPreservesGroupTypeForInventory(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("cached group found = %t, error = %v", found, err)
 	}
-	if isEligibleListGroupRecord(rec) || !slices.Equal(rec.Attributes["grouptype"], []string{distribution}) {
+	if isEligibleListGroupRecord(nil, rec) || !slices.Equal(rec.Attributes["grouptype"], []string{distribution}) {
 		t.Errorf("refreshed distribution group = %v; want persisted type and inventory exclusion", rec.Attributes)
 	}
 }
@@ -153,7 +153,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			domain, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +164,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				t.Fatal(checkpointErr)
 			}
 			oldDN := "CN=old," + domain.baseDN
-			if saveErr := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshProjection()); saveErr != nil {
+			if saveErr := (ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshProjection()); saveErr != nil {
 				t.Fatal(saveErr)
 			}
 			if scenario == corruptTombstoneIndex {
@@ -594,7 +594,7 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	domain, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	domain, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}

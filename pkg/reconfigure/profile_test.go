@@ -75,7 +75,7 @@ logging:
 		t.Fatal(configWriteErr)
 	}
 	topology := "synthetic-topology-v1"
-	source := FileSource(path, nil, func() any { return topology })
+	source := FileSource(nil, path, nil, func() any { return topology })
 	previous, err := source(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -155,19 +155,19 @@ func TestWindowsFileSourceMissingOrInactiveInputs(t *testing.T) {
 	if err := os.WriteFile(path, []byte(disabled), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FileSource(path, nil, nil)(context.Background()); err != nil {
+	if _, err := FileSource(nil, path, nil, nil)(context.Background()); err != nil {
 		t.Fatal("inactive TLS inputs unnecessarily read", err)
 	}
 	if err := os.Remove(key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FileSource(path, nil, nil)(context.Background()); err == nil {
+	if _, err := FileSource(nil, path, nil, nil)(context.Background()); err == nil {
 		t.Fatal("missing keytab silently accepted")
 	}
 	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FileSource(path, nil, nil)(context.Background()); err == nil {
+	if _, err := FileSource(nil, path, nil, nil)(context.Background()); err == nil {
 		t.Fatal("unprovisioned keytab silently accepted")
 	}
 }
@@ -220,7 +220,7 @@ func TestWindowsFileSourceRejectsUnsafeKeytabIdentity(t *testing.T) {
 			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if result, err := FileSource(path, nil, nil)(context.Background()); err == nil || !strings.Contains(err.Error(), test.errorText) || result.Config != nil {
+			if result, err := FileSource(nil, path, nil, nil)(context.Background()); err == nil || !strings.Contains(err.Error(), test.errorText) || result.Config != nil {
 				t.Fatal("unsafe keytab yielded a configuration snapshot", err)
 			}
 		})

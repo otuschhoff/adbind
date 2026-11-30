@@ -8,7 +8,7 @@ import (
 )
 
 func TestCompleteInventoryCapsRequestedPageAllocation(t *testing.T) {
-	q := NewQueryExecutor(identitySearcher(func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	q := NewQueryExecutor(nil, identitySearcher(func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		page, ok := ldap.FindControl(request.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
 		if !ok || page.PagingSize != 2 {
 			t.Fatalf("unbounded page size: %v", request.Controls)
@@ -24,7 +24,7 @@ func TestCompleteInventoryBoundsAndPartialPages(t *testing.T) {
 	for _, scenario := range []string{"empty", "records", "bytes", "referral", "second-page-error", "two-pages"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
-			q := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+			q := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 				calls++
 				entry := ldap.NewEntry("CN=alice,DC=test", map[string][]string{"sAMAccountName": {"alice"}})
 				result := &ldap.SearchResult{Entries: []*ldap.Entry{entry}}

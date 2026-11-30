@@ -33,8 +33,8 @@ func TestLiveJoinedHostOwnershipReadOnly(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	opts.routing = dcrouter.NewOwner()
-	opts.resolver = newJoinResolver(opts.routing, domain)
+	opts.routing = dcrouter.NewOwner(nil)
+	opts.resolver = newJoinResolver(nil, opts.routing, domain)
 	if discoveryErr := discovery.EnsureDomainDiscovered(opts.routing, domain, opts.resolver); discoveryErr != nil {
 		t.Fatal(discoveryErr)
 	}
@@ -43,7 +43,7 @@ func TestLiveJoinedHostOwnershipReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	baseDN := "DC=" + strings.ReplaceAll(domain, ".", ",DC=")
-	entry, err := verifyProtectedComputerIdentity(ctx, opts, url, ldapHost, path, baseDN)
+	entry, err := verifyProtectedComputerIdentity(ctx, nil, opts, url, ldapHost, path, baseDN)
 	if err != nil {
 		t.Fatal(err)
 	}

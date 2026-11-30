@@ -16,14 +16,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
-func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts linuxRuntimeOptions,
+func runLinuxRuntime(appLogger *logging.Logger, cmd *cobra.Command, path string, cfg *config.Config, opts linuxRuntimeOptions,
 	template ldapclient.Config, bootstrap domain.BootstrapOptions, spn, fallback string,
 	authRace, passwordCache, logDuration, logStats bool, statsInterval time.Duration,
 ) (err error) {
@@ -32,6 +31,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 		return fmt.Errorf("resolve daemon configuration path: %w", err)
 	}
 	opts.ConfigPath = path
+	opts.StartupLogger = appLogger
 	if template.AllowAnonymousRootBind {
 		return errors.New("--ldap-anonymous-root-bind is unsupported in the shared runtime; a protected generation must positively authenticate")
 	}
@@ -50,14 +50,10 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	}
 	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	opts.Routing = dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
-	if bootstrap.DebugDCRouter {
-		opts.Routing.SetDCRouterDebug(true)
-	}
-	opts.Source = checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(path, override, func() any {
-		return runtimeTopology(opts.Routing)
+	startupSource := checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(appLogger, path, override, func() any {
+		return runtimeTopology(nil)
 	}), checkRisk)
-	initial, err := opts.Source(runCtx)
+	initial, err := startupSource(runCtx)
 	if err != nil {
 		return fmt.Errorf("validate Linux runtime input: %w", err)
 	}
@@ -67,7 +63,15 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	cfg = initial.Config
 	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
 	bootstrap.ExternalInfrastructure = true
+	runtimeSource := startupSource
+	opts.Source = func(ctx context.Context) (reconfigure.Snapshot, error) { return runtimeSource(ctx) }
 	opts.Factory = func(engine *linuxEngine) reconfigure.Prepare {
+		runtimeSource = checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(engine.logger, path, override, func() any {
+			return runtimeTopology(engine.routing)
+		}), checkRisk)
+		if bootstrap.DebugDCRouter {
+			engine.routing.SetDCRouterDebug(true)
+		}
 		bootstrap.Resolver = engine.resolver
 		bootstrap.Routing = engine.routing
 		template.Metrics = engine.metrics
@@ -77,7 +81,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 		bootstrap.CacheWriter = template.CacheWriter
 		template.Records = &engine.records
 		bootstrap.Records = template.Records
-		return generationFactory(template, bootstrap, nil, engine.host, logDuration, logStats, statsInterval,
+		return generationFactory(engine.logger, template, bootstrap, nil, engine.host, logDuration, logStats, statsInterval,
 			engine.state, engine.infrastructureReadiness, &engine.enumeration)
 	}
 	hup := make(chan os.Signal, 1)

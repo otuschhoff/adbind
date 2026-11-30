@@ -13,6 +13,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -32,7 +33,7 @@ type provisioningTransport struct {
 
 // ValidateProvisioningLDAP independently logs in with candidate keys and runs
 // the directory proof over mutually authenticated AES GSS confidentiality.
-func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, data []byte, proof func(*ldap.Conn) error) (retErr error) {
+func ValidateProvisioningLDAP(ctx context.Context, appLogger *logging.Logger, account, realm, dc string, data []byte, proof func(*ldap.Conn) error) (retErr error) {
 	if ctx == nil || proof == nil || len(data) == 0 || len(data) > 65536 {
 		return errors.New("bounded candidate keys and directory proof required")
 	}
@@ -51,7 +52,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 		return errors.New("candidate must contain exactly the confirmed AES256 machine key")
 	}
 	config := krbconfig.New()
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(appLogger)
 	builder.EnsureTGSOptions(config)
 	config.LibDefaults.DefaultRealm = realm
 	config.LibDefaults.Canonicalize = false
@@ -190,7 +191,7 @@ func scanAES256Hints(info types.ETypeInfo2, found bool) (bool, error) {
 // DeriveProvisioningKeytab uses the selected DC's explicit salt, verifies the
 // resulting AS reply, and emits only that proven AES256 machine key. It never
 // guesses an AD computer salt or writes a local artifact.
-func DeriveProvisioningKeytab(ctx context.Context, account, realm, dc string, kvno uint32, password []byte) ([]byte, error) {
+func DeriveProvisioningKeytab(ctx context.Context, appLogger *logging.Logger, account, realm, dc string, kvno uint32, password []byte) ([]byte, error) {
 	if ctx == nil || ctx.Err() != nil || kvno == 0 || len(password) < 32 ||
 		account == "" || !strings.HasSuffix(account, "$") || strings.ContainsAny(account, `/@\`+"\x00\r\n") ||
 		realm == "" || realm != strings.ToUpper(realm) || dc == "" ||
@@ -199,7 +200,7 @@ func DeriveProvisioningKeytab(ctx context.Context, account, realm, dc string, kv
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(appLogger)
 	config := krbconfig.New()
 	builder.EnsureTGSOptions(config)
 	config.LibDefaults.DefaultRealm = realm

@@ -19,12 +19,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // Handler implements the RequestHandler interface and processes winbindd commands.
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
+	logger *logging.Logger
+
 	*handlerState
 	adClient    *ldapclient.ADClient
 	domainObj   *domain.Domain
@@ -999,8 +1002,8 @@ func (h *Handler) gidToSID(gid uint32) (string, error) {
 }
 
 // NewHandler is the legacy/replay constructor. Production uses NewDomainHandler.
-func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
-	h := &Handler{adClient: adClient, handlerState: &handlerState{
+func NewHandler(appLogger *logging.Logger, adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
+	h := &Handler{logger: appLogger, adClient: adClient, handlerState: &handlerState{
 		domain:          domain,
 		dnsDomain:       dnsDomain,
 		protocolVersion: protocolVersion,
@@ -1012,14 +1015,14 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 }
 
 // NewDomainHandler constructs a production handler owned by a protected domain and authentication backend.
-func NewDomainHandler(owner *domain.Domain, auth AuthBackend, netbios, dnsDomain string, version int, cfg *config.Config) (*Handler, error) {
+func NewDomainHandler(appLogger *logging.Logger, owner *domain.Domain, auth AuthBackend, netbios, dnsDomain string, version int, cfg *config.Config) (*Handler, error) {
 	if owner == nil || auth == nil {
 		return nil, fmt.Errorf("production handler requires Domain read ownership and an auth backend")
 	}
 	if cfg != nil {
 		cfg = cfg.Snapshot()
 	}
-	handler := NewHandler(nil, netbios, dnsDomain, version, cfg)
+	handler := NewHandler(appLogger, nil, netbios, dnsDomain, version, cfg)
 	handler.authBackend = auth
 	handler.semantic = true
 	handler.SetDomainObject(owner)
@@ -1039,7 +1042,7 @@ func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.Wi
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start winbind request: %w", err)
 	}
-	scoped := &Handler{handlerState: h.handlerState, queries: h.queries, queryErr: h.queryErr, requestCtx: ctx, semantic: h.semantic}
+	scoped := &Handler{logger: h.logger, handlerState: h.handlerState, queries: h.queries, queryErr: h.queryErr, requestCtx: ctx, semantic: h.semantic}
 	if h.adClient != nil {
 		scoped.adClient = h.adClient.WithContext(ctx)
 	}
@@ -1058,8 +1061,8 @@ func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.Wi
 }
 
 // NewHandlerWithLDAP creates a new Handler with an injected LDAP client.
-func NewHandlerWithLDAP(adClient *ldapclient.ADClient, ldapClient adldap.Client, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
-	h := NewHandler(adClient, domain, dnsDomain, protocolVersion, cfg)
+func NewHandlerWithLDAP(appLogger *logging.Logger, adClient *ldapclient.ADClient, ldapClient adldap.Client, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
+	h := NewHandler(appLogger, adClient, domain, dnsDomain, protocolVersion, cfg)
 	h.ldapClient = ldapClient
 	return h
 }

@@ -35,7 +35,7 @@ func (info setupFileInfo) Sys() any      { return &syscall.Stat_t{Uid: info.uid}
 
 func fakeSocketSetup(t *testing.T, limits netutil.Limits) (*Server, *setupTestListener, map[string]bool) {
 	t.Helper()
-	s, err := NewServerWithLimits("/fixture/winbind", &mockHandler{}, limits, nil)
+	s, err := NewServerWithLimits(nil, "/fixture/winbind", &mockHandler{}, limits, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestSocketProbeCancellationInterruptsRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- probeWinbinddNull(ctx, path) }()
+	go func() { done <- probeWinbinddNull(ctx, nil, path) }()
 	conn, err := listener.Accept()
 	if err != nil {
 		t.Fatal(err)
@@ -359,7 +359,7 @@ func TestSocketSetupSuccessAndPreboundCompatibility(t *testing.T) {
 	if stopErr := s.Stop(); stopErr != nil || files[s.socketPath] || !files["/fixture"] {
 		t.Fatalf("cleanup removed unowned directory or retained socket: %v %v", stopErr, files)
 	}
-	prebound, err := NewServerWithListener("", &mockHandler{}, &setupTestListener{})
+	prebound, err := NewServerWithListener(nil, "", &mockHandler{}, &setupTestListener{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestSocketCleanupPreservesIndependentErrors(t *testing.T) {
 	}
 	closeErr := errors.New("synthetic close failure")
 	listener := &setupTestListener{closeErr: closeErr}
-	s, err := NewServerWithListener(filepath.Join(dir, "winbind"), &mockHandler{}, listener)
+	s, err := NewServerWithListener(nil, filepath.Join(dir, "winbind"), &mockHandler{}, listener)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,7 +23,7 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			var passwords, searches atomic.Int32
 			entered := make(chan struct{}, 1)
-			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 				if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 					dn, password, err := ldaptest.BindPassword(packet)
 					if err != nil {
@@ -60,7 +60,7 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 				}
 				return ldaptest.Search(packet, entry)
 			})
-			client, err := NewADClientContext(t.Context(), Config{
+			client, err := NewADClientContext(t.Context(), nil, Config{
 				Server: server.URL, Trust: server.Trust, Dialer: server, BaseDN: contractBaseDN,
 				Isolated: true, AllowAnonymousRootBind: true,
 			})
@@ -74,7 +74,7 @@ func TestAuthenticationPublicContracts(t *testing.T) {
 			}
 			dials, closes := countAuthenticationBindSockets(client, server, closeErr)
 			if scenario == "trust" {
-				trust, trustErr := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, testcert.NewAuthority(t, nil).PEM())
+				trust, trustErr := ldaptransport.NewTrustFromPEM(nil, ldaptransport.Policy{}, testcert.NewAuthority(t, nil).PEM())
 				if trustErr != nil {
 					t.Fatal(trustErr)
 				}

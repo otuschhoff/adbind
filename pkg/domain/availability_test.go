@@ -182,7 +182,7 @@ func newAvailabilityFixture(t testing.TB, count int, policy ldapcache.Policy) *a
 
 func availabilityDomain(t testing.TB, name string, cache *ldapcache.State) *Domain {
 	t.Helper()
-	d, err := New(Config{
+	d, err := New(nil, Config{
 		DNSDomain: name, KerberosKeytab: "unused", KerberosPrincipal: "unused",
 		ExternalInfrastructure: true, CacheWriter: ldapcache.Writer{State: cache},
 	})

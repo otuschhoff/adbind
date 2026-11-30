@@ -11,6 +11,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // Session exposes the protected directory lifecycle needed for a netgroup census.
@@ -23,7 +24,7 @@ type sourceEntry struct {
 
 // Read shares the protected complete census with other directory query families.
 // It never retains a protocol-specific object or negative cache.
-func Read(ctx context.Context, session Session, baseDN, name string) ([]Triple, error) {
+func Read(ctx context.Context, appLogger *logging.Logger, session Session, baseDN, name string) ([]Triple, error) {
 	if ctx == nil || session == nil || !ValidName(name) || len(baseDN) > directoryquery.MaxDNBytes {
 		return nil, invalid("netgroup source request")
 	}
@@ -33,7 +34,7 @@ func Read(ctx context.Context, session Session, baseDN, name string) ([]Triple, 
 	}
 	dc, identity := session.DC(), session.Identity()
 	profile := sourceProfile()
-	records, err := directoryquery.Read(ctx, session, baseDN, profile, func(entry *ldap.Entry) (sourceEntry, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, baseDN, profile, func(entry *ldap.Entry) (sourceEntry, error) {
 		records, parseErr := parseEntries([]*ldap.Entry{entry}, base, profile)
 		if parseErr != nil {
 			return sourceEntry{}, parseErr

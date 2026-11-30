@@ -18,7 +18,7 @@ import (
 
 func TestAutomountLeaseFencesPublicationWithoutBlockingIdentity(t *testing.T) {
 	path, _, _ := linuxSourceFixture(t)
-	snapshot, err := LinuxFileSource(path, nil, nil)(t.Context())
+	snapshot, err := LinuxFileSource(nil, path, nil, nil)(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

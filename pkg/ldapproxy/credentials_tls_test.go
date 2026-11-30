@@ -16,18 +16,18 @@ import (
 func TestCredentialsActualTLSFailureDoesNotFallbackOrSubmitPassword(t *testing.T) {
 	b, a, clock, _ := credentialFixture(t)
 	var submissions atomic.Int32
-	dc := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+	dc := ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 			submissions.Add(1)
 			return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 		}
 		return nil
 	})
-	wrong := ldaptest.Start(t, "other.example.test", func(*ber.Packet) []byte { return nil })
+	wrong := ldaptest.Start(nil, t, "other.example.test", func(*ber.Packet) []byte { return nil })
 	trust := dc.Trust
 	b.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) {
 		return []bindCandidate{{dc: "dc.example.test", bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
-			session, err := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: dc.URL, Trust: trust, Dialer: dc}, identity, dn, password)
+			session, err := ldapclient.BindProxyUser(ctx, nil, ldapclient.Config{Server: dc.URL, Trust: trust, Dialer: dc}, identity, dn, password)
 			if err != nil {
 				return nil, err
 			}

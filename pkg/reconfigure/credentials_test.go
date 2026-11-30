@@ -16,7 +16,7 @@ func TestSSPISourceRejectsBeforeInputRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, override := range []func(*config.Config){nil, func(cfg *config.Config) { cfg.Kerberos.Keytab = "nonexistent-private.keytab" }} {
-		snapshot, err := FileSource(path, override, nil)(t.Context())
+		snapshot, err := FileSource(nil, path, override, nil)(t.Context())
 		if snapshot.Config != nil || err == nil || (override == nil && !errors.Is(err, credentialbackend.ErrUnavailable)) {
 			t.Fatal("SSPI source attempted private inputs or accepted overrides", err)
 		}

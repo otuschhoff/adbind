@@ -12,7 +12,7 @@ import (
 )
 
 func TestSSPIProxyFactoryRejectsBeforeCreatingOwners(t *testing.T) {
-	cfg, err := config.ParseConfigPlan([]byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {credential_backend: sspi}\n"))
+	cfg, err := config.ParseConfigPlan(nil, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {credential_backend: sspi}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

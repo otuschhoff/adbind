@@ -33,7 +33,7 @@ func TestProxyEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			guard := new(netutil.LoopGuard)
-			service, err := StartProxyEndpoint(context.Background(), listeners.Endpoint{Service: "kerberos", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, guard, func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil })
+			service, err := StartProxyEndpoint(context.Background(), nil, listeners.Endpoint{Service: "kerberos", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, guard, func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil })
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -2,6 +2,10 @@
 
 package main
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
 
-func addPlatformCommands(*cobra.Command) {}
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+func addPlatformCommands(*logging.Logger, *cobra.Command) {}

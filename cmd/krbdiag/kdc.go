@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
@@ -43,11 +44,11 @@ type diagnosticKDCTransport struct {
 	wireErr error
 }
 
-func newDiagnosticKerberos(user, realm string, kt *keytab.Keytab, cfg *krbconfig.Config, logger *log.Logger) (*diagnosticKerberos, error) {
+func newDiagnosticKerberos(appLogger *logging.Logger, user, realm string, kt *keytab.Keytab, cfg *krbconfig.Config, logger *log.Logger) (*diagnosticKerberos, error) {
 	copyConfig := *cfg
 	copyConfig.Realms = slices.Clone(cfg.Realms)
 	cfg = &copyConfig
-	krb5.NewConfigBuilder().EnsureTGSOptions(cfg)
+	krb5.NewConfigBuilder(appLogger).EnsureTGSOptions(cfg)
 	transport := &diagnosticKDCTransport{routes: slices.Clone(cfg.Realms), preference: cfg.LibDefaults.UDPPreferenceLimit}
 	for i, route := range transport.routes {
 		if len(route.KDC) != 1 {

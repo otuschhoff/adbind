@@ -8,7 +8,6 @@ import (
 	"time"
 
 	routeadapter "github.com/otuschhoff/adbind/ad/compat/router"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -126,7 +125,7 @@ func (o *Owner) restorePersistedSite(siteSnap persistedSiteState, resolver Disco
 		o.UpdateRouterSite(domain, o.GetDomainRouter(domain), resolver)
 	}
 
-	logging.Infof("[DCROUTER] Restored site state from persistent cache")
+	o.logger.Infof("[DCROUTER] Restored site state from persistent cache")
 }
 
 func (o *Owner) restorePersistedRouters(snapshots []persistedRouter) {
@@ -136,7 +135,7 @@ func (o *Owner) restorePersistedRouters(snapshots []persistedRouter) {
 		if domain == "" {
 			continue
 		}
-		r := newRouter(domain, false, o)
+		r := newRouter(o.logger, domain, false, o)
 		r.Restore(persistedRouteState(domain, snap))
 		restored[domain] = r
 	}
@@ -148,7 +147,7 @@ func (o *Owner) restorePersistedRouters(snapshots []persistedRouter) {
 	}
 	o.mu.Unlock()
 
-	logging.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
+	o.logger.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
 }
 
 func persistedRouteState(domain string, snap persistedRouter) routeadapter.State {

@@ -22,7 +22,7 @@ func TestCanceledTraceCommand(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			var out bytes.Buffer
-			cmd := newCommand()
+			cmd := newCommand(nil)
 			cmd.SetArgs(args)
 			cmd.SetOut(&out)
 			cmd.SetErr(io.Discard)

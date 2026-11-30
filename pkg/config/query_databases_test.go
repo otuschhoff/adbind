@@ -17,14 +17,14 @@ func TestDatabasePoliciesAndExactAdditiveAdmission(t *testing.T) {
 			"{enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=child,DC=example,DC=test'}", "{schema: rfc2307-ad, custom: guessed}",
 		} {
 			body := strings.Replace(netgroupPlan("{}"), "  netgroups: {}", "  "+family+": "+policy, 1)
-			if _, err := ParseOfflineConfigPlan([]byte(body)); err == nil {
+			if _, err := ParseOfflineConfigPlan(nil, []byte(body)); err == nil {
 				t.Fatal("invalid database source accepted", family, policy)
 			}
 		}
 		body := strings.Replace(netgroupPlan("{}"), "  netgroups: {}", "  "+family+": {enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=example,DC=test'}", 1)
 		for _, budget := range []int64{(4 << 20) - 1, 4 << 20} {
 			input := fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget) + body
-			cfg, err := ParseOfflineConfigPlan([]byte(input))
+			cfg, err := ParseOfflineConfigPlan(nil, []byte(input))
 			if (err == nil) != (budget == 4<<20) {
 				t.Fatal("database reservation mismatch", family, budget, err)
 			}
@@ -46,7 +46,7 @@ func TestDatabasePoliciesAndExactAdditiveAdmission(t *testing.T) {
 			}
 		}
 		native := strings.Replace(body, "kind: sssd-nss", "kind: winbind", 1)
-		cfg, err := ParseOfflineConfigPlan([]byte("service_limits: {max_bytes: 2097152}\n" + native))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte("service_limits: {max_bytes: 2097152}\n"+native))
 		if err != nil {
 			t.Fatal("native endpoint inherited NSS database reservation", err)
 		}
@@ -59,7 +59,7 @@ func TestDatabasePoliciesAndExactAdditiveAdmission(t *testing.T) {
 	body = strings.Replace(body, "  endpoints:", "  enumeration: {enabled: true}\n  services: {enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=example,DC=test'}\n  hosts: {enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=example,DC=test'}\n  networks: {enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=example,DC=test'}\n  endpoints:", 1)
 	required := netutil.FramedQueryEnumerationConnectionBytes + netutil.FramedQueryNetgroupWorkingBytes + 3*netutil.FramedQueryDatabaseWorkingBytes
 	for _, budget := range []int64{required - 1, required} {
-		if _, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget) + body)); (err == nil) != (budget == required) {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget)+body)); (err == nil) != (budget == required) {
 			t.Fatal("combined cursor/source reservation mismatch", budget, err)
 		}
 	}

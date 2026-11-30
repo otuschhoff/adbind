@@ -39,7 +39,7 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	}
 	const base = "OU=Services,DC=example,DC=test"
 	var changed atomic.Bool
-	source := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+	source := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
 		}
@@ -86,7 +86,7 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 		})
 		return ldaptest.SearchWithControls(packet, []ldap.Control{ldap.NewControlPaging(directoryquery.PageSize)}, entry)
 	})
-	client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+	client, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 		Server: source.URL, Dialer: source, Trust: source.Trust, Isolated: true, ProxySearch: true, DNSDomain: "example.test",
 		KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: source.KDC,
 	})
@@ -94,7 +94,7 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	d, err := New(Config{DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true})
+	d, err := New(nil, Config{DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, readErr := nssdb.ReadServices(t.Context(), session, base)
+	records, readErr := nssdb.ReadServices(t.Context(), nil, session, base)
 	session.Close()
 	if readErr != nil || len(records) != 2 || records[0].Aliases[0] != "svc-alias" {
 		t.Fatal(records, readErr)

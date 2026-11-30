@@ -158,7 +158,7 @@ func TestLegacyClientGetUserGroups(t *testing.T) {
 func runMembershipCase(t *testing.T, tc membershipCase) {
 	t.Helper()
 	conn, peer := searchTestConnection(t)
-	client := NewClient(&mockConnProvider{conn: conn, baseDN: membershipBase})
+	client := NewClient(nil, &mockConnProvider{conn: conn, baseDN: membershipBase})
 	type result struct {
 		gids []uint32
 		err  error

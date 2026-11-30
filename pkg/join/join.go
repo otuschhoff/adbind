@@ -27,6 +27,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -86,22 +87,28 @@ type joinOperationDependencies struct {
 }
 
 // Run joins a host using the supplied administrative credentials and publishes owned machine artifacts.
-func Run(ctx context.Context, opts Options) (*Result, error) {
+func Run(ctx context.Context, appLogger *logging.Logger, opts Options) (*Result, error) {
 	if opts.Routing == nil {
-		opts.Routing = dcrouter.NewOwner()
+		opts.Routing = dcrouter.NewOwner(appLogger)
 	}
 	opts.Routing.SetDCRouterDebug(opts.Verbose)
-	kerberos := krb5.NewOwner(krb5.RoutingTopology{Routing: opts.Routing})
-	return runJoinOperation(ctx, opts, joinOperationDependencies{
+	kerberos := krb5.NewOwner(appLogger, krb5.RoutingTopology{Routing: opts.Routing})
+	return runJoinOperation(ctx, appLogger, opts, joinOperationDependencies{
 		nil, kerberos.BuildDirectKrb5ConfFromTopology,
-		verifyCandidateTGT, verifyProtectedComputerIdentity, beginJoinTransaction,
+		func(ctx context.Context, opts *resolvedOptions, candidate, kdc string) error {
+			return verifyCandidateTGT(ctx, appLogger, opts, candidate, kdc)
+		},
+		func(ctx context.Context, opts *resolvedOptions, url, host, keytab, baseDN string) (*ldap.Entry, error) {
+			return verifyProtectedComputerIdentity(ctx, appLogger, opts, url, host, keytab, baseDN)
+		},
+		beginJoinTransaction,
 	})
 }
 
-func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperationDependencies) (_ *Result, resultErr error) {
+func runJoinOperation(ctx context.Context, appLogger *logging.Logger, opts Options, dependencies joinOperationDependencies) (_ *Result, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
-	resolved, identityPath, err := prepareJoinOptions(ctx, opts)
+	resolved, identityPath, err := prepareJoinOptions(ctx, appLogger, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -118,14 +125,14 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	}
 	verbosef(opts.Verbose, "resolved domain=%s computer=%s ldap_override=%q", resolved.Domain, resolved.ComputerShort, resolved.LDAPServer)
 
-	ldapURL, ldapHost, err := discoverJoinServer(ctx, resolved, dependencies)
+	ldapURL, ldapHost, err := discoverJoinServer(ctx, appLogger, resolved, dependencies)
 	if err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "using LDAP server url=%s host=%s", ldapURL, ldapHost)
 	tx.record.LDAPServer = ldapURL
 
-	conn, err := connectAdminLDAPWithResolver(ctx, ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath, resolved.resolver)
+	conn, err := connectAdminLDAPWithResolver(ctx, appLogger, ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath, resolved.resolver)
 	if err != nil {
 		return nil, err
 	}
@@ -207,13 +214,13 @@ func verifyAndPublishJoin(
 	}, nil
 }
 
-func prepareJoinOptions(ctx context.Context, opts Options) (*resolvedOptions, string, error) {
+func prepareJoinOptions(ctx context.Context, appLogger *logging.Logger, opts Options) (*resolvedOptions, string, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, "", fmt.Errorf("start domain join: %w", ctxErr)
 	}
 	verbosef(opts.Verbose, "starting join")
 
-	resolved, err := resolveOptionsContext(ctx, opts, os.Hostname)
+	resolved, err := resolveOptionsContext(ctx, appLogger, opts, os.Hostname)
 	if err != nil {
 		return nil, "", err
 	}
@@ -239,10 +246,10 @@ func prepareJoinOptions(ctx context.Context, opts Options) (*resolvedOptions, st
 	return resolved, identityPath, nil
 }
 
-func discoverJoinServer(ctx context.Context, resolved *resolvedOptions, dependencies joinOperationDependencies) (string, string, error) {
+func discoverJoinServer(ctx context.Context, appLogger *logging.Logger, resolved *resolvedOptions, dependencies joinOperationDependencies) (string, string, error) {
 	resolved.routing.SetPrimaryDomain(resolved.Domain)
 	if resolved.resolver == nil {
-		resolved.resolver = newJoinResolver(resolved.routing, resolved.Domain)
+		resolved.resolver = newJoinResolver(appLogger, resolved.routing, resolved.Domain)
 	}
 	discover := dependencies.discover
 	if discover == nil {
@@ -482,7 +489,7 @@ func resolveComputerPassword(password string) (string, error) {
 	return generateMachinePassword(rand.Reader, generatedMachinePasswordLength)
 }
 
-func resolveOptionsContext(ctx context.Context, opts Options, readHostname func() (string, error)) (*resolvedOptions, error) {
+func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts Options, readHostname func() (string, error)) (*resolvedOptions, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("resolve join options: %w", ctxErr)
 	}
@@ -505,9 +512,9 @@ func resolveOptionsContext(ctx context.Context, opts Options, readHostname func(
 
 	routing := opts.Routing
 	if routing == nil {
-		routing = dcrouter.NewOwner()
+		routing = dcrouter.NewOwner(appLogger)
 	}
-	domain, resolver, err := resolveJoinDomain(ctx, routing, hostname, domain)
+	domain, resolver, err := resolveJoinDomain(ctx, appLogger, routing, hostname, domain)
 	if err != nil {
 		return nil, err
 	}
@@ -569,13 +576,13 @@ func resolveOptionsContext(ctx context.Context, opts Options, readHostname func(
 	}, nil
 }
 
-func resolveJoinDomain(ctx context.Context, routing *dcrouter.Owner, hostname, domain string) (string, *dns.CachingResolver, error) {
+func resolveJoinDomain(ctx context.Context, appLogger *logging.Logger, routing *dcrouter.Owner, hostname, domain string) (string, *dns.CachingResolver, error) {
 	var resolver *dns.CachingResolver
 	if domain == "" {
 		domain = detectDomainFromHostname(hostname)
 	}
 	if domain == "" {
-		resolver = newJoinResolver(routing, "")
+		resolver = newJoinResolver(appLogger, routing, "")
 		domain = detectDomainFromReverseDNSContext(ctx, resolver)
 	}
 	if err := ctx.Err(); err != nil {
@@ -631,21 +638,21 @@ func normalizeLDAPURL(raw string) (string, string, error) {
 	return parsed.String(), host, nil
 }
 
-func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
-	return connectAdminLDAPContext(context.Background(), ldapURL, serverHost, bindUser, password, tlsCAPath)
+func connectAdminLDAP(appLogger *logging.Logger, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
+	return connectAdminLDAPContext(context.Background(), appLogger, ldapURL, serverHost, bindUser, password, tlsCAPath)
 }
 
-func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
-	return connectAdminLDAPWithResolver(ctx, ldapURL, serverHost, bindUser, password, tlsCAPath, nil)
+func connectAdminLDAPContext(ctx context.Context, appLogger *logging.Logger, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
+	return connectAdminLDAPWithResolver(ctx, appLogger, ldapURL, serverHost, bindUser, password, tlsCAPath, nil)
 }
 
-func connectAdminLDAPWithResolver(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string, resolver *dns.CachingResolver) (_ *ldap.Conn, resultErr error) {
-	tlsConfig, err := buildLDAPTLSConfig(serverHost, tlsCAPath)
+func connectAdminLDAPWithResolver(ctx context.Context, appLogger *logging.Logger, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string, resolver *dns.CachingResolver) (_ *ldap.Conn, resultErr error) {
+	tlsConfig, err := buildLDAPTLSConfig(appLogger, serverHost, tlsCAPath)
 	if err != nil {
 		return nil, err
 	}
 	transport := ldaptransport.Transport{LoopGuard: resolver.LoopGuard()}
-	conn, _, err := transport.DialAdministrative(ctx, ldapURL, tlsConfig, joinDirectoryDialer{resolver: resolver})
+	conn, _, err := transport.DialAdministrative(ctx, ldapURL, tlsConfig, joinDirectoryDialer{logger: appLogger, resolver: resolver})
 	if err != nil {
 		return nil, fmt.Errorf("connect protected LDAP %s: %w", ldapURL, err)
 	}
@@ -665,8 +672,8 @@ func connectAdminLDAPWithResolver(ctx context.Context, ldapURL string, serverHos
 	return conn, nil
 }
 
-func buildLDAPTLSConfig(serverHost string, tlsCAPath string) (*tls.Config, error) {
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: strings.TrimSpace(tlsCAPath)})
+func buildLDAPTLSConfig(appLogger *logging.Logger, serverHost string, tlsCAPath string) (*tls.Config, error) {
+	trust, err := ldaptransport.NewTrust(appLogger, ldaptransport.Policy{CAFile: strings.TrimSpace(tlsCAPath)})
 	if err != nil {
 		return nil, fmt.Errorf("initialize join LDAP trust: %w", err)
 	}
@@ -1246,8 +1253,8 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) (retErr err
 	return syncJoinDirectory(dir)
 }
 
-func newJoinResolver(routing *dcrouter.Owner, primaryDomain string) *dns.CachingResolver {
-	return dns.NewResolverWithOptions(dns.ResolverOptions{
+func newJoinResolver(appLogger *logging.Logger, routing *dcrouter.Owner, primaryDomain string) *dns.CachingResolver {
+	return dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
 		NegativeTTL:   60 * time.Minute,
 		FallbackWait:  20 * time.Millisecond,
 		PrimaryDomain: primaryDomain,

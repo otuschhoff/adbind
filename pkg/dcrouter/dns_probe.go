@@ -18,10 +18,10 @@ type hostResolver interface {
 
 // UpdateDomainSRV updates controller addresses and starts probes using the
 // caller's resolver, without storing it on the registry router.
-func UpdateDomainSRV(r *Router, records []*net.SRV, resolve func(string) ([]string, error), resolver hostResolver) {
+func UpdateDomainSRV(appLogger *logging.Logger, r *Router, records []*net.SRV, resolve func(string) ([]string, error), resolver hostResolver) {
 	known := dnsProbeBaseline(r)
 	r.UpdateDomainSRV(records, resolve)
-	probeNewDNSControllers(r, records, known, resolver)
+	probeNewDNSControllers(appLogger, r, records, known, resolver)
 }
 
 func dnsProbeBaseline(r *Router) map[string]bool {
@@ -32,7 +32,7 @@ func dnsProbeBaseline(r *Router) map[string]bool {
 	return known
 }
 
-func probeNewDNSControllers(r *Router, records []*net.SRV, known map[string]bool, resolver hostResolver) {
+func probeNewDNSControllers(appLogger *logging.Logger, r *Router, records []*net.SRV, known map[string]bool, resolver hostResolver) {
 	if resolver == nil {
 		return
 	}
@@ -47,31 +47,31 @@ func probeNewDNSControllers(r *Router, records []*net.SRV, known map[string]bool
 		host := strings.ToLower(dc.FQDN)
 		if targets[host] && !known[host] && len(dc.IPs) != 0 {
 			// A detached waiter lets the router track and drain the keyed work.
-			go probeDNSCapability(r, dc, resolver)
+			go probeDNSCapability(appLogger, r, dc, resolver)
 		}
 	}
 }
 
-func probeDNSCapability(r *Router, dc DC, resolver hostResolver) {
+func probeDNSCapability(appLogger *logging.Logger, r *Router, dc DC, resolver hostResolver) {
 	host := dc.FQDN
 	debugEnabled := r.DebugEnabled()
 	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
 	_, _, shared := r.RoleCheck(context.Background(), key, func(work context.Context) (any, error) {
-		if dnsCapabilityMatches(work, r, &dc, debugEnabled, resolver) && work.Err() == nil {
+		if dnsCapabilityMatches(work, appLogger, r, &dc, debugEnabled, resolver) && work.Err() == nil {
 			r.MarkRole(host, DCRoleDNS)
-			logging.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.LogPrefix(), dc.FQDN)
+			appLogger.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.LogPrefix(), dc.FQDN)
 		}
 		return nil, nil
 	})
 
 	if debugEnabled && shared {
-		logging.Debugf("%s Reused in-flight DNS role check for %s", r.LogPrefix(), host)
+		appLogger.Debugf("%s Reused in-flight DNS role check for %s", r.LogPrefix(), host)
 	}
 }
 
-func dnsCapabilityMatches(ctx context.Context, r *Router, dc *DC, debugEnabled bool, resolver hostResolver) bool {
+func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Router, dc *DC, debugEnabled bool, resolver hostResolver) bool {
 	if debugEnabled {
-		logging.Debugf("%s Starting DNS capability test for %s (IPs: %v)", r.LogPrefix(), dc.FQDN, dc.IPs)
+		appLogger.Debugf("%s Starting DNS capability test for %s (IPs: %v)", r.LogPrefix(), dc.FQDN, dc.IPs)
 	}
 
 	dcIP := dc.IPs[0]
@@ -87,7 +87,7 @@ func dnsCapabilityMatches(ctx context.Context, r *Router, dc *DC, debugEnabled b
 	directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
 	if err != nil {
 		if debugEnabled {
-			logging.Debugf("%s DNS capability test failed for %s (direct query to %s): %v", r.LogPrefix(), dc.FQDN, dcIP.String(), err)
+			appLogger.Debugf("%s DNS capability test failed for %s (direct query to %s): %v", r.LogPrefix(), dc.FQDN, dcIP.String(), err)
 		}
 		return false
 	}
@@ -97,7 +97,7 @@ func dnsCapabilityMatches(ctx context.Context, r *Router, dc *DC, debugEnabled b
 	resolverAddrs, err := resolver.LookupHost(resolverCtx, dc.FQDN)
 	if err != nil {
 		if debugEnabled {
-			logging.Debugf("%s DNS capability test failed for %s (reference query): %v", r.LogPrefix(), dc.FQDN, err)
+			appLogger.Debugf("%s DNS capability test failed for %s (reference query): %v", r.LogPrefix(), dc.FQDN, err)
 		}
 		return false
 	}
@@ -108,7 +108,7 @@ func dnsCapabilityMatches(ctx context.Context, r *Router, dc *DC, debugEnabled b
 		}
 	}
 	if debugEnabled {
-		logging.Debugf("%s DNS capability test inconclusive for %s - direct results %v != reference results %v",
+		appLogger.Debugf("%s DNS capability test inconclusive for %s - direct results %v != reference results %v",
 			r.LogPrefix(), dc.FQDN, directAddrs, resolverAddrs)
 	}
 	return false

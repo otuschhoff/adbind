@@ -41,14 +41,17 @@ func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) (*ldapattr.User
 
 // Lookup provides SID/name resolution operations.
 type Lookup struct {
+	logger *logging.Logger
+
 	searcher  Searcher
 	baseDN    string
 	converter EntryConverter
 }
 
 // NewLookup creates a Lookup handler with the given LDAP searcher.
-func NewLookup(searcher Searcher, baseDN string, homeDirBasePath string) *Lookup {
+func NewLookup(appLogger *logging.Logger, searcher Searcher, baseDN string, homeDirBasePath string) *Lookup {
 	return &Lookup{
+		logger:    appLogger,
 		searcher:  searcher,
 		baseDN:    baseDN,
 		converter: &DefaultEntryConverter{homeDirBasePath: homeDirBasePath},
@@ -505,7 +508,7 @@ func (l *Lookup) collectPOSIXGroupIDs(memberNames []string) ([]uint32, error) {
 		if err != nil {
 			return nil, err
 		}
-		gid, eligible, err := posixMembershipID(entry)
+		gid, eligible, err := posixMembershipID(l.logger, entry)
 		if err != nil {
 			return nil, err
 		}
@@ -560,7 +563,7 @@ func (l *Lookup) lookupMembershipEntry(groupDN string) (*ldap.Entry, *ldap.DN, e
 	return entry, memberDN, nil
 }
 
-func posixMembershipID(entry *ldap.Entry) (uint32, bool, error) {
+func posixMembershipID(appLogger *logging.Logger, entry *ldap.Entry) (uint32, bool, error) {
 	if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
 		return 0, false, fmt.Errorf("validate complete POSIX membership attributes: %w", err)
 	}
@@ -581,7 +584,7 @@ func posixMembershipID(entry *ldap.Entry) (uint32, bool, error) {
 	gid, err := ldapattr.POSIXID(entry, "gidNumber")
 	switch {
 	case errors.Is(err, ldapattr.ErrMissingMapping):
-		logging.Debugf("[LDAP] Excluding non-POSIX membership: %v", err)
+		appLogger.Debugf("[LDAP] Excluding non-POSIX membership: %v", err)
 		return 0, false, nil
 	case err != nil:
 		return 0, false, fmt.Errorf("read POSIX membership GID: %w", err)

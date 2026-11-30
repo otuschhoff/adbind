@@ -12,7 +12,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sitequery"
 )
 
@@ -58,7 +57,7 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
 		return dc, nil
 	}
-	logging.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
+	c.logger.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
 	if dc, ok := lookupTrustedLDAPDC(ctx, domain, c.resolver); ok {
 		return dc, nil
 	}
@@ -118,7 +117,7 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSes
 		policy = c.trust.Policy()
 	}
 	baseDN := domaininfo.DomainToBaseDN(domain)
-	client, err := NewADClientContext(ctx, Config{
+	client, err := NewADClientContext(ctx, c.logger, Config{
 		Routing: c.routing,
 		Metrics: c.metrics,
 		Server:  "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN,
@@ -131,7 +130,7 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSes
 	if err != nil {
 		return nil, err
 	}
-	searcher := newPersistentSearcher(client.conn, client.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
+	searcher := newPersistentSearcher(c.logger, client.conn, client.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.ctx = ctx
 	return &trustedDomainSession{searcher: searcher, baseDN: baseDN}, nil
 }

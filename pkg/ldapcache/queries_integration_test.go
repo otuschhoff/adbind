@@ -46,8 +46,8 @@ func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	state := NewState(stores)
-	other := NewState(stores)
+	state := NewState(nil, stores)
+	other := NewState(nil, stores)
 	writer := Writer{State: state}
 	snapshot := querySnapshot("CN=alice,DC=example,DC=test")
 	for _, observe := range []struct {

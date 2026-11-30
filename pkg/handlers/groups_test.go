@@ -15,7 +15,7 @@ import (
 
 func TestGroupPointLookupWireLayout(t *testing.T) {
 	production := productionQueryHandler(t)
-	legacy := NewHandler(nil, "EXAMPLE", "example.test", 33, nil)
+	legacy := NewHandler(nil, nil, "EXAMPLE", "example.test", 33, nil)
 	legacy.SetDomainObject(production.domainObj)
 	const wideGID = 0x81234567
 	for _, entry := range []*ldap.Entry{

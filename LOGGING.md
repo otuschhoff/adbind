@@ -414,26 +414,28 @@ EMERG   (0) - Emergency conditions
 ```
 
 Currently implemented:
-- `logging.Info(msg)` / `logging.Infof(format, args...)` - Info level
-- `logging.Warn(msg)` / `logging.Warnf(format, args...)` - Warn level
-- `logging.Error(msg)` / `logging.Errorf(format, args...)` - Error level
-- `logging.Debug(msg)` / `logging.Debugf(format, args...)` - Debug level (when debug flags enabled)
+- `logger.Info(msg)` / `logger.Infof(format, args...)` - Info level
+- `logger.Warn(msg)` / `logger.Warnf(format, args...)` - Warn level
+- `logger.Error(msg)` / `logger.Errorf(format, args...)` - Error level
+- `logger.Debug(msg)` / `logger.Debugf(format, args...)` - Debug level (when debug flags enabled)
 
 ### Initialization
 
 The logger is initialized in `cmd/adbind/main.go`:
 
 ```go
-debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups
-if err := logging.Init(debugEnabled); err != nil {
-    log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
+logger, err := logging.NewLoggerWithOptions(logging.Options{Debug: debugEnabled})
+if err != nil {
+    return fmt.Errorf("initialize logging: %w", err)
 }
-logger := logging.Default()
+defer logger.DrainStartup()
 ```
 
 The daemon reports initialization failures explicitly and does not continue with
-an unconfigured requested file sink. Library `Default()` still provides console
-logging when explicit initialization was not requested.
+an unconfigured requested file sink. Runtime components borrow the configured
+logger. The runtime keeps it open until listeners, active work and retiring
+generations have drained. A command-owned startup logger handles diagnostics
+before the runtime logger is available; there is no process-wide default.
 
 ## Usage
 
@@ -510,7 +512,7 @@ log.Printf("Some message: %v", value)
 
 **After:**
 ```go
-logging.Infof("Some message: %v", value)
+logger.Infof("Some message: %v", value)
 ```
 
 ### Affected Packages

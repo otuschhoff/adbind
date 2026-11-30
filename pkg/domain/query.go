@@ -85,27 +85,27 @@ func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.Gr
 	return grp, nil
 }
 
-func recordToUser(rec ldapcache.ObjectRecord, homeDirBasePath string) *ldapattr.UserInfo {
+func recordToUser(appLogger *logging.Logger, rec ldapcache.ObjectRecord, homeDirBasePath string) *ldapattr.UserInfo {
 	entry := recordToEntry(rec)
 	if entry == nil {
 		return nil
 	}
 	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath)
 	if err != nil {
-		logging.Debugf("[DOMAIN] Cached user is not a valid POSIX identity: %v", err)
+		appLogger.Debugf("[DOMAIN] Cached user is not a valid POSIX identity: %v", err)
 		return nil
 	}
 	return normalizeUserInfoCase(user)
 }
 
-func recordToGroup(rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
+func recordToGroup(appLogger *logging.Logger, rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
 	entry := recordToEntry(rec)
 	if entry == nil {
 		return nil
 	}
 	group, err := ldapattr.EntryToGroupInfo(entry)
 	if err != nil {
-		logging.Debugf("[DOMAIN] Cached group is not a valid POSIX identity: %v", err)
+		appLogger.Debugf("[DOMAIN] Cached group is not a valid POSIX identity: %v", err)
 		return nil
 	}
 	return normalizeGroupInfoCase(group)

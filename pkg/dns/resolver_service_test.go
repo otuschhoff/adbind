@@ -108,7 +108,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 			}
 		})
 	}
-	store, err := persist.Open(t.TempDir())
+	store, err := persist.Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	if closeErr := store.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	store, err = persist.Open(directory)
+	store, err = persist.Open(nil, directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +208,13 @@ func TestZeroDelayFallbackStillResolves(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDNSFixture(t, service)
-	tiers := NewServerTierManager(0)
+	tiers := NewServerTierManager(nil, 0)
 	tiers.lookupPlans = fallbackTestTiers{
 		lookupPlans: tiers.lookupPlans,
 		preferred:   []string{"127.0.0.1:1"},
 		fallback:    []string{service.udpConn.LocalAddr().String()},
 	}
-	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute})
+	resolver := NewResolver(NewMemoryCache(nil, time.Minute), NewMemoryHostCache(nil, time.Minute), tiers, &Config{NegativeTTL: time.Minute})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	addresses, err := resolver.LookupHost(ctx, "example.com.")
@@ -237,10 +237,10 @@ func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 	}
 	defer closeDNSFixture(t, service)
 	outcomes := make(chan error, 4)
-	tiers := NewServerTierManager(0)
+	tiers := NewServerTierManager(nil, 0)
 	tiers.SetOSServers([]string{service.udpConn.LocalAddr().String()})
-	hostCache := NewMemoryHostCache(time.Minute)
-	resolver := NewResolver(NewMemoryCache(time.Minute), hostCache, tiers, &Config{
+	hostCache := NewMemoryHostCache(nil, time.Minute)
+	resolver := NewResolver(NewMemoryCache(nil, time.Minute), hostCache, tiers, &Config{
 		NegativeTTL: time.Minute,
 		Topology:    outcomeDNSProvider{outcomes: outcomes},
 	})
@@ -279,8 +279,8 @@ func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 }
 
 func TestDiscoveryInvalidationDoesNotClearUnrelatedRecords(t *testing.T) {
-	cache := NewMemoryCache(time.Minute)
-	hostCache := NewMemoryHostCache(time.Minute)
+	cache := NewMemoryCache(nil, time.Minute)
+	hostCache := NewMemoryHostCache(nil, time.Minute)
 	cache.Set("_ldap._tcp.example.test.", []*net.SRV{{Target: "dc.example.test."}}, time.Hour)
 	hostCache.Set("dc.example.test.", []string{"127.0.0.1"}, time.Hour)
 	hostCache.Set("unrelated.example.test.", []string{"127.0.0.2"}, time.Hour)
@@ -451,7 +451,7 @@ func startResolverTestService(t *testing.T, limits netutil.Limits, resolver reso
 	if err := errors.Join(tcp.Close(), udp.Close()); err != nil {
 		t.Fatal("release paired DNS fixture reservation", err)
 	}
-	return startResolverService(address, limits, resolver)
+	return startResolverService(nil, address, limits, resolver)
 }
 
 func TestResolverServiceActualPortSharedByBothTransports(t *testing.T) {
@@ -479,7 +479,7 @@ func TestResolverServiceUDPBindFailureReleasesTCP(t *testing.T) {
 	if err := tcp.Close(); err != nil {
 		t.Fatal(err)
 	}
-	service, err := startResolverService(address, netutil.Limits{}, &stubResolver{})
+	service, err := startResolverService(nil, address, netutil.Limits{}, &stubResolver{})
 	if service != nil || err == nil {
 		if service != nil {
 			closeDNSFixture(t, service)

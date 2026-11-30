@@ -65,19 +65,19 @@ func TestProvisioningRequiresExplicitBoundedAESHints(t *testing.T) {
 
 func TestProvisioningInvalidInputsNeverContactKDC(t *testing.T) {
 	for _, account := range []string{"", "USER", "host/server$", "A$@ELSEWHERE", "A$\x00"} {
-		if data, err := DeriveProvisioningKeytab(t.Context(), account, "AD.EXAMPLE.COM", "dc.ad.example.com",
+		if data, err := DeriveProvisioningKeytab(t.Context(), nil, account, "AD.EXAMPLE.COM", "dc.ad.example.com",
 			1, make([]byte, 48)); err == nil || len(data) != 0 {
 			t.Fatal("invalid principal accepted", account, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if data, err := DeriveProvisioningKeytab(ctx, "ACCOUNT$", "AD.EXAMPLE.COM", "dc.ad.example.com", 1,
+	if data, err := DeriveProvisioningKeytab(ctx, nil, "ACCOUNT$", "AD.EXAMPLE.COM", "dc.ad.example.com", 1,
 		make([]byte, 48)); err == nil || len(data) != 0 {
 		t.Fatal("cancelled provisioning accepted")
 	}
 	for _, data := range [][]byte{nil, {1}, make([]byte, 65537)} {
-		if ValidateProvisioningLDAP(t.Context(), "ACCOUNT$", "AD.EXAMPLE.COM", "dc.ad.example.com", data,
+		if ValidateProvisioningLDAP(t.Context(), nil, "ACCOUNT$", "AD.EXAMPLE.COM", "dc.ad.example.com", data,
 			func(*ldap.Conn) error { return nil }) == nil {
 			t.Fatal("invalid candidate accepted")
 		}

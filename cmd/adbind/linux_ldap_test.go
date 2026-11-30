@@ -11,7 +11,7 @@ import (
 )
 
 func TestLinuxMachineProtectionIsolatedFromTLSOwners(t *testing.T) {
-	cfg, err := config.ParseOfflineConfigPlan([]byte(`domain: {dns_domain: example.test}
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte(`domain: {dns_domain: example.test}
 listeners: {ldap: {enabled: true}}
 ldap: {server: "ldap://dc.example.test:1389", protection: tls, use_tls: true}
 ldap_proxy: {machine_protection: gss_seal}
@@ -19,7 +19,7 @@ ldap_proxy: {machine_protection: gss_seal}
 	if err != nil {
 		t.Fatal(err)
 	}
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls"})
+	trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{Protection: "tls"})
 	if err != nil {
 		t.Fatal(err)
 	}

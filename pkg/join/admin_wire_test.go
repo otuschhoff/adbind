@@ -17,7 +17,7 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 	for _, kind := range []string{"writable", "RODC", "unknown", "wrongDomain", "ambiguous", "wrongCA", "wrongSAN"} {
 		t.Run(kind, func(t *testing.T) {
 			var submissions atomic.Int32
-			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 				op := packet.Children[1]
 				// These are LDAP application opcodes, not universal BER tags.
 				switch uint64(op.Tag) {
@@ -81,7 +81,7 @@ func TestAdminVerifiedTLSWritableMetadataAndNoSecretDowngrade(t *testing.T) {
 			if kind == "wrongSAN" {
 				host = "other.example.com"
 			}
-			conn, err := connectAdminLDAP(server.URL, host, "admin@example.com", " \tfixture admin password \t ", caPath)
+			conn, err := connectAdminLDAP(nil, server.URL, host, "admin@example.com", " \tfixture admin password \t ", caPath)
 			if kind == "wrongCA" || kind == "wrongSAN" {
 				if err == nil || conn != nil || submissions.Load() != 0 {
 					t.Fatal("admin secret escaped failed TLS verification", err)

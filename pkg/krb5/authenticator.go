@@ -14,6 +14,8 @@ import (
 
 // GSSAPIAuthenticator implements Authenticator for GSSAPI-based authentication.
 type GSSAPIAuthenticator struct {
+	logger *logging.Logger
+
 	cache       ClientCache
 	config      ConfigBuilder
 	ticketCache TicketCache
@@ -25,8 +27,9 @@ type GSSAPIAuthenticator struct {
 }
 
 // NewAuthenticator creates a new GSSAPI authenticator.
-func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache TicketCache) *GSSAPIAuthenticator {
+func NewAuthenticator(appLogger *logging.Logger, cache ClientCache, config ConfigBuilder, ticketCache TicketCache) *GSSAPIAuthenticator {
 	return &GSSAPIAuthenticator{
+		logger:      appLogger,
 		cache:       cache,
 		config:      config,
 		ticketCache: ticketCache,
@@ -39,7 +42,7 @@ func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache Ticke
 // and SASL GSSAPI bind attempts.
 func (a *GSSAPIAuthenticator) AuthenticateToServer(_ any, cfg Config, serverHost, kdcAddr string) error {
 	if a.debugGSSAPI {
-		logging.Infof("[GSSAPI] Starting authentication for %s (KDC: %s)", serverHost, kdcAddr)
+		a.logger.Infof("[GSSAPI] Starting authentication for %s (KDC: %s)", serverHost, kdcAddr)
 	}
 
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
@@ -65,9 +68,9 @@ func (a *GSSAPIAuthenticator) AuthenticateToServer(_ any, cfg Config, serverHost
 	svc.setActiveClientWithCacheKey(krbClient, lease.Identity())
 
 	if a.debugKrb5 && !fromCache {
-		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Principal, principalRealm, kdcAddr)
+		a.logger.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Principal, principalRealm, kdcAddr)
 		expiry, _ := a.ticketCache.GetTGTExpiry(krbClient, principalRealm)
-		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
+		a.logger.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
 			cfg.Principal, principalRealm, kdcAddr, a.ticketCache.FormatExpiry(expiry))
 	}
 
@@ -75,10 +78,10 @@ func (a *GSSAPIAuthenticator) AuthenticateToServer(_ any, cfg Config, serverHost
 	spnCandidates := a.generateSPNCandidates(cfg, serverHost, realm)
 
 	if a.debugGSSAPI {
-		logging.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
+		a.logger.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
 	}
 	if a.debugSPN {
-		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
+		a.logger.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
 	}
 
 	// Try the SPN candidates in order to cache a ticket for the caller's bind.
@@ -91,7 +94,7 @@ func (a *GSSAPIAuthenticator) prefetchServiceTicket(svc *Service, lease *ClientL
 	for _, spn := range spnCandidates {
 		ticketSPN := a.StripSPNRealm(spn)
 		if a.debugKrb5 {
-			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
+			a.logger.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
 
 		tgsStart := time.Now()
@@ -100,20 +103,20 @@ func (a *GSSAPIAuthenticator) prefetchServiceTicket(svc *Service, lease *ClientL
 		svc.metrics().ObserveDCKRBTGS(serverHost, ticketSPN, time.Since(tgsStart), err)
 		if err != nil {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
-				logging.Infof("[GSSAPI] GetServiceTicket error for %s: %v", ticketSPN, err)
+				a.logger.Infof("[GSSAPI] GetServiceTicket error for %s: %v", ticketSPN, err)
 				break
 			}
-			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
+			a.logger.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
 			continue
 		}
 
 		if a.debugKrb5 {
 			expiry, _ := a.ticketCache.GetTicketExpiry(lease.Client, ticketSPN)
-			logging.Infof("[KRB5] TGS-REP spn=%s (expires: %s)",
+			a.logger.Infof("[KRB5] TGS-REP spn=%s (expires: %s)",
 				ticketSPN, a.ticketCache.FormatExpiry(expiry))
 		}
 
-		logging.Infof("[GSSAPI] Successfully acquired service ticket for %s", spn)
+		a.logger.Infof("[GSSAPI] Successfully acquired service ticket for %s", spn)
 		// Successfully acquired one ticket, can proceed with bind
 		break
 	}
@@ -123,7 +126,7 @@ func (a *GSSAPIAuthenticator) prefetchServiceTicket(svc *Service, lease *ClientL
 // Returns the ticket and any errors encountered.
 func (a *GSSAPIAuthenticator) GetServiceTicket(krbClient *client.Client, spn string, debugMode bool) ([]string, error) {
 	if a.debugKrb5 || debugMode {
-		logging.Infof("[KRB5] Requesting service ticket for %s", spn)
+		a.logger.Infof("[KRB5] Requesting service ticket for %s", spn)
 	}
 
 	svc := a.serviceForAuth()
@@ -144,7 +147,7 @@ func (a *GSSAPIAuthenticator) GetServiceTicket(krbClient *client.Client, spn str
 
 	if a.debugKrb5 || debugMode {
 		expiry, _ := a.ticketCache.GetTicketExpiry(krbClient, spn)
-		logging.Infof("[KRB5] Service ticket acquired: realm=%s sname=%s (expires: %s)",
+		a.logger.Infof("[KRB5] Service ticket acquired: realm=%s sname=%s (expires: %s)",
 			ticket.Realm, spn, a.ticketCache.FormatExpiry(expiry))
 	}
 
@@ -183,6 +186,7 @@ func (a *GSSAPIAuthenticator) serviceForAuth() *Service {
 		return a.service
 	}
 	return &Service{
+		logger:      a.logger,
 		cache:       a.cache,
 		config:      a.config,
 		ticketCache: a.ticketCache,

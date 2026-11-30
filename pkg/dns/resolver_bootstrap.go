@@ -9,17 +9,17 @@ import (
 
 // NewResolverWithOptions creates a fully initialized DNS resolver with default components.
 // It creates the caches and server-tier manager needed by the resolver.
-func NewResolverWithOptions(opts ResolverOptions) *CachingResolver {
-	return newResolverWithOSLoader(opts, loadOSDNSServers)
+func NewResolverWithOptions(appLogger *logging.Logger, opts ResolverOptions) *CachingResolver {
+	return newResolverWithOSLoader(appLogger, opts, func() []string { return loadOSDNSServers(appLogger) })
 }
 
-func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *CachingResolver {
+func newResolverWithOSLoader(appLogger *logging.Logger, opts ResolverOptions, load func() []string) *CachingResolver {
 	// Create caches
-	srvCache := NewMemoryCache(opts.NegativeTTL)
-	hostCache := NewMemoryHostCache(opts.NegativeTTL)
+	srvCache := NewMemoryCache(appLogger, opts.NegativeTTL)
+	hostCache := NewMemoryHostCache(appLogger, opts.NegativeTTL)
 
 	// Create server tier manager
-	tierManager := NewServerTierManager(opts.FallbackWait)
+	tierManager := NewServerTierManager(appLogger, opts.FallbackWait)
 	tierManager.SetDebug(opts.DebugManager)
 
 	// Seed domain DNS servers from persisted topology first.
@@ -28,7 +28,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 	// Load usable OS DNS servers.
 	osServers := sanitizeBootstrapDNSServers(load())
 	if len(osServers) == 0 && domainServerCount == 0 {
-		if fallback := bootstrapFallbackDNSServers(opts.BootstrapFallbackDNS); fallback != nil {
+		if fallback := bootstrapFallbackDNSServers(appLogger, opts.BootstrapFallbackDNS); fallback != nil {
 			osServers = fallback
 		}
 	}
@@ -51,16 +51,16 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 	return NewResolver(srvCache, hostCache, tierManager, cfg)
 }
 
-func bootstrapFallbackDNSServers(configured string) []string {
+func bootstrapFallbackDNSServers(appLogger *logging.Logger, configured string) []string {
 	fallback := strings.TrimSpace(configured)
 	if fallback == "" {
 		return nil
 	}
 	if !isUsableBootstrapDNSServer(fallback) {
-		logging.Warnf("[DNS-SERVERS] Ignoring invalid --dns-fallback value %q", fallback)
+		appLogger.Warnf("[DNS-SERVERS] Ignoring invalid --dns-fallback value %q", fallback)
 		return nil
 	}
-	logging.Infof("[DNS-SERVERS] Using configured DNS bootstrap fallback server: %s", fallback)
+	appLogger.Infof("[DNS-SERVERS] Using configured DNS bootstrap fallback server: %s", fallback)
 	return []string{fallback}
 }
 

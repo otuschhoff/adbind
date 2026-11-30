@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -13,6 +14,8 @@ import (
 // listener state to one application or standalone consumer. Its zero value
 // has no discovered routes.
 type Owner struct {
+	logger *logging.Logger
+
 	stores      *persist.Owner
 	topology    topology
 	serviceOnce sync.Once
@@ -21,8 +24,8 @@ type Owner struct {
 }
 
 // NewOwnerWithPersistence uses the runtime cache for display-only ticket metadata.
-func NewOwnerWithPersistence(stores *persist.Owner, resolver *dns.CachingResolver, provider TopologyProvider) *Owner {
-	o := NewOwner(provider)
+func NewOwnerWithPersistence(appLogger *logging.Logger, stores *persist.Owner, resolver *dns.CachingResolver, provider TopologyProvider) *Owner {
+	o := NewOwner(appLogger, provider)
 	o.stores = stores
 	if resolver != nil {
 		o.topology.resolver = resolver
@@ -34,8 +37,8 @@ func NewOwnerWithPersistence(stores *persist.Owner, resolver *dns.CachingResolve
 }
 
 // NewOwner uses provider for KDC routing.
-func NewOwner(provider TopologyProvider) *Owner {
-	o := &Owner{topology: topology{provider: provider}}
+func NewOwner(appLogger *logging.Logger, provider TopologyProvider) *Owner {
+	o := &Owner{logger: appLogger, topology: topology{provider: provider}}
 	if routing, ok := provider.(interface{ LoopGuard() *netutil.LoopGuard }); ok {
 		o.topology.guard = routing.LoopGuard()
 	}
@@ -46,7 +49,7 @@ func NewOwner(provider TopologyProvider) *Owner {
 // service is responsible for shutting it down when done.
 func (o *Owner) Service() *Service {
 	o.serviceOnce.Do(func() {
-		o.service = newService(o.topology, o.stores)
+		o.service = newService(o.logger, o.topology, o.stores)
 	})
 	return o.service
 }

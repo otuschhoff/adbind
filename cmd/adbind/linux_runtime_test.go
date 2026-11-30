@@ -136,7 +136,7 @@ func runtimeFixtureIn(t testing.TB, root string, winbind, ldapEnabled bool) (*co
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.ParseOfflineConfigPlan([]byte(body))
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func fixtureGeneration(engine *linuxEngine, cfg *config.Config, ready bool) (rec
 		if err != nil {
 			return reconfigure.Candidate{}, err
 		}
-		result.LDAP, err = ldapproxy.Prepare(settings.LDAP, settings.LDAPProxy, filepath.Join(engine.state, "ldap"), cfg.ServiceLimits)
+		result.LDAP, err = ldapproxy.Prepare(nil, settings.LDAP, settings.LDAPProxy, filepath.Join(engine.state, "ldap"), cfg.ServiceLimits)
 		if err != nil {
 			return reconfigure.Candidate{}, err
 		}
@@ -445,7 +445,7 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 		Name: config.LegacyQueryEndpoint, Kind: "winbind", Path: path, Mode: 0o666, Legacy: true,
 		Adapter: server.QueryAdapter{ConnectionBytes: 1, Serve: func(context.Context, net.Conn) error { return nil }},
 	}}
-	if duplicate, err := server.PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
+	if duplicate, err := server.PrepareQueryEndpoints(nil, endpoints, netutil.Limits{}, nil); err == nil {
 		if stopErr := duplicate.Stop(); stopErr != nil {
 			t.Error(stopErr)
 		}

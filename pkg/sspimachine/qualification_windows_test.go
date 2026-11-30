@@ -166,7 +166,7 @@ func runNativeQualificationCase(ctx context.Context, domain, name string, baseli
 	}
 	var trust *tls.Config
 	if opts.Protection == "tls" {
-		roots, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", Revocation: "none"})
+		roots, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{Protection: "tls", Revocation: "none"})
 		if err != nil {
 			failure = err
 		} else {

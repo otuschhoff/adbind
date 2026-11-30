@@ -135,7 +135,7 @@ func runEnumerationCase[T any](t *testing.T, spec enumerationSpec[T], tc enumera
 	t.Helper()
 	const base = "dc=example,dc=test"
 	conn, peer := searchTestConnection(t)
-	client := NewClient(&mockConnProvider{conn: conn, baseDN: base, pageSize: 1})
+	client := NewClient(nil, &mockConnProvider{conn: conn, baseDN: base, pageSize: 1})
 	type result struct {
 		rows []*T
 		err  error

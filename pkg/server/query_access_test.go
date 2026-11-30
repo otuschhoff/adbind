@@ -110,7 +110,7 @@ func TestQueryEndpointRejectsCrossFamilyPoliciesAndUnknownKinds(t *testing.T) {
 			t.Fatal(err)
 		}
 		endpoints[0].Kind, endpoints[0].Access = kind, policy
-		if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
+		if set, err := PrepareQueryEndpoints(nil, endpoints, netutil.Limits{}, nil); err == nil {
 			if err := set.Stop(); err != nil {
 				t.Error(err)
 			}

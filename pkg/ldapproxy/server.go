@@ -27,6 +27,8 @@ const bufferCredit = 2*MaxFrame + 16384
 
 // Server validates and serves protected LDAP proxy connections.
 type Server struct {
+	logger *logging.Logger
+
 	bound         netip.Addr
 	trusted       bool
 	bases         []*ldap.DN
@@ -51,12 +53,12 @@ type Server struct {
 func (s *Server) HasBackend() bool { return s != nil && s.backend != nil }
 
 // Prepare validates listener and proxy policy and creates an LDAP server.
-func Prepare(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits) (*Server, error) {
-	return PrepareWithBackend(listener, policy, directory, limits, nil)
+func Prepare(appLogger *logging.Logger, listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits) (*Server, error) {
+	return PrepareWithBackend(appLogger, listener, policy, directory, limits, nil)
 }
 
 // PrepareWithBackend creates an LDAP server using an explicit read backend.
-func PrepareWithBackend(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits, backend *Backend) (*Server, error) {
+func PrepareWithBackend(appLogger *logging.Logger, listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits, backend *Backend) (*Server, error) {
 	address, err := netip.ParseAddr(listener.Address)
 	if err != nil || len(listener.Transports) != 1 || listener.Transports[0] != "tcp" || listener.TrustedLocal && !address.IsLoopback() {
 		return nil, errors.New("LDAP requires a TCP listener and exclusively loopback trusted-local policy")
@@ -67,9 +69,9 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 	if policy.NegativeTTL < 0 || policy.NegativeTTL > 5*time.Second {
 		return nil, errors.New("LDAP negative cache TTL must be between zero and five seconds")
 	}
-	s := &Server{bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults(), backend: backend}
+	s := &Server{logger: appLogger, bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults(), backend: backend}
 	s.cacheOptions = cacheOptions{enabled: policy.CacheEnabled, negativeTTL: policy.NegativeTTL}
-	s.auth, err = newAuthenticator(policy.Auth)
+	s.auth, err = newAuthenticator(appLogger, policy.Auth)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +96,7 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 	}
 	s.tls = material.TLSConfig()
 	s.expires = material.Expires
-	logging.Infof("[LDAP-SVC] TLS certificate SHA256=%s expires=%s generated=%t", material.Fingerprint, material.Expires.UTC().Format(time.RFC3339), material.Generated)
+	appLogger.Infof("[LDAP-SVC] TLS certificate SHA256=%s expires=%s generated=%t", material.Fingerprint, material.Expires.UTC().Format(time.RFC3339), material.Generated)
 	if material.RenewalDue {
 		s.warnRenewal()
 	}
@@ -122,7 +124,7 @@ func (s *Server) setSearchPolicy(policy config.EffectiveLDAPProxy) error {
 
 func (s *Server) warnRenewal() {
 	s.warnOnce.Do(func() {
-		logging.Warnf("[LDAP-SVC] TLS certificate expires within 14 days; explicitly renew it and update client pins/trust")
+		s.logger.Warnf("[LDAP-SVC] TLS certificate expires within 14 days; explicitly renew it and update client pins/trust")
 	})
 }
 
@@ -131,6 +133,8 @@ type operation struct {
 	bind   bool
 }
 type connection struct {
+	logger *logging.Logger
+
 	server    *Server
 	raw, conn net.Conn
 	work      *netutil.Work
@@ -154,7 +158,7 @@ func (s *Server) Retire() {
 	s.retired = true
 	for conn := range s.connections {
 		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			logging.Debugf("[LDAP-SVC] retiring connection close failed: %v", err)
+			s.logger.Debugf("[LDAP-SVC] retiring connection close failed: %v", err)
 		}
 	}
 }
@@ -188,6 +192,7 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 		s.connectionsMu.Unlock()
 	}()
 	c := &connection{
+		logger: s.logger,
 		server: s, raw: raw, conn: raw, work: work, local: trustedLocal(s.bound, raw.RemoteAddr(), true),
 		ops: make(map[int32]*operation), pages: make(map[[32]byte]*pagePin), user: user,
 	}
@@ -197,7 +202,7 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 		c.workers.Wait()
 	}()
 	if !work.Acquire(bufferCredit) {
-		logging.Debugf("[LDAP-SVC] connection buffer admission rejected")
+		s.logger.Debugf("[LDAP-SVC] connection buffer admission rejected")
 		return
 	}
 	defer work.Release(bufferCredit)
@@ -243,7 +248,7 @@ func (c *connection) reportFrameError(err error) {
 		c.write(result(0, 0x78, 2, "malformed or oversized LDAP frame", disconnectOID))
 	}
 	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-		logging.Debugf("[LDAP-SVC] bounded frame read failed: %v", err)
+		c.logger.Debugf("[LDAP-SVC] bounded frame read failed: %v", err)
 	}
 }
 
@@ -269,14 +274,14 @@ func (c *connection) write(packet []byte) bool {
 func (c *connection) writeLocked(packet []byte) bool {
 	if err := c.conn.SetWriteDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
 		if closeErr := c.raw.Close(); closeErr != nil {
-			logging.Warnf("Failed to close LDAP connection after write deadline failure")
+			c.logger.Warnf("Failed to close LDAP connection after write deadline failure")
 		}
 		return false
 	}
 	n, err := c.conn.Write(packet)
 	if err != nil || n != len(packet) {
 		if closeErr := c.raw.Close(); closeErr != nil {
-			logging.Warnf("Failed to close LDAP connection after write failure")
+			c.logger.Warnf("Failed to close LDAP connection after write failure")
 		}
 		return false
 	}
@@ -445,7 +450,7 @@ func (c *connection) extended(req request) bool {
 		return false
 	}
 	if err := secure.HandshakeContext(ctx); err != nil {
-		logging.Debugf("[LDAP-SVC] StartTLS handshake failed: %v", err)
+		c.logger.Debugf("[LDAP-SVC] StartTLS handshake failed: %v", err)
 		return false
 	}
 	c.conn, c.secure, c.trusted = secure, true, c.local && c.server.trusted

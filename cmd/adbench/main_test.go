@@ -31,7 +31,7 @@ func TestRunRejectsUnboundedInputs(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var output bytes.Buffer
-			if err := run(t.Context(), tc.config, json.NewEncoder(&output)); err == nil {
+			if err := run(t.Context(), nil, tc.config, json.NewEncoder(&output)); err == nil {
 				t.Fatal("unbounded config accepted")
 			}
 			if output.Len() != 0 {
@@ -42,7 +42,7 @@ func TestRunRejectsUnboundedInputs(t *testing.T) {
 }
 
 func TestBenchmarkFixtureOperations(t *testing.T) {
-	store, err := persist.Open(t.TempDir())
+	store, err := persist.Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

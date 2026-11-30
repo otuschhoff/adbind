@@ -22,7 +22,7 @@ import (
 
 func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapClient ldap.Client) *Handler {
 	t.Helper()
-	stores := new(persist.Owner)
+	stores := persist.NewOwner(nil)
 	if _, err := stores.Open(filepath.Join(t.TempDir(), "cache")); err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +40,8 @@ func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapC
 		},
 	}
 
-	domainObj, err := dom.New(dom.Config{
-		CacheWriter:        ldapcache.Writer{State: ldapcache.NewState(stores)},
+	domainObj, err := dom.New(nil, dom.Config{
+		CacheWriter:        ldapcache.Writer{State: ldapcache.NewState(nil, stores)},
 		DNSDomain:          dnsDomain,
 		KerberosKeytab:     "test.keytab",
 		KerberosPrincipal:  "host/test@" + strings.ToUpper(dnsDomain),
@@ -78,7 +78,7 @@ func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapC
 		populateTestHandlerDirectory(domainObj, ldapClient)
 	}
 
-	handler := NewHandlerWithLDAP(nil, ldapClient, netbiosDomain, dnsDomain, testProtocolVersion, cfg)
+	handler := NewHandlerWithLDAP(nil, nil, ldapClient, netbiosDomain, dnsDomain, testProtocolVersion, cfg)
 	handler.SetDomainObject(domainObj)
 	return handler
 }
@@ -364,7 +364,7 @@ func TestHandlerWithCustomConfig(t *testing.T) {
 		},
 	}
 
-	handler := NewHandler(nil, "CUSTOM", "custom.local", 32, cfg)
+	handler := NewHandler(nil, nil, "CUSTOM", "custom.local", 32, cfg)
 
 	if handler.domain != "CUSTOM" {
 		t.Errorf("domain = %q, want CUSTOM", handler.domain)
@@ -399,7 +399,7 @@ func TestHandlerProtocolVersions(t *testing.T) {
 
 	for _, ver := range versions {
 		t.Run(fmt.Sprintf("protocol %d", ver), func(t *testing.T) {
-			handler := NewHandler(nil, "EXAMPLE", "example.com", ver, cfg)
+			handler := NewHandler(nil, nil, "EXAMPLE", "example.com", ver, cfg)
 
 			if handler.protocolVersion != ver {
 				t.Errorf("protocolVersion = %d, want %d", handler.protocolVersion, ver)
@@ -626,7 +626,7 @@ func TestHandlerGetPwUidNotFoundUsesEmptyPasswdShape(t *testing.T) {
 			SiteRescanMins:        720,
 		},
 	}
-	handler := NewHandlerWithLDAP(nil, missingUIDClient{}, "EXAMPLE", "example.com", testProtocolVersion, cfg)
+	handler := NewHandlerWithLDAP(nil, nil, missingUIDClient{}, "EXAMPLE", "example.com", testProtocolVersion, cfg)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WinbindCmdGetUserByUID}
 	req.UID = 12345

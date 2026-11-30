@@ -1095,6 +1095,21 @@ Targeted offline race tests, Linux vet, and Windows amd64
 cross-compilation passed. Native Windows tests and live AD operations
 were not run, and the nested SDK was unchanged.
 
+**Configured lint cleanup, batch 56:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+8 to 7 on Linux amd64 and from 24 to 23 on Windows amd64. No new
+findings or suppressions.
+
+Application entry points now own and close their loggers. Components
+receive those loggers explicitly instead of binding a process-wide
+default. Offline tests cover output isolation, severity, debug
+filtering, and draining accepted events.
+
+Focused offline and race tests, vet, and Windows amd64 build and
+test cross-compilation passed. Broader Linux runtime fixtures hit
+Unix socket path and directory-permission limits. No native Windows
+tests or live AD operations ran. The nested SDK was unchanged.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

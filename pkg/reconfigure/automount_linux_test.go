@@ -29,7 +29,7 @@ func TestLinuxReloadPreservesGenerationOnAutomountPolicyChange(t *testing.T) {
 		}
 	}()
 	path, _, _ := linuxSourceFixture(t)
-	initial, err := LinuxFileSource(path, nil, nil)(t.Context())
+	initial, err := LinuxFileSource(nil, path, nil, nil)(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,8 @@ const (
 
 // ResolverService exposes adbind's internal DNS resolver as a local UDP/TCP DNS service.
 type ResolverService struct {
+	logger *logging.Logger
+
 	resolver   resolverLookups
 	query      func(context.Context, []byte) ([]byte, error)
 	udpConn    *net.UDPConn
@@ -56,7 +58,7 @@ type wireQuestionResolver interface {
 
 // StartResolverEndpoint owns exactly one transport without changing legacy
 // resolver/host integration state. Configuration is validated before binding.
-func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, guard *netutil.LoopGuard, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+func StartResolverEndpoint(ctx context.Context, appLogger *logging.Logger, endpoint listeners.Endpoint, limits netutil.Limits, guard *netutil.LoopGuard, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
 		return nil, fmt.Errorf("validate DNS endpoint: %w", err)
 	}
@@ -67,7 +69,7 @@ func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, lim
 		return nil, fmt.Errorf("before starting DNS endpoint: %w", err)
 	}
 	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
-	s := &ResolverService{query: query, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
+	s := &ResolverService{logger: appLogger, query: query, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
 	s.unregister = guard.Register([]netip.AddrPort{endpoint.Address})
 	fail := func(err error) (*ResolverService, error) {
 		s.work.Stop()
@@ -122,38 +124,38 @@ func (s *ResolverService) terminal(err error) bool {
 
 // StartLocalResolverService starts UDP and TCP DNS listeners on localhost:53.
 // It returns a service only when both listeners start successfully.
-func StartLocalResolverService(resolver *CachingResolver) (*ResolverService, error) {
-	return StartLocalResolverServiceWithAddr(defaultResolverServiceAddr, resolver)
+func StartLocalResolverService(appLogger *logging.Logger, resolver *CachingResolver) (*ResolverService, error) {
+	return StartLocalResolverServiceWithAddr(appLogger, defaultResolverServiceAddr, resolver)
 }
 
 // StartLocalResolverServiceWithAddr starts UDP and TCP DNS listeners at the provided address.
 // It returns a service only when both listeners start successfully.
-func StartLocalResolverServiceWithAddr(addr string, resolver *CachingResolver) (*ResolverService, error) {
-	return StartLocalResolverServiceWithLimits(addr, netutil.Limits{}, resolver)
+func StartLocalResolverServiceWithAddr(appLogger *logging.Logger, addr string, resolver *CachingResolver) (*ResolverService, error) {
+	return StartLocalResolverServiceWithLimits(appLogger, addr, netutil.Limits{}, resolver)
 }
 
 // StartLocalResolverServiceWithLimits starts the legacy UDP/TCP resolver with the supplied admission limits.
-func StartLocalResolverServiceWithLimits(addr string, limits netutil.Limits, resolver *CachingResolver) (*ResolverService, error) {
+func StartLocalResolverServiceWithLimits(appLogger *logging.Logger, addr string, limits netutil.Limits, resolver *CachingResolver) (*ResolverService, error) {
 	if resolver == nil {
-		resolver = osResolver()
+		resolver = osResolver(appLogger)
 	}
-	return startResolverService(addr, limits, resolver)
+	return startResolverService(appLogger, addr, limits, resolver)
 }
 
-func startResolverService(addr string, limits netutil.Limits, resolver resolverLookups) (*ResolverService, error) {
-	return startResolverServiceWithHandler(addr, limits, resolver, nil)
+func startResolverService(appLogger *logging.Logger, addr string, limits netutil.Limits, resolver resolverLookups) (*ResolverService, error) {
+	return startResolverServiceWithHandler(appLogger, addr, limits, resolver, nil)
 }
 
 // StartResolverServiceWithHandler starts UDP and TCP listeners backed by query.
-func StartResolverServiceWithHandler(addr string, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+func StartResolverServiceWithHandler(appLogger *logging.Logger, addr string, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
 	if query == nil {
 		return nil, fmt.Errorf("DNS packet handler is required")
 	}
-	return startResolverServiceWithHandler(addr, limits, nil, query)
+	return startResolverServiceWithHandler(appLogger, addr, limits, nil, query)
 }
 
-func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolver resolverLookups, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
-	service := &ResolverService{resolver: resolver, query: query, work: netutil.NewWork(limits)}
+func startResolverServiceWithHandler(appLogger *logging.Logger, addr string, limits netutil.Limits, resolver resolverLookups, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+	service := &ResolverService{logger: appLogger, resolver: resolver, query: query, work: netutil.NewWork(limits)}
 	if service.query == nil {
 		service.query = service.handleDNSQueryContext
 	}
@@ -180,17 +182,17 @@ func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolve
 	if service.udpConn != nil {
 		service.wg.Add(1)
 		go service.serveUDP()
-		logging.Infof("[DNS-SVC] UDP resolver service listening on %s", service.udpConn.LocalAddr().String())
+		appLogger.Infof("[DNS-SVC] UDP resolver service listening on %s", service.udpConn.LocalAddr().String())
 	} else {
-		logging.Warnf("[DNS-SVC] UDP resolver service failed to bind %s", addr)
+		appLogger.Warnf("[DNS-SVC] UDP resolver service failed to bind %s", addr)
 	}
 
 	if service.tcpLn != nil {
 		service.wg.Add(1)
 		go service.serveTCP()
-		logging.Infof("[DNS-SVC] TCP resolver service listening on %s", service.tcpLn.Addr().String())
+		appLogger.Infof("[DNS-SVC] TCP resolver service listening on %s", service.tcpLn.Addr().String())
 	} else {
-		logging.Warnf("[DNS-SVC] TCP resolver service failed to bind %s", addr)
+		appLogger.Warnf("[DNS-SVC] TCP resolver service failed to bind %s", addr)
 	}
 
 	return service, nil
@@ -217,7 +219,7 @@ func (s *ResolverService) serveUDP() {
 			if s.terminal(err) || isClosedNetErr(err) {
 				return
 			}
-			logging.Warnf("[DNS-SVC] UDP read error: %v", err)
+			s.logger.Warnf("[DNS-SVC] UDP read error: %v", err)
 			continue
 		}
 		if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
@@ -236,11 +238,11 @@ func (s *ResolverService) handleUDPPacket(data []byte, addr *net.UDPAddr) {
 	defer s.work.Release(requestBytes)
 	response, err := s.queryPacket(data)
 	if err != nil {
-		logging.Debugf("[DNS-SVC] UDP query handling failed: %v", err)
+		s.logger.Debugf("[DNS-SVC] UDP query handling failed: %v", err)
 		return
 	}
 	if _, err := s.udpConn.WriteToUDP(response, addr); err != nil && !isClosedNetErr(err) {
-		logging.Warnf("[DNS-SVC] UDP write error: %v", err)
+		s.logger.Warnf("[DNS-SVC] UDP write error: %v", err)
 	}
 }
 
@@ -253,16 +255,16 @@ func (s *ResolverService) serveTCP() {
 			if s.terminal(err) || isClosedNetErr(err) {
 				return
 			}
-			logging.Warnf("[DNS-SVC] TCP accept error: %v", err)
+			s.logger.Warnf("[DNS-SVC] TCP accept error: %v", err)
 			continue
 		}
 		if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
-			closeUnadmittedTCPClient(conn, "denied")
+			closeUnadmittedTCPClient(s.logger, conn, "denied")
 			continue
 		}
 
 		if !s.work.Add(conn) {
-			closeUnadmittedTCPClient(conn, "rejected")
+			closeUnadmittedTCPClient(s.logger, conn, "rejected")
 			continue
 		}
 		go func(c net.Conn) {
@@ -272,9 +274,9 @@ func (s *ResolverService) serveTCP() {
 	}
 }
 
-func closeUnadmittedTCPClient(conn net.Conn, disposition string) {
+func closeUnadmittedTCPClient(appLogger *logging.Logger, conn net.Conn, disposition string) {
 	if err := conn.Close(); err != nil && !isClosedNetErr(err) {
-		logging.Warnf("[DNS-SVC] %s TCP client close failed: %v", disposition, err)
+		appLogger.Warnf("[DNS-SVC] %s TCP client close failed: %v", disposition, err)
 	}
 }
 
@@ -292,7 +294,7 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 
 		response, err := s.queryPacket(msg)
 		if err != nil {
-			logging.Debugf("[DNS-SVC] TCP query handling failed: %v", err)
+			s.logger.Debugf("[DNS-SVC] TCP query handling failed: %v", err)
 			continue
 		}
 
@@ -305,14 +307,14 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 func (s *ResolverService) readTCPQuery(conn net.Conn, reader *bufio.Reader) []byte {
 	if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 		if !isClosedNetErr(err) {
-			logging.Debugf("[DNS-SVC] TCP read deadline setup failed: %v", err)
+			s.logger.Debugf("[DNS-SVC] TCP read deadline setup failed: %v", err)
 		}
 		return nil
 	}
 	lengthBuf := make([]byte, 2)
 	if _, err := io.ReadFull(reader, lengthBuf); err != nil {
 		if err != io.EOF && !isClosedNetErr(err) {
-			logging.Debugf("[DNS-SVC] TCP length read error: %v", err)
+			s.logger.Debugf("[DNS-SVC] TCP length read error: %v", err)
 		}
 		return nil
 	}
@@ -322,7 +324,7 @@ func (s *ResolverService) readTCPQuery(conn net.Conn, reader *bufio.Reader) []by
 	}
 	msg := make([]byte, msgLen)
 	if _, err := io.ReadFull(reader, msg); err != nil {
-		logging.Debugf("[DNS-SVC] TCP payload read error: %v", err)
+		s.logger.Debugf("[DNS-SVC] TCP payload read error: %v", err)
 		return nil
 	}
 	return msg
@@ -338,13 +340,13 @@ func (s *ResolverService) writeTCPResponse(conn net.Conn, response []byte) bool 
 	copy(out[2:], response)
 	if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 		if !isClosedNetErr(err) {
-			logging.Debugf("[DNS-SVC] TCP write deadline setup failed: %v", err)
+			s.logger.Debugf("[DNS-SVC] TCP write deadline setup failed: %v", err)
 		}
 		return false
 	}
 	if _, err := io.Copy(conn, bytes.NewReader(out)); err != nil {
 		if !isClosedNetErr(err) {
-			logging.Debugf("[DNS-SVC] TCP write error: %v", err)
+			s.logger.Debugf("[DNS-SVC] TCP write error: %v", err)
 		}
 		return false
 	}
@@ -378,11 +380,11 @@ func (s *ResolverService) handleDNSQuery(query []byte) ([]byte, error) {
 }
 
 // QueryWithResolver decodes a DNS wire request and answers it with resolver.
-func QueryWithResolver(ctx context.Context, resolver Resolver, query []byte) ([]byte, error) {
+func QueryWithResolver(ctx context.Context, appLogger *logging.Logger, resolver Resolver, query []byte) ([]byte, error) {
 	if resolver == nil {
 		return nil, fmt.Errorf("validated DNS resolver is required")
 	}
-	return (&ResolverService{resolver: resolver}).handleDNSQueryContext(ctx, query)
+	return (&ResolverService{logger: appLogger, resolver: resolver}).handleDNSQueryContext(ctx, query)
 }
 
 func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byte) ([]byte, error) {

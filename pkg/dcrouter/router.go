@@ -86,19 +86,19 @@ const (
 )
 
 // NewRouter creates an empty domain-controller router.
-func NewRouter() *Router { return newRouter("", false, nil) }
+func NewRouter(appLogger *logging.Logger) *Router { return newRouter(appLogger, "", false, nil) }
 
-func newRouter(domain string, enabled bool, owner *Owner) *Router {
+func newRouter(appLogger *logging.Logger, domain string, enabled bool, owner *Owner) *Router {
 	opts := router.Options{
 		Domain: domain, Debug: enabled, Classify: ClassifyError,
-		Resolve: ResolveDCIPs, Log: func(level, format string, args ...any) {
+		Resolve: func(host string) ([]string, error) { return ResolveDCIPs(appLogger, host) }, Log: func(level, format string, args ...any) {
 			switch level {
 			case "debug":
-				logging.Debugf(format, args...)
+				appLogger.Debugf(format, args...)
 			case "warn":
-				logging.Warnf(format, args...)
+				appLogger.Warnf(format, args...)
 			default:
-				logging.Infof(format, args...)
+				appLogger.Infof(format, args...)
 			}
 		},
 	}

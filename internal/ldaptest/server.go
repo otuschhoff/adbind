@@ -17,6 +17,7 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // Server describes a loopback LDAP test fixture, including its advertised URL,
@@ -44,8 +45,8 @@ func (s *Server) DialContext(ctx context.Context, network, _ string) (net.Conn, 
 // calling handler. Host sets the advertised URL and certificate name. Handlers
 // may run concurrently across connections and can return nil to send no reply.
 // Setup failures fail the test, and test cleanup closes the fixture.
-func Start(t testing.TB, host string, handler func(*ber.Packet) []byte) *Server {
-	return startProtocolServer(t, host, func(s *Server, raw net.Conn, certificate tls.Certificate) {
+func Start(appLogger *logging.Logger, t testing.TB, host string, handler func(*ber.Packet) []byte) *Server {
+	return startProtocolServer(appLogger, t, host, func(s *Server, raw net.Conn, certificate tls.Certificate) {
 		first, err := ber.ReadPacket(raw)
 		if err != nil {
 			return
@@ -81,13 +82,13 @@ func serveLDAPRequests(secure *tls.Conn, handler func(*ber.Packet) []byte) {
 	}
 }
 
-func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn, tls.Certificate)) *Server {
+func startProtocolServer(appLogger *logging.Logger, t testing.TB, host string, serve func(*Server, net.Conn, tls.Certificate)) *Server {
 	t.Helper()
 	authority := testcert.NewAuthority(t, nil)
 	certificate := authority.Server(t, host, func(cert *x509.Certificate) {
 		setFixtureCertificateIP(cert, host)
 	})
-	trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, authority.PEM())
+	trust, err := ldaptransport.NewTrustFromPEM(appLogger, ldaptransport.Policy{}, authority.PEM())
 	if err != nil {
 		t.Fatal(err)
 	}

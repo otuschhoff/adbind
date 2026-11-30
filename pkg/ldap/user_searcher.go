@@ -10,24 +10,26 @@ import (
 
 // DirectoryUserSearcher looks up users through an LDAP connection provider.
 type DirectoryUserSearcher struct {
+	logger *logging.Logger
+
 	conn     ConnProvider
 	searcher Searcher
 	debug    bool
 }
 
 // NewUserSearcher creates a user query facade over the supplied connection and searcher.
-func NewUserSearcher(conn ConnProvider, searcher Searcher) *DirectoryUserSearcher {
-	return &DirectoryUserSearcher{conn: conn, searcher: searcher}
+func NewUserSearcher(appLogger *logging.Logger, conn ConnProvider, searcher Searcher) *DirectoryUserSearcher {
+	return &DirectoryUserSearcher{logger: appLogger, conn: conn, searcher: searcher}
 }
 
 func (u *DirectoryUserSearcher) queries() *ldapquery.QueryExecutor {
-	return ldapquery.NewQueryExecutor(mappingSearcher{u.searcher}, u.conn.GetBaseDN(), 0)
+	return ldapquery.NewQueryExecutor(u.logger, mappingSearcher{u.searcher}, u.conn.GetBaseDN(), 0)
 }
 
 // GetUserByName finds a unique account name with a verified POSIX UID mapping.
 func (u *DirectoryUserSearcher) GetUserByName(username string) (*UserInfo, error) {
 	if u.debug {
-		logging.Infof("[LDAP-USER] Getting user by name: %s", username)
+		u.logger.Infof("[LDAP-USER] Getting user by name: %s", username)
 	}
 	user, err := u.queries().GetUserByName(username)
 	if err != nil {
@@ -39,7 +41,7 @@ func (u *DirectoryUserSearcher) GetUserByName(username string) (*UserInfo, error
 // GetUserByUID finds a unique uidNumber and verifies its SID mapping when present.
 func (u *DirectoryUserSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 	if u.debug {
-		logging.Infof("[LDAP-USER] Getting user by UID: %d", uid)
+		u.logger.Infof("[LDAP-USER] Getting user by UID: %d", uid)
 	}
 	user, err := u.queries().GetUserByUID(uid)
 	if err != nil {
@@ -51,9 +53,9 @@ func (u *DirectoryUserSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 // GetUserBySID accepts a binary or canonical textual SID and verifies the UID mapping.
 func (u *DirectoryUserSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 	if u.debug {
-		logging.Infof("[LDAP-USER] Getting user by SID: %s", sid)
+		u.logger.Infof("[LDAP-USER] Getting user by SID: %s", sid)
 	}
-	user, err := sidlookup.NewLookup(mappingSearcher{u.searcher}, u.conn.GetBaseDN(), "").GetUserBySID(sid)
+	user, err := sidlookup.NewLookup(u.logger, mappingSearcher{u.searcher}, u.conn.GetBaseDN(), "").GetUserBySID(sid)
 	if err != nil {
 		return user, fmt.Errorf("lookup ldap user by sid: %w", err)
 	}
@@ -63,7 +65,7 @@ func (u *DirectoryUserSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 // ListUsers returns POSIX users from a single unpaged search without partial results.
 func (u *DirectoryUserSearcher) ListUsers() ([]*UserInfo, error) {
 	if u.debug {
-		logging.Infof("[LDAP-USER] Listing POSIX users")
+		u.logger.Infof("[LDAP-USER] Listing POSIX users")
 	}
 	users, err := u.queries().ListUsers()
 	if err != nil {

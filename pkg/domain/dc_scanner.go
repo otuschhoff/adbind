@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -32,9 +31,9 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 		d.wg.Add(1)
 		go func() {
 			defer d.wg.Done()
-			logging.Infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
+			d.logger.Infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
 			d.RefreshDomainDCs()
-			logging.Infof("[DOMAIN] Initial DC lookup scan completed (domain=%s)", d.dnsDomain)
+			d.logger.Infof("[DOMAIN] Initial DC lookup scan completed (domain=%s)", d.dnsDomain)
 
 			ticker := time.NewTicker(rescanInterval)
 			defer ticker.Stop()
@@ -43,7 +42,7 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 				case <-ticker.C:
 					d.RefreshDomainDCs()
 				case <-d.stopCh:
-					logging.Infof("[DOMAIN] Stopping DC lookup scanner")
+					d.logger.Infof("[DOMAIN] Stopping DC lookup scanner")
 					return
 				}
 			}
@@ -245,7 +244,7 @@ func (d *Domain) updateDCRouters(oldCache, newCache map[string][]CachedDC, domai
 			srvAddrs = append(srvAddrs, &net.SRV{Target: dc.Name + ".", Port: 389})
 		}
 
-		dcrouter.UpdateDomainSRV(router, srvAddrs, func(host string) ([]string, error) {
+		dcrouter.UpdateDomainSRV(d.logger, router, srvAddrs, func(host string) ([]string, error) {
 			for _, dc := range newDCs {
 				if strings.EqualFold(dc.Name, host) {
 					return []string{dc.IP}, nil
@@ -256,7 +255,7 @@ func (d *Domain) updateDCRouters(oldCache, newCache map[string][]CachedDC, domai
 
 		oldDCs := oldCache[domain]
 		if dcSetChanged(oldDCs, newDCs) {
-			logging.Infof("[DOMAIN] DC set changed for %s: was %d now %d", domain, len(oldDCs), len(newDCs))
+			d.logger.Infof("[DOMAIN] DC set changed for %s: was %d now %d", domain, len(oldDCs), len(newDCs))
 		}
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const inventoryQuerySeconds = 20
@@ -63,7 +62,7 @@ func (d *Domain) listUsersFromCachedObjects(ctx context.Context) ([]*ldapattr.Us
 			}
 			return nil
 		}
-		user := recordToUser(rec, d.cfg.HomeDirBasePath)
+		user := recordToUser(d.logger, rec, d.cfg.HomeDirBasePath)
 		if user == nil || user.Username == "" {
 			return nil
 		}
@@ -176,7 +175,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		}
 	}
 
-	logging.Debugf("[DOMAIN] LIST_USERS LDAP phase stats total_entries=%d eligible=%d returned=%d",
+	d.logger.Debugf("[DOMAIN] LIST_USERS LDAP phase stats total_entries=%d eligible=%d returned=%d",
 		totalEntries, eligible, len(users))
 
 	sort.Slice(users, func(i, j int) bool {
@@ -309,13 +308,13 @@ func (d *Domain) listGroupsFromCachedObjects(ctx context.Context) ([]*ldapattr.G
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil
 		}
-		if !isEligibleListGroupRecord(rec) {
+		if !isEligibleListGroupRecord(d.logger, rec) {
 			if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
 				d.idx.clearListGroupSAM(sam)
 			}
 			return nil
 		}
-		group := recordToGroup(rec)
+		group := recordToGroup(d.logger, rec)
 		if group == nil || group.Name == "" {
 			return nil
 		}
@@ -517,7 +516,7 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 func (d *Domain) enumeratedGroup(entry *ldap.Entry) (*ldapattr.GroupInfo, error) {
 	attrs := entryAttrsToLowerMap(entry)
 	rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
-	if !isEligibleListGroupRecord(rec) {
+	if !isEligibleListGroupRecord(d.logger, rec) {
 		if sam := firstNonEmpty(attrs["samaccountname"]); sam != "" {
 			d.idx.clearListGroupSAM(sam)
 		}

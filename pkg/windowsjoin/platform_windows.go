@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/otuschhoff/adbind/internal/windomain"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
@@ -128,11 +129,11 @@ func validateJoinPaths(o Options) error {
 
 // RunWindows remains gated before secret input or AD mutation until the native
 // test-only qualification entry point has proven the complete lifecycle.
-func RunWindows(ctx context.Context, opts Options, password []byte) (Result, error) {
+func RunWindows(ctx context.Context, appLogger *logging.Logger, opts Options, password []byte) (Result, error) {
 	if err := RequireQualifiedWindows(); err != nil {
 		return Result{}, err
 	}
-	return runNative(ctx, opts, password)
+	return runNative(ctx, appLogger, opts, password)
 }
 
 // RequireQualifiedWindows must run before validation, authority input or writes
@@ -141,7 +142,7 @@ func RequireQualifiedWindows() error {
 	return ErrUnqualified
 }
 
-func runNative(ctx context.Context, o Options, password []byte) (_ Result, err error) {
+func runNative(ctx context.Context, appLogger *logging.Logger, o Options, password []byte) (_ Result, err error) {
 	p, err := ValidateWindowsOptions(o)
 	if err != nil || p.DryRun || len(password) == 0 {
 		return Result{}, errors.Join(errors.New("validated live Windows options and secure authority input required"), err)
@@ -157,7 +158,7 @@ func runNative(ctx context.Context, o Options, password []byte) (_ Result, err e
 		return Result{}, err
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
-	remote, err := connectAuthority(ctx, p, o.CAFile, short, dns, password)
+	remote, err := connectAuthority(ctx, appLogger, p, o.CAFile, short, dns, password)
 	if err != nil {
 		return Result{}, err
 	}

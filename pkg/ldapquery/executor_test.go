@@ -23,7 +23,7 @@ func (searcher *contextProbeSearcher) SearchContext(ctx context.Context, _ *ldap
 
 func TestPagingShortensAnAlreadyScopedBudget(t *testing.T) {
 	searcher := &contextProbeSearcher{}
-	query := NewQueryExecutor(searcher, "", 0).WithContext(context.Background())
+	query := NewQueryExecutor(nil, searcher, "", 0).WithContext(context.Background())
 	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", nil, nil)
 	if _, err := query.SearchWithPaging(request); err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestNestedContextUsesLatestDeadline(t *testing.T) {
 	searcher := &contextProbeSearcher{}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	query := NewQueryExecutor(searcher, "", 0).WithContext(context.Background()).WithContext(ctx)
+	query := NewQueryExecutor(nil, searcher, "", 0).WithContext(context.Background()).WithContext(ctx)
 	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", nil, nil)
 	if _, err := query.SearchWithPaging(request); err != nil {
 		t.Fatal(err)

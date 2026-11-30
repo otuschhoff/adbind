@@ -43,7 +43,7 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 	var client *ldapclient.ADClient
 	var retire, oversize atomic.Bool
 	var searches atomic.Int32
-	source := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+	source := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
 		}
@@ -91,7 +91,7 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 		})
 		return ldaptest.SearchWithControls(packet, []ldap.Control{ldap.NewControlPaging(netgroup.PageSize)}, entry)
 	})
-	client, err = ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+	client, err = ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 		Server: source.URL, Dialer: source, Trust: source.Trust, Isolated: true, ProxySearch: true,
 		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: source.KDC,
 	})
@@ -99,7 +99,7 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 		t.Fatal(err)
 	}
 	defer client.Close()
-	d, err = New(Config{
+	d, err = New(nil, Config{
 		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST",
 		LDAPProxyReads: true, ExternalInfrastructure: true,
 	})
@@ -114,7 +114,7 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 			return nil, sessionErr
 		}
 		defer session.Close()
-		return netgroup.Read(t.Context(), session, base, "root")
+		return netgroup.Read(t.Context(), nil, session, base, "root")
 	}
 	revision := d.LDAPCacheState().QueryRevision()
 	got, err := read()

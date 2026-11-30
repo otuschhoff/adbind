@@ -47,7 +47,7 @@ func TestDiagnosticCommand(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			command := newDiagnosticCommand(runLegacyDiscovery, runTGS)
+			command := newDiagnosticCommand(nil, runLegacyDiscovery, runTGS)
 			var output bytes.Buffer
 			command.SetOut(&output)
 			command.SetErr(&output)
@@ -96,7 +96,7 @@ func TestDiagnosticCanceledAdmission(t *testing.T) {
 		{
 			name: "legacy-command",
 			run: func(ctx context.Context, path string) error {
-				command := newDiagnosticCommand(runLegacyDiscovery, runTGS)
+				command := newDiagnosticCommand(nil, runLegacyDiscovery, runTGS)
 				command.SetOut(io.Discard)
 				command.SetErr(io.Discard)
 				command.SetArgs([]string{"legacy-discovery", "--config", path})
@@ -106,7 +106,7 @@ func TestDiagnosticCanceledAdmission(t *testing.T) {
 		{
 			name: "tgs-command",
 			run: func(ctx context.Context, path string) error {
-				command := newDiagnosticCommand(runLegacyDiscovery, runTGS)
+				command := newDiagnosticCommand(nil, runLegacyDiscovery, runTGS)
 				command.SetOut(io.Discard)
 				command.SetErr(io.Discard)
 				command.SetArgs([]string{"tgs", "ldap/dc.example.test", "--config", path})
@@ -198,7 +198,7 @@ func TestLoadDiagnosticConfiguration(t *testing.T) {
 	}
 	ctx, progress := discardProgress(t.Context())
 	defer progress.cancel()
-	cfg, err := loadDiagnosticConfiguration(ctx, progress, path)
+	cfg, err := loadDiagnosticConfiguration(ctx, nil, progress, path)
 	if err != nil {
 		t.Fatalf("configuration load failed: %v", err)
 	}
@@ -384,7 +384,7 @@ func TestLegacyLDAPBindDiscoveryCancellation(t *testing.T) {
 
 func TestLegacyLDAPBindPinnedCancellation(t *testing.T) {
 	t.Parallel()
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{})
+	trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{})
 	if err != nil {
 		t.Fatal(err)
 	}

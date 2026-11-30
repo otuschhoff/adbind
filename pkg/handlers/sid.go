@@ -12,7 +12,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -48,7 +47,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	if err != nil {
 		return nil, err
 	}
-	logging.Infof("Found %d SIDs for user %s", len(sids), username)
+	h.logger.Infof("Found %d SIDs for user %s", len(sids), username)
 	return resp, nil
 }
 
@@ -74,7 +73,7 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 	}
 	username, userSID, userInfo, err := h.resolveUserSIDExpansionTarget(req)
 	if err != nil {
-		logging.Infof("SID aliases request could not resolve target: %v", err)
+		h.logger.Infof("SID aliases request could not resolve target: %v", err)
 		return getSidAliasesEmptyResponse(req.Cmd), nil
 	}
 	if username == "" {
@@ -83,7 +82,7 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 
 	sids, err := h.collectUserSIDList(username, userSID, false)
 	if err != nil {
-		logging.Infof("SID aliases request returned no aliases for %s: %v", username, err)
+		h.logger.Infof("SID aliases request returned no aliases for %s: %v", username, err)
 		return getSidAliasesEmptyResponse(req.Cmd), nil
 	}
 	if len(sids) == 0 {
@@ -94,7 +93,7 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 	if err != nil {
 		return nil, err
 	}
-	logging.Infof("Found %d SID aliases for user %s", len(sids), username)
+	h.logger.Infof("Found %d SID aliases for user %s", len(sids), username)
 	return resp, nil
 }
 
@@ -166,10 +165,10 @@ func sidExpansionRequestIdentity(req *protocol.WinbinddRequest) (string, string)
 
 func (h *Handler) lookupSIDExpansionUser(req *protocol.WinbinddRequest, targetSID, usernameFromRequest string) (string, *ldapclient.UserInfo, error) {
 	if targetSID != "" {
-		logging.Infof("Getting SIDs for user SID: %s", targetSID)
+		h.logger.Infof("Getting SIDs for user SID: %s", targetSID)
 		userInfo, err := h.getUserBySID(targetSID)
 		if err != nil {
-			logging.Infof("Failed to get user info for SID %s: %v", targetSID, err)
+			h.logger.Infof("Failed to get user info for SID %s: %v", targetSID, err)
 			return "", nil, err
 		}
 		return userInfo.Username, userInfo, nil
@@ -192,10 +191,10 @@ func (h *Handler) lookupSIDExpansionUser(req *protocol.WinbinddRequest, targetSI
 		username = username[:idx]
 	}
 
-	logging.Infof("Getting SIDs for user: %s", username)
+	h.logger.Infof("Getting SIDs for user: %s", username)
 	userInfo, err := h.getUserByName(username)
 	if err != nil {
-		logging.Infof("Failed to get user info for %s: %v", username, err)
+		h.logger.Infof("Failed to get user info for %s: %v", username, err)
 		return "", nil, err
 	}
 	return username, userInfo, nil
@@ -235,11 +234,11 @@ func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool)
 func (h *Handler) groupsForSIDLookup(username string) ([]uint32, error) {
 	gids, err := h.getUserGroups(username)
 	if err != nil && h.ldapClient != nil {
-		logging.Infof("Group lookup via primary backend failed for %s, falling back to injected LDAP client: %v", username, err)
+		h.logger.Infof("Group lookup via primary backend failed for %s, falling back to injected LDAP client: %v", username, err)
 		gids, err = h.ldapClient.GetUserGroups(username)
 	}
 	if err != nil {
-		logging.Infof("Failed to get groups for %s: %v", username, err)
+		h.logger.Infof("Failed to get groups for %s: %v", username, err)
 		return nil, fmt.Errorf("resolve user groups for SID lookup: %w", err)
 	}
 	return gids, nil
@@ -361,15 +360,15 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 		sid = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
 	}
 	if sid == "" || !strings.HasPrefix(sid, "S-") {
-		logging.Infof("LOOKUPSID received malformed SID %q, returning not-found compatibility response", sid)
+		h.logger.Infof("LOOKUPSID received malformed SID %q, returning not-found compatibility response", sid)
 		return getLookupSidNotFoundResponse(), nil
 	}
 
-	logging.Infof("Looking up SID: %s", sid)
+	h.logger.Infof("Looking up SID: %s", sid)
 
 	name, accountType, err := h.lookupSID(sid)
 	if err != nil {
-		logging.Infof("SID lookup failed for %s: %v", sid, err)
+		h.logger.Infof("SID lookup failed for %s: %v", sid, err)
 		if isNotFoundLookupError(err) {
 			return getLookupSidNotFoundResponse(), nil
 		}
@@ -397,7 +396,7 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	// Keep the low 32 bits of the backend's account kind on the wire.
 	binary.LittleEndian.PutUint32(resp.Data[protocol.WinbindFixedStringLen*2:], uint32(int64(accountType)&math.MaxUint32))
 
-	logging.Infof("SID %s resolved to %s\\%s (type %d)", sid, domainName, name, accountType)
+	h.logger.Infof("SID %s resolved to %s\\%s (type %d)", sid, domainName, name, accountType)
 
 	return resp, nil
 }
@@ -429,11 +428,11 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 		name = unqualifiedLegacyName(name)
 	}
 
-	logging.Infof("Looking up name: %s", name)
+	h.logger.Infof("Looking up name: %s", name)
 
 	sid, accountType, err := h.lookupName(name)
 	if err != nil {
-		logging.Infof("Name lookup failed for %s: %v", name, err)
+		h.logger.Infof("Name lookup failed for %s: %v", name, err)
 		if isNotFoundLookupError(err) {
 			return getLookupNameNotFoundResponse(), nil
 		}
@@ -452,7 +451,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	// LOOKUPNAME uses a single byte for the same backend value.
 	resp.Data[256] = byte(accountType & math.MaxUint8)
 
-	logging.Infof("Name %s resolved to SID %s (type %d)", name, sid, accountType)
+	h.logger.Infof("Name %s resolved to SID %s (type %d)", name, sid, accountType)
 
 	return resp, nil
 }
@@ -500,11 +499,11 @@ func (h *Handler) handleSidToUID(req *protocol.WinbinddRequest) (*protocol.Winbi
 		return h.handleSidToXIDCompat(sid)
 	}
 
-	logging.Infof("Converting SID to UID: %s", sid)
+	h.logger.Infof("Converting SID to UID: %s", sid)
 
 	uid, err := h.sidToUID(sid)
 	if err != nil {
-		logging.Infof("SID to UID conversion failed for %s: %v", sid, err)
+		h.logger.Infof("SID to UID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -519,7 +518,7 @@ func (h *Handler) handleSidToUID(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Store UID in data field as uint32
 	binary.LittleEndian.PutUint32(resp.Data[:4], uid)
 
-	logging.Infof("SID %s converted to UID %d", sid, uid)
+	h.logger.Infof("SID %s converted to UID %d", sid, uid)
 
 	return resp, nil
 }
@@ -538,7 +537,7 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 
 	if user, userErr := h.getUserBySID(sid); userErr == nil && user != nil {
 		resp.ExtraData = fmt.Appendf(nil, "U%d\n\x00", user.UID)
-		logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
+		h.logger.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
 		return resp, nil
 	}
 
@@ -549,13 +548,13 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 
 	if uid, uidErr := h.sidToUID(sid); uidErr == nil {
 		resp.ExtraData = fmt.Appendf(nil, "U%d\n\x00", uid)
-		logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, uid)
+		h.logger.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, uid)
 		return resp, nil
 	}
 
 	if gid, gidErr := h.sidToGID(sid); gidErr == nil {
 		resp.ExtraData = fmt.Appendf(nil, "G%d\n\x00", gid)
-		logging.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, gid)
+		h.logger.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, gid)
 		return resp, nil
 	}
 
@@ -570,12 +569,12 @@ func (h *Handler) legacySIDXIDByName(sid string) []byte {
 	switch accountType {
 	case 1:
 		if user, err := h.getUserByName(name); err == nil && user != nil {
-			logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
+			h.logger.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
 			return fmt.Appendf(nil, "U%d\n\x00", user.UID)
 		}
 	case 2:
 		if group, err := h.getGroupByName(name); err == nil && group != nil {
-			logging.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, group.GID)
+			h.logger.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, group.GID)
 			return fmt.Appendf(nil, "G%d\n\x00", group.GID)
 		}
 	}
@@ -618,11 +617,11 @@ func getSidToUIDCompatNotFoundResponse() *protocol.WinbinddResponse {
 func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid := protocol.ExtractString(req.Data[:])
 
-	logging.Infof("Converting SID to GID: %s", sid)
+	h.logger.Infof("Converting SID to GID: %s", sid)
 
 	gid, err := h.sidToGID(sid)
 	if err != nil {
-		logging.Infof("SID to GID conversion failed for %s: %v", sid, err)
+		h.logger.Infof("SID to GID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -637,7 +636,7 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Store GID in data field as uint32
 	binary.LittleEndian.PutUint32(resp.Data[:4], gid)
 
-	logging.Infof("SID %s converted to GID %d", sid, gid)
+	h.logger.Infof("SID %s converted to GID %d", sid, gid)
 
 	return resp, nil
 }
@@ -646,11 +645,11 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 func (h *Handler) handleUIDToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	uid := req.UID
 
-	logging.Infof("Converting UID to SID: %d", uid)
+	h.logger.Infof("Converting UID to SID: %d", uid)
 
 	sid, err := h.uidToSID(uid)
 	if err != nil {
-		logging.Infof("UID to SID conversion failed for %d: %v", uid, err)
+		h.logger.Infof("UID to SID conversion failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -664,7 +663,7 @@ func (h *Handler) handleUIDToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	protocol.SetString(resp.Data[:], sid)
 
-	logging.Infof("UID %d converted to SID %s", uid, sid)
+	h.logger.Infof("UID %d converted to SID %s", uid, sid)
 
 	return resp, nil
 }
@@ -673,11 +672,11 @@ func (h *Handler) handleUIDToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	gid := req.GID
 
-	logging.Infof("Converting GID to SID: %d", gid)
+	h.logger.Infof("Converting GID to SID: %d", gid)
 
 	sid, err := h.gidToSID(gid)
 	if err != nil {
-		logging.Infof("GID to SID conversion failed for %d: %v", gid, err)
+		h.logger.Infof("GID to SID conversion failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -691,7 +690,7 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	protocol.SetString(resp.Data[:], sid)
 
-	logging.Infof("GID %d converted to SID %s", gid, sid)
+	h.logger.Infof("GID %d converted to SID %s", gid, sid)
 
 	return resp, nil
 }
@@ -760,7 +759,7 @@ func (h *Handler) singleXIDToSID(xid xidToken) (string, error) {
 	if h.queries != nil && !isNotFoundLookupError(err) {
 		return "", err
 	}
-	logging.Infof("XIDS_TO_SIDS %s conversion failed for %d: %v", label, xid.id, err)
+	h.logger.Infof("XIDS_TO_SIDS %s conversion failed for %d: %v", label, xid.id, err)
 	return "-", nil
 }
 
@@ -779,7 +778,7 @@ func (h *Handler) appendBothXIDSIDs(sids []string, id uint32) ([]string, error) 
 		}
 	}
 	if uidErr != nil && gidErr != nil {
-		logging.Infof("XIDS_TO_SIDS both conversion failed for %d: uidErr=%v gidErr=%v", id, uidErr, gidErr)
+		h.logger.Infof("XIDS_TO_SIDS both conversion failed for %d: uidErr=%v gidErr=%v", id, uidErr, gidErr)
 		return append(sids, "-"), nil
 	}
 	if uidErr == nil {
@@ -918,7 +917,7 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 			return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2},
 				&identityquery.Error{Code: identityquery.NotFound, Cause: ldapattr.ErrIdentityNotFound}
 		}
-		logging.Infof("LOOKUPRIDS cmd23 found no accounts for domain SID %s", domainSID)
+		h.logger.Infof("LOOKUPRIDS cmd23 found no accounts for domain SID %s", domainSID)
 		return getLookupRIDsNotFoundResponse(), nil
 	}
 
@@ -931,7 +930,7 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 	}
 	resp.ExtraData = extra
 
-	logging.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)
+	h.logger.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)
 	return resp, nil
 }
 

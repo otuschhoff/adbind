@@ -11,7 +11,7 @@ import (
 
 func TestPersistentSRVCache_HydratesEntries(t *testing.T) {
 	tempDir := t.TempDir()
-	store, err := persist.Open(filepath.Join(tempDir, "badger"))
+	store, err := persist.Open(nil, filepath.Join(tempDir, "badger"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -21,7 +21,7 @@ func TestPersistentSRVCache_HydratesEntries(t *testing.T) {
 		}
 	}()
 
-	cache := NewPersistentCache(store, time.Hour, false)
+	cache := NewPersistentCache(nil, store, time.Hour, false)
 	records := []*net.SRV{{Target: "dc1.example.com.", Port: 389, Priority: 0, Weight: 100}}
 	cache.Set("_ldap._tcp.dc._msdcs.example.com", records, 5*time.Minute)
 
@@ -37,7 +37,7 @@ func TestPersistentSRVCache_HydratesEntries(t *testing.T) {
 		t.Fatalf("expected created/expiry/ttl metadata populated, got %+v", saved)
 	}
 
-	hydrated := NewPersistentCache(store, time.Hour, false)
+	hydrated := NewPersistentCache(nil, store, time.Hour, false)
 	out, isNegative, expired := hydrated.Get("_ldap._tcp.dc._msdcs.example.com")
 	if expired || isNegative {
 		t.Fatalf("expected hydrated positive cache entry, expired=%v negative=%v", expired, isNegative)
@@ -49,7 +49,7 @@ func TestPersistentSRVCache_HydratesEntries(t *testing.T) {
 
 func TestPersistentHostCache_HydratesNegative(t *testing.T) {
 	tempDir := t.TempDir()
-	store, err := persist.Open(filepath.Join(tempDir, "badger"))
+	store, err := persist.Open(nil, filepath.Join(tempDir, "badger"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -59,10 +59,10 @@ func TestPersistentHostCache_HydratesNegative(t *testing.T) {
 		}
 	}()
 
-	hostCache := NewPersistentHostCache(store, time.Hour, false)
+	hostCache := NewPersistentHostCache(nil, store, time.Hour, false)
 	hostCache.SetNegative("missing.example.com", 5*time.Minute)
 
-	hydrated := NewPersistentHostCache(store, time.Hour, false)
+	hydrated := NewPersistentHostCache(nil, store, time.Hour, false)
 	_, isNegative, expired := hydrated.Get("missing.example.com")
 	if expired || !isNegative {
 		t.Fatalf("expected hydrated negative host cache entry, expired=%v negative=%v", expired, isNegative)

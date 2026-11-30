@@ -13,7 +13,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
 )
 
-func bindGSSAPIWithSPNCandidatesContext(ctx context.Context, conn *ldap.Conn, krb5Service *krb5.Service, spnCandidates []string, debugKrb5, debugKrb5Cache, debugGSSAPI bool, successPrefix string) error {
+func bindGSSAPIWithSPNCandidatesContext(ctx context.Context, appLogger *logging.Logger, conn *ldap.Conn, krb5Service *krb5.Service, spnCandidates []string, debugKrb5, debugKrb5Cache, debugGSSAPI bool, successPrefix string) error {
 	attempt := func(spn string) gssapiAttemptResult {
 		ticketSPN := spn
 		ticket, key, fromTicketCache, err := krb5Service.GetServiceTicketContext(ctx, ticketSPN)
@@ -23,17 +23,17 @@ func bindGSSAPIWithSPNCandidatesContext(ctx context.Context, conn *ldap.Conn, kr
 		}
 		if debugKrb5 {
 			expiry, _ := krb5Service.GetExpiry(ticketSPN)
-			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
+			appLogger.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 		if fromTicketCache && (debugKrb5 || debugKrb5Cache) {
-			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
+			appLogger.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
 		}
 		gssapiClient, err := krb5Service.GetGSSAPIClientContext(ctx, ticketSPN)
 		if err != nil {
 			return gssapiAttemptFailure(spn, gssapiClientStage, err)
 		}
 		if debugGSSAPI && !debugKrb5 {
-			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
+			appLogger.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
 		err = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
 			ServicePrincipalName: spn,
@@ -44,7 +44,7 @@ func bindGSSAPIWithSPNCandidatesContext(ctx context.Context, conn *ldap.Conn, kr
 		}
 		return gssapiAttemptResult{}
 	}
-	return runGSSAPICandidates(spnCandidates, successPrefix, attempt)
+	return runGSSAPICandidates(appLogger, spnCandidates, successPrefix, attempt)
 }
 
 type gssapiAttemptStage string
@@ -68,18 +68,18 @@ func gssapiAttemptFailure(spn string, stage gssapiAttemptStage, cause error) gss
 	}
 }
 
-func runGSSAPICandidates(candidates []string, successPrefix string, attempt func(string) gssapiAttemptResult) error {
+func runGSSAPICandidates(appLogger *logging.Logger, candidates []string, successPrefix string, attempt func(string) gssapiAttemptResult) error {
 	var failures []error
 	for _, spn := range candidates {
-		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
+		appLogger.Infof("[GSSAPI] Attempting bind to %s", spn)
 		result := attempt(spn)
 		if result.err == nil {
-			logging.Infof("%s (%s)", successPrefix, spn)
+			appLogger.Infof("%s (%s)", successPrefix, spn)
 			return nil
 		}
 		failures = append(failures, result.err)
 		if result.tryNextSPN {
-			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", spn)
+			appLogger.Infof("[GSSAPI] SPN not found in KDC database: %s", spn)
 			continue
 		}
 		break

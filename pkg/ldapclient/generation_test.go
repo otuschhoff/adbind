@@ -29,7 +29,7 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	peer := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+	peer := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
 		}
@@ -42,7 +42,7 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 		Server: peer.URL, DNSDomain: "example.test", KerberosKeytab: path,
 		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: peer.KDC, ProxySearch: true,
 	}
-	owner, err := krb5.NewMachineService(cfg.CredentialBackend, toKrb5Config(cfg), peer.KDC)
+	owner, err := krb5.NewMachineService(nil, cfg.CredentialBackend, toKrb5Config(cfg), peer.KDC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		client, clientErr := NewADClientContext(t.Context(), cfg)
+		client, clientErr := NewADClientContext(t.Context(), nil, cfg)
 		if clientErr != nil {
 			t.Fatal(protection, clientErr)
 		}
@@ -84,26 +84,26 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 			peer.ASRequests.Load(), peer.TGSRequests.Load(), peer.TLSMachines.Load(), peer.SealMachines.Load())
 	}
 	cfg.KerberosPrincipal = "OTHER$@EXAMPLE.TEST"
-	if service, _, bindingErr := machineServiceForBind(t.Context(), cfg); service != nil || bindingErr == nil {
+	if service, _, bindingErr := machineServiceForBind(t.Context(), nil, cfg); service != nil || bindingErr == nil {
 		t.Fatal("private binding helper accepted another machine identity")
 	}
-	if client, clientErr := NewADClientContext(t.Context(), cfg); client != nil || clientErr == nil {
+	if client, clientErr := NewADClientContext(t.Context(), nil, cfg); client != nil || clientErr == nil {
 		t.Fatal("mismatched borrowed machine identity was accepted")
 	}
 	cfg.KerberosPrincipal = "MACHINE$@EXAMPLE.TEST"
 	cfg.AllowAnonymousRootBind = true
-	if client, clientErr := NewADClientContext(t.Context(), cfg); client != nil || clientErr == nil {
+	if client, clientErr := NewADClientContext(t.Context(), nil, cfg); client != nil || clientErr == nil {
 		t.Fatal("anonymous root scope borrowed authenticated owner")
 	}
 	cfg.AllowAnonymousRootBind, cfg.MachineService = false, nil
-	standalone, cleanup, err := machineServiceForBind(t.Context(), cfg)
+	standalone, cleanup, err := machineServiceForBind(t.Context(), nil, cfg)
 	if err != nil || standalone == owner {
 		t.Fatal("standalone binding did not retain operation-owned compatibility", err)
 	}
 	if err := cleanup(); err != nil {
 		t.Fatal("standalone credential cleanup failed", err)
 	}
-	if service, _, err := machineServiceForBind(t.Context(), Config{}); service != nil || err == nil {
+	if service, _, err := machineServiceForBind(t.Context(), nil, Config{}); service != nil || err == nil {
 		t.Fatal("incomplete standalone identity accepted")
 	}
 }

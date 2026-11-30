@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
@@ -148,18 +149,18 @@ func (h *Handler) initializeQueryBoundary() error {
 		return nil
 	}
 	var err error
-	h.queries, err = newDomainIdentityQueries(h.domainObj, h.domain, h.dnsDomain, "", h.config, nil)
+	h.queries, err = newDomainIdentityQueries(h.logger, h.domainObj, h.domain, h.dnsDomain, "", h.config, nil)
 	return err
 }
 
 // NewDomainIdentityQueries exposes the same read-only boundary without
 // constructing or exposing a credential-capable legacy request handler.
-func NewDomainIdentityQueries(owner *domain.Domain, cfg *config.Config) (*identityquery.Service, error) {
-	return NewDomainIdentityQueriesWithEnumeration(owner, cfg, nil)
+func NewDomainIdentityQueries(appLogger *logging.Logger, owner *domain.Domain, cfg *config.Config) (*identityquery.Service, error) {
+	return NewDomainIdentityQueriesWithEnumeration(appLogger, owner, cfg, nil)
 }
 
 // NewDomainIdentityQueriesWithEnumeration reports leases to the runtime's accounting owner.
-func NewDomainIdentityQueriesWithEnumeration(owner *domain.Domain, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
+func NewDomainIdentityQueriesWithEnumeration(appLogger *logging.Logger, owner *domain.Domain, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
 	if owner == nil || cfg == nil {
 		return nil, fmt.Errorf("identity queries require a Domain owner and configuration")
 	}
@@ -182,10 +183,10 @@ func NewDomainIdentityQueriesWithEnumeration(owner *domain.Domain, cfg *config.C
 		}
 		computerName, _, _ = strings.Cut(host, ".")
 	}
-	return newDomainIdentityQueries(owner, cfg.Domain.Name, cfg.Domain.DNSDomain, strings.ToUpper(computerName), cfg, accounting)
+	return newDomainIdentityQueries(appLogger, owner, cfg.Domain.Name, cfg.Domain.DNSDomain, strings.ToUpper(computerName), cfg, accounting)
 }
 
-func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName string, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
+func newDomainIdentityQueries(appLogger *logging.Logger, owner *domain.Domain, name, dnsName, computerName string, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
 	if dnsName != "" && !strings.EqualFold(strings.TrimSuffix(dnsName, "."), owner.DNSDomain()) {
 		return nil, fmt.Errorf("handler query scope does not match its Domain owner")
 	}
@@ -212,7 +213,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 		},
 	}
 	if cfg != nil {
-		if err := configureQueryProviders(&scope, owner, cfg); err != nil {
+		if err := configureQueryProviders(appLogger, &scope, owner, cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -223,7 +224,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	return service, nil
 }
 
-func configureQueryProviders(scope *identityquery.Scope, owner *domain.Domain, cfg *config.Config) error {
+func configureQueryProviders(appLogger *logging.Logger, scope *identityquery.Scope, owner *domain.Domain, cfg *config.Config) error {
 	policy, err := cfg.EffectiveQueryNetgroups()
 	if err != nil {
 		return fmt.Errorf("configure netgroup queries: %w", err)
@@ -235,37 +236,37 @@ func configureQueryProviders(scope *identityquery.Scope, owner *domain.Domain, c
 				return nil, fmt.Errorf("open netgroup query session: %w", borrowErr)
 			}
 			defer session.Close()
-			return netgroup.Read(ctx, session, policy.BaseDN, name)
+			return netgroup.Read(ctx, appLogger, session, policy.BaseDN, name)
 		}
 	}
 	databases, err := cfg.EffectiveQueryDatabases()
 	if err != nil {
 		return fmt.Errorf("configure database queries: %w", err)
 	}
-	scope.Services = directoryProvider(owner, databases.Services, nssdb.ReadServices)
-	scope.Hosts = directoryProvider(owner, databases.Hosts, nssdb.ReadHosts)
-	scope.Networks = directoryProvider(owner, databases.Networks, nssdb.ReadNetworks)
+	scope.Services = directoryProvider(appLogger, owner, databases.Services, nssdb.ReadServices)
+	scope.Hosts = directoryProvider(appLogger, owner, databases.Hosts, nssdb.ReadHosts)
+	scope.Networks = directoryProvider(appLogger, owner, databases.Networks, nssdb.ReadNetworks)
 	sshPolicy, err := cfg.EffectiveQuerySSH()
 	if err != nil {
 		return fmt.Errorf("configure SSH queries: %w", err)
 	}
-	scope.SSHUsers = directoryProvider(owner, sshPolicy.Users, sshkeys.ReadUsers)
-	scope.SSHHosts = directoryProvider(owner, sshPolicy.Hosts, sshkeys.ReadHosts)
+	scope.SSHUsers = directoryProvider(appLogger, owner, sshPolicy.Users, sshkeys.ReadUsers)
+	scope.SSHHosts = directoryProvider(appLogger, owner, sshPolicy.Hosts, sshkeys.ReadHosts)
 	sudoPolicy, err := cfg.EffectiveQuerySudo()
 	if err != nil {
 		return fmt.Errorf("configure sudo queries: %w", err)
 	}
-	scope.Sudo = directoryProvider(owner, sudoPolicy, sudorules.Read)
+	scope.Sudo = directoryProvider(appLogger, owner, sudoPolicy, sudorules.Read)
 	subidPolicy, err := cfg.EffectiveQuerySubIDs()
 	if err != nil {
 		return fmt.Errorf("configure subordinate ID queries: %w", err)
 	}
-	scope.SubIDs = directoryProvider(owner, subidPolicy, subidranges.Read)
+	scope.SubIDs = directoryProvider(appLogger, owner, subidPolicy, subidranges.Read)
 	certificatePolicy, err := cfg.EffectiveQueryCertificates()
 	if err != nil {
 		return fmt.Errorf("configure certificate queries: %w", err)
 	}
-	scope.Certificates = directoryProvider(owner, certificatePolicy, certmapping.Read)
+	scope.Certificates = directoryProvider(appLogger, owner, certificatePolicy, certmapping.Read)
 	scope.Automount, err = automountQueryProvider(owner, cfg)
 	return err
 }
@@ -305,7 +306,7 @@ func automountQueryProvider(owner *domain.Domain, cfg *config.Config) (func(cont
 	}, nil
 }
 
-func directoryProvider[T any](owner *domain.Domain, policy config.QueryDatabaseConfig, read func(context.Context, directoryquery.Session, string) ([]T, error)) func(context.Context) ([]T, error) {
+func directoryProvider[T any](appLogger *logging.Logger, owner *domain.Domain, policy config.QueryDatabaseConfig, read func(context.Context, *logging.Logger, directoryquery.Session, string) ([]T, error)) func(context.Context) ([]T, error) {
 	if !policy.Enabled {
 		return nil
 	}
@@ -315,7 +316,7 @@ func directoryProvider[T any](owner *domain.Domain, policy config.QueryDatabaseC
 			return nil, fmt.Errorf("open directory query session: %w", err)
 		}
 		defer session.Close()
-		return read(ctx, session, policy.BaseDN)
+		return read(ctx, appLogger, session, policy.BaseDN)
 	}
 }
 

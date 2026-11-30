@@ -10,12 +10,15 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 const maxDiagnosticServers = 32 // The resolver schedules at most 32 servers per tier.
 
 type liveOptions struct {
+	logger *logging.Logger
+
 	path, bootstrap, domain, site, trusted, trust string
 	domainMS, siteMS, trustMS                     int64
 	bootstrapSet                                  bool
@@ -23,34 +26,34 @@ type liveOptions struct {
 
 func (o liveOptions) prepare(ctx context.Context, loadOS func() []string) (lifecycle, error) {
 	if err := cancellation(ctx); err != nil {
-		return lifecycle{}, err
+		return lifecycle{logger: o.logger}, err
 	}
 	plan, err := o.parse()
 	if err != nil {
-		return lifecycle{}, err
+		return lifecycle{logger: o.logger}, err
 	}
 	if cancelErr := cancellation(ctx); cancelErr != nil {
-		return lifecycle{}, cancelErr
+		return lifecycle{logger: o.logger}, cancelErr
 	}
-	joined, err := loadJoinedDomain(o.path)
+	joined, err := loadJoinedDomain(o.logger, o.path)
 	if loadErr := errors.Join(err, cancellation(ctx)); loadErr != nil {
-		return lifecycle{}, loadErr
+		return lifecycle{logger: o.logger}, loadErr
 	}
 	plan.joined = joined
 	if plan.joined == plan.trusted {
-		return lifecycle{}, errors.New("trusted domain must differ from the joined domain")
+		return lifecycle{logger: o.logger}, errors.New("trusted domain must differ from the joined domain")
 	}
 	if !o.bootstrapSet {
 		plan.bootstrap = systemEndpoints(loadOS())
 	}
 	if err := cancellation(ctx); err != nil {
-		return lifecycle{}, err
+		return lifecycle{logger: o.logger}, err
 	}
 	if len(plan.bootstrap) == 0 {
-		return lifecycle{}, errors.New("no usable system DNS servers; supply --bootstrap-dns")
+		return lifecycle{logger: o.logger}, errors.New("no usable system DNS servers; supply --bootstrap-dns")
 	}
 	if len(plan.bootstrap) > maxDiagnosticServers {
-		return lifecycle{}, fmt.Errorf("too many system DNS servers; select up to %d with --bootstrap-dns", maxDiagnosticServers)
+		return lifecycle{logger: o.logger}, fmt.Errorf("too many system DNS servers; select up to %d with --bootstrap-dns", maxDiagnosticServers)
 	}
 	return plan, nil
 }
@@ -66,10 +69,11 @@ func (o liveOptions) parse() (lifecycle, error) {
 	}
 	for _, delay := range stageDelays {
 		if delay.ms < 0 || delay.ms > math.MaxInt64/int64(time.Millisecond) {
-			return lifecycle{}, fmt.Errorf("%s must be a nonnegative representable duration", delay.flag)
+			return lifecycle{logger: o.logger}, fmt.Errorf("%s must be a nonnegative representable duration", delay.flag)
 		}
 	}
 	p := lifecycle{
+		logger:   o.logger,
 		domainAt: time.Duration(o.domainMS) * time.Millisecond,
 		siteAt:   time.Duration(o.siteMS) * time.Millisecond,
 		trustAt:  time.Duration(o.trustMS) * time.Millisecond,
@@ -78,11 +82,11 @@ func (o liveOptions) parse() (lifecycle, error) {
 	if o.trusted != "" {
 		p.trusted, err = diagnosticDomain(o.trusted)
 		if err != nil {
-			return lifecycle{}, fmt.Errorf("--trust-dom: %w", err)
+			return lifecycle{logger: o.logger}, fmt.Errorf("--trust-dom: %w", err)
 		}
 	}
 	if p.trusted == "" && o.trust != "" {
-		return lifecycle{}, errors.New("--trust-dom-all-dc requires --trust-dom")
+		return lifecycle{logger: o.logger}, errors.New("--trust-dom-all-dc requires --trust-dom")
 	}
 	lists := []struct {
 		flag, text string
@@ -100,20 +104,20 @@ func (o liveOptions) parse() (lifecycle, error) {
 		}
 		endpoints, err := parseEndpoints(list.text)
 		if err != nil {
-			return lifecycle{}, fmt.Errorf("%s: %w", list.flag, err)
+			return lifecycle{logger: o.logger}, fmt.Errorf("%s: %w", list.flag, err)
 		}
 		*list.dest = endpoints
 	}
 	return p, nil
 }
 
-func loadJoinedDomain(path string) (string, error) {
+func loadJoinedDomain(appLogger *logging.Logger, path string) (string, error) {
 	data, err := netutil.ReadRegularFile(path, 1<<20)
 	if err != nil {
 		return "", fmt.Errorf("read diagnostic configuration: %w", err)
 	}
 	defer clear(data)
-	cfg, err := config.ParseOfflineConfigPlan(data)
+	cfg, err := config.ParseOfflineConfigPlan(appLogger, data)
 	if err != nil {
 		return "", fmt.Errorf("invalid diagnostic configuration: %w", err)
 	}

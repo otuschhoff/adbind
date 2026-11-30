@@ -162,7 +162,7 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	qualifyNativeDegradedReadiness(t, opts)
 	var stages []string
 	start := time.Now()
-	result, err := enableNative(t.Context(), opts, paths, func(stage string) error { stages = append(stages, stage); return nil })
+	result, err := enableNative(t.Context(), nil, opts, paths, func(stage string) error { stages = append(stages, stage); return nil })
 	if err != nil {
 		t.Fatal("initial enable", err)
 	}
@@ -184,7 +184,7 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	}
 	opts.Keytab = ""
 	opts.Config = paths.Config
-	result, err = enableNative(t.Context(), opts, paths, nil)
+	result, err = enableNative(t.Context(), nil, opts, paths, nil)
 	if err != nil || result.Status == nil || result.Status.Generation != 2 || !result.Status.CredentialsVerified {
 		t.Fatalf("owned reenable failed: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 	cause := errors.New("native injected mutation failure")
 	for _, stage := range stages {
 		t.Run("update-rollback-"+filepath.Base(stage), func(t *testing.T) {
-			_, enableErr := enableNative(t.Context(), opts, paths, func(current string) error {
+			_, enableErr := enableNative(t.Context(), nil, opts, paths, func(current string) error {
 				if current == stage {
 					return cause
 				}
@@ -232,7 +232,7 @@ func TestW14NativeInstallUpdateRollbackAndLiveIdentity(t *testing.T) {
 			}
 			// Directory stage names include the instance root; match their suffix.
 			point := strings.Replace(stage, originalName, name, 1)
-			_, enableErr := enableNative(t.Context(), opts, paths, func(current string) error {
+			_, enableErr := enableNative(t.Context(), nil, opts, paths, func(current string) error {
 				if current == point {
 					return cause
 				}

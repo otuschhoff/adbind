@@ -68,7 +68,7 @@ func plan(t *testing.T, host string, dnsPort, krbPort int) *config.Config {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.LoadConfigPlan(path)
+	cfg, err := config.LoadConfigPlan(nil, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 			c := clock()
 			fwd := forwarders()
 			fwd.LoopGuard = new(netutil.LoopGuard)
-			s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), fwd, listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
+			s, err := Start(context.Background(), nil, plan(t, "127.0.0.1", 1053, 1088), fwd, listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -317,7 +317,7 @@ func TestAllPortsOccupiedCancellationIsResponsive(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := clock()
-	s, err := Start(ctx, plan(t, "127.0.0.1", 1053, 1088), forwarders(), listeners.Options{Clock: c, Event: func(listeners.Event) {}})
+	s, err := Start(ctx, nil, plan(t, "127.0.0.1", 1053, 1088), forwarders(), listeners.Options{Clock: c, Event: func(listeners.Event) {}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 			t.Fatal(closeErr)
 		}
 	}
-	s, err := Start(context.Background(), plan(t, "::1", dnsPort, krbPort), forwarders(), listeners.Options{})
+	s, err := Start(context.Background(), nil, plan(t, "::1", dnsPort, krbPort), forwarders(), listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,17 +378,17 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 
 func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
 	cfg := plan(t, "127.0.0.1", 1053, 1088)
-	if _, err := Start(context.Background(), cfg, Forwarders{}, listeners.Options{}); err == nil {
+	if _, err := Start(context.Background(), nil, cfg, Forwarders{}, listeners.Options{}); err == nil {
 		t.Fatal("missing forwarders accepted")
 	}
 	port := 0
 	cfg.Listeners.DNS.Port = &port
-	if _, err := Start(context.Background(), cfg, forwarders(), listeners.Options{}); err == nil {
+	if _, err := Start(context.Background(), nil, cfg, forwarders(), listeners.Options{}); err == nil {
 		t.Fatal("port zero accepted")
 	}
 	cfg = plan(t, "127.0.0.1", 1053, 1088)
 	cfg.ServiceLimits.MaxWorkers = -1
-	if _, err := Start(context.Background(), cfg, forwarders(), listeners.Options{}); err == nil {
+	if _, err := Start(context.Background(), nil, cfg, forwarders(), listeners.Options{}); err == nil {
 		t.Fatal("invalid work policy accepted")
 	}
 }
@@ -396,7 +396,7 @@ func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
 func TestConfiguredCustomPortRecursionIsRejected(t *testing.T) {
 	fwd := forwarders()
 	fwd.LoopGuard = new(netutil.LoopGuard)
-	s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), fwd, listeners.Options{})
+	s, err := Start(context.Background(), nil, plan(t, "127.0.0.1", 1053, 1088), fwd, listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +431,7 @@ func TestRealClockBindRecovery(t *testing.T) {
 	disabled := false
 	cfg.Listeners.Kerberos.Enabled = &disabled
 	events := make(chan listeners.Event, 4)
-	s, err := Start(context.Background(), cfg, forwarders(), listeners.Options{Jitter: func() float64 { return 1 }, Event: func(event listeners.Event) { events <- event }})
+	s, err := Start(context.Background(), nil, cfg, forwarders(), listeners.Options{Jitter: func() float64 { return 1 }, Event: func(event listeners.Event) { events <- event }})
 	if err != nil {
 		t.Fatal(err)
 	}

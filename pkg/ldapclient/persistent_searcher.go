@@ -10,10 +10,13 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 type persistentSearcher struct {
+	logger *logging.Logger
+
 	metrics       *stats.Collector
 	cacheWriter   ldapcache.Writer
 	conn          *ldap.Conn
@@ -32,8 +35,9 @@ func (s *persistentSearcher) DCName() string {
 
 func (s *persistentSearcher) Metrics() *stats.Collector { return s.metrics }
 
-func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool, metrics *stats.Collector, writer ldapcache.Writer) *persistentSearcher {
+func newPersistentSearcher(appLogger *logging.Logger, conn *ldap.Conn, serverHost string, debugLDAP bool, metrics *stats.Collector, writer ldapcache.Writer) *persistentSearcher {
 	return &persistentSearcher{
+		logger:      appLogger,
 		metrics:     metrics,
 		cacheWriter: writer,
 		conn:        conn,
@@ -65,7 +69,7 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 	}
 	searchRequest = &request
 	s.metrics.IncLDAP()
-	logLDAPSearchRequest(s.debugLDAP, s.dc, searchRequest)
+	logLDAPSearchRequest(s.logger, s.debugLDAP, s.dc, searchRequest)
 	sr, err := ldaputil.SearchContext(ctx, s.conn, searchRequest)
 	if err != nil {
 		return nil, fmt.Errorf("search persistent LDAP connection: %w", err)

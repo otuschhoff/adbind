@@ -19,6 +19,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -27,6 +28,8 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
+	warnf func(string, ...any)
+
 	ldapTrust             *ldaptransport.Trust
 	ldapPageSizeDefaulted bool
 	Runtime               RuntimeConfig          `yaml:"runtime"`
@@ -118,8 +121,8 @@ type DomainConfig struct {
 // LoadConfig loads and parses configuration from a YAML file.
 // It returns an error if the file cannot be read or parsed.
 // Default values are set for optional fields (e.g., socket_path).
-func LoadConfig(path string) (*Config, error) {
-	config, err := LoadConfigPlan(path)
+func LoadConfig(appLogger *logging.Logger, path string) (*Config, error) {
+	config, err := LoadConfigPlan(appLogger, path)
 	if err != nil {
 		return nil, err
 	}
@@ -131,24 +134,24 @@ func LoadConfig(path string) (*Config, error) {
 
 // LoadConfigPlan parses configuration without activating or requiring its runtime.
 // Filesystem read errors retain their causes for [errors.Is] and [errors.As].
-func LoadConfigPlan(path string) (*Config, error) {
+func LoadConfigPlan(appLogger *logging.Logger, path string) (*Config, error) {
 	data, err := netutil.ReadRegularFile(path, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 	defer clear(data)
-	return ParseConfigPlan(data)
+	return ParseConfigPlan(appLogger, data)
 }
 
 // ParseConfigPlan validates a bounded snapshot without rereading its pathname.
 // The caller retains ownership of the input bytes.
-func ParseConfigPlan(data []byte) (*Config, error) {
-	return parseConfigPlan(data, true, true)
+func ParseConfigPlan(appLogger *logging.Logger, data []byte) (*Config, error) {
+	return parseConfigPlan(appLogger, data, true, true)
 }
 
 // ParseOfflineConfigPlan never discovers a missing domain or reads credentials.
-func ParseOfflineConfigPlan(data []byte) (*Config, error) {
-	cfg, err := parseConfigPlan(data, false, false)
+func ParseOfflineConfigPlan(appLogger *logging.Logger, data []byte) (*Config, error) {
+	cfg, err := parseConfigPlan(appLogger, data, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -160,8 +163,8 @@ func ParseOfflineConfigPlan(data []byte) (*Config, error) {
 
 // ParseRuntimeConfigPlan reads the controlled join binding without network
 // discovery. Offline planning must not use it.
-func ParseRuntimeConfigPlan(data []byte) (*Config, error) {
-	cfg, err := parseConfigPlan(data, false, true)
+func ParseRuntimeConfigPlan(appLogger *logging.Logger, data []byte) (*Config, error) {
+	cfg, err := parseConfigPlan(appLogger, data, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -171,11 +174,14 @@ func ParseRuntimeConfigPlan(data []byte) (*Config, error) {
 	return cfg, nil
 }
 
-func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config, error) {
+func parseConfigPlan(appLogger *logging.Logger, data []byte, discoverDomain, resolveIdentity bool) (*Config, error) {
 	if len(data) == 0 || len(data) > 1<<20 {
 		return nil, errors.New("configuration snapshot must be nonempty and at most 1 MiB")
 	}
 	config := Config{LDAP: LDAPConfig{UseTLS: true}}
+	if appLogger != nil {
+		config.warnf = appLogger.Warnf
+	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	err := decoder.Decode(&config)
@@ -195,7 +201,7 @@ func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config
 	if err := validateHostProfile(config.Profile()); err != nil {
 		return nil, err
 	}
-	if err := config.applyPlanDefaults(discoverDomain, resolveIdentity); err != nil {
+	if err := config.applyPlanDefaults(appLogger, discoverDomain, resolveIdentity); err != nil {
 		return nil, err
 	}
 	if config.IsProxyProfile() || config.HasLinuxRuntimeOptions() {
@@ -206,9 +212,9 @@ func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config
 	return &config, nil
 }
 
-func (c *Config) applyPlanDefaults(discoverDomain, resolveIdentity bool) error {
+func (c *Config) applyPlanDefaults(logger *logging.Logger, discoverDomain, resolveIdentity bool) error {
 	c.applyCommonDefaults()
-	if err := c.applyDomainDefaults(discoverDomain); err != nil {
+	if err := c.applyDomainDefaults(logger, discoverDomain); err != nil {
 		return err
 	}
 	if c.LDAP.PageSize == 0 {
@@ -241,9 +247,9 @@ func (c *Config) applyCommonDefaults() {
 	}
 }
 
-func (c *Config) applyDomainDefaults(discoverDomain bool) error {
+func (c *Config) applyDomainDefaults(logger *logging.Logger, discoverDomain bool) error {
 	if c.Domain.DNSDomain == "" && !c.IsProxyProfile() && !c.HasLinuxRuntimeOptions() && discoverDomain {
-		c.Domain.DNSDomain = detectDNSDomain()
+		c.Domain.DNSDomain = detectDNSDomain(logger)
 	}
 	if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() {
 		domain, err := dnsDomain(c.Domain.DNSDomain)
@@ -357,7 +363,7 @@ func (c *Config) validateRuntimeTrust(checkFiles bool) error {
 		}
 		return nil
 	}
-	trust, err := ldaptransport.NewTrust(policy)
+	trust, err := ldaptransport.NewTrustWithDiagnostics(policy, c.warnf)
 	if err != nil {
 		return fmt.Errorf("load ldap trust: %w", err)
 	}
@@ -501,6 +507,7 @@ func (c *Config) ValidateReload(next *Config) error {
 	previousStatic, nextStatic := *c.snapshotRequired(), *next.snapshotRequired()
 	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil
 	previousStatic.ldapTrust, nextStatic.ldapTrust = nil, nil
+	previousStatic.warnf, nextStatic.warnf = nil, nil
 	previousStatic.principalSelection, nextStatic.principalSelection = keytabutil.Selection{}, keytabutil.Selection{}
 	previousStatic.LDAPProxy, nextStatic.LDAPProxy = nil, nil
 	previousStatic.LDAP, nextStatic.LDAP = LDAPConfig{BaseDN: c.LDAP.BaseDN}, LDAPConfig{BaseDN: next.LDAP.BaseDN}
@@ -535,14 +542,14 @@ func domainToBaseDN(domain string) string {
 // 1. Extract domain from the hostname (e.g., "host.example.com" -> "example.com")
 // 2. Reverse DNS lookup of the primary IPv4 address
 // Returns empty string if detection fails.
-func detectDNSDomain() string {
+func detectDNSDomain(appLogger *logging.Logger) string {
 	// Method 1: Try to get domain from hostname
 	if domain := getDomainFromHostname(); domain != "" {
 		return domain
 	}
 
 	// Method 2: Try reverse DNS lookup of primary IPv4
-	if domain := getDomainFromReverseDNS(); domain != "" {
+	if domain := getDomainFromReverseDNS(appLogger); domain != "" {
 		return domain
 	}
 
@@ -570,7 +577,7 @@ func getDomainFromHostname() string {
 // getDomainFromReverseDNS attempts to get the domain name via reverse DNS lookup.
 // It finds the primary IPv4 address and performs a reverse lookup.
 // Returns empty string if detection fails.
-func getDomainFromReverseDNS() string {
+func getDomainFromReverseDNS(appLogger *logging.Logger) string {
 	// Get all network interfaces
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -593,7 +600,7 @@ func getDomainFromReverseDNS() string {
 	}
 
 	// Perform reverse DNS lookup using DNS service
-	names, err := dns.LookupAddrCached(primaryIP.String())
+	names, err := dns.LookupAddrCached(appLogger, primaryIP.String())
 	if err != nil || len(names) == 0 {
 		return ""
 	}

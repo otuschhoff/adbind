@@ -9,7 +9,7 @@ import (
 )
 
 func TestCredentialManifestMigrationAndDowngrade(t *testing.T) {
-	cfg, err := config.ParseConfigPlan([]byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {principal: 'HOST$@EXAMPLE.TEST'}\n"))
+	cfg, err := config.ParseConfigPlan(nil, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {principal: 'HOST$@EXAMPLE.TEST'}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestSSPIInstallRejectsBeforePrivateInputRead(t *testing.T) {
 			opts.Principal = "HOST$@EXAMPLE.TEST"
 		}
 		reads := 0
-		plan, err := Prepare(opts, paths, "HOST", func(string, int64) ([]byte, error) {
+		plan, err := Prepare(nil, opts, paths, "HOST", func(string, int64) ([]byte, error) {
 			reads++
 			t.Error("SSPI installation read a keytab or executable")
 			return nil, errors.New("unexpected read")

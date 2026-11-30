@@ -18,7 +18,7 @@ import (
 
 func TestProxyUserBindVerifiedTLSExactPasswordAndRetainedSearch(t *testing.T) {
 	var binds, searches atomic.Int32
-	server := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 		operation := packet.Children[1].Tag
 		if operation == ldap.ApplicationBindRequest {
 			_, password, err := ldaptest.BindPassword(packet)
@@ -35,7 +35,7 @@ func TestProxyUserBindVerifiedTLSExactPasswordAndRetainedSearch(t *testing.T) {
 		return nil
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	user, err := BindProxyUser(ctx, Config{Server: server.URL, Trust: server.Trust, Dialer: server, Protection: "gss_seal"},
+	user, err := BindProxyUser(ctx, nil, Config{Server: server.URL, Trust: server.Trust, Dialer: server, Protection: "gss_seal"},
 		"canonical-user", "CN=user,DC=example,DC=test", []byte("  exact Fixture Password  "))
 	cancel()
 	if err != nil {
@@ -153,7 +153,7 @@ func startProxySearchSession(
 			checkProxySearchWireCounts(t, dials.Load(), binds.Load(), searches.Load(), server.PlainOperations.Load())
 		}
 	})
-	server = ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+	server = ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 		tag := packet.Children[1].Tag
 		if tag == ldap.ApplicationBindRequest {
 			binds.Add(1)
@@ -186,7 +186,7 @@ func startProxySearchSession(
 	})
 	budget, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
-	user, err := BindProxyUser(budget, cfg, "canonical-user", proxySessionSearchDN, []byte("fixture"))
+	user, err := BindProxyUser(budget, nil, cfg, "canonical-user", proxySessionSearchDN, []byte("fixture"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestProxyUserBindProtectionAndMalformedRepliesAreOperational(t *testing.T) 
 	for _, test := range []string{"trust", "malformed", "referral", "busy", "rejection"} {
 		t.Run(test, func(t *testing.T) {
 			var binds atomic.Int32
-			server := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 				binds.Add(1)
 				switch test {
 				case "malformed":
@@ -228,14 +228,14 @@ func TestProxyUserBindProtectionAndMalformedRepliesAreOperational(t *testing.T) 
 			trust := server.Trust
 			if test == "trust" {
 				var err error
-				trust, err = ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, testcert.NewAuthority(t, nil).PEM())
+				trust, err = ldaptransport.NewTrustFromPEM(nil, ldaptransport.Policy{}, testcert.NewAuthority(t, nil).PEM())
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			user, err := BindProxyUser(ctx, Config{Server: server.URL, Trust: trust, Dialer: server}, "identity", "CN=user", []byte("synthetic"))
+			user, err := BindProxyUser(ctx, nil, Config{Server: server.URL, Trust: trust, Dialer: server}, "identity", "CN=user", []byte("synthetic"))
 			if user != nil || err == nil {
 				t.Fatal("failed security/protocol Bind succeeded", user, err)
 			}
@@ -272,7 +272,7 @@ func TestProxyUserBindRejectionPreservesCloseError(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+	session, err := BindProxyUser(ctx, nil, cfg, "identity", "CN=user", []byte("synthetic"))
 	if session != nil {
 		t.Cleanup(session.Close)
 		t.Error("rejected bind published a session")
@@ -294,7 +294,7 @@ func startProxyBindRejectionPeer(t *testing.T) *ldaptest.Server {
 			t.Errorf("protected binds=%d, plaintext operations=%d", binds.Load(), peer.PlainOperations.Load())
 		}
 	})
-	peer = ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+	peer = ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationBindRequest {
 			t.Error("unexpected LDAP operation")
 			return nil
@@ -308,7 +308,7 @@ func startProxyBindRejectionPeer(t *testing.T) *ldaptest.Server {
 func TestProxyUserBindCancellationClosesHungConnection(t *testing.T) {
 	submitted := make(chan struct{}, 1)
 	var binds, dials atomic.Int32
-	server := ldaptest.Start(t, "dc.example.test", func(*ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "dc.example.test", func(*ber.Packet) []byte {
 		if binds.Add(1) == 1 {
 			submitted <- struct{}{}
 		}
@@ -331,7 +331,7 @@ func TestProxyUserBindCancellationClosesHungConnection(t *testing.T) {
 	cause := errors.New("proxy bind caller canceled")
 	result := make(chan error, 1)
 	go func() {
-		session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+		session, err := BindProxyUser(ctx, nil, cfg, "identity", "CN=user", []byte("synthetic"))
 		if session != nil {
 			session.Close()
 			t.Error("canceled bind published a session")
@@ -453,7 +453,7 @@ func failedProxyBindDial(ctx context.Context, t *testing.T, wantDials int, dial 
 		dials++
 		return dial(ctx, network, address)
 	})
-	session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+	session, err := BindProxyUser(ctx, nil, cfg, "identity", "CN=user", []byte("synthetic"))
 	if session != nil {
 		t.Cleanup(session.Close)
 		t.Error("failed dial published a proxy session")
@@ -495,7 +495,7 @@ func TestProxyUserBindDeadlineCleanup(t *testing.T) {
 			defer cancel()
 			var cfg Config
 			cfg.Server, cfg.Trust, cfg.Dialer = peer.URL, peer.Trust, dialer
-			session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+			session, err := BindProxyUser(ctx, nil, cfg, "identity", "CN=user", []byte("synthetic"))
 			if session != nil {
 				t.Cleanup(session.Close)
 				t.Error("failed deadline setup published a proxy session")
@@ -567,7 +567,7 @@ func testCanceledProxyDeadline(t *testing.T, cancelAt int, wantBinds int32, dead
 		raw.Conn = conn
 		return raw, nil
 	})
-	session, err := BindProxyUser(ctx, cfg, "identity", "CN=user", []byte("synthetic"))
+	session, err := BindProxyUser(ctx, nil, cfg, "identity", "CN=user", []byte("synthetic"))
 	if session != nil {
 		t.Cleanup(session.Close)
 		t.Error("canceled bind published a session")

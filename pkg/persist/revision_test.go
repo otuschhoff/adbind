@@ -7,7 +7,7 @@ import (
 )
 
 func TestRevisionFencesEveryMutationAndClose(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestRevisionFencesEveryMutationAndClose(t *testing.T) {
 }
 
 func TestRevisionMarksUncommittedWrite(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRevisionMarksUncommittedWrite(t *testing.T) {
 }
 
 func TestPruneWithoutExpiredRecordsKeepsRevision(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestPruneWithoutExpiredRecordsKeepsRevision(t *testing.T) {
 }
 
 func TestPruneResumesAfterLastExaminedKey(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

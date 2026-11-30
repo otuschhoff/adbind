@@ -87,6 +87,8 @@ type queryListener struct {
 
 // QueryEndpoints owns prepared query listeners and their aggregate admission lifecycle.
 type QueryEndpoints struct {
+	logger *logging.Logger
+
 	listeners []*queryListener
 	work      *netutil.Work
 	mu        sync.Mutex
@@ -101,17 +103,17 @@ const maxQueryListeners = 17 // Sixteen explicit endpoints plus the legacy liste
 
 // PrepareQueryEndpoints takes ownership of every activated listener, including
 // on failure. No accept loop starts until the entire set is prepared.
-func PrepareQueryEndpoints(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener) (*QueryEndpoints, error) {
-	return PrepareQueryEndpointsWithAdmission(endpoints, limits, activated, nil)
+func PrepareQueryEndpoints(appLogger *logging.Logger, endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener) (*QueryEndpoints, error) {
+	return PrepareQueryEndpointsWithAdmission(appLogger, endpoints, limits, activated, nil)
 }
 
 // PrepareQueryEndpointsWithAdmission shares the aggregate budget with other
 // query transports owned by the same runtime.
-func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener, work *netutil.Work) (_ *QueryEndpoints, err error) {
+func PrepareQueryEndpointsWithAdmission(appLogger *logging.Logger, endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener, work *netutil.Work) (_ *QueryEndpoints, err error) {
 	if work == nil {
 		work = netutil.NewWork(limits)
 	}
-	set := &QueryEndpoints{work: work}
+	set := &QueryEndpoints{logger: appLogger, work: work}
 	for _, listener := range activated {
 		if unix, ok := listener.(*net.UnixListener); ok && unix != nil {
 			unix.SetUnlinkOnClose(false)
@@ -376,7 +378,7 @@ func (set *QueryEndpoints) Run(ctx context.Context) error {
 
 func (set *QueryEndpoints) accept(item *queryListener) error {
 	for {
-		conn, err := acceptWithRetry(set.work.Context, item.listener)
+		conn, err := acceptWithRetry(set.work.Context, set.logger, item.listener)
 		if err != nil {
 			if set.work.Context.Err() != nil && (isListenerClosedErr(err) || errors.Is(err, set.work.Context.Err())) {
 				return nil
@@ -389,7 +391,7 @@ func (set *QueryEndpoints) accept(item *queryListener) error {
 
 func (set *QueryEndpoints) admitConnection(item *queryListener, conn net.Conn) {
 	if !set.work.Add(conn) {
-		closeSocketConnection(conn)
+		closeSocketConnection(set.logger, conn)
 		return
 	}
 	if !item.work.Add(conn) {
@@ -419,18 +421,18 @@ func (set *QueryEndpoints) serve(item *queryListener, conn net.Conn, bytes int64
 	peer, err := queryPeer(conn)
 	if err != nil {
 		item.peerFailures.Add(1)
-		logging.Infof("Query endpoint %s: kernel peer metadata unavailable: %v", item.endpoint.Name, err)
+		set.logger.Infof("Query endpoint %s: kernel peer metadata unavailable: %v", item.endpoint.Name, err)
 		return
 	}
 	ctx := context.WithValue(set.work.Context, queryPeerKey{}, peer)
 	if err := AuthorizeQueryPeer(ctx, item.endpoint.Access); err != nil {
 		item.accessDenials.Add(1)
-		logging.Infof("Query endpoint %s: caller access denied", item.endpoint.Name)
+		set.logger.Infof("Query endpoint %s: caller access denied", item.endpoint.Name)
 		return
 	}
 	if err := item.endpoint.Adapter.Serve(ctx, conn); err != nil {
 		item.serveErrors.Add(1)
-		logging.Infof("Query endpoint %s: adapter failed", item.endpoint.Name)
+		set.logger.Infof("Query endpoint %s: adapter failed", item.endpoint.Name)
 	}
 }
 

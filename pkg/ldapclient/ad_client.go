@@ -78,6 +78,8 @@ func toKrb5Config(config Config) krb5.Config {
 
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
+	logger *logging.Logger
+
 	routing         *dcrouter.Owner
 	metrics         *stats.Collector
 	cacheWriter     ldapcache.Writer
@@ -246,19 +248,19 @@ type SiteSubnet = sitedetect.SiteSubnet
 // search. UseTLS is retained for source compatibility only; zero-valued library
 // configurations use verified TLS, never plaintext.
 // Anonymous bind can be explicitly enabled for root-context-only scenarios.
-func NewADClient(config Config) (*ADClient, error) {
-	return NewADClientContext(context.Background(), config)
+func NewADClient(appLogger *logging.Logger, config Config) (*ADClient, error) {
+	return NewADClientContext(context.Background(), appLogger, config)
 }
 
 // NewADClientContext establishes a protected LDAP session, selects the server
 // from the configured domain when omitted, and initializes directory queries.
 // The context bounds setup; use WithContext to scope subsequent queries.
-func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
+func NewADClientContext(ctx context.Context, appLogger *logging.Logger, config Config) (*ADClient, error) {
 	if config.Routing == nil {
-		config.Routing = dcrouter.NewOwner()
+		config.Routing = dcrouter.NewOwner(appLogger)
 	}
 	if config.CacheWriter.State == nil {
-		config.CacheWriter.State = new(ldapcache.State)
+		config.CacheWriter.State = ldapcache.NewState(appLogger, nil)
 	}
 	if err := validateADClientConfig(config); err != nil {
 		return nil, err
@@ -272,7 +274,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		config.Routing.SetPrimaryDomain(config.DNSDomain)
 	}
 
-	target, err := resolveADTarget(config)
+	target, err := resolveADTarget(appLogger, config)
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +312,7 @@ func validateADClientConfig(config Config) error {
 	return nil
 }
 
-func selectADServer(config Config) (string, error) {
+func selectADServer(appLogger *logging.Logger, config Config) (string, error) {
 	if config.Server != "" {
 		return config.Server, nil
 	}
@@ -320,60 +322,62 @@ func selectADServer(config Config) (string, error) {
 	router := config.Routing.GetDomainRouter(config.DNSDomain)
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
 		server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
-		logging.Infof("Auto-discovered domain controller: %s", server)
+		appLogger.Infof("Auto-discovered domain controller: %s", server)
 		return server, nil
 	}
 	server := fmt.Sprintf("ldap://%s:389", config.DNSDomain)
-	logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
+	appLogger.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
 	return server, nil
 }
 
 type adTarget struct {
+	logger *logging.Logger
+
 	server, host string
 	sealed       bool
 	tls          *tls.Config
 	trust        *ldaptransport.Trust
 }
 
-func resolveADTarget(config Config) (adTarget, error) {
-	server, err := selectADServer(config)
+func resolveADTarget(appLogger *logging.Logger, config Config) (adTarget, error) {
+	server, err := selectADServer(appLogger, config)
 	if err != nil {
-		return adTarget{}, err
+		return adTarget{logger: appLogger}, err
 	}
 	server = ldaputil.NormalizeLDAPURL(server, false, true)
 	endpoint, err := ldaptransport.Endpoint(server)
 	if err != nil {
-		return adTarget{}, fmt.Errorf("resolve LDAP endpoint: %w", err)
+		return adTarget{logger: appLogger}, fmt.Errorf("resolve LDAP endpoint: %w", err)
 	}
 	serverHost := strings.TrimSuffix(endpoint.Hostname(), ".")
 	sealed := config.Protection == "gss_seal"
 	if sealed && config.AllowAnonymousRootBind {
-		return adTarget{}, fmt.Errorf("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
+		return adTarget{logger: appLogger}, fmt.Errorf("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
 	}
 	policy := ldaptransport.Policy{Protection: config.Protection, CAFile: config.TLSCAFile, Revocation: config.TLSRevocation}
 	if policyErr := ldaptransport.ValidatePolicy(policy); policyErr != nil {
-		return adTarget{}, fmt.Errorf("validate LDAP transport policy: %w", policyErr)
+		return adTarget{logger: appLogger}, fmt.Errorf("validate LDAP transport policy: %w", policyErr)
 	}
 	security := config.Trust
 	if security != nil && !security.Matches(policy) {
-		return adTarget{}, fmt.Errorf("LDAP trust snapshot does not match connection security policy")
+		return adTarget{logger: appLogger}, fmt.Errorf("LDAP trust snapshot does not match connection security policy")
 	}
 	if security == nil {
-		security, err = ldaptransport.NewTrust(policy)
+		security, err = ldaptransport.NewTrust(appLogger, policy)
 		if err != nil {
-			return adTarget{}, fmt.Errorf("prepare LDAP transport trust: %w", err)
+			return adTarget{logger: appLogger}, fmt.Errorf("prepare LDAP transport trust: %w", err)
 		}
 	}
 	trust, err := security.TLSConfig(serverHost)
 	if err != nil {
-		return adTarget{}, fmt.Errorf("configure LDAP TLS: %w", err)
+		return adTarget{logger: appLogger}, fmt.Errorf("configure LDAP TLS: %w", err)
 	}
 	if !config.AllowAnonymousRootBind {
 		if _, spnErr := validatedLDAPSPN(config, serverHost); spnErr != nil {
-			return adTarget{}, spnErr
+			return adTarget{logger: appLogger}, spnErr
 		}
 	}
-	return adTarget{server: server, host: serverHost, sealed: sealed, tls: trust, trust: security}, nil
+	return adTarget{logger: appLogger, server: server, host: serverHost, sealed: sealed, tls: trust, trust: security}, nil
 }
 
 func (target adTarget) dial(ctx context.Context, config Config) (*ldap.Conn, net.Conn, error) {
@@ -382,7 +386,7 @@ func (target adTarget) dial(ctx context.Context, config Config) (*ldap.Conn, net
 	tcpStart := time.Now()
 	var wrap func(net.Conn) net.Conn
 	if config.DebugLDAP && config.Records != nil {
-		wrap = func(conn net.Conn) net.Conn { return newLoggingConn(conn, captureDir(), config.Records) }
+		wrap = func(conn net.Conn) net.Conn { return newLoggingConn(target.logger, conn, captureDir(), config.Records) }
 	}
 	var raw net.Conn
 	if target.sealed {
@@ -415,7 +419,7 @@ func (target adTarget) finishSetup(ctx context.Context, config Config, conn *lda
 	defer stop()
 	conn.SetTimeout(ldapIOTimeout)
 	if config.DebugLDAP {
-		logging.Infof("[LDAP] Metadata-only capture enabled for %s; payloads omitted", target.server)
+		target.logger.Infof("[LDAP] Metadata-only capture enabled for %s; payloads omitted", target.server)
 	}
 
 	if deadline, ok := ctx.Deadline(); ok {
@@ -434,7 +438,7 @@ func (target adTarget) finishSetup(ctx context.Context, config Config, conn *lda
 		return nil, closeFailedLDAPSetup(conn, err)
 	}
 
-	logging.Infof("Connected to AD LDAP server: %s", target.server)
+	target.logger.Infof("Connected to AD LDAP server: %s", target.server)
 
 	client := target.newClient(conn, config)
 	if config.JoinIdentity != nil {
@@ -457,6 +461,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		pageSize = defaultLDAPPageSize
 	}
 	return &ADClient{
+		logger:                    target.logger,
 		routing:                   config.Routing,
 		metrics:                   config.Metrics,
 		cacheWriter:               config.CacheWriter,
@@ -488,9 +493,9 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		records:                   config.Records,
 		proxySearch:               config.ProxySearch && !config.AllowAnonymousRootBind,
 		machineService:            config.MachineService,
-		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, target.host, config.DebugLDAP, config.Metrics, config.CacheWriter), config.BaseDN, pageSize, config.HomeDirBasePath),
+		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(target.logger, newPersistentSearcher(target.logger, conn, target.host, config.DebugLDAP, config.Metrics, config.CacheWriter), config.BaseDN, pageSize, config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
-		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),
+		sidLookup:                 sidlookup.NewLookup(target.logger, conn, config.BaseDN, config.HomeDirBasePath),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
 		siteQuery:                 sitequery.NewSiteQuery(conn, config.BaseDN),
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
@@ -505,20 +510,20 @@ func (target adTarget) bind(ctx context.Context, conn *ldap.Conn, config Config)
 		if err := conn.UnauthenticatedBind(""); err != nil {
 			return fmt.Errorf("failed anonymous LDAP bind: %w", err)
 		}
-		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
+		target.logger.Infof("Authenticated to AD LDAP with anonymous bind override")
 	case !target.sealed:
 		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
 			return errors.New("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
 		}
 		start := time.Now()
-		err := bindGSSAPIContext(ctx, conn, config, target.host)
+		err := bindGSSAPIContext(ctx, target.logger, conn, config, target.host)
 		config.Metrics.ObserveDCKRBAS(target.host, config.KerberosKDCOverride, time.Since(start), err)
 		if err != nil {
 			return fmt.Errorf("failed to bind with GSSAPI: %w", err)
 		}
-		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
+		target.logger.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
 	default:
-		logging.Infof("Authenticated to AD LDAP with mutual GSSAPI confidentiality (principal: %s)", config.KerberosPrincipal)
+		target.logger.Infof("Authenticated to AD LDAP with mutual GSSAPI confidentiality (principal: %s)", config.KerberosPrincipal)
 	}
 	return nil
 }
@@ -536,8 +541,8 @@ type ContextDialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
 
-func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host string) (resultErr error) {
-	service, cleanup, err := machineServiceForBind(ctx, config)
+func bindGSSAPIContext(ctx context.Context, appLogger *logging.Logger, conn *ldap.Conn, config Config, host string) (resultErr error) {
+	service, cleanup, err := machineServiceForBind(ctx, appLogger, config)
 	if err != nil {
 		return err
 	}
@@ -553,7 +558,7 @@ func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host
 	if err := probe.DeleteSecContext(); err != nil {
 		return fmt.Errorf("release LDAP GSSAPI probe context: %w", err)
 	}
-	return bindGSSAPIWithSPNCandidatesContext(ctx, conn, service, []string{spn}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Authenticated with scoped GSSAPI session")
+	return bindGSSAPIWithSPNCandidatesContext(ctx, appLogger, conn, service, []string{spn}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Authenticated with scoped GSSAPI session")
 }
 
 // OptimizeDNSServersForDomain discovers domain DCs and sets them as DNS servers.
@@ -579,16 +584,16 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		Attributes:   []string{"dNSHostName"},
 	}
 
-	logLDAPSearchRequest(c.debugLDAP, c.serverHost, searchRequest)
+	logLDAPSearchRequest(c.logger, c.debugLDAP, c.serverHost, searchRequest)
 	sr, err := c.Search(searchRequest)
 	if err != nil {
-		logging.Warnf("Failed to discover domain controllers for DNS optimization: %v", err)
+		c.logger.Warnf("Failed to discover domain controllers for DNS optimization: %v", err)
 		return err
 	}
 	c.cacheWriter.SaveEntries(c.serverHost, sr.Entries)
 
 	if len(sr.Entries) == 0 {
-		logging.Warnf("No domain controllers found for DNS optimization")
+		c.logger.Warnf("No domain controllers found for DNS optimization")
 		return fmt.Errorf("no domain controllers found")
 	}
 
@@ -602,13 +607,13 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	}
 
 	if len(availableServers) == 0 {
-		logging.Warnf("No DNS hostnames found in domain controllers")
+		c.logger.Warnf("No DNS hostnames found in domain controllers")
 		return fmt.Errorf("no DNS hostnames found")
 	}
 
-	resolvedIPs := resolveDNSHostnames(availableServers)
+	resolvedIPs := resolveDNSHostnames(c.logger, availableServers)
 	if len(resolvedIPs) == 0 {
-		logging.Warnf("Could not resolve any domain controller hostnames")
+		c.logger.Warnf("Could not resolve any domain controller hostnames")
 		return fmt.Errorf("could not resolve domain controller hostnames")
 	}
 
@@ -621,19 +626,19 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	// Since OptimizeDNSServersForDomain() is only called for the primary domain ADClient,
 	// always set it as the default lookup domain when DCs are discovered and configured
 	tiers.SetDefaultLookupDomain(c.dnsDomain)
-	logging.Infof("DNS optimization: Discovered %d domain controllers for %s via Sites/Configuration topology (%d IP addresses)",
+	c.logger.Infof("DNS optimization: Discovered %d domain controllers for %s via Sites/Configuration topology (%d IP addresses)",
 		len(sr.Entries), c.dnsDomain, len(resolvedIPs))
 
 	return nil
 }
 
-func resolveDNSHostnames(hostnames map[string]bool) []string {
+func resolveDNSHostnames(appLogger *logging.Logger, hostnames map[string]bool) []string {
 	resolvedIPs := make([]string, 0)
 	seen := make(map[string]bool)
 	for hostname := range hostnames {
 		addrs, err := net.LookupHost(hostname)
 		if err != nil {
-			logging.Debugf("Failed to resolve %s: %v", hostname, err)
+			appLogger.Debugf("Failed to resolve %s: %v", hostname, err)
 			continue
 		}
 		for _, addr := range addrs {
@@ -700,7 +705,7 @@ func (c *ADClient) optimizeSiteDNS(
 		Attributes:   []string{"serverReferenceBL"},
 	}
 
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
+	searcher := newPersistentSearcher(c.logger, c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.noCacheWrites = true
 	sr, err := searcher.SearchContext(ctx, searchRequest)
 	if err != nil {
@@ -708,17 +713,17 @@ func (c *ADClient) optimizeSiteDNS(
 	}
 
 	if len(sr.Entries) == 0 {
-		logging.Warnf("No servers found in site %s for DNS optimization", siteName)
+		c.logger.Warnf("No servers found in site %s for DNS optimization", siteName)
 		return fmt.Errorf("no servers found in site %s", siteName)
 	}
 
 	availableServers := siteServerNames(sr.Entries)
 	if len(availableServers) == 0 {
-		logging.Warnf("Could not extract server names from site %s", siteName)
+		c.logger.Warnf("Could not extract server names from site %s", siteName)
 		return fmt.Errorf("no server names found in site %s", siteName)
 	}
 
-	resolvedIPs, err := resolveSiteDNS(ctx, c.dnsDomain, availableServers, lookup)
+	resolvedIPs, err := resolveSiteDNS(ctx, c.logger, c.dnsDomain, availableServers, lookup)
 	if err != nil {
 		return err
 	}
@@ -733,7 +738,7 @@ func (c *ADClient) optimizeSiteDNS(
 		return fmt.Errorf("set site dns preference: %w", err)
 	}
 	c.cacheWriter.SaveEntries(c.serverHost, sr.Entries)
-	logging.Infof("DNS optimization: Discovered %d site-local domain controllers for %s in site %s",
+	c.logger.Infof("DNS optimization: Discovered %d site-local domain controllers for %s in site %s",
 		len(resolvedIPs), c.dnsDomain, siteName)
 	return nil
 }
@@ -752,7 +757,7 @@ func siteServerNames(entries []*ldap.Entry) map[string]struct{} {
 	return servers
 }
 
-func resolveSiteDNS(ctx context.Context, domain string, servers map[string]struct{}, lookup func(context.Context, string) ([]string, error)) ([]string, error) {
+func resolveSiteDNS(ctx context.Context, appLogger *logging.Logger, domain string, servers map[string]struct{}, lookup func(context.Context, string) ([]string, error)) ([]string, error) {
 	resolvedIPs := make([]string, 0)
 	seen := make(map[string]bool)
 	for serverName := range servers {
@@ -765,7 +770,7 @@ func resolveSiteDNS(ctx context.Context, domain string, servers map[string]struc
 			return nil, fmt.Errorf("resolve site server: %w", cancelErr)
 		}
 		if err != nil {
-			logging.Debugf("Failed to resolve site server %s: %v", hostname, err)
+			appLogger.Debugf("Failed to resolve site server %s: %v", hostname, err)
 			continue
 		}
 
@@ -790,14 +795,14 @@ func (c *ADClient) Close() {
 	}
 	if c.conn != nil {
 		if err := c.conn.Close(); err != nil {
-			logging.Warnf("Failed to close LDAP connection")
+			c.logger.Warnf("Failed to close LDAP connection")
 		}
 	}
 	if c.ownsWarmupService {
 		ctx, cancel := context.WithTimeout(context.Background(), ldaputil.OperationTimeout)
 		defer cancel()
 		if err := c.warmupService.Shutdown(ctx); err != nil {
-			logging.Warnf("Failed to drain LDAP Kerberos warmup service: %v", err)
+			c.logger.Warnf("Failed to drain LDAP Kerberos warmup service: %v", err)
 		}
 	}
 }
@@ -820,10 +825,10 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 	if c.queryExecutor != nil {
 		scoped.queryExecutor = c.queryExecutor.WithContext(ctx)
 	}
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
+	searcher := newPersistentSearcher(c.logger, c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.ctx = ctx
 	scoped.sidMapper = sidmapper.NewMapper(searcher, c.baseDN)
-	scoped.sidLookup = sidlookup.NewLookup(searcher, c.baseDN, c.homeDirBasePath)
+	scoped.sidLookup = sidlookup.NewLookup(c.logger, searcher, c.baseDN, c.homeDirBasePath)
 	scoped.domainInfo = domaininfo.NewDomainInfo(searcher, c.baseDN)
 	scoped.siteQuery = sitequery.NewSiteQuery(searcher, c.baseDN)
 	scoped.domainSID = domainsid.NewDomainSID(searcher, c.baseDN)
@@ -835,7 +840,7 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 // no-attribute requests, it requests objectClass and objectGUID and can update
 // persistent object hints from successful results without referrals.
 func (c *ADClient) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
+	searcher := newPersistentSearcher(c.logger, c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	searcher.ctx = c.ctx
 	return searcher.Search(request)
 }
@@ -912,7 +917,7 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 		}
 		if closeErr := conn.Conn.Close(); closeErr != nil {
 			// A teardown error must not change the bind verdict or DC health feedback.
-			logging.Warnf("Failed to close dedicated LDAP password bind connection")
+			c.logger.Warnf("Failed to close dedicated LDAP password bind connection")
 		}
 	}()
 
@@ -960,7 +965,7 @@ func (c *ADClient) openAuthBindConnContext(ctx context.Context) (*authBindConn, 
 	trust := c.tlsConfig
 	if trust == nil {
 		var err error
-		trust, err = loadLDAPTLSConfig(host, "")
+		trust, err = loadLDAPTLSConfig(c.logger, host, "")
 		if err != nil {
 			return nil, err
 		}
@@ -976,8 +981,8 @@ func ldapTLSConfig(host string) *tls.Config {
 	return &tls.Config{ServerName: strings.TrimSuffix(host, "."), MinVersion: tls.VersionTLS12}
 }
 
-func loadLDAPTLSConfig(host, path string) (*tls.Config, error) {
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: path})
+func loadLDAPTLSConfig(appLogger *logging.Logger, host, path string) (*tls.Config, error) {
+	trust, err := ldaptransport.NewTrust(appLogger, ldaptransport.Policy{CAFile: path})
 	if err != nil {
 		return nil, fmt.Errorf("prepare LDAP authentication trust: %w", err)
 	}
@@ -1058,7 +1063,7 @@ func (c *ADClient) CompletePOSIXGroups(maxRecords, maxBytes int) ([]*GroupInfo, 
 }
 
 func (c *ADClient) completeInventoryExecutor(maxRecords, maxBytes int) *ldapquery.QueryExecutor {
-	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
+	searcher := newPersistentSearcher(c.logger, c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
 	// A census must not invalidate its own source checkpoint on every page.
 	// Point reads still populate and validate the existing identity cache.
 	searcher.noCacheWrites = true
@@ -1176,11 +1181,8 @@ func (c *ADClient) GetClientSiteName() (string, error) {
 // clientAddr optionally binds a local source IP; caller cancellation is terminal,
 // while a CLDAP-only timeout may still fall back to LDAP.
 func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
-	ping := CLDAPPingContext
-	if c != nil && c.resolver != nil {
-		ping = func(ctx context.Context, dcAddr, clientAddr string) (*NetlogonResponse, error) {
-			return CLDAPPingWithResolver(ctx, dcAddr, clientAddr, c.resolver)
-		}
+	ping := func(ctx context.Context, dcAddr, clientAddr string) (*NetlogonResponse, error) {
+		return CLDAPPingWithResolver(ctx, c.logger, dcAddr, clientAddr, c.resolver)
 	}
 	return c.getClientSiteWithFallback(clientAddr, ping)
 }
@@ -1212,7 +1214,7 @@ func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(contex
 		}
 		cldapErr = err
 		// Log CLDAP attempt but continue to LDAP fallback
-		logging.Infof("CLDAP site detection failed: %v, falling back to LDAP", err)
+		c.logger.Infof("CLDAP site detection failed: %v, falling back to LDAP", err)
 	}
 
 	// Fallback to LDAP via sitequery package

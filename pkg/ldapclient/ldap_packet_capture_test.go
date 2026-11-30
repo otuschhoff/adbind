@@ -20,7 +20,7 @@ func TestPacketCaptureSharesRetentionAcrossConnections(t *testing.T) {
 	var records logging.RecordRegistry
 	open := func() net.Conn {
 		left, right := net.Pipe()
-		conn := newLoggingConn(left, dir, &records)
+		conn := newLoggingConn(nil, left, dir, &records)
 		t.Cleanup(func() {
 			if err := errors.Join(conn.Close(), right.Close()); err != nil {
 				t.Error(err)

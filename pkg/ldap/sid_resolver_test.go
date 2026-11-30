@@ -48,7 +48,7 @@ func TestLegacyClientSIDLookup(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						const base = "dc=example,dc=test"
 						conn, peer := searchTestConnection(t)
-						client := NewClient(&mockConnProvider{conn: conn, baseDN: base})
+						client := NewClient(nil, &mockConnProvider{conn: conn, baseDN: base})
 						result := make(chan lookupResult, 1)
 						start := time.Now()
 						go func() {

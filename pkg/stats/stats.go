@@ -32,6 +32,8 @@ type protocolTotals struct {
 // Share it across generations to retain metrics and controller ratings on reload.
 // Its zero value is ready to use; a nil collector disables recording.
 type Collector struct {
+	logger *logging.Logger
+
 	dns, kerberos, ldap protocolTotals
 	dcs                 dcObservations
 	health              *persist.HealthTracker
@@ -39,8 +41,8 @@ type Collector struct {
 }
 
 // NewCollector binds persistence diagnostics to this runtime.
-func NewCollector(health *persist.HealthTracker, activeStore func() *persist.Store) *Collector {
-	return &Collector{health: health, activeStore: activeStore}
+func NewCollector(appLogger *logging.Logger, health *persist.HealthTracker, activeStore func() *persist.Store) *Collector {
+	return &Collector{logger: appLogger, health: health, activeStore: activeStore}
 }
 
 func (c *Collector) store() *persist.Store {
@@ -125,7 +127,7 @@ func (c *Collector) StartPeriodicStatsLoggerWithInterval(interval time.Duration,
 	if interval <= 0 {
 		interval = time.Minute
 	}
-	logger := logging.Default()
+	logger := c.logger
 
 	start := time.Now()
 	lastAt := start

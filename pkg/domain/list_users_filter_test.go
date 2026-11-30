@@ -90,42 +90,42 @@ func TestIsEligibleListGroupRecord(t *testing.T) {
 		},
 	}
 
-	if !isEligibleListGroupRecord(base) {
+	if !isEligibleListGroupRecord(nil, base) {
 		t.Fatal("isEligibleListGroupRecord(base) = false, want true")
 	}
 
 	missingGID := base
 	missingGID.Attributes = cloneAttrs(base.Attributes)
 	delete(missingGID.Attributes, "gidnumber")
-	if isEligibleListGroupRecord(missingGID) {
+	if isEligibleListGroupRecord(nil, missingGID) {
 		t.Fatal("missing gidNumber considered eligible, want false")
 	}
 
 	negativeGID := base
 	negativeGID.Attributes = cloneAttrs(base.Attributes)
 	negativeGID.Attributes["gidnumber"] = []string{"-1"}
-	if isEligibleListGroupRecord(negativeGID) {
+	if isEligibleListGroupRecord(nil, negativeGID) {
 		t.Fatal("gidNumber=-1 considered eligible, want false")
 	}
 
 	nonSecurity := base
 	nonSecurity.Attributes = cloneAttrs(base.Attributes)
 	nonSecurity.Attributes["grouptype"] = []string{"2"}
-	if isEligibleListGroupRecord(nonSecurity) {
+	if isEligibleListGroupRecord(nil, nonSecurity) {
 		t.Fatal("distribution group considered eligible, want false")
 	}
 
 	unsignedSecurity := base
 	unsignedSecurity.Attributes = cloneAttrs(base.Attributes)
 	unsignedSecurity.Attributes["grouptype"] = []string{"2147483650"}
-	if !isEligibleListGroupRecord(unsignedSecurity) {
+	if !isEligibleListGroupRecord(nil, unsignedSecurity) {
 		t.Fatal("unsigned security-enabled groupType considered ineligible, want true")
 	}
 
 	missingGroupType := base
 	missingGroupType.Attributes = cloneAttrs(base.Attributes)
 	delete(missingGroupType.Attributes, "grouptype")
-	if !isEligibleListGroupRecord(missingGroupType) {
+	if !isEligibleListGroupRecord(nil, missingGroupType) {
 		t.Fatal("missing groupType considered ineligible, want true")
 	}
 }
@@ -175,7 +175,7 @@ func TestListGroupEligibilityValidatesGroupTypeShape(t *testing.T) {
 			var rec ldapcache.ObjectRecord
 			rec.DN = entry.DN
 			rec.Attributes = entryAttrsToLowerMap(entry)
-			if got := isEligibleListGroupRecord(rec); got != tt.want {
+			if got := isEligibleListGroupRecord(nil, rec); got != tt.want {
 				t.Errorf("live group eligibility = %t, want %t", got, tt.want)
 			}
 
@@ -184,7 +184,7 @@ func TestListGroupEligibilityValidatesGroupTypeShape(t *testing.T) {
 			if err != nil || !found {
 				t.Fatalf("cached group found = %t, error = %v", found, err)
 			}
-			if got := isEligibleListGroupRecord(cached); got != tt.want {
+			if got := isEligibleListGroupRecord(nil, cached); got != tt.want {
 				t.Errorf("cached group eligibility = %t, want %t", got, tt.want)
 			}
 		})

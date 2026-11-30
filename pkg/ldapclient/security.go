@@ -13,9 +13,12 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 type sealedDialResult struct {
+	logger *logging.Logger
+
 	conn *ldap.Conn
 	raw  net.Conn
 }
@@ -35,7 +38,7 @@ func (result *sealedDialResult) dial(ctx context.Context, server string, trust *
 		return err
 	}
 	authStart := time.Now()
-	service, cleanup, err := machineServiceForBind(ctx, config)
+	service, cleanup, err := machineServiceForBind(ctx, result.logger, config)
 	if err != nil {
 		return err
 	}
@@ -44,7 +47,7 @@ func (result *sealedDialResult) dial(ctx context.Context, server string, trust *
 			resultErr = errors.Join(resultErr, cleanupErr)
 			if result.conn != nil {
 				resultErr = errors.Join(resultErr, result.conn.Close())
-				*result = sealedDialResult{}
+				*result = sealedDialResult{logger: result.logger}
 			}
 		}
 	}()
@@ -67,7 +70,7 @@ func (result *sealedDialResult) dial(ctx context.Context, server string, trust *
 	return nil
 }
 
-func machineServiceForBind(ctx context.Context, config Config) (*krb5.Service, func() error, error) {
+func machineServiceForBind(ctx context.Context, appLogger *logging.Logger, config Config) (*krb5.Service, func() error, error) {
 	if config.MachineService != nil {
 		if err := config.MachineService.ValidateMachineConfig(toKrb5Config(config), config.KerberosKDCOverride); err != nil {
 			return nil, nil, fmt.Errorf("validate borrowed LDAP machine service: %w", err)
@@ -76,7 +79,7 @@ func machineServiceForBind(ctx context.Context, config Config) (*krb5.Service, f
 	}
 	owner := config.KerberosOwner
 	if owner == nil {
-		owner = krb5.NewOwnerWithPersistence(config.CacheWriter.State.Persistence(), config.Resolver, krb5.RoutingTopology{Routing: config.Routing})
+		owner = krb5.NewOwnerWithPersistence(appLogger, config.CacheWriter.State.Persistence(), config.Resolver, krb5.RoutingTopology{Routing: config.Routing})
 	}
 	service, err := owner.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
 	if err != nil {
@@ -102,7 +105,7 @@ func (c *ADClient) prepareWarmupService(config Config) {
 	}
 	owner := config.KerberosOwner
 	if owner == nil {
-		owner = krb5.NewOwnerWithPersistence(config.CacheWriter.State.Persistence(), config.Resolver, krb5.RoutingTopology{Routing: config.Routing})
+		owner = krb5.NewOwnerWithPersistence(c.logger, config.CacheWriter.State.Persistence(), config.Resolver, krb5.RoutingTopology{Routing: config.Routing})
 		c.ownsWarmupService = true
 	}
 	c.warmupService = owner.Service()

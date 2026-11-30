@@ -33,7 +33,7 @@ func foregroundFixture(t *testing.T) (string, string) {
 func TestUnprovisionedForegroundAndNonSCMStartup(t *testing.T) {
 	path, state := foregroundFixture(t)
 	for _, args := range [][]string{{"--config", path, "--state-dir", state}, {"--service"}, {"--service", "--platform-check"}} {
-		cmd := newWindowsCommand()
+		cmd := newWindowsCommand(nil)
 		cmd.SetArgs(args)
 		cmd.SetOut(io.Discard)
 		err := cmd.Execute()
@@ -49,7 +49,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("syntheti
 
 func TestForegroundFailureAndCancellationReleaseResources(t *testing.T) {
 	path, state := foregroundFixture(t)
-	cfg, err := config.LoadConfigPlan(path)
+	cfg, err := config.LoadConfigPlan(nil, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestWindowsForegroundHelper(t *testing.T) {
 	if os.Getenv("ADBIND_W02_HELPER") != "1" {
 		return
 	}
-	cmd := newWindowsCommand()
+	cmd := newWindowsCommand(nil)
 	cmd.SetArgs([]string{"--platform-check", "--config", os.Getenv("ADBIND_W02_CONFIG"), "--state-dir", os.Getenv("ADBIND_W02_STATE")})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)

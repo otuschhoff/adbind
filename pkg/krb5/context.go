@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/compat/kdc"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
 
@@ -25,8 +26,8 @@ func restrictContextKDCs(config *krbconfig.Config) {
 }
 
 // NewContextService creates a bounded operation-owned Kerberos service.
-func NewContextService(ctx context.Context, cfg Config, kdcOverride string) *Service {
-	return new(Owner).NewContextService(ctx, cfg, kdcOverride)
+func NewContextService(ctx context.Context, appLogger *logging.Logger, cfg Config, kdcOverride string) *Service {
+	return (&Owner{logger: appLogger}).NewContextService(ctx, cfg, kdcOverride)
 }
 
 // NewContextService creates a bounded operation-owned service using this owner's topology.
@@ -40,7 +41,7 @@ func (o *Owner) newOwnedService(ctx context.Context, cancel context.CancelFunc, 
 	if cfg.Resolver != nil {
 		topology.resolver = cfg.Resolver
 	}
-	service := newService(topology, o.stores)
+	service := newService(o.logger, topology, o.stores)
 	service.operationCtx, service.operationCancel, service.kdcOverride = ctx, cancel, kdcOverride
 	service.Prepare(cfg)
 	return service

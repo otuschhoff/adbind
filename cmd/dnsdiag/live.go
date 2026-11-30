@@ -14,6 +14,7 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const (
@@ -25,6 +26,8 @@ const (
 type lookupSRV func(context.Context, string) (string, []*net.SRV, error)
 
 type lifecycle struct {
+	logger *logging.Logger
+
 	joined, trusted                string
 	bootstrap, domain, site, trust []string
 	domainAt, siteAt, trustAt      time.Duration
@@ -38,8 +41,8 @@ type liveStage struct {
 	want                  []string
 }
 
-func newLiveTestCmd(loadOS func() []string) *cobra.Command {
-	var opts liveOptions
+func newLiveTestCmd(logger *logging.Logger, loadOS func() []string) *cobra.Command {
+	opts := liveOptions{logger: logger}
 	cmd := &cobra.Command{
 		Use:   "live-test",
 		Short: "Test DNS subsystem with a five-stage lifecycle",
@@ -51,7 +54,9 @@ func newLiveTestCmd(loadOS func() []string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return plan.run(ctx, cmd.OutOrStdout(), freshLookup)
+			return plan.run(ctx, cmd.OutOrStdout(), func(tiers *dns.ServerTierManager) lookupSRV {
+				return freshLookup(logger, tiers)
+			})
 		},
 	}
 	flags := cmd.Flags()
@@ -114,7 +119,7 @@ func (p lifecycle) run(ctx context.Context, out io.Writer, newLookup func(*dns.S
 	if err := cancellation(ctx); err != nil {
 		return err
 	}
-	tiers := dns.NewServerTierManager(0)
+	tiers := dns.NewServerTierManager(p.logger, 0)
 	tiers.SetOSServers(p.bootstrap)
 	start := time.Now()
 	for i, stage := range p.stages(tiers) {
@@ -168,9 +173,9 @@ func verifyPlan(tiers *dns.ServerTierManager, name string, servers []string) err
 	return nil
 }
 
-func freshLookup(tiers *dns.ServerTierManager) lookupSRV {
+func freshLookup(appLogger *logging.Logger, tiers *dns.ServerTierManager) lookupSRV {
 	// Each stage must test its own route, not a cached answer from an earlier stage.
-	resolver := dns.NewResolver(dns.NewMemoryCache(0), dns.NewMemoryHostCache(0), tiers, &dns.Config{})
+	resolver := dns.NewResolver(dns.NewMemoryCache(appLogger, 0), dns.NewMemoryHostCache(appLogger, 0), tiers, &dns.Config{})
 	return resolver.LookupSRV
 }
 

@@ -10,16 +10,24 @@ import (
 	"path/filepath"
 
 	"github.com/otuschhoff/adbind/internal/releasepkg"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	os.Exit(packageMain())
 }
 
-func run(args []string, stdout, stderr io.Writer) error {
+func packageMain() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
+	if err := run(logger, os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func run(appLogger *logging.Logger, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("release-package", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	source := flags.String("source-dir", ".", "Checkout with explicitly whitelisted operator text")
@@ -59,13 +67,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case *validate:
 		return releaseError("validate release version", releasepkg.ValidateVersion(*version))
 	case *finalize:
-		return releaseError("finalize release delivery", releasepkg.FinalizeDelivery(*source, *output, *version))
+		return releaseError("finalize release delivery", releasepkg.FinalizeDelivery(appLogger, *source, *output, *version))
 	case *verify:
-		return releaseError("verify release delivery", releasepkg.VerifyDelivery(*source, *output, *version))
+		return releaseError("verify release delivery", releasepkg.VerifyDelivery(appLogger, *source, *output, *version))
 	case *list:
 		return printDeliveryFiles(stdout, *version, *target, *output)
 	}
-	return buildPackage(stdout, *source, *input, *output, *version, *target)
+	return buildPackage(appLogger, stdout, *source, *input, *output, *version, *target)
 }
 
 func releaseError(operation string, err error) error {
@@ -100,7 +108,7 @@ func printDeliveryFiles(stdout io.Writer, version, target, output string) error 
 	return nil
 }
 
-func buildPackage(stdout io.Writer, source, input, output, version, target string) error {
+func buildPackage(appLogger *logging.Logger, stdout io.Writer, source, input, output, version, target string) error {
 	if target == "" {
 		target = "windows-amd64"
 	}
@@ -115,7 +123,7 @@ func buildPackage(stdout io.Writer, source, input, output, version, target strin
 	if target == "windows-amd64" {
 		path, err = releasepkg.Build(source, input, output, version)
 	} else {
-		path, err = releasepkg.BuildLinux(source, input, output, version, target)
+		path, err = releasepkg.BuildLinux(appLogger, source, input, output, version, target)
 	}
 	if err != nil {
 		return fmt.Errorf("build release package: %w", err)

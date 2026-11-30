@@ -8,6 +8,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func sudoProfile() directoryquery.Profile {
@@ -20,8 +21,8 @@ func sudoProfile() directoryquery.Profile {
 }
 
 // Read loads and validates the complete sudo candidate projection beneath base.
-func Read(ctx context.Context, session directoryquery.Session, base string) ([]Rule, error) {
-	records, err := directoryquery.Read(ctx, session, base, sudoProfile(), func(entry *ldap.Entry) (Rule, error) {
+func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Rule, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, base, sudoProfile(), func(entry *ldap.Entry) (Rule, error) {
 		name, err := ldapattr.SingleAttribute(entry, "cn")
 		if err != nil {
 			return Rule{}, fmt.Errorf("read directory sudo rule name: %w", err)

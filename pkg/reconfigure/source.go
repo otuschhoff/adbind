@@ -12,27 +12,28 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
 // FileSource creates a source that validates configuration on each read.
-func FileSource(path string, override func(*config.Config), topology func() any) Source {
-	return fileSource(path, override, topology, false)
+func FileSource(appLogger *logging.Logger, path string, override func(*config.Config), topology func() any) Source {
+	return fileSource(appLogger, path, override, topology, false)
 }
 
 // LinuxFileSource validates inputs using the daemon identity on every read.
 // Topology changes trigger preparation of a new immutable native generation.
-func LinuxFileSource(path string, override func(*config.Config), topology func() any) Source {
-	return fileSource(path, override, topology, true)
+func LinuxFileSource(appLogger *logging.Logger, path string, override func(*config.Config), topology func() any) Source {
+	return fileSource(appLogger, path, override, topology, true)
 }
 
-func fileSource(path string, override func(*config.Config), topology func() any, linux bool) Source {
+func fileSource(appLogger *logging.Logger, path string, override func(*config.Config), topology func() any, linux bool) Source {
 	return func(ctx context.Context) (Snapshot, error) {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, fmt.Errorf("begin reload snapshot: %w", err)
 		}
-		cfg, err := loadReloadConfig(path, linux)
+		cfg, err := loadReloadConfig(appLogger, path, linux)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -42,7 +43,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 		if credentialErr := cfg.RequireCredentialBackend(); credentialErr != nil {
 			return Snapshot{}, fmt.Errorf("validate reload credential backend: %w", credentialErr)
 		}
-		snapshot, err := fingerprintReload(ctx, cfg, linux, topology)
+		snapshot, err := fingerprintReload(ctx, appLogger, cfg, linux, topology)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -50,7 +51,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 	}
 }
 
-func loadReloadConfig(path string, linux bool) (*config.Config, error) {
+func loadReloadConfig(appLogger *logging.Logger, path string, linux bool) (*config.Config, error) {
 	var cfg *config.Config
 	var err error
 	if linux {
@@ -58,10 +59,10 @@ func loadReloadConfig(path string, linux bool) (*config.Config, error) {
 		if readErr != nil {
 			return nil, fmt.Errorf("read controlled reload configuration: %w", readErr)
 		}
-		cfg, err = config.ParseRuntimeConfigPlan(body)
+		cfg, err = config.ParseRuntimeConfigPlan(appLogger, body)
 		clear(body)
 	} else {
-		cfg, err = config.LoadConfigPlan(path)
+		cfg, err = config.LoadConfigPlan(appLogger, path)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load reload configuration: %w", err)
@@ -180,7 +181,7 @@ func isReloadKeytab(cfg *config.Config, linux bool, filePath string) bool {
 	return (linux || cfg.Profile() == config.WindowsProxyProfile) && cfg.Kerberos != nil && filePath == cfg.Kerberos.Keytab
 }
 
-func fingerprintReload(ctx context.Context, cfg *config.Config, linux bool, topology func() any) (Snapshot, error) {
+func fingerprintReload(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, linux bool, topology func() any) (Snapshot, error) {
 	hash := sha256.New()
 	restartHash := sha256.New()
 	if err := hashReloadConfig(hash, cfg); err != nil {
@@ -194,7 +195,7 @@ func fingerprintReload(ctx context.Context, cfg *config.Config, linux bool, topo
 	if err != nil {
 		return Snapshot{}, err
 	}
-	trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{Protection: cfg.LDAP.Protection, CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation}, caBody)
+	trust, err := ldaptransport.NewTrustFromPEM(appLogger, ldaptransport.Policy{Protection: cfg.LDAP.Protection, CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation}, caBody)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("prepare reload LDAP trust: %w", err)
 	}

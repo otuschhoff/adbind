@@ -11,12 +11,13 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 // ManagedServiceConfig verifies the actual virtual-account token and immutable
 // files before the service consumes its provisioned configuration.
-func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) (*config.Config, string, error) {
+func ManagedServiceConfig(appLogger *logging.Logger, name, configPath, stateDir string, generation uint64) (*config.Config, string, error) {
 	sid, err := windowsplatform.ServiceSID(name)
 	if err != nil {
 		return nil, "", fmt.Errorf("derive managed service identity: %w", err)
@@ -48,7 +49,7 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 	if err != nil {
 		return nil, "", err
 	}
-	immutable, err := inspectImmutableInputs(paths, sid, manifest)
+	immutable, err := inspectImmutableInputs(appLogger, paths, sid, manifest)
 	if err != nil {
 		return nil, "", err
 	}
@@ -75,6 +76,8 @@ func readManagedServiceMetadata(dir *windowsplatform.ManagedDirectory, name stri
 }
 
 type managedConfigBuffers struct {
+	logger *logging.Logger
+
 	manifest, body []byte
 }
 
@@ -105,7 +108,7 @@ func (buffers *managedConfigBuffers) load(dir *windowsplatform.ManagedDirectory,
 	if closeDirErr := dir.Close(); closeDirErr != nil {
 		return nil, installation{}, fmt.Errorf("close managed service data directory: %w", closeDirErr)
 	}
-	cfg, err := config.ParseConfigPlan(body)
+	cfg, err := config.ParseConfigPlan(buffers.logger, body)
 	if err != nil {
 		return nil, installation{}, fmt.Errorf("parse managed service configuration: %w", err)
 	}
@@ -118,10 +121,10 @@ func (buffers *managedConfigBuffers) load(dir *windowsplatform.ManagedDirectory,
 	return cfg, manifest, nil
 }
 
-func inspectImmutableInputs(paths windowsplatform.Paths, sid string, manifest installation) ([]string, error) {
+func inspectImmutableInputs(appLogger *logging.Logger, paths windowsplatform.Paths, sid string, manifest installation) ([]string, error) {
 	immutable := []string{paths.DataDir, paths.InstallDir, filepath.Dir(paths.Keytab)}
 	for path, expected := range manifest.Files {
-		inspection := nativeInstall{plan: &Plan{Paths: paths}, next: installation{SID: sid}}
+		inspection := nativeInstall{logger: appLogger, plan: &Plan{Paths: paths}, next: installation{SID: sid}}
 		if !inspection.allowedFile(path) || len(expected) != 64 {
 			return nil, errors.New("managed service manifest references an unprovisioned input")
 		}

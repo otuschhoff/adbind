@@ -21,7 +21,7 @@ func TestPagingPreservesCallerRequestAndControls(t *testing.T) {
 	original := *request
 	original.Controls = append([]ldap.Control(nil), request.Controls...)
 	calls := 0
-	query := NewQueryExecutor(identitySearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	query := NewQueryExecutor(nil, identitySearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		calls++
 		if r == request || len(r.Controls) != 2 || r.Controls[0] != other {
 			t.Errorf("paging replaced caller-owned request/controls: %+v", r.Controls)
@@ -64,7 +64,7 @@ func TestPagingFailureAndCancellationNeverReturnPartialResults(t *testing.T) {
 				cause := errors.New("synthetic page failure")
 				want := cause
 				calls := 0
-				query := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+				query := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 					calls++
 					result := &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=partial", nil)}}
 					switch scenario {
@@ -116,7 +116,7 @@ func TestPagingFailureAndCancellationNeverReturnPartialResults(t *testing.T) {
 
 func TestPagingRequestCanBeSharedAcrossCalls(t *testing.T) {
 	request := ldap.NewSearchRequest("DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", nil, nil)
-	query := NewQueryExecutor(identitySearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	query := NewQueryExecutor(nil, identitySearcher(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 		if len(r.Controls) != 1 {
 			t.Errorf("paging control count = %d", len(r.Controls))
 		}
@@ -138,7 +138,7 @@ func TestPagingRequestCanBeSharedAcrossCalls(t *testing.T) {
 }
 
 func TestPagingRejectsNilRequest(t *testing.T) {
-	query := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+	query := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		t.Fatal("nil request searched")
 		return nil, nil
 	}), "DC=test", 2)
@@ -148,7 +148,7 @@ func TestPagingRejectsNilRequest(t *testing.T) {
 }
 
 func TestPagingRejectsNilCallerControl(t *testing.T) {
-	query := NewQueryExecutor(identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+	query := NewQueryExecutor(nil, identitySearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 		t.Fatal("nil control reached transport")
 		return nil, nil
 	}), "DC=test", 2)

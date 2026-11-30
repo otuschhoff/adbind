@@ -46,12 +46,12 @@ func TestCredentialBackendRejectsIncompatibleConfiguration(t *testing.T) {
 		"kerberos: {credential_backend: sspi, principal: 'HOST$@EXAMPLE.TEST'}\n",
 		"kerberos: {credential_backend: sspi}\nldap: {bind_dn: synthetic, bind_password: synthetic}\n",
 	} {
-		if _, err := ParseConfigPlan([]byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n" + fields)); err == nil {
+		if _, err := ParseConfigPlan(nil, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"+fields)); err == nil {
 			t.Fatal("accepted invalid credential policy", fields)
 		}
 	}
 	for _, backend := range []string{"sspi", "''", "null", "true", "unknown"} {
-		if _, err := ParseConfigPlan([]byte("domain: {dns_domain: example.test}\nkerberos: {credential_backend: " + backend + "}\n")); err == nil {
+		if _, err := ParseConfigPlan(nil, []byte("domain: {dns_domain: example.test}\nkerberos: {credential_backend: "+backend+"}\n")); err == nil {
 			t.Fatal("Linux accepted invalid backend", backend)
 		}
 	}

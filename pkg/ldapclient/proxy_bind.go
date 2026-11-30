@@ -19,6 +19,8 @@ import (
 // ProxyUserSession owns a dedicated LDAP connection bound as the proxy user.
 // It is not shared with machine reads and must be closed when no longer used.
 type ProxyUserSession struct {
+	logger *logging.Logger
+
 	connection *authBindConn
 	host       string
 	identity   string
@@ -33,7 +35,7 @@ func (c *ADClient) BindProxyUser(ctx context.Context, identity, dn string, passw
 	if !c.ProxyReadReady() {
 		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("protected machine generation unavailable")}
 	}
-	return BindProxyUser(ctx, Config{Server: c.serverURL, Trust: c.trust, Dialer: c.dialer, LoopGuard: c.loopGuard}, identity, dn, password)
+	return BindProxyUser(ctx, c.logger, Config{Server: c.serverURL, Trust: c.trust, Dialer: c.dialer, LoopGuard: c.loopGuard}, identity, dn, password)
 }
 
 // DC returns the host of the controller used for the user bind.
@@ -59,7 +61,7 @@ func (s *ProxyUserSession) Close() {
 		if err := s.connection.Close(); err != nil {
 			// The session is already retired; preserve the idempotent API while
 			// keeping close failures visible to the bounded logger.
-			logging.Warnf("Failed to close proxy user LDAP session")
+			s.logger.Warnf("Failed to close proxy user LDAP session")
 		}
 	})
 }
@@ -97,7 +99,7 @@ func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchReque
 
 // BindProxyUser never touches a pooled machine connection, retries a password,
 // follows a referral, or retains credentials in the returned session.
-func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, password []byte) (*ProxyUserSession, error) {
+func BindProxyUser(ctx context.Context, appLogger *logging.Logger, cfg Config, identity, dn string, password []byte) (*ProxyUserSession, error) {
 	if identity == "" || dn == "" || len(password) == 0 {
 		return nil, &ldap.Error{ResultCode: ldap.LDAPResultInvalidCredentials, Err: errors.New("nonempty identity and password required")}
 	}
@@ -105,7 +107,7 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	if err != nil {
 		return nil, fmt.Errorf("resolve LDAP proxy bind endpoint: %w", err)
 	}
-	trust, err := proxyBindTrust(cfg)
+	trust, err := proxyBindTrust(appLogger, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +122,7 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 		}
 		return nil, fmt.Errorf("open LDAP proxy bind connection: %w", err)
 	}
-	session := &ProxyUserSession{connection: &authBindConn{Conn: conn, raw: raw}, host: endpoint.Hostname(), identity: identity}
+	session := &ProxyUserSession{logger: appLogger, connection: &authBindConn{Conn: conn, raw: raw}, host: endpoint.Hostname(), identity: identity}
 	conn.SetTimeout(30 * time.Second)
 	if deadlineErr := installProxyBindDeadline(ctx, raw); deadlineErr != nil {
 		return nil, closeFailedLDAPSetup(conn, deadlineErr)
@@ -144,11 +146,11 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	return session, nil
 }
 
-func proxyBindTrust(cfg Config) (*ldaptransport.Trust, error) {
+func proxyBindTrust(appLogger *logging.Logger, cfg Config) (*ldaptransport.Trust, error) {
 	if cfg.Trust != nil {
 		return cfg.Trust, nil
 	}
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", CAFile: cfg.TLSCAFile, Revocation: cfg.TLSRevocation})
+	trust, err := ldaptransport.NewTrust(appLogger, ldaptransport.Policy{Protection: "tls", CAFile: cfg.TLSCAFile, Revocation: cfg.TLSRevocation})
 	if err != nil {
 		return nil, fmt.Errorf("prepare LDAP proxy bind trust: %w", err)
 	}

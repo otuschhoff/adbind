@@ -11,9 +11,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/adbind/internal/diagoutput"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 type diagnosticProgress struct {
+	logger *logging.Logger
 	ctx    context.Context
 	cancel context.CancelFunc
 	out    io.Writer
@@ -34,8 +36,9 @@ func newDiagnosticProgress(ctx context.Context, out io.Writer) (context.Context,
 	return runCtx, p
 }
 
-func runWithProgress(cmd *cobra.Command, run func(context.Context, *diagnosticProgress) (string, error)) error {
+func runWithProgress(cmd *cobra.Command, logger *logging.Logger, run func(context.Context, *diagnosticProgress) (string, error)) error {
 	ctx, progress := newDiagnosticProgress(cmd.Context(), cmd.ErrOrStderr())
+	progress.logger = logger
 	defer progress.cancel()
 	report, err := run(ctx, progress)
 	return finishDiagnosticCommand(cmd, report, progress.finish(err))

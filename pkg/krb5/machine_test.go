@@ -9,7 +9,7 @@ import (
 
 func TestMachineCredentialFactoryFailsClosed(t *testing.T) {
 	for _, backend := range []credentialbackend.Kind{credentialbackend.SSPI, "unknown", credentialbackend.Keytab} {
-		service, err := NewMachineContextService(t.Context(), backend, Config{}, "")
+		service, err := NewMachineContextService(t.Context(), nil, backend, Config{}, "")
 		if service != nil || err == nil {
 			t.Fatal("invalid credential owner was acquired", backend, err)
 		}
@@ -17,7 +17,7 @@ func TestMachineCredentialFactoryFailsClosed(t *testing.T) {
 			t.Fatal("SSPI returned keytab failure", err)
 		}
 	}
-	service, err := NewMachineContextService(t.Context(), credentialbackend.Keytab,
+	service, err := NewMachineContextService(t.Context(), nil, credentialbackend.Keytab,
 		Config{Keytab: "nonexistent-synthetic.keytab", Principal: "HOST$@EXAMPLE.TEST"}, "")
 	if err != nil || service == nil {
 		t.Fatal("keytab operation owner not created", err)

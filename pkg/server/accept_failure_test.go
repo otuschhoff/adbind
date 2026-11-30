@@ -60,7 +60,7 @@ func TestAcceptLoopSurfacesPermanentFailureAfterBoundedRetries(t *testing.T) {
 		failures:  []error{transientAcceptError{}, transientAcceptError{}, acceptErr},
 		exhausted: make(chan struct{}), closed: make(chan struct{}),
 	}
-	server, err := NewServerWithListener("unused", &mockHandler{}, listener)
+	server, err := NewServerWithListener(nil, "unused", &mockHandler{}, listener)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestAcceptRetryIsInterruptedByStop(t *testing.T) {
 		failures:  []error{transientAcceptError{}},
 		exhausted: make(chan struct{}), closed: make(chan struct{}),
 	}
-	server, err := NewServerWithListener("unused", &mockHandler{}, listener)
+	server, err := NewServerWithListener(nil, "unused", &mockHandler{}, listener)
 	if err != nil {
 		t.Fatal(err)
 	}

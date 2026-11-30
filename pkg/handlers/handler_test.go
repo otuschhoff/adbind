@@ -72,7 +72,7 @@ func TestNativeSIDAndNameFields(t *testing.T) {
 		if version == 31 {
 			size = 2128
 		}
-		handler := NewHandlerWithLDAP(nil, legacyReadFixture{}, "TEST", "test.invalid", version, nil)
+		handler := NewHandlerWithLDAP(nil, nil, legacyReadFixture{}, "TEST", "test.invalid", version, nil)
 		for _, name := range []string{"LOOKUPSID", "LOOKUPNAME", "GETPWSID"} {
 			packet := make([]byte, size)
 			binary.LittleEndian.PutUint32(packet, size)
@@ -121,16 +121,16 @@ func TestNativePamCredentialFields(t *testing.T) {
 func (auth *authSpy) AuthenticateUser(string, string) error { auth.calls++; return auth.err }
 
 func TestProductionHandlerRequiresOwners(t *testing.T) {
-	if _, err := NewDomainHandler(nil, &authSpy{}, "EXAMPLE", "example.com", 33, nil); err == nil {
+	if _, err := NewDomainHandler(nil, nil, &authSpy{}, "EXAMPLE", "example.com", 33, nil); err == nil {
 		t.Fatal("production handler accepted a missing Domain")
 	}
 	legacy := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", nil)
-	if _, err := NewDomainHandler(legacy.domainObj, nil, "EXAMPLE", "example.com", 33, nil); err == nil {
+	if _, err := NewDomainHandler(nil, legacy.domainObj, nil, "EXAMPLE", "example.com", 33, nil); err == nil {
 		t.Fatal("production handler accepted a missing auth backend")
 	}
 	rejection := errors.New("synthetic credential rejection")
 	auth := &authSpy{err: rejection}
-	handler, err := NewDomainHandler(legacy.domainObj, auth, "EXAMPLE", "example.com", 33, legacy.config)
+	handler, err := NewDomainHandler(nil, legacy.domainObj, auth, "EXAMPLE", "example.com", 33, legacy.config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestProductionHandlerRequiresOwners(t *testing.T) {
 
 func TestAllUnsupportedNativeCommandsFailOnWire(t *testing.T) {
 	for _, version := range []int{31, 32, 33} {
-		handler := NewHandler(nil, "TEST", "test.invalid", version, nil)
+		handler := NewHandler(nil, nil, "TEST", "test.invalid", version, nil)
 		commands, err := protocol.NativeCommands(version)
 		if err != nil {
 			t.Fatal(err)
@@ -188,7 +188,7 @@ func TestAllUnsupportedNativeCommandsFailOnWire(t *testing.T) {
 }
 
 func TestStandaloneLegacyReadBackendSelected(t *testing.T) {
-	handler := NewHandlerWithLDAP(nil, nil, "TEST", "test.invalid", 33, nil)
+	handler := NewHandlerWithLDAP(nil, nil, nil, "TEST", "test.invalid", 33, nil)
 	handler.ldapClient = legacyReadFixture{}
 	backend, err := handler.backend()
 	if err != nil {
@@ -209,7 +209,7 @@ func TestStandaloneLegacyReadBackendSelected(t *testing.T) {
 
 func TestStandaloneADReadBackendSelection(t *testing.T) {
 	client := new(ldapclient.ADClient)
-	h := NewHandlerWithLDAP(nil, nil, "TEST", "test.invalid", 33, nil)
+	h := NewHandlerWithLDAP(nil, nil, nil, "TEST", "test.invalid", 33, nil)
 	h.adClient = client
 	h.ldapClient = legacyReadFixture{}
 	backend, err := h.backend()
@@ -253,7 +253,7 @@ func newTestHandler(domain, dnsDomain string) *Handler {
 			SiteRescanMins:        720,
 		},
 	}
-	return NewHandler(nil, domain, dnsDomain, testProtocolVersion, cfg)
+	return NewHandler(nil, nil, domain, dnsDomain, testProtocolVersion, cfg)
 }
 
 // TestNewHandler tests creating a new handler
@@ -598,7 +598,7 @@ func TestListGroupsCacheExpiry(t *testing.T) {
 func TestHandleRequestPingDCCompat31(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
-	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	domainObj, err := domain.New(nil, domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -2630,8 +2630,8 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 		{Name: "gidNumber", Values: []string{"3001"}},
 		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
-	(ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveEntry("dc1.testdomain.local", groupEntry)
-	groupRec, found, err := ldapcache.NewState(stores).LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")
+	(ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveEntry("dc1.testdomain.local", groupEntry)
+	groupRec, found, err := ldapcache.NewState(nil, stores).LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")
 	if err != nil {
 		t.Fatalf("LoadObjectRecordByDN(group) error = %v", err)
 	}
@@ -2649,7 +2649,7 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 		t.Fatalf("group fixture objectclass missing group: %#v", groupRec.Attributes["objectclass"])
 	}
 
-	domainObj, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	domainObj, err := domain.New(nil, domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -2691,8 +2691,8 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 		{Name: "homeDirectory", Values: []string{"/home/alice"}},
 		{Name: "loginShell", Values: []string{"/bin/bash"}},
 	}
-	(ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveEntry("dc1.testdomain.local", userEntry)
-	userRec, found, err := ldapcache.NewState(stores).LoadObjectRecordByDN("CN=alice,DC=testdomain,DC=local")
+	(ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveEntry("dc1.testdomain.local", userEntry)
+	userRec, found, err := ldapcache.NewState(nil, stores).LoadObjectRecordByDN("CN=alice,DC=testdomain,DC=local")
 	if err != nil {
 		t.Fatalf("LoadObjectRecordByDN(user) error = %v", err)
 	}
@@ -2710,7 +2710,7 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 		t.Fatalf("user fixture objectclass missing user: %#v", userRec.Attributes["objectclass"])
 	}
 
-	domainObj, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	domainObj, err := domain.New(nil, domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -2737,7 +2737,7 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 func TestHandleRequestCmd36CompatGetDCNameReturnsFQDNInData(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
-	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	domainObj, err := domain.New(nil, domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -2941,7 +2941,7 @@ func TestHandleDomainNameDoesNotUseAutoDerivedDomainName(t *testing.T) {
 // TestHandleRequestDsGetDCName tests handling WINBINDD_DSGETDCNAME requests
 func TestHandleRequestDsGetDCName(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
-	domainObj, err := domain.New(domain.Config{
+	domainObj, err := domain.New(nil, domain.Config{
 		DNSDomain:          "testdomain.local",
 		KerberosKeytab:     "test.keytab",
 		KerberosPrincipal:  "host/test@TESTDOMAIN.LOCAL",
@@ -3026,7 +3026,7 @@ func TestHandleRequestDsGetDCName(t *testing.T) {
 
 func TestNormalizeDomainForLookupUsesDomainTrustedCache(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
-	domainObj, err := domain.New(domain.Config{
+	domainObj, err := domain.New(nil, domain.Config{
 		DNSDomain:         "testdomain.local",
 		KerberosKeytab:    "test.keytab",
 		KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL",
@@ -3050,7 +3050,7 @@ func TestNormalizeDomainForLookupUsesDomainTrustedCache(t *testing.T) {
 
 func TestHandleRequestDsGetDCNameTrustedDomainFromCache(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
-	domainObj, err := domain.New(domain.Config{
+	domainObj, err := domain.New(nil, domain.Config{
 		DNSDomain:         "testdomain.local",
 		KerberosKeytab:    "test.keytab",
 		KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL",
@@ -3105,7 +3105,7 @@ func TestHandleRequestDsGetDCNameTrustedDomainFromCache(t *testing.T) {
 
 func TestHandleRequestDsGetDCNameTrustedDomainFallsBackPrimaryDC(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
-	domainObj, err := domain.New(domain.Config{
+	domainObj, err := domain.New(nil, domain.Config{
 		DNSDomain:         "testdomain.local",
 		KerberosKeytab:    "test.keytab",
 		KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL",

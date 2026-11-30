@@ -227,7 +227,7 @@ func TestMemoryClientCache_Clear(t *testing.T) {
 
 // TestConfigBuilder_NewConfig tests config creation.
 func TestConfigBuilder_NewConfig(t *testing.T) {
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(nil)
 	cfg := builder.NewConfig()
 
 	if cfg == nil {
@@ -237,7 +237,7 @@ func TestConfigBuilder_NewConfig(t *testing.T) {
 
 // TestConfigBuilder_EnsureRealm tests realm configuration.
 func TestConfigBuilder_EnsureRealm(t *testing.T) {
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(nil)
 	cfg := builder.NewConfig()
 
 	builder.EnsureRealm(cfg, "EXAMPLE.COM", "kdc.example.com")
@@ -255,7 +255,7 @@ func TestConfigBuilder_EnsureRealm(t *testing.T) {
 
 // TestConfigBuilder_EnsureRealm_CaseInsensitive tests case-insensitive realm matching.
 func TestConfigBuilder_EnsureRealm_CaseInsensitive(t *testing.T) {
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(nil)
 	cfg := builder.NewConfig()
 
 	builder.EnsureRealm(cfg, "example.com", "kdc1.example.com")
@@ -271,7 +271,7 @@ func TestConfigBuilder_EnsureRealm_CaseInsensitive(t *testing.T) {
 
 // TestConfigBuilder_EnsureRealm_DuplicateKDC tests duplicate KDC prevention.
 func TestConfigBuilder_EnsureRealm_DuplicateKDC(t *testing.T) {
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(nil)
 	cfg := builder.NewConfig()
 
 	builder.EnsureRealm(cfg, "EXAMPLE.COM", "kdc.example.com")
@@ -284,7 +284,7 @@ func TestConfigBuilder_EnsureRealm_DuplicateKDC(t *testing.T) {
 
 // TestConfigBuilder_EnsureTGSOptions tests TGS option configuration.
 func TestConfigBuilder_EnsureTGSOptions(t *testing.T) {
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(nil)
 	cfg := builder.NewConfig()
 
 	builder.EnsureTGSOptions(cfg)
@@ -308,7 +308,7 @@ func TestConfigBuilder_EnsureTGSOptions(t *testing.T) {
 
 // TestConfigBuilder_MakeCacheKey tests cache key generation.
 func TestConfigBuilder_MakeCacheKey(t *testing.T) {
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(nil)
 
 	key1 := builder.MakeCacheKey("user@REALM")
 	key2 := builder.MakeCacheKey("user@REALM")
@@ -335,8 +335,8 @@ func TestAuthenticator_StripSPNRealm(t *testing.T) {
 	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() { _ = cache.Close(context.Background()) })
 	auth := NewAuthenticator(
-		cache,
-		NewConfigBuilder(),
+		nil, cache,
+		NewConfigBuilder(nil),
 		NewTicketCache(),
 	)
 
@@ -362,8 +362,8 @@ func TestAuthenticator_StripSPNRealm(t *testing.T) {
 func TestAuthenticator_SetDebug(t *testing.T) {
 	cache := requireMemoryClientCache(t)
 	t.Cleanup(func() { _ = cache.Close(context.Background()) })
-	config := NewConfigBuilder()
-	auth := NewAuthenticator(cache, config, NewTicketCache())
+	config := NewConfigBuilder(nil)
+	auth := NewAuthenticator(nil, cache, config, NewTicketCache())
 
 	auth.SetDebug(true, true, true)
 	// Debug flags are set on the authenticator and passed to dependencies
@@ -418,7 +418,7 @@ func BenchmarkClientCache_GetOrCreate(b *testing.B) {
 
 // BenchmarkConfigBuilder_MakeCacheKey benchmarks cache key generation.
 func BenchmarkConfigBuilder_MakeCacheKey(b *testing.B) {
-	builder := NewConfigBuilder()
+	builder := NewConfigBuilder(nil)
 	cfg := builder.NewConfig()
 	builder.EnsureRealm(cfg, "EXAMPLE.COM", "kdc.example.com")
 
@@ -440,8 +440,8 @@ func BenchmarkAuthenticator_StripSPNRealm(b *testing.B) {
 		}
 	})
 	auth := NewAuthenticator(
-		cache,
-		NewConfigBuilder(),
+		nil, cache,
+		NewConfigBuilder(nil),
 		NewTicketCache(),
 	)
 
@@ -474,7 +474,7 @@ func (p testTopologyProvider) KnownDomains() []string {
 }
 
 func TestServiceKDCCandidatesUseTopologyProvider(t *testing.T) {
-	s := NewOwner(testTopologyProvider{servers: map[string][]string{
+	s := NewOwner(nil, testTopologyProvider{servers: map[string][]string{
 		"example.com": {"dc2.example.com", "dc1.example.com"},
 	}}).Service()
 	t.Cleanup(s.Close)

@@ -523,7 +523,7 @@ func TestStockSSSDSubIDContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	var wire subIDWireCounts
-	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
+	endpoints, err := server.PrepareQueryEndpoints(nil, []server.QueryEndpoint{{
 		Name: "sss-subid", Kind: "sssd-nss", Profile: id, Path: "/var/lib/sss/pipes/nss", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			return current.Load().Serve(ctx, &subIDObservedConn{Conn: conn, t: t, counts: &wire})

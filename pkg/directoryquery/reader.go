@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -327,15 +328,15 @@ type record[T any] struct {
 // The projector must detach and canonically order its public fields and return
 // a JSON-serializable value. ErrUnstable means the scan limit was reached
 // without a match on a session that remained current at the scan boundaries.
-func Read[T any](ctx context.Context, session Session, baseDN string, profile Profile, project func(*ldap.Entry) (T, error)) ([]T, error) {
-	result, err := readCensus(ctx, session, baseDN, profile, project)
+func Read[T any](ctx context.Context, appLogger *logging.Logger, session Session, baseDN string, profile Profile, project func(*ldap.Entry) (T, error)) ([]T, error) {
+	result, err := readCensus(ctx, appLogger, session, baseDN, profile, project)
 	if err != nil {
 		return nil, fmt.Errorf("%s complete directory census: %w", profile.Class, err)
 	}
 	return result, nil
 }
 
-func readCensus[T any](ctx context.Context, session Session, baseDN string, profile Profile, project func(*ldap.Entry) (T, error)) ([]T, error) {
+func readCensus[T any](ctx context.Context, appLogger *logging.Logger, session Session, baseDN string, profile Profile, project func(*ldap.Entry) (T, error)) ([]T, error) {
 	if ctx == nil || session == nil || project == nil {
 		return nil, errors.New("directory query requires context, session and projection")
 	}
@@ -364,7 +365,7 @@ func readCensus[T any](ctx context.Context, session Session, baseDN string, prof
 		return nil, err
 	}
 	request := censusRequest(baseDN, profile)
-	executor := ldapquery.NewQueryExecutor(search, baseDN, PageSize).WithContext(ctx).WithInventoryBounds(MaxRecords, MaxBytes).WithStrictPaging()
+	executor := ldapquery.NewQueryExecutor(appLogger, search, baseDN, PageSize).WithContext(ctx).WithInventoryBounds(MaxRecords, MaxBytes).WithStrictPaging()
 	return scanCensus(ctx, current, func() ([]*ldap.Entry, error) {
 		return executor.SearchWithPaging(request())
 	}, base, profile, project)

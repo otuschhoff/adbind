@@ -6,11 +6,12 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-func connectAuthority(ctx context.Context, p Plan, caFile, hostShort, hostDNS string, password []byte) (*ldapRemote, error) {
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: caFile})
+func connectAuthority(ctx context.Context, appLogger *logging.Logger, p Plan, caFile, hostShort, hostDNS string, password []byte) (*ldapRemote, error) {
+	trust, err := ldaptransport.NewTrust(appLogger, ldaptransport.Policy{CAFile: caFile})
 	if err != nil {
 		return nil, errors.New("provisioning TLS trust is unavailable")
 	}
@@ -30,5 +31,5 @@ func connectAuthority(ctx context.Context, p Plan, caFile, hostShort, hostDNS st
 	if err := conn.Bind(p.Authority, string(password)); err != nil || bounded.Err() != nil {
 		return nil, errors.Join(errors.New("explicit delegated authority bind failed"), conn.Close())
 	}
-	return &ldapRemote{conn: conn, raw: raw, hostShort: hostShort, hostDNS: hostDNS}, nil
+	return &ldapRemote{logger: appLogger, conn: conn, raw: raw, hostShort: hostShort, hostDNS: hostDNS}, nil
 }

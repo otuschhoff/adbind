@@ -58,7 +58,7 @@ func newMockConnProvider() *mockConnProvider {
 // Test NewSearcher
 func TestNewSearcher(t *testing.T) {
 	conn := newMockConnProvider()
-	searcher := NewSearcher(conn)
+	searcher := NewSearcher(nil, conn)
 
 	if searcher == nil {
 		t.Error("Expected searcher to be created, got nil")
@@ -68,8 +68,8 @@ func TestNewSearcher(t *testing.T) {
 // Test NewUserSearcher
 func TestNewUserSearcher(t *testing.T) {
 	conn := newMockConnProvider()
-	searcher := NewSearcher(conn)
-	userSearcher := NewUserSearcher(conn, searcher)
+	searcher := NewSearcher(nil, conn)
+	userSearcher := NewUserSearcher(nil, conn, searcher)
 
 	if userSearcher == nil {
 		t.Error("Expected user searcher to be created, got nil")
@@ -79,8 +79,8 @@ func TestNewUserSearcher(t *testing.T) {
 // Test NewGroupSearcher
 func TestNewGroupSearcher(t *testing.T) {
 	conn := newMockConnProvider()
-	searcher := NewSearcher(conn)
-	groupSearcher := NewGroupSearcher(conn, searcher)
+	searcher := NewSearcher(nil, conn)
+	groupSearcher := NewGroupSearcher(nil, conn, searcher)
 
 	if groupSearcher == nil {
 		t.Error("Expected group searcher to be created, got nil")
@@ -90,8 +90,8 @@ func TestNewGroupSearcher(t *testing.T) {
 // Test NewSIDResolver
 func TestNewSIDResolver(t *testing.T) {
 	conn := newMockConnProvider()
-	searcher := NewSearcher(conn)
-	resolver := NewSIDResolver(conn, searcher)
+	searcher := NewSearcher(nil, conn)
+	resolver := NewSIDResolver(nil, conn, searcher)
 
 	if resolver == nil {
 		t.Error("Expected SID resolver to be created, got nil")
@@ -101,7 +101,7 @@ func TestNewSIDResolver(t *testing.T) {
 // Test NewClient
 func TestNewClient(t *testing.T) {
 	conn := newMockConnProvider()
-	client := NewClient(conn)
+	client := NewClient(nil, conn)
 
 	if client == nil {
 		t.Error("Expected client to be created, got nil")
@@ -222,7 +222,7 @@ func TestDomainInfo(t *testing.T) {
 // Test SetDebug enables debug mode
 func TestSetDebug(_ *testing.T) {
 	conn := newMockConnProvider()
-	client := NewClient(conn)
+	client := NewClient(nil, conn)
 
 	// Should not panic when enabling debug
 	client.SetDebug(true)
@@ -290,23 +290,23 @@ func TestDomainInfoInit(t *testing.T) {
 func BenchmarkNewClient(b *testing.B) {
 	conn := newMockConnProvider()
 	for i := 0; i < b.N; i++ {
-		_ = NewClient(conn)
+		_ = NewClient(nil, conn)
 	}
 }
 
 // Benchmark NewUserSearcher creation
 func BenchmarkNewUserSearcher(b *testing.B) {
 	conn := newMockConnProvider()
-	searcher := NewSearcher(conn)
+	searcher := NewSearcher(nil, conn)
 	for i := 0; i < b.N; i++ {
-		_ = NewUserSearcher(conn, searcher)
+		_ = NewUserSearcher(nil, conn, searcher)
 	}
 }
 
 // Benchmark SetDebug
 func BenchmarkSetDebug(b *testing.B) {
 	conn := newMockConnProvider()
-	client := NewClient(conn)
+	client := NewClient(nil, conn)
 	for i := 0; i < b.N; i++ {
 		client.SetDebug(i%2 == 0)
 	}

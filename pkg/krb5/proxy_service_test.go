@@ -150,7 +150,7 @@ func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
 	if err := reservedUDP.Close(); err != nil {
 		t.Fatal(err)
 	}
-	service, err := StartProxyServiceWithForwarder(address, netutil.Limits{ShutdownTimeout: time.Second}, forward)
+	service, err := StartProxyServiceWithForwarder(nil, address, netutil.Limits{ShutdownTimeout: time.Second}, forward)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,7 @@ func TestProxyRejectsByteOverloadBeforeFrame(t *testing.T) {
 }
 
 func TestContextServiceDestroysOwnedClients(t *testing.T) {
-	service := NewContextService(context.Background(), Config{}, "")
+	service := NewContextService(context.Background(), nil, Config{}, "")
 	owned := client.NewWithPassword("owned", "EXAMPLE.COM", "synthetic-secret", krbconfig.New())
 	service.ownedClients = append(service.ownedClients, owned)
 	service.Close()

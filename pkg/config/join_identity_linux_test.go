@@ -28,8 +28,8 @@ func TestLinuxPendingJoinRefusesLegacyPrincipalFallback(t *testing.T) {
 		name  string
 		parse func([]byte) (*Config, error)
 	}{
-		{name: "plan", parse: ParseConfigPlan},
-		{name: "runtime", parse: ParseRuntimeConfigPlan},
+		{name: "plan", parse: func(data []byte) (*Config, error) { return ParseConfigPlan(nil, data) }},
+		{name: "runtime", parse: func(data []byte) (*Config, error) { return ParseRuntimeConfigPlan(nil, data) }},
 	} {
 		t.Run(parser.name, func(t *testing.T) {
 			cfg, parseErr := parser.parse(body)
@@ -42,7 +42,7 @@ func TestLinuxPendingJoinRefusesLegacyPrincipalFallback(t *testing.T) {
 			}
 		})
 	}
-	if cfg, parseErr := ParseOfflineConfigPlan(body); parseErr != nil || cfg == nil {
+	if cfg, parseErr := ParseOfflineConfigPlan(nil, body); parseErr != nil || cfg == nil {
 		t.Fatal("credential-free planning unexpectedly read pending ownership", parseErr)
 	}
 }
@@ -53,7 +53,7 @@ func TestLinuxExplicitIdentityPathPlanAndReloadOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nkerberos: {keytab: %q, principal: 'ALT$@EXAMPLE.TEST', join_identity_file: '/etc/adbind/identity.json'}\n", keyPath)
-	cfg, err := ParseOfflineConfigPlan([]byte(body))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(body))
 	if err != nil {
 		t.Fatal("offline plan read nonexistent controlled identity", err)
 	}
@@ -68,11 +68,11 @@ func TestLinuxExplicitIdentityPathPlanAndReloadOwnership(t *testing.T) {
 		strings.Replace(body, "/etc/adbind/identity.json", "relative.json", 1),
 		"runtime: {profile: windows_proxy}\n" + body,
 	} {
-		if invalid, parseErr := ParseOfflineConfigPlan([]byte(changed)); parseErr == nil || invalid != nil {
+		if invalid, parseErr := ParseOfflineConfigPlan(nil, []byte(changed)); parseErr == nil || invalid != nil {
 			t.Fatal("invalid/non-Linux identity path accepted", parseErr)
 		}
 	}
-	if invalid, parseErr := ParseRuntimeConfigPlan([]byte(body)); parseErr == nil || invalid != nil {
+	if invalid, parseErr := ParseRuntimeConfigPlan(nil, []byte(body)); parseErr == nil || invalid != nil {
 		t.Fatal("explicit missing anchor fell back to hostname/keytab", parseErr)
 	}
 	cfg.Kerberos.JoinIdentity = &keytabutil.JoinIdentity{
@@ -112,7 +112,7 @@ func TestLinuxJoinMetadataRootHandoffAndExplicitConflict(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	parse := func(principal string) (*Config, error) {
-		return ParseConfigPlan([]byte(fmt.Sprintf("runtime: {profile: linux_winbind}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: %q, principal: %q}\n", keytabPath, principal)))
+		return ParseConfigPlan(nil, []byte(fmt.Sprintf("runtime: {profile: linux_winbind}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: %q, principal: %q}\n", keytabPath, principal)))
 	}
 	cfg, err := parse("")
 	if os.Geteuid() != 0 {

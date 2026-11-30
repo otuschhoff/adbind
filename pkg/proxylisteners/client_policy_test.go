@@ -45,7 +45,7 @@ func TestConfiguredClientPolicyReachesBothBinders(t *testing.T) {
 				krbCalls.Add(1)
 				return krbQuery(ctx, packet, transport)
 			}
-			service, err := Start(context.Background(), cfg, forwards, listeners.Options{Event: func(listeners.Event) {}})
+			service, err := Start(context.Background(), nil, cfg, forwards, listeners.Options{Event: func(listeners.Event) {}})
 			if err != nil {
 				t.Fatal(err)
 			}

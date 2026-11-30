@@ -42,7 +42,7 @@ func TestProtectedBoundedReadLifecycle(t *testing.T) {
 
 			var searches atomic.Int32
 			seen := make(chan string, 2)
-			peer := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+			peer := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 				return boundedReadReply(t, packet, identity, &searches, seen)
 			})
 			trust, err := peer.Trust.WithProtection(mode)
@@ -51,7 +51,7 @@ func TestProtectedBoundedReadLifecycle(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			client, err := NewADClientContext(ctx, Config{
+			client, err := NewADClientContext(ctx, nil, Config{
 				Server: peer.URL, DNSDomain: "example.test", Trust: trust, Protection: mode, Dialer: peer,
 				KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST",
 				KerberosKDCOverride: peer.KDC, ProxySearch: true, Isolated: true,

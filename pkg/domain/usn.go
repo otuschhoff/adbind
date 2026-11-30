@@ -7,7 +7,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func (d *Domain) pollUSNLoop(interval time.Duration) {
@@ -37,7 +36,7 @@ func (d *Domain) pollOnce() {
 			continue
 		}
 		if err := d.refreshDC(d.queryContext(), fqdn, c); err != nil {
-			logging.Debugf("[DOMAIN] refresh failed dc=%s err=%v", fqdn, err)
+			d.logger.Debugf("[DOMAIN] refresh failed dc=%s err=%v", fqdn, err)
 		}
 	}
 }

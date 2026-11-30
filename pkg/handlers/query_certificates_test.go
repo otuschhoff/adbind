@@ -10,7 +10,7 @@ import (
 )
 
 func TestProductionCertificateProviderDistinguishesDisabledFromOffline(t *testing.T) {
-	owner, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	owner, err := domain.New(nil, domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestProductionCertificateProviderDistinguishesDisabledFromOffline(t *testin
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{
 			Certificates: config.QueryDatabaseConfig{Enabled: enabled, Schema: "ad-usercertificate-exact", BaseDN: "OU=CertificateUsers,DC=example,DC=test"},
 		}}
-		service, err := NewDomainIdentityQueries(owner, cfg)
+		service, err := NewDomainIdentityQueries(nil, owner, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -33,7 +33,7 @@ func TestProductionCertificateProviderDistinguishesDisabledFromOffline(t *testin
 		}
 		service.Retire()
 		cfg.IdentityQueries.Certificates.Schema = "guessed"
-		if _, err := NewDomainIdentityQueries(owner, cfg); err == nil {
+		if _, err := NewDomainIdentityQueries(nil, owner, cfg); err == nil {
 			t.Fatal("invalid certificate policy accepted")
 		}
 	}

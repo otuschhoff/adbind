@@ -204,10 +204,10 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 		return
 	}
 	i.setDNSAM(rec.DN, sam)
-	if uid := recordPOSIXIDHint(rec, "uidNumber"); uid != 0 {
+	if uid := recordPOSIXIDHint(i.logger, rec, "uidNumber"); uid != 0 {
 		i.setDNUID(rec.DN, uid)
 	}
-	if gid := recordPOSIXIDHint(rec, "gidNumber"); gid != 0 {
+	if gid := recordPOSIXIDHint(i.logger, rec, "gidNumber"); gid != 0 {
 		i.setDNGID(rec.DN, gid)
 	}
 
@@ -223,7 +223,7 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 func (i *index) indexUserRecord(rec ldapcache.ObjectRecord, sam, sid string) {
 	i.set(idxUserSAMPrefix, sam, rec.DN)
 	i.setUserSID(sid, rec.DN)
-	if uid := recordPOSIXIDHint(rec, "uidNumber"); uid != 0 {
+	if uid := recordPOSIXIDHint(i.logger, rec, "uidNumber"); uid != 0 {
 		i.setUserUID(uid, rec.DN)
 	}
 	if isEligibleListUserRecord(rec) {
@@ -236,7 +236,7 @@ func (i *index) indexUserRecord(rec ldapcache.ObjectRecord, sam, sid string) {
 func (i *index) indexGroupRecord(rec ldapcache.ObjectRecord, sam, sid string) {
 	i.set(idxGroupSAMPrefix, sam, rec.DN)
 	i.setGroupSID(sid, rec.DN)
-	if gid := recordPOSIXIDHint(rec, "gidNumber"); gid != 0 {
+	if gid := recordPOSIXIDHint(i.logger, rec, "gidNumber"); gid != 0 {
 		members := rec.Attributes["member"]
 		switch {
 		case len(rec.Attributes["memberuid"]) != 0:
@@ -248,7 +248,7 @@ func (i *index) indexGroupRecord(rec ldapcache.ObjectRecord, sam, sid string) {
 		i.setGroupGID(gid, rec.DN)
 		i.setGroupSummaryByGID(gid, sam, members, rec.DN)
 	}
-	if isEligibleListGroupRecord(rec) {
+	if isEligibleListGroupRecord(i.logger, rec) {
 		i.setListGroupSAM(sam, rec.DN)
 		return
 	}
@@ -327,10 +327,10 @@ func looksLikeLDAPDN(value string) bool {
 	return strings.Contains(value, "=") && strings.Contains(value, ",")
 }
 
-func recordPOSIXIDHint(rec ldapcache.ObjectRecord, attribute string) uint32 {
+func recordPOSIXIDHint(appLogger *logging.Logger, rec ldapcache.ObjectRecord, attribute string) uint32 {
 	id, err := ldapattr.POSIXID(recordToEntry(rec), attribute)
 	if err != nil {
-		logging.Debugf("[DOMAIN] Excluding invalid numeric index hint: %v", err)
+		appLogger.Debugf("[DOMAIN] Excluding invalid numeric index hint: %v", err)
 		return 0
 	}
 	return id

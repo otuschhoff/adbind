@@ -17,6 +17,8 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // DefaultBadgerDir is kept for backward compatibility with existing configs and
@@ -44,8 +46,15 @@ type Store struct {
 // Owner manages the active persistent cache for one application runtime.
 // Its zero value has no active store.
 type Owner struct {
+	logger *logging.Logger
+
 	mu    sync.RWMutex
 	store *Store
+}
+
+// NewOwner constructs a cache owner that borrows logger.
+func NewOwner(logger *logging.Logger) *Owner {
+	return &Owner{logger: logger}
 }
 
 // Open opens and publishes the owner's store, using DefaultBadgerDir
@@ -65,7 +74,7 @@ func (o *Owner) Open(dir string, opts ...OpenOption) (*Store, error) {
 		return o.store, nil
 	}
 
-	store, err := Open(dir, opts...)
+	store, err := Open(o.logger, dir, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +126,7 @@ func (s *Store) ReportFailure(area Area, operation Operation, err error) {
 
 // Open opens or creates a cache and starts its expiry pruner. Paths ending in
 // .db or .bolt name the database file; other paths name its directory.
-func Open(dir string, opts ...OpenOption) (*Store, error) {
+func Open(appLogger *logging.Logger, dir string, opts ...OpenOption) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, fmt.Errorf("database path is required")
 	}
@@ -157,7 +166,7 @@ func Open(dir string, opts ...OpenOption) (*Store, error) {
 		opt(store)
 	}
 	if store.health == nil {
-		store.health = new(HealthTracker)
+		store.health = &HealthTracker{logger: appLogger}
 	}
 	store.wg.Add(1)
 	go store.pruneLoop()

@@ -60,7 +60,7 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 			if stage == "source" && !errors.Is(err, cause) {
 				t.Fatalf("source cause lost: %v", err)
 			}
-			store, err := persist.Open(filepath.Join(state, "db"))
+			store, err := persist.Open(nil, filepath.Join(state, "db"))
 			if err != nil {
 				t.Fatalf("failed startup retained persistent ownership: %v", err)
 			}

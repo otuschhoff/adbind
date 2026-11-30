@@ -287,7 +287,7 @@ func TestLiveJoinedFixtureOptionalTrustSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := config.ParseOfflineConfigPlan(body)
+		cfg, err := config.ParseOfflineConfigPlan(nil, body)
 		if err != nil || cfg.LDAP.TLSCAFile != ca {
 			t.Fatal("actual qualifier did not preserve optional verified system/custom trust", ca, err)
 		}

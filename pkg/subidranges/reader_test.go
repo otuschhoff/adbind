@@ -136,7 +136,7 @@ func (s *sourceSession) SearchBounded(ctx context.Context, request *ldap.SearchR
 
 func TestCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 	session := &sourceSession{entries: []*ldap.Entry{sourceEntry(0)}}
-	records, err := Read(t.Context(), session, sourceBase)
+	records, err := Read(t.Context(), nil, session, sourceBase)
 	if err != nil || len(records) != 1 || records[0].UID.Start != 2147483648 || records[0].GID.Count != 32768 || session.scans != 2 {
 		t.Fatal(records, err, session.scans)
 	}
@@ -145,7 +145,7 @@ func TestCompleteProtectedSourceAndEmptyCoverage(t *testing.T) {
 		t.Fatal("projection not detached", records)
 	}
 	empty := &sourceSession{}
-	if records, err := Read(t.Context(), empty, sourceBase); err != nil || len(records) != 0 || empty.scans != 2 {
+	if records, err := Read(t.Context(), nil, empty, sourceBase); err != nil || len(records) != 0 || empty.scans != 2 {
 		t.Fatal("absence without coverage", records, err)
 	}
 }
@@ -199,7 +199,7 @@ func TestSourceFailuresNeverReturnPartialAllocations(t *testing.T) {
 			case "invalid-owner":
 				entry.GetAttributeValues("ipaOwner")[0] = "alice"
 			}
-			if records, err := Read(t.Context(), session, sourceBase); records != nil || err == nil {
+			if records, err := Read(t.Context(), nil, session, sourceBase); records != nil || err == nil {
 				t.Fatal("invalid source became absence/success", records, err)
 			}
 			if session.scans > directoryquery.MaxScans {

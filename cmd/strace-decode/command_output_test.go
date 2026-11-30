@@ -23,7 +23,7 @@ func TestGeneratedHelpOutputFailure(t *testing.T) {
 		{name: "completion help", args: []string{"completion", "bash", "--help"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			healthy := newCommand()
+			healthy := newCommand(nil)
 			healthy.SetArgs(append([]string{}, tc.args...))
 			var help, stderr bytes.Buffer
 			healthy.SetOut(&help)
@@ -41,7 +41,7 @@ func TestGeneratedHelpOutputFailure(t *testing.T) {
 				{name: "short write", want: io.ErrShortWrite},
 			} {
 				t.Run(fault.name, func(t *testing.T) {
-					cmd := newCommand()
+					cmd := newCommand(nil)
 					cmd.SetArgs(append([]string{}, tc.args...))
 					out := &reportFaultWriter{fail: fault.write}
 					var diagnostics bytes.Buffer
@@ -79,7 +79,7 @@ func TestGeneratedErrorUsageRetainsCommandError(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := newCommand()
+			cmd := newCommand(nil)
 			cmd.SetArgs(tc.args)
 			out := &reportFaultWriter{match: "Usage:", fail: tc.fail}
 			var diagnostics bytes.Buffer
@@ -100,7 +100,7 @@ func TestGeneratedErrorUsageRetainsCommandError(t *testing.T) {
 func TestUnknownHelpTopicUsageOutputFailure(t *testing.T) {
 	t.Parallel()
 
-	cmd := newCommand()
+	cmd := newCommand(nil)
 	cmd.SetArgs([]string{"help", "not-a-command"})
 	out := &reportFaultWriter{match: "Usage:", fail: io.ErrClosedPipe}
 	var diagnostics bytes.Buffer
@@ -118,7 +118,7 @@ func TestUnknownHelpTopicUsageOutputFailure(t *testing.T) {
 func TestGeneratedHelpWithUnavailableDiagnosticOutput(t *testing.T) {
 	t.Parallel()
 
-	cmd := newCommand()
+	cmd := newCommand(nil)
 	cmd.SetArgs([]string{"--help"})
 	out := &reportFaultWriter{fail: io.ErrClosedPipe}
 	diagnostics := &reportFaultWriter{}
@@ -158,7 +158,7 @@ func TestCompletionOutputFailure(t *testing.T) {
 				{name: "short write", want: io.ErrShortWrite},
 			} {
 				t.Run(fault.name, func(t *testing.T) {
-					cmd := newCommand()
+					cmd := newCommand(nil)
 					cmd.SetArgs(tc.args)
 					out := &reportFaultWriter{fail: fault.write}
 					var diagnostics bytes.Buffer
@@ -180,7 +180,7 @@ func TestCompletionOutputFailure(t *testing.T) {
 func TestCompletionDirectiveWriteFailure(t *testing.T) {
 	t.Parallel()
 
-	cmd := newCommand()
+	cmd := newCommand(nil)
 	cmd.SetArgs([]string{"__complete", ""})
 	out := &reportFaultWriter{match: ":4\n", fail: io.ErrClosedPipe}
 	cmd.SetOut(out)

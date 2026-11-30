@@ -54,6 +54,8 @@ type persistedDNSEntry struct {
 // PersistentSRVCache keeps SRV records in memory and persists them to an optional store.
 // Construct it with NewPersistentCache.
 type PersistentSRVCache struct {
+	logger *logging.Logger
+
 	mem   *MemoryCache
 	store *persist.Store
 }
@@ -61,22 +63,24 @@ type PersistentSRVCache struct {
 // PersistentHostCache keeps address records in memory and persists them to an optional store.
 // Construct it with NewPersistentHostCache.
 type PersistentHostCache struct {
+	logger *logging.Logger
+
 	mem   *MemoryHostCache
 	store *persist.Store
 }
 
 // NewPersistentCache creates an SRV cache that persists entries in store and hydrates them into memory.
-func NewPersistentCache(store *persist.Store, negativeTTL time.Duration, debug bool) *PersistentSRVCache {
-	mem := &MemoryCache{data: make(map[string]*cacheEntry), ttl: negativeTTL, debug: debug}
-	pc := &PersistentSRVCache{mem: mem, store: store}
+func NewPersistentCache(appLogger *logging.Logger, store *persist.Store, negativeTTL time.Duration, debug bool) *PersistentSRVCache {
+	mem := &MemoryCache{logger: appLogger, data: make(map[string]*cacheEntry), ttl: negativeTTL, debug: debug}
+	pc := &PersistentSRVCache{logger: appLogger, mem: mem, store: store}
 	pc.hydrate()
 	return pc
 }
 
 // NewPersistentHostCache creates an address cache that persists entries in store and hydrates them into memory.
-func NewPersistentHostCache(store *persist.Store, negativeTTL time.Duration, debug bool) *PersistentHostCache {
-	mem := &MemoryHostCache{data: make(map[string]*hostCacheEntry), ttl: negativeTTL, debug: debug}
-	ph := &PersistentHostCache{mem: mem, store: store}
+func NewPersistentHostCache(appLogger *logging.Logger, store *persist.Store, negativeTTL time.Duration, debug bool) *PersistentHostCache {
+	mem := &MemoryHostCache{logger: appLogger, data: make(map[string]*hostCacheEntry), ttl: negativeTTL, debug: debug}
+	ph := &PersistentHostCache{logger: appLogger, mem: mem, store: store}
 	ph.hydrate()
 	return ph
 }
@@ -165,7 +169,7 @@ func (c *PersistentSRVCache) hydrate() {
 	})
 	c.store.ReportFailure(persist.DNSSRV, persist.Hydrate, err)
 	if err == nil && c.mem.debug {
-		logging.Infof("[DNS-CACHE] Hydrated persistent SRV cache")
+		c.logger.Infof("[DNS-CACHE] Hydrated persistent SRV cache")
 	}
 }
 
@@ -237,7 +241,7 @@ func (c *PersistentHostCache) hydrate() {
 	})
 	c.store.ReportFailure(persist.DNSHost, persist.Hydrate, err)
 	if err == nil && c.mem.debug {
-		logging.Infof("[DNS-CACHE] Hydrated persistent host cache")
+		c.logger.Infof("[DNS-CACHE] Hydrated persistent host cache")
 	}
 }
 

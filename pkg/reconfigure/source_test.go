@@ -26,7 +26,7 @@ func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) 
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	source := FileSource(path, nil, nil)
+	source := FileSource(nil, path, nil, nil)
 	pinned, err := source(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	topology := "dc1/192.0.2.1/site1"
-	source := FileSource(path, nil, func() any { return topology })
+	source := FileSource(nil, path, nil, func() any { return topology })
 	previous, err := source(context.Background())
 	if err != nil {
 		t.Fatal(err)

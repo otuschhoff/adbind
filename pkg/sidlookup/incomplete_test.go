@@ -41,7 +41,7 @@ func TestTokenExpansionRequiresReferenceFreeReplies(t *testing.T) {
 				}
 				return result, nil
 			})
-			sids, err := NewLookup(searcher, "DC=test", "").GetUserSIDsBySID(target)
+			sids, err := NewLookup(nil, searcher, "DC=test", "").GetUserSIDsBySID(target)
 			if calls != tt.wantCalls {
 				t.Errorf("searches = %d, want %d", calls, tt.wantCalls)
 			}
@@ -100,7 +100,7 @@ func TestTokenExpansionRejectsRangedObjectSID(t *testing.T) {
 				entry := ldap.NewEntry("CN=alice,DC=test", attrs)
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 			})
-			sids, err := NewLookup(searcher, "DC=test", "").GetUserSIDsBySID(target)
+			sids, err := NewLookup(nil, searcher, "DC=test", "").GetUserSIDsBySID(target)
 			if calls != tt.stage {
 				t.Errorf("searches = %d, want %d", calls, tt.stage)
 			}
@@ -112,7 +112,7 @@ func TestTokenExpansionRejectsRangedObjectSID(t *testing.T) {
 func TestTokenExpansionRefusesRangesAndPreservesEmptySets(t *testing.T) {
 	for _, attribute := range []string{"", "tokenGroups;range=0-1499", "TOKENGROUPS;range=1500-*", "tokenGroups"} {
 		calls := 0
-		lookup := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+		lookup := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 			calls++
 			attrs := map[string][]string{"objectSid": {"S-1-5-42"}}
 			if calls == 2 && attribute != "" {
@@ -165,7 +165,7 @@ func TestTokenExpansionValidatesTokenAttributeCardinality(t *testing.T) {
 				}
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 			})
-			sids, err := NewLookup(searcher, "DC=test", "").GetUserSIDsBySID(target)
+			sids, err := NewLookup(nil, searcher, "DC=test", "").GetUserSIDsBySID(target)
 			if calls != 2 {
 				t.Errorf("searches = %d, want 2", calls)
 			}
@@ -216,7 +216,7 @@ func TestTokenDNFallbackRangeValidation(t *testing.T) {
 				entry := ldap.NewEntry(entryDN, attrs)
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 			})
-			sids, err := NewLookup(searcher, "DC=test", "").GetUserSIDsBySID(target)
+			sids, err := NewLookup(nil, searcher, "DC=test", "").GetUserSIDsBySID(target)
 			if calls != tt.wantSearches {
 				t.Errorf("searches = %d, want %d", calls, tt.wantSearches)
 			}
@@ -271,7 +271,7 @@ func TestAliasExpansionRequiresReferenceFreeReply(t *testing.T) {
 				}
 				return result, nil
 			})
-			values, err := NewLookup(searcher, "DC=test", "").GetUserAliasSIDsBySID(target)
+			values, err := NewLookup(nil, searcher, "DC=test", "").GetUserAliasSIDsBySID(target)
 			if calls != 3 {
 				t.Errorf("searches = %d, want 3", calls)
 			}
@@ -368,7 +368,7 @@ func checkIncompleteAliasReply(t *testing.T, attrs map[string][]string, attribut
 			return nil, errors.New("unexpected search")
 		}
 	})
-	aliases, err := NewLookup(searcher, "DC=test", "").GetUserAliasSIDsBySID(target)
+	aliases, err := NewLookup(nil, searcher, "DC=test", "").GetUserAliasSIDsBySID(target)
 	if calls != 3 {
 		t.Errorf("searches = %d, want 3", calls)
 	}
@@ -385,7 +385,7 @@ func TestSupplementaryGroupsRefuseRangeFragments(t *testing.T) {
 		t.Run(attribute, func(t *testing.T) {
 			t.Parallel()
 			calls := 0
-			lookup := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+			lookup := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 				calls++
 				entry := ldap.NewEntry("CN=alice,DC=test", map[string][]string{attribute: {"CN=extra,DC=test"}})
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Controls: nil, Referrals: nil}, nil
@@ -409,7 +409,7 @@ func TestSupplementaryGroupsRejectRepeatedMemberOf(t *testing.T) {
 		t.Run(attribute, func(t *testing.T) {
 			t.Parallel()
 			calls := 0
-			lookup := NewLookup(membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+			lookup := NewLookup(nil, membershipSearcher(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 				calls++
 				entry := ldap.NewEntry("CN=alice,DC=test", map[string][]string{memberOf: nil})
 				entry.Attributes = append(entry.Attributes,

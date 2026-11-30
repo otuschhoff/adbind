@@ -97,6 +97,8 @@ type Config struct {
 // Domain holds a generation's controller routing, directory clients, and identity state.
 // Request-scoped views created by WithContext share the same generation.
 type Domain struct {
+	logger *logging.Logger
+
 	*domainState
 	requestCtx context.Context
 }
@@ -210,9 +212,9 @@ type ldapQueryResult[T any] struct {
 
 // New creates an unstarted domain generation. It requires a DNS domain, a
 // Kerberos keytab and principal, and an available credential backend.
-func New(cfg Config) (*Domain, error) {
+func New(appLogger *logging.Logger, cfg Config) (*Domain, error) {
 	if cfg.CacheWriter.State == nil {
-		cfg.CacheWriter.State = new(ldapcache.State)
+		cfg.CacheWriter.State = ldapcache.NewState(appLogger, nil)
 	}
 	backend, err := credentialbackend.Parse(string(cfg.CredentialBackend))
 	if err != nil {
@@ -237,8 +239,8 @@ func New(cfg Config) (*Domain, error) {
 		return nil, fmt.Errorf("failed to derive base DN for %s", dnsDomain)
 	}
 
-	configureDomainResolvers(&cfg, dnsDomain)
-	d := &Domain{domainState: &domainState{
+	configureDomainResolvers(appLogger, &cfg, dnsDomain)
+	d := &Domain{logger: appLogger, domainState: &domainState{
 		dnsDomain:          dnsDomain,
 		baseDN:             baseDN,
 		cfg:                cfg,
@@ -256,7 +258,7 @@ func New(cfg Config) (*Domain, error) {
 		dnSAMVerifyPending: make(map[string]struct{}),
 		dnSAMVerifyLast:    make(map[string]time.Time),
 		domainInfoCache:    make(map[string]*Info),
-		idx:                newIndex(dnsDomain, nil),
+		idx:                newIndex(appLogger, dnsDomain, nil),
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	d.machineService = cfg.MachineService
@@ -335,7 +337,7 @@ func (d *Domain) VerifyMachineCredentials(ctx context.Context) error {
 // WithContext returns a view that shares the generation and uses ctx for
 // context-aware queries. A nil context falls back to context.Background.
 func (d *Domain) WithContext(ctx context.Context) *Domain {
-	return &Domain{domainState: d.domainState, requestCtx: ctx}
+	return &Domain{logger: d.logger, domainState: d.domainState, requestCtx: ctx}
 }
 
 func (d *Domain) queryContext() context.Context {
@@ -422,7 +424,7 @@ func (d *Domain) startDiscovery() error {
 	}
 	// Ensure domain discovery has run at least once.
 	if err := discovery.EnsureDomainDiscovered(d.cfg.Routing, d.dnsDomain, d.cfg.Resolver); err != nil {
-		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
+		d.logger.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
 	}
 	d.setState(StateDiscovered)
 	return nil
@@ -505,13 +507,13 @@ func (d *Domain) startDNSInfrastructureLocked(cfg Config) error {
 	if d.dnsResolverSvc != nil {
 		return nil
 	}
-	svc, err := dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits, d.cfg.Resolver)
+	svc, err := dns.StartLocalResolverServiceWithLimits(d.logger, "127.0.0.1:53", cfg.ServiceLimits, d.cfg.Resolver)
 	if err != nil {
-		logging.Infof("[DOMAIN] DNS resolver service disabled: %v", err)
+		d.logger.Infof("[DOMAIN] DNS resolver service disabled: %v", err)
 		return nil
 	}
 	d.dnsResolverSvc = svc
-	logging.Infof("[DOMAIN] DNS resolver service enabled on localhost:53 (UDP/TCP)")
+	d.logger.Infof("[DOMAIN] DNS resolver service enabled on localhost:53 (UDP/TCP)")
 	d.setState(StateDNSReady)
 	d.stateMu.RLock()
 	generation := d.stateGeneration
@@ -538,11 +540,11 @@ func (d *Domain) startKRBInfrastructureLocked(cfg Config) error {
 
 	svc, err := cfg.KerberosOwner.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
 	if err != nil {
-		logging.Infof("[DOMAIN] KRB5 proxy service disabled: %v", err)
+		d.logger.Infof("[DOMAIN] KRB5 proxy service disabled: %v", err)
 		return nil
 	}
 	d.krbProxySvc = svc
-	logging.Infof("[DOMAIN] KRB5 proxy service enabled on :88 (UDP/TCP)")
+	d.logger.Infof("[DOMAIN] KRB5 proxy service enabled on :88 (UDP/TCP)")
 	return nil
 }
 
@@ -602,7 +604,7 @@ func (d *Domain) runLDAPPoolRecovery() {
 
 func (d *Domain) startCacheRefresh(interval time.Duration) error {
 	if d.cfg.DisableLDAPAutoRefresh {
-		logging.Infof("[DOMAIN] LDAP auto-refresh disabled by configuration")
+		d.logger.Infof("[DOMAIN] LDAP auto-refresh disabled by configuration")
 		return nil
 	}
 
@@ -786,7 +788,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		if client != nil {
 			client.Close()
 		}
-		logging.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
+		d.logger.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
 		return
 	}
 	if !d.installLDAPConnection(ctx, fqdn, dc, generation, previous, client) {
@@ -863,7 +865,9 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 	}
 	factory := d.newLDAPClient
 	if factory == nil {
-		factory = ldapclient.NewADClientContext
+		factory = func(ctx context.Context, cfg ldapclient.Config) (*ldapclient.ADClient, error) {
+			return ldapclient.NewADClientContext(ctx, d.logger, cfg)
+		}
 	}
 	client, err := factory(ctx, ldapclient.Config{
 		Routing:                   cfg.Routing,
@@ -933,7 +937,7 @@ func (d *Domain) installLDAPConnection(ctx context.Context, fqdn string, dc AdDC
 }
 
 func (d *Domain) ldapConnectionReady(client *ldapclient.ADClient, fqdn string) {
-	logging.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
+	d.logger.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
 	if client.LDAPConn() == nil {
 		return
 	}
@@ -953,7 +957,7 @@ func (d *Domain) triggerJoinedDomainWarmup(client *ldapclient.ADClient, dcFQDN s
 		return
 	}
 	d.joinedWarmup.Do(func() {
-		logging.Infof("[DOMAIN] Starting joined-domain LDAP ticket warmup (dc=%s)", dcFQDN)
+		d.logger.Infof("[DOMAIN] Starting joined-domain LDAP ticket warmup (dc=%s)", dcFQDN)
 		client.WarmupJoinedDomainLDAPTickets()
 	})
 }
@@ -964,10 +968,10 @@ func (d *Domain) triggerDomainDNSOptimization(client *ldapclient.ADClient, dcFQD
 	}
 	d.dnsOptimize.Do(func() {
 		if err := client.OptimizeDNSServersForDomain(); err != nil {
-			logging.Warnf("[DOMAIN] DNS optimization skipped for %s via %s: %v", d.dnsDomain, dcFQDN, err)
+			d.logger.Warnf("[DOMAIN] DNS optimization skipped for %s via %s: %v", d.dnsDomain, dcFQDN, err)
 			return
 		}
-		logging.Infof("[DOMAIN] DNS optimization applied for %s via %s", d.dnsDomain, dcFQDN)
+		d.logger.Infof("[DOMAIN] DNS optimization applied for %s via %s", d.dnsDomain, dcFQDN)
 	})
 }
 
@@ -1038,8 +1042,8 @@ func isRetryableLDAPError(err error) bool {
 	return dcrouter.Retryable(err)
 }
 
-func logLDAPQueryFailure(d *Domain, opName string, target string, fqdn string, err error) {
-	logging.Warnf("[DOMAIN] %s failed domain=%s target=%s dc=%s kind=%s err=%v", opName, d.dnsDomain, target, fqdn, dcrouter.ClassifyError(err), err)
+func logLDAPQueryFailure(appLogger *logging.Logger, d *Domain, opName string, target string, fqdn string, err error) {
+	appLogger.Warnf("[DOMAIN] %s failed domain=%s target=%s dc=%s kind=%s err=%v", opName, d.dnsDomain, target, fqdn, dcrouter.ClassifyError(err), err)
 }
 
 type timedLDAPRead[T any] struct {
@@ -1210,7 +1214,7 @@ func (d *Domain) finishLDAPReadAttempt(
 	}
 	d.router.FinishAttempt(attempt, feedback)
 	if err != nil && ctx.Err() == nil {
-		logLDAPQueryFailure(d, opName, target, candidate.fqdn, err)
+		logLDAPQueryFailure(d.logger, d, opName, target, candidate.fqdn, err)
 		if dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
 			d.retireLDAPCandidate(candidate)
 		}

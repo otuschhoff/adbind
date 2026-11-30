@@ -21,13 +21,13 @@ func TestCertificatesExplicitExactPolicyAndAdmission(t *testing.T) {
 		"null", "[]", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
 		"{base_dn: 'OU=Users,DC=child,DC=example,DC=test'}", "{subject_mapping: guessed}",
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(certificatePlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(certificatePlan(policy))); err == nil {
 			t.Fatal("invalid certificate policy", policy)
 		}
 	}
 	reservation := netutil.FramedQueryConnectionBytes + netutil.FramedQueryCertificateWorkingBytes
 	for _, n := range []int64{reservation - 1, reservation} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n) + certificatePlan(certificatePolicy)))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n)+certificatePlan(certificatePolicy)))
 		if (err == nil) != (n == reservation) {
 			t.Fatal(n, err)
 		}
@@ -49,7 +49,7 @@ func TestCertificatesExplicitExactPolicyAndAdmission(t *testing.T) {
 			t.Fatal("disabled endpoint activated certificate source")
 		}
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(certificatePlan("{}")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(certificatePlan("{}")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestCertificatesAndSubIDsAddWorkingReservations(t *testing.T) {
 	plan := strings.Replace(certificatePlan(certificatePolicy), "  certificates:",
 		"  subids: {enabled: true, schema: ipa-subid-ad, base_dn: 'OU=SubIDs,DC=example,DC=test'}\n  certificates:", 1)
 	for _, limit := range []int64{reservation - 1, reservation} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", limit) + plan))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", limit)+plan))
 		if (err == nil) != (limit == reservation) {
 			t.Fatal("NSS working sets not additive", limit, err)
 		}

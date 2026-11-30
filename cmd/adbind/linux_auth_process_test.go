@@ -162,7 +162,7 @@ func TestLinuxShippedPasswordPolicies(t *testing.T) {
 	t.Run("sealed-machine-TLS-user-refusal", func(t *testing.T) {
 		f := startLinuxDirectoryFixture(t, binary,
 			"{machine_protection: gss_seal, auth: {caller_rate_per_second: 1000, account_rate_per_second: 1000}}", "", protectedFixtureResponse)
-		wrong := ldaptest.Start(t, "127.0.0.1", func(*ber.Packet) []byte { return nil })
+		wrong := ldaptest.Start(nil, t, "127.0.0.1", func(*ber.Packet) []byte { return nil })
 		if err := os.WriteFile(filepath.Join(filepath.Dir(f.path), "ca.pem"), wrong.CAPEM, 0o600); err != nil {
 			t.Fatal(err)
 		}

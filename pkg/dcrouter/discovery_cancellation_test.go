@@ -9,7 +9,7 @@ import (
 )
 
 func TestDiscoveryCompatibilityFallbackRetainsExistingPolicy(t *testing.T) {
-	routing := NewOwner()
+	routing := NewOwner(nil)
 	cause := errors.New("fixture SRV lookup failure")
 	for _, test := range []struct {
 		name   string
@@ -40,7 +40,7 @@ func TestDiscoveryCancellationAfterResolverReturn(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		for _, lookupError := range []error{nil, errors.New("resolver failure after cancellation")} {
 			t.Run(role+"/"+roleErrorLabel(lookupError), func(t *testing.T) {
-				routing := NewOwner()
+				routing := NewOwner(nil)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				resolver := &failedDiscoveryResolver{

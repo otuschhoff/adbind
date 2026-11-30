@@ -58,7 +58,7 @@ func TestCommandConfigRejection(t *testing.T) {
 			t.Parallel()
 			peer := listenUDP(t)
 			loads := 0
-			cmd := newDiagnosticCommand(func() []string {
+			cmd := newDiagnosticCommand(nil, func() []string {
 				loads++
 				return []string{peer.LocalAddr().String()}
 			})
@@ -99,7 +99,7 @@ func TestCommandSystemDNSRejection(t *testing.T) {
 				}
 			}
 			loads := 0
-			cmd := newDiagnosticCommand(func() []string {
+			cmd := newDiagnosticCommand(nil, func() []string {
 				loads++
 				if canceled {
 					cancel(errors.New("stop system DNS fixture"))
@@ -149,7 +149,7 @@ func TestCommandAdmission(t *testing.T) {
 				cancel(custom)
 			}
 			loads := 0
-			cmd := newDiagnosticCommand(func() []string { loads++; return []string{"0.0.0.0", "not-an-address"} })
+			cmd := newDiagnosticCommand(nil, func() []string { loads++; return []string{"0.0.0.0", "not-an-address"} })
 			cmd.SetArgs(append([]string{"live-test", "-c", path, "--all-dc=192.0.2.1"}, tt.args...))
 			var out, stderr bytes.Buffer
 			cmd.SetOut(&out)
@@ -210,7 +210,7 @@ func TestCommandStageFailures(t *testing.T) {
 			// A site endpoint is metadata only and must never receive a query.
 			site := listenUDP(t)
 			loads := 0
-			cmd := newDiagnosticCommand(func() []string {
+			cmd := newDiagnosticCommand(nil, func() []string {
 				loads++
 				return []string{"invalid", bootstrap.LocalAddr().String(), bootstrap.LocalAddr().String()}
 			})
@@ -334,7 +334,7 @@ func TestCommandPrivateDNSLifecycle(t *testing.T) {
 			}
 		})
 	}
-	cmd := newDiagnosticCommand(func() []string { t.Error("override must bypass OS loading"); return nil })
+	cmd := newDiagnosticCommand(nil, func() []string { t.Error("override must bypass OS loading"); return nil })
 	cmd.SetArgs([]string{
 		"live-test", "-c", testConfig(t), "--bootstrap-dns", bootstrap.LocalAddr().String(),
 		"--all-dc", domain.LocalAddr().String(), "--pref-dc", "192.0.2.10",

@@ -26,13 +26,13 @@ func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
 	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: windowsservice.example.test}\nlisteners:\n  dns: {enabled: false}\n  kerberos: {enabled: false}\n  ldap: {enabled: false}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.LoadConfigPlan(path)
+	cfg, err := config.LoadConfigPlan(nil, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	service, err := proxylisteners.Start(ctx, cfg, proxylisteners.Forwarders{}, listeners.Options{})
+	service, err := proxylisteners.Start(ctx, nil, cfg, proxylisteners.Forwarders{}, listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanup("logger", logger)
-	account, err := domain.New(domain.Config{
+	account, err := domain.New(nil, domain.Config{
 		DNSDomain:      "windowsservice.example.test",
 		KerberosKeytab: "unused-synthetic.keytab", KerberosPrincipal: "SYNTHETIC$@WINDOWSSERVICE.EXAMPLE.TEST", ExternalInfrastructure: true,
 	})

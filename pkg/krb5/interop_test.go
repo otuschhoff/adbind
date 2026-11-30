@@ -37,7 +37,7 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")})
+	trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{CAFile: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")})
 	if err != nil {
 		t.Fatal("live LDAP trust unavailable", err)
 	}
@@ -94,7 +94,7 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := NewOwner(provider).Service()
+	service := NewOwner(nil, provider).Service()
 	service.cache = cacheAPI
 	cfg := Config{Principal: principal, Keytab: path, DNSDomain: domain}
 	service.Prepare(cfg)
@@ -444,7 +444,7 @@ func TestMITKeytabBaselineLoopback(t *testing.T) {
 			t.Fatal("create synthetic client key", err)
 		}
 	}
-	peer := ldaptest.StartMachine(t, source, nil)
+	peer := ldaptest.StartMachine(nil, t, source, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	cachePath := checkMITKeytabBaseline(ctx, t, peer.KDC, source, "MACHINE$@EXAMPLE.TEST")

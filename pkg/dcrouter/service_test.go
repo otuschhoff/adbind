@@ -13,7 +13,7 @@ const ownerTestDomain = "example.test"
 func TestOwnersIsolateRoutesSitesAndPersistence(t *testing.T) {
 	t.Parallel()
 
-	left, right := NewOwner(), NewOwner()
+	left, right := NewOwner(nil), NewOwner(nil)
 	leftStore, rightStore := new(persist.Owner), new(persist.Owner)
 	for _, stores := range []*persist.Owner{leftStore, rightStore} {
 		if _, err := stores.Open(t.TempDir()); err != nil {
@@ -39,7 +39,7 @@ func TestOwnersIsolateRoutesSitesAndPersistence(t *testing.T) {
 
 	checkOwnerRoutes(t, left, "dc-new.example.test", "192.0.2.3", "West")
 	checkOwnerRoutes(t, right, "dc-east.example.test", "192.0.2.4", "East")
-	restoreLeft, restoreRight := NewOwner(), NewOwner()
+	restoreLeft, restoreRight := NewOwner(nil), NewOwner(nil)
 	if err := restoreLeft.RestoreStateFromPersist(leftStore, nil); err != nil {
 		t.Fatal(err)
 	}

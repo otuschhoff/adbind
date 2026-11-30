@@ -34,7 +34,7 @@ func TestLDAPSPNIdentifiesConnectedDCAndRealm(t *testing.T) {
 
 func TestGSSSealingCannotDowngradeToAnonymousOrMissingCredentials(t *testing.T) {
 	for _, anonymous := range []bool{false, true} {
-		_, err := NewADClientContext(context.Background(), Config{Server: "ldap://dc.example.test", DNSDomain: "example.test", Protection: "gss_seal", AllowAnonymousRootBind: anonymous})
+		_, err := NewADClientContext(context.Background(), nil, Config{Server: "ldap://dc.example.test", DNSDomain: "example.test", Protection: "gss_seal", AllowAnonymousRootBind: anonymous})
 		expected := "machine keytab"
 		if anonymous {
 			expected = "anonymous root bind is incompatible"

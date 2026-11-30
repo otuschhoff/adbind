@@ -17,7 +17,7 @@ func TestPersistenceMetricsArePrivateAndCumulative(t *testing.T) {
 	health := new(persist.HealthTracker)
 	health.ReportFailure(persist.LDAPIndex, persist.Read, fmt.Errorf("CN=private-identity: secret-value: %w", bolterrors.ErrDatabaseNotOpen))
 	recorder := httptest.NewRecorder()
-	NewCollector(health, nil).ObserverHandler(nil, func() Observation { return Observation{Live: true, Ready: true} }).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	NewCollector(nil, health, nil).ObserverHandler(nil, func() Observation { return Observation{Live: true, Ready: true} }).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), "private-identity") || strings.Contains(recorder.Body.String(), "secret-value") {
 		t.Fatalf("invalid metrics response: %d %s", recorder.Code, recorder.Body.String())
 	}
@@ -40,7 +40,7 @@ func TestPersistenceMetricsArePrivateAndCumulative(t *testing.T) {
 }
 
 func TestPersistenceEntryCountsDistinguishUnknownDisabledAndZero(t *testing.T) {
-	store, err := persist.Open(t.TempDir())
+	store, err := persist.Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestPersistenceEntryCountsDistinguishUnknownDisabledAndZero(t *testing.T) {
 func TestPersistenceHealthSurvivesActiveStoreRotation(t *testing.T) {
 	var health persist.HealthTracker
 	var stores persist.Owner
-	collector := NewCollector(&health, stores.Active)
+	collector := NewCollector(nil, &health, stores.Active)
 	t.Cleanup(func() {
 		if err := stores.Close(); err != nil {
 			t.Error(err)

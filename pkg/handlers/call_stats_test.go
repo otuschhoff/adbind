@@ -73,7 +73,7 @@ func TestAvgDurationBounds(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := avgDuration(tt.total, tt.count); got != tt.want {
+			if got := avgDuration(nil, tt.total, tt.count); got != tt.want {
 				t.Fatalf("average = %v, want %v", got, tt.want)
 			}
 		})
@@ -126,21 +126,21 @@ func TestCallStatsHeaderAndDataLineFormat(t *testing.T) {
 }
 
 func TestFormatAvgDurationMs_BelowThresholdUsesMarker(t *testing.T) {
-	got := formatAvgDurationMs(49_000, 1)
+	got := formatAvgDurationMs(nil, 49_000, 1)
 	if got != "  <   " {
 		t.Fatalf("formatAvgDurationMs(49000,1) = %q, want %q", got, "  <   ")
 	}
 }
 
 func TestFormatAvgDurationMs_ZeroUsesEmptyString(t *testing.T) {
-	got := formatAvgDurationMs(0, 1)
+	got := formatAvgDurationMs(nil, 0, 1)
 	if got != "" {
 		t.Fatalf("formatAvgDurationMs(0,1) = %q, want empty string", got)
 	}
 }
 
 func TestFormatAvgDurationMs_AtThresholdFormatsMilliseconds(t *testing.T) {
-	got := formatAvgDurationMs(50_000, 1)
+	got := formatAvgDurationMs(nil, 50_000, 1)
 	if got != " .1 ms" {
 		t.Fatalf("formatAvgDurationMs(50000,1) = %q, want %q", got, " .1 ms")
 	}

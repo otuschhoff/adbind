@@ -19,11 +19,11 @@ type loggingConn struct {
 	tx *packetCapture
 }
 
-func newLoggingConn(conn net.Conn, dir string, records *logging.RecordRegistry) net.Conn {
+func newLoggingConn(appLogger *logging.Logger, conn net.Conn, dir string, records *logging.RecordRegistry) net.Conn {
 	return &loggingConn{
 		Conn: conn,
-		rx:   newPacketCapture("RX", dir, records),
-		tx:   newPacketCapture("TX", dir, records),
+		rx:   newPacketCapture(appLogger, "RX", dir, records),
+		tx:   newPacketCapture(appLogger, "TX", dir, records),
 	}
 }
 
@@ -83,16 +83,18 @@ func (c *loggingConn) writeError(err error) *net.OpError {
 }
 
 type packetCapture struct {
+	logger *logging.Logger
+
 	direction string
 	file      *logging.PrivateRecord
 	mu        sync.Mutex
 }
 
-func newPacketCapture(direction, dir string, records *logging.RecordRegistry) *packetCapture {
+func newPacketCapture(appLogger *logging.Logger, direction, dir string, records *logging.RecordRegistry) *packetCapture {
 	// Recording is best-effort: a full or unavailable directory must not
 	// interfere with LDAP traffic.
 	file, _ := records.NewPrivateRecord(dir, "ldap")
-	return &packetCapture{direction: direction, file: file}
+	return &packetCapture{logger: appLogger, direction: direction, file: file}
 }
 
 func (p *packetCapture) Log(data []byte) {
@@ -104,7 +106,7 @@ func (p *packetCapture) Log(data []byte) {
 	}
 	if _, err := fmt.Fprintf(p.file, "[%s] %s len=%d payload=omitted\n", time.Now().UTC().Format(time.RFC3339Nano), p.direction, len(data)); err != nil {
 		if err := p.file.Close(); err != nil {
-			logging.Warnf("Failed to close LDAP packet capture")
+			p.logger.Warnf("Failed to close LDAP packet capture")
 		}
 		p.file = nil
 	}

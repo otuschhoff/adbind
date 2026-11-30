@@ -13,7 +13,7 @@ import (
 
 func TestProxyClientPolicy(t *testing.T) {
 	nettest.CheckClientPolicy(t, func(t *testing.T, transport string, address netip.AddrPort, allowed []netip.Prefix, handle func([]byte) []byte) nettest.ListenerDrainFixture {
-		service, err := StartProxyEndpoint(context.Background(), listeners.Endpoint{
+		service, err := StartProxyEndpoint(context.Background(), nil, listeners.Endpoint{
 			Service: "kerberos", Transport: transport, Address: address, Enabled: true, AllowedClients: allowed,
 		}, netutil.Limits{MaxConnections: 1, MaxWorkers: 1, MaxBytes: 32 << 20, ShutdownTimeout: time.Second}, nil,
 			func(_ context.Context, packet []byte, _ string) ([]byte, string, string, error) {

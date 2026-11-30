@@ -14,7 +14,7 @@ func TestAutomountEffectivePageSizeChangesSourceFingerprint(t *testing.T) {
 	if err := os.WriteFile(keytab, []byte("synthetic input"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	source := FileSource(path, nil, nil)
+	source := FileSource(nil, path, nil, nil)
 	base := "domain: {dns_domain: example.test}\nkerberos: {keytab: '" + keytab + "', principal: 'MACHINE$@EXAMPLE.TEST'}\n" +
 		"automount_sync: {enabled: true, base_dn: 'OU=Maps,DC=example,DC=test', allowed_mount_roots: [/srv]}\n"
 	write := func(fields string) Snapshot {
