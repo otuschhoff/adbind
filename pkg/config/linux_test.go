@@ -25,7 +25,7 @@ func TestEffectiveLinuxSettingsValidationOrder(t *testing.T) {
 		{"query endpoint before ldap", func(c *Config) {
 			c.SocketPath = "relative"
 			c.LDAP.Server = "not an endpoint"
-		}, `identity_queries endpoint "winbind-legacy": Unix socket requires a clean absolute path of at most 107 bytes`},
+		}, `identity_queries endpoint "winbind-legacy": unix socket requires a clean absolute path of at most 107 bytes`},
 		{"optional query before ldap and kdc", func(c *Config) {
 			c.IdentityQueries = &IdentityQueriesConfig{InfoPipe: QueryInfoPipeConfig{Enabled: true}}
 			c.LDAP.Server = "not an endpoint"

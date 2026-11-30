@@ -290,12 +290,7 @@ func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, crea
 	if creation != nil && creation.waiters == 0 {
 		done := creation.done
 		c.mu.Unlock()
-		select {
-		case <-done:
-			return nil, false, errRetryClientAcquire
-		case <-ctx.Done():
-			return nil, false, ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
-		}
+		return nil, false, awaitAbandonedCreation(ctx, done)
 	}
 	if creation == nil && len(c.live)+len(c.pending) >= c.maxClients {
 		victim := c.retireIdleLRULocked()
@@ -319,6 +314,15 @@ func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, crea
 	creation.waiters++
 	c.mu.Unlock()
 	return c.awaitCreation(ctx, creation, shared)
+}
+
+func awaitAbandonedCreation(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return errRetryClientAcquire
+	case <-ctx.Done():
+		return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
+	}
 }
 
 func validateAcquireRequest(ctx context.Context, key string, creator func(context.Context) (*client.Client, *Control, error)) error {

@@ -293,7 +293,8 @@ func TestDiagnosticConfigurationFailures(t *testing.T) {
 					if pathError.Path != path || pathError.Op != "open" {
 						t.Fatalf("wrong configuration provenance: %+v", pathError)
 					}
-					if want := "failed to load configuration: failed to read config file: " + pathError.Error(); err.Error() != want {
+					want := "failed to load configuration: failed to read config file: open regular input: " + pathError.Error()
+					if err.Error() != want {
 						t.Fatalf("diagnostic error text changed: got %q, want %q", err, want)
 					}
 				})
@@ -312,15 +313,18 @@ func TestLegacyLDAPBindPreparationFailures(t *testing.T) {
 	}{
 		{
 			name: "unsupported-scheme", server: "https://dc.example.test",
-			want: "prepare LDAP diagnostic endpoint: LDAP endpoint must be an ldap/ldaps URL with only host and port",
+			want: "prepare LDAP diagnostic endpoint: parse LDAP endpoint: " +
+				"LDAP endpoint must be an ldap/ldaps URL with only host and port",
 		},
 		{
 			name: "malformed-escape", server: "ldaps://dc%xx.example.test",
-			want: "prepare LDAP diagnostic endpoint: LDAP endpoint must be an ldap/ldaps URL with only host and port",
+			want: "prepare LDAP diagnostic endpoint: parse LDAP endpoint: " +
+				"LDAP endpoint must be an ldap/ldaps URL with only host and port",
 		},
 		{
 			name: "userinfo", server: "ldaps://synthetic-sensitive@dc.example.test",
-			want: "prepare LDAP diagnostic endpoint: LDAP endpoint must be an ldap/ldaps URL with only host and port",
+			want: "prepare LDAP diagnostic endpoint: parse LDAP endpoint: " +
+				"LDAP endpoint must be an ldap/ldaps URL with only host and port",
 		},
 		{
 			name: "missing-trust", server: "ldaps://127.0.0.1:636", debug: true,
@@ -493,8 +497,10 @@ func TestDialDiagnosticLDAPRejection(t *testing.T) {
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("live caller rejection conn=%v calls=%d error=%v", conn, calls, err)
 	}
-	if err.Error() != "failed to connect to protected LDAP: LDAP transport connect: "+cause.Error() {
-		t.Fatalf("changed transport failure context: %v", err)
+	want := "failed to connect to protected LDAP: open TLS-protected LDAP connection: " +
+		"LDAP transport connect: " + cause.Error()
+	if err.Error() != want {
+		t.Fatalf("transport failure=%q, want %q", err.Error(), want)
 	}
 }
 
@@ -673,10 +679,10 @@ func TestPrepareDiagnosticLDAPTLS(t *testing.T) {
 			if config != nil || err == nil || calls != 0 {
 				t.Fatalf("invalid endpoint reached TLS preparation: config=%p error=%v calls=%d", config, err, calls)
 			}
-			if want := "prepare LDAP diagnostic endpoint: " + test.wantErr; err.Error() != want {
+			if want := "prepare LDAP diagnostic endpoint: parse LDAP endpoint: " + test.wantErr; err.Error() != want {
 				t.Fatalf("endpoint failure=%q, want %q", err.Error(), want)
 			}
-			if cause := errors.Unwrap(err); cause == nil || cause.Error() != test.wantErr {
+			if cause := errors.Unwrap(errors.Unwrap(err)); cause == nil || cause.Error() != test.wantErr {
 				t.Fatalf("endpoint failure lost its original cause: %v", err)
 			}
 			if strings.Contains(err.Error(), "synthetic-sensitive") {
