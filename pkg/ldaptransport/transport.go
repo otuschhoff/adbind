@@ -180,7 +180,7 @@ func NewTrust(appLogger *logging.Logger, policy Policy) (*Trust, error) {
 
 // NewTrustWithDiagnostics snapshots trust using a caller-owned warning callback.
 func NewTrustWithDiagnostics(policy Policy, warnf func(string, ...any)) (*Trust, error) {
-	trust, err := core.NewTrustWithDiagnostics(policy, warnf)
+	trust, err := sdkldap.NewTrustWithDiagnostics(policy, warnf)
 	if err != nil {
 		return trust, fmt.Errorf("load LDAP trust: %w", err)
 	}
@@ -190,7 +190,7 @@ func NewTrustWithDiagnostics(policy Policy, warnf func(string, ...any)) (*Trust,
 // NewTrustFromPEM snapshots host trust and uses the supplied CA bytes instead
 // of opening the policy's CA file. The bytes contribute to the trust fingerprint.
 func NewTrustFromPEM(appLogger *logging.Logger, policy Policy, body []byte) (*Trust, error) {
-	trust, err := core.NewTrustFromPEMWithDiagnostics(policy, body, appLogger.Warnf)
+	trust, err := sdkldap.NewTrustFromPEMWithDiagnostics(policy, body, appLogger.Warnf)
 	if err != nil {
 		return trust, fmt.Errorf("load LDAP trust from PEM: %w", err)
 	}
