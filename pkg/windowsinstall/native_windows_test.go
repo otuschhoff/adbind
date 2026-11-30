@@ -277,6 +277,7 @@ func ordinaryReadDenied(paths []string) (err error) {
 	disabled := windows.SIDAndAttributes{Sid: administrators}
 	var linked windows.Token
 	procedure := windows.NewLazySystemDLL("advapi32.dll").NewProc("CreateRestrictedToken")
+	// #nosec G103 -- CreateRestrictedToken reads one typed SID entry and writes one token handle.
 	ok, _, callErr := procedure.Call(uintptr(original), 1, 1, uintptr(unsafe.Pointer(&disabled)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&linked)))
 	if ok == 0 {
 		return callErr

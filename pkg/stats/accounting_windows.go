@@ -46,6 +46,7 @@ func readHandleCount(process windows.Handle, count *uint32) error {
 	if err != nil {
 		return fmt.Errorf("resolve process handle accounting: %w", err)
 	}
+	// #nosec G103 -- GetProcessHandleCount writes one DWORD to the caller's uint32 during the call.
 	if ok, _, err := handleCount.Call(uintptr(process), uintptr(unsafe.Pointer(count))); ok == 0 {
 		return fmt.Errorf("read process handle accounting: %w", err)
 	}

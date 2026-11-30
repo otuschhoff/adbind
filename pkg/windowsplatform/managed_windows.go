@@ -39,6 +39,7 @@ func ServiceSID(name string) (string, error) {
 	}
 	const serviceSIDSize = 8 + 4*6
 	size := uint32(serviceSIDSize)
+	// #nosec G103 -- RtlCreateServiceSid takes a counted UTF-16 name, an aligned SID buffer, and a DWORD size.
 	status, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("RtlCreateServiceSid").Call(
 		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(&buffer)), uintptr(unsafe.Pointer(&size)))
 	if status != 0 {

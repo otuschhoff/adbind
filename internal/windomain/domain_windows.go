@@ -50,6 +50,7 @@ func (i *JoinInformation) Close() error {
 	}
 	name := i.name
 	i.name = nil
+	// #nosec G103 -- NetApiBufferFree takes the original allocation address, typed as *byte by x/sys.
 	if err := windows.NetApiBufferFree((*byte)(unsafe.Pointer(name))); err != nil {
 		return fmt.Errorf("free Windows join name: %w", err)
 	}
@@ -90,6 +91,7 @@ func ReadPrimaryDomain(decode func(*uint16) (string, error)) (PrimaryDomain, err
 	}
 	const primaryDomainInfoBasic = 1
 	var buffer *nativePrimaryDomain
+	// #nosec G103 -- DsRoleGetPrimaryDomainInformation writes one OS-owned buffer pointer during the call.
 	status, _, _ := query.Call(0, primaryDomainInfoBasic, uintptr(unsafe.Pointer(&buffer)))
 	if status != 0 {
 		return PrimaryDomain{}, fmt.Errorf("query primary domain information: %w", windows.Errno(status))
@@ -97,7 +99,10 @@ func ReadPrimaryDomain(decode func(*uint16) (string, error)) (PrimaryDomain, err
 	if buffer == nil {
 		return PrimaryDomain{}, ErrNoDomainInfo
 	}
-	defer func() { _, _, _ = free.Call(uintptr(unsafe.Pointer(buffer))) }()
+	defer func() {
+		// #nosec G103 -- DsRoleFreeMemory releases the original buffer after its names have been copied.
+		_, _, _ = free.Call(uintptr(unsafe.Pointer(buffer)))
+	}()
 	return copyPrimaryDomain(buffer, decode), nil
 }
 
