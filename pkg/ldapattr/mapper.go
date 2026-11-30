@@ -183,15 +183,17 @@ func ExtractSID(sidBytes string) string {
 		identifierAuthority = (identifierAuthority << 8) | uint64(data[2+i])
 	}
 
-	parts := make([]string, 0, 2+subCount)
-	parts = append(parts, fmt.Sprintf("S-%d-%d", revision, identifierAuthority))
+	// Prefix, 48-bit authority, and up to 15 hyphen-prefixed uint32 values.
+	var scratch [len("S-1-") + 15 + 15*(1+10)]byte
+	text := append(scratch[:0], "S-1-"...)
+	text = strconv.AppendUint(text, identifierAuthority, 10)
 	for i := 0; i < subCount; i++ {
 		offset := 8 + i*4
 		subAuth := binary.LittleEndian.Uint32(data[offset : offset+4])
-		parts = append(parts, fmt.Sprintf("%d", subAuth))
+		text = strconv.AppendUint(append(text, '-'), uint64(subAuth), 10)
 	}
 
-	return strings.Join(parts, "-")
+	return string(text)
 }
 
 // FormatGUID converts binary GUID data to string format.

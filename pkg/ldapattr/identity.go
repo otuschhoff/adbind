@@ -143,26 +143,38 @@ func SingleAttribute(entry *ldap.Entry, attribute string) (string, error) {
 	if entry == nil {
 		return "", &MappingError{attribute, ErrInvalidMapping}
 	}
-	var values []string
+	var selected *ldap.EntryAttribute
 	for _, attr := range entry.Attributes {
 		if attr == nil || !strings.EqualFold(attr.Name, attribute) {
 			continue
 		}
-		if len(attr.Values) != 0 {
-			values = append(values, attr.Values...)
+		count := len(attr.Values)
+		if count == 0 {
+			count = len(attr.ByteValues)
+		}
+		if count == 0 {
 			continue
 		}
-		for _, raw := range attr.ByteValues {
-			values = append(values, string(raw))
+		if selected != nil || count > 1 {
+			return "", &MappingError{attribute, ErrAmbiguousMapping}
 		}
+		selected = attr
 	}
-	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
+	value := singleSelectedValue(selected)
+	if value == "" {
 		return "", &MappingError{attribute, ErrMissingMapping}
 	}
-	if len(values) != 1 {
-		return "", &MappingError{attribute, ErrAmbiguousMapping}
+	return value, nil
+}
+
+func singleSelectedValue(selected *ldap.EntryAttribute) string {
+	if selected == nil {
+		return ""
 	}
-	return values[0], nil
+	if len(selected.Values) != 0 {
+		return selected.Values[0]
+	}
+	return string(selected.ByteValues[0])
 }
 
 // POSIXID reads a single decimal attribute and validates it as a non-root Unix ID.
