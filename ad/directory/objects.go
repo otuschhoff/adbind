@@ -9,6 +9,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
 
 // UniqueFinder supplies complete unique reads within its configured/verified
@@ -72,7 +73,9 @@ func (users *Users) FindBySAM(ctx context.Context, name string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	entry, err := users.finder.FindUnique(ctx, selector, []string{"objectClass", "sAMAccountName", "userPrincipalName", "displayName", "mail", "proxyAddresses"})
+	entry, err := users.finder.FindUnique(ctx, selector, []string{
+		"objectClass", schema.AttrSAMAccountName, "userPrincipalName", "displayName", "mail", "proxyAddresses",
+	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the borrowed finder's error identity.
 	}
@@ -103,7 +106,9 @@ func (groups *Groups) FindBySAM(ctx context.Context, name string) (*Group, error
 	if err != nil {
 		return nil, err
 	}
-	entry, err := groups.finder.FindUnique(ctx, selector, []string{"objectClass", "sAMAccountName", "displayName", "description", "mail", "proxyAddresses"})
+	entry, err := groups.finder.FindUnique(ctx, selector, []string{
+		"objectClass", schema.AttrSAMAccountName, "displayName", "description", "mail", "proxyAddresses",
+	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the borrowed finder's error identity.
 	}
@@ -129,7 +134,7 @@ func object(entry *adldap.Entry, requested, class string) (*adldap.Entry, string
 	if _, err := ldap.ParseDN(entry.DN); err != nil {
 		return nil, "", errors.Join(ErrMalformed, err)
 	}
-	account, err := SingleValue(entry, "sAMAccountName")
+	account, err := SingleValue(entry, schema.AttrSAMAccountName)
 	if err != nil {
 		return nil, "", err
 	}

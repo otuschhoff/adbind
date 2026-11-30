@@ -67,7 +67,7 @@ func UserByPrincipal(principal, realm string) (Selector, error) {
 	if err != nil {
 		return Selector{}, err //nolint:wrapcheck // Preserve the original Kerberos identity validation error.
 	}
-	attribute := "sAMAccountName"
+	attribute := schema.AttrSAMAccountName
 	if strings.Contains(name, "/") {
 		attribute = "servicePrincipalName"
 	}
@@ -79,7 +79,7 @@ func accountSelector(name, prefix string) (Selector, error) {
 	if name == "" || len(name) > 1024 || strings.ContainsRune(name, 0) {
 		return Selector{}, fmt.Errorf("bounded account name required")
 	}
-	return Selector{filter: prefix + "(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, nil
+	return Selector{filter: prefix + "(" + schema.AttrSAMAccountName + "=" + ldap.EscapeFilter(name) + "))"}, nil
 }
 
 // FindUnique reads within an explicit subtree and returns a caller-owned

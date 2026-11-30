@@ -896,6 +896,14 @@ numeric endpoints.
   Resolver-compatible results cannot carry DNS query metadata; inspect the
   borrowed facade and configure its observation hooks for that evidence.
 
+### Account attribute names
+
+The `github.com/otuschhoff/adbind/ad/schema` package exposes the canonical
+LDAP spellings `AttrSAMAccountName`, `AttrObjectGUID`, `AttrObjectSID`,
+and `AttrUserAccountControl`. These constants are vocabulary, not a read
+projection or a decoder. Keep filter values LDAP-escaped and GUID/SID values
+binary when using the names in your own requests.
+
 ### Typed RootDSE metadata
 
 Use `directory.ReadRootDSE(ctx, searcher)` for one unpaged base search through
