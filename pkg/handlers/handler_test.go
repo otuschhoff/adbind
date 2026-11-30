@@ -2615,13 +2615,11 @@ func TestFilterExcludedGroupsForList(t *testing.T) {
 }
 
 func TestHandleRequestGetGrEnt(t *testing.T) {
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	defer closeHandlerFixture(t, persist.CloseGlobal)
+	stores := new(persist.Owner)
+	defer closeHandlerFixture(t, stores.Close)
 	storeDir := t.TempDir()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("stores.Open() error = %v", err)
 	}
 
 	groupEntry := &goLDAP.Entry{DN: "CN=devs,DC=testdomain,DC=local"}
@@ -2632,8 +2630,8 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 		{Name: "gidNumber", Values: []string{"3001"}},
 		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
-	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", groupEntry)
-	groupRec, found, err := new(ldapcache.State).LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")
+	(ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveEntry("dc1.testdomain.local", groupEntry)
+	groupRec, found, err := ldapcache.NewState(stores).LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")
 	if err != nil {
 		t.Fatalf("LoadObjectRecordByDN(group) error = %v", err)
 	}
@@ -2651,7 +2649,7 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 		t.Fatalf("group fixture objectclass missing group: %#v", groupRec.Attributes["objectclass"])
 	}
 
-	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	domainObj, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -2676,13 +2674,11 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 }
 
 func TestHandleRequestGetPwEnt(t *testing.T) {
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	defer closeHandlerFixture(t, persist.CloseGlobal)
+	stores := new(persist.Owner)
+	defer closeHandlerFixture(t, stores.Close)
 	storeDir := t.TempDir()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("stores.Open() error = %v", err)
 	}
 
 	userEntry := &goLDAP.Entry{DN: "CN=alice,DC=testdomain,DC=local"}
@@ -2695,8 +2691,8 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 		{Name: "homeDirectory", Values: []string{"/home/alice"}},
 		{Name: "loginShell", Values: []string{"/bin/bash"}},
 	}
-	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
-	userRec, found, err := new(ldapcache.State).LoadObjectRecordByDN("CN=alice,DC=testdomain,DC=local")
+	(ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveEntry("dc1.testdomain.local", userEntry)
+	userRec, found, err := ldapcache.NewState(stores).LoadObjectRecordByDN("CN=alice,DC=testdomain,DC=local")
 	if err != nil {
 		t.Fatalf("LoadObjectRecordByDN(user) error = %v", err)
 	}
@@ -2714,7 +2710,7 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 		t.Fatalf("user fixture objectclass missing user: %#v", userRec.Attributes["objectclass"])
 	}
 
-	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	domainObj, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}

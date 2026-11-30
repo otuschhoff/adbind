@@ -41,49 +41,61 @@ type Store struct {
 	revision   atomic.Uint64
 }
 
-var processCache struct {
+// Owner manages the active persistent cache for one application runtime.
+// Its zero value has no active store.
+type Owner struct {
 	mu    sync.RWMutex
 	store *Store
 }
 
-// InitializeGlobal opens and publishes the process-wide store, using DefaultBadgerDir
+// Open opens and publishes the owner's store, using DefaultBadgerDir
 // if dir is empty. If already initialized, it returns the existing store regardless of dir.
-func InitializeGlobal(dir string, opts ...OpenOption) (*Store, error) {
+func (o *Owner) Open(dir string, opts ...OpenOption) (*Store, error) {
+	if o == nil {
+		return nil, ErrUnavailable
+	}
 	if dir == "" {
 		dir = DefaultBadgerDir
 	}
 
-	processCache.mu.Lock()
-	defer processCache.mu.Unlock()
+	o.mu.Lock()
+	defer o.mu.Unlock()
 
-	if processCache.store != nil {
-		return processCache.store, nil
+	if o.store != nil {
+		return o.store, nil
 	}
 
 	store, err := Open(dir, opts...)
 	if err != nil {
 		return nil, err
 	}
-	processCache.store = store
+	o.store = store
 	return store, nil
 }
 
-// Global returns the process-wide store, or nil if none is configured.
-func Global() *Store {
-	processCache.mu.RLock()
-	defer processCache.mu.RUnlock()
-	return processCache.store
-}
-
-// CloseGlobal closes and clears the process-wide store. It returns nil if none is configured.
-func CloseGlobal() error {
-	processCache.mu.Lock()
-	defer processCache.mu.Unlock()
-	if processCache.store == nil {
+// Active returns the current store, or nil if persistence is disabled or closed.
+// The returned store may be retired by a concurrent Close.
+func (o *Owner) Active() *Store {
+	if o == nil {
 		return nil
 	}
-	err := processCache.store.Close()
-	processCache.store = nil
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	return o.store
+}
+
+// Close retires the active store and allows the owner to be reopened.
+func (o *Owner) Close() error {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.store == nil {
+		return nil
+	}
+	err := o.store.Close()
+	o.store = nil
 	return err
 }
 

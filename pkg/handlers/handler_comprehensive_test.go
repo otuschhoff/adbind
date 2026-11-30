@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	dom "github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/testutil"
@@ -21,14 +22,12 @@ import (
 
 func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapClient ldap.Client) *Handler {
 	t.Helper()
-	if err := persist.CloseGlobal(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := persist.InitializeGlobal(filepath.Join(t.TempDir(), "cache")); err != nil {
+	stores := new(persist.Owner)
+	if _, err := stores.Open(filepath.Join(t.TempDir(), "cache")); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -42,6 +41,7 @@ func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapC
 	}
 
 	domainObj, err := dom.New(dom.Config{
+		CacheWriter:        ldapcache.Writer{State: ldapcache.NewState(stores)},
 		DNSDomain:          dnsDomain,
 		KerberosKeytab:     "test.keytab",
 		KerberosPrincipal:  "host/test@" + strings.ToUpper(dnsDomain),

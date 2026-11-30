@@ -111,13 +111,13 @@ func TestIdentityCandidatesPreserveWarmDuplicateChecks(t *testing.T) {
 					attr.Values = []string{alice.GetAttributeValue(attribute)}
 				}
 			}
-			if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", bob, []string{"*"}); err != nil {
+			if err := d.cfg.CacheWriter.SaveProjectedEntry("fixture.invalid", bob, []string{"*"}); err != nil {
 				t.Fatal(err)
 			}
 			if user, err := d.GetUser("alice"); user != nil || !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
 				t.Fatalf("warm %s duplicate hidden: %v %v", attribute, user, err)
 			}
-			if err := (ldapcache.Writer{}).DeleteRecord(bob.DN); err != nil {
+			if err := d.cfg.CacheWriter.DeleteRecord(bob.DN); err != nil {
 				t.Fatal(err)
 			}
 			if user, err := d.GetUser("alice"); user == nil || err != nil {
@@ -132,14 +132,14 @@ func TestIdentityCandidatesFenceRawWritesAndClosedStore(t *testing.T) {
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "missing"); entry != nil || found || err != nil {
 		t.Fatalf("negative control: %v %t %v", entry, found, err)
 	}
-	record, found, err := new(ldapcache.State).LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
+	record, found, err := d.LDAPCacheState().LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
 	if err != nil || !found {
 		t.Fatal(err)
 	}
 	revision := d.LDAPCacheState().QueryRevision()
 	record.Attributes["samaccountname"] = []string{"missing"}
 	key := "ldap:obj:v2:example.test:" + strings.ToLower(record.DN)
-	if err := d.idx.store.SetJSONWithExpiry(key, record, record.ExpiresAt); err != nil {
+	if err := d.identityStore().SetJSONWithExpiry(key, record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if d.LDAPCacheState().QueryRevision() != revision {
@@ -151,7 +151,7 @@ func TestIdentityCandidatesFenceRawWritesAndClosedStore(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- d.idx.store.Update(func(*persist.Transaction) error {
+		done <- d.identityStore().Update(func(*persist.Transaction) error {
 			close(entered)
 			<-release
 			return nil
@@ -167,7 +167,7 @@ func TestIdentityCandidatesFenceRawWritesAndClosedStore(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := d.idx.store.Close(); err != nil {
+	if err := d.identityStore().Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -230,7 +230,7 @@ func TestIdentityCandidatesFenceMutationDuringBuild(t *testing.T) {
 		done <- err
 	}()
 	<-ctx.entered
-	err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1001", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"})
+	err := d.cfg.CacheWriter.SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1001", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"})
 	close(ctx.release)
 	if err != nil {
 		t.Fatal(err)
@@ -292,12 +292,12 @@ func TestIdentityCandidatesCoalesceAndCancelWaiters(t *testing.T) {
 
 func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
-	record, _, err := new(ldapcache.State).LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
+	record, _, err := d.LDAPCacheState().LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	record.AttributeExpiry["objectclass"] = time.Now().Add(time.Minute)
-	if err := d.idx.store.SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
+	if err := d.identityStore().SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry == nil || !found || err != nil {
@@ -305,20 +305,20 @@ func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 	}
 	snapshot := d.identities.snapshot
 	expiry := record.AttributeExpiry["objectclass"]
-	if !snapshot.expires.Equal(expiry) || !snapshot.valid(d.idx.store, d.LDAPCacheState(), expiry.Add(-time.Nanosecond)) || snapshot.valid(d.idx.store, d.LDAPCacheState(), expiry) {
+	if !snapshot.expires.Equal(expiry) || !snapshot.valid(d.identityStore(), d.LDAPCacheState(), expiry.Add(-time.Nanosecond)) || snapshot.valid(d.identityStore(), d.LDAPCacheState(), expiry) {
 		t.Fatal("candidate expiry does not enforce the earliest attribute boundary")
 	}
 	record.AttributeExpiry["objectclass"] = time.Now().Add(-time.Second)
-	if err := d.idx.store.SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
+	if err := d.identityStore().SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry != nil || found || err != nil {
 		t.Fatalf("expired class retained by candidates: %v %t %v", entry, found, err)
 	}
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"), []string{"*"}); err != nil {
+	if err := d.cfg.CacheWriter.SaveProjectedEntry("fixture.invalid", posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"), []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"}); err != nil {
+	if err := d.cfg.CacheWriter.SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	policy := d.LDAPCacheState().CurrentPolicy()
@@ -346,7 +346,7 @@ func TestIdentityCandidatesUnicodeAndDomainIsolation(t *testing.T) {
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "I"); entry != nil || found || err != nil {
 		t.Fatalf("non-equivalent Unicode name collision: %v %t %v", entry, found, err)
 	}
-	if err := d.idx.store.SetJSON("ldap:obj:v2:other.test:invalid", "foreign corrupt payload"); err != nil {
+	if err := d.identityStore().SetJSON("ldap:obj:v2:other.test:invalid", "foreign corrupt payload"); err != nil {
 		t.Fatal(err)
 	}
 	if user, err := d.GetUser("SAM"); user == nil || err != nil {
@@ -379,14 +379,14 @@ func TestIdentityCandidatesConcurrentRefresh(t *testing.T) {
 	}
 	for i := 0; i < 8; i++ {
 		duplicate := posixEntry("duplicate", "user", "100000", "200000", "S-1-5-21-5-7-6-9000000")
-		if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", duplicate, []string{"*"}); err != nil {
+		if err := d.cfg.CacheWriter.SaveProjectedEntry("fixture.invalid", duplicate, []string{"*"}); err != nil {
 			t.Error(err)
 			break
 		}
 		if entry, _, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000"); entry != nil || !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
 			t.Errorf("committed duplicate served under refresh: %v %v", entry, err)
 		}
-		if err := (ldapcache.Writer{}).DeleteRecord(duplicate.DN); err != nil {
+		if err := d.cfg.CacheWriter.DeleteRecord(duplicate.DN); err != nil {
 			t.Error(err)
 			break
 		}

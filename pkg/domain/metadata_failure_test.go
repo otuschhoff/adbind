@@ -13,15 +13,13 @@ import (
 func TestCachedMetadataRejectsIncompleteScan(t *testing.T) {
 	for _, lookup := range []string{"netbios", "domain-sid", "computer-sid", "name", "sid"} {
 		t.Run(lookup, func(t *testing.T) {
-			if err := persist.CloseGlobal(); err != nil {
-				t.Fatal(err)
-			}
-			store, err := persist.InitializeGlobal(t.TempDir())
+			stores := new(persist.Owner)
+			store, err := stores.Open(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { closeFixtureGlobalStore(t) })
-			d, err := New(Config{DNSDomain: "metadata.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			t.Cleanup(func() { closeFixtureStore(t, stores) })
+			d, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "metadata.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -36,7 +34,7 @@ func TestCachedMetadataRejectsIncompleteScan(t *testing.T) {
 			if lookup == "name" || lookup == "sid" {
 				attrs["objectClass"] = []string{"user"}
 			}
-			if saveErr := (ldapcache.Writer{}).SaveProjectedEntry("dc.metadata.test", ldap.NewEntry("CN=aaa,"+d.baseDN, attrs), nil); saveErr != nil {
+			if saveErr := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.metadata.test", ldap.NewEntry("CN=aaa,"+d.baseDN, attrs), nil); saveErr != nil {
 				t.Fatal(saveErr)
 			}
 			if deleteErr := store.DeletePrefix("ldap:idx:v2:"); deleteErr != nil {

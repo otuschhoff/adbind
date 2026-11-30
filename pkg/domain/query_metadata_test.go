@@ -11,7 +11,6 @@ import (
 	bolterrors "go.etcd.io/bbolt/errors"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 func TestWinbindMetadataAdmissionKeepsCancellationCause(t *testing.T) {
@@ -202,7 +201,7 @@ func TestWarmQueryMetadataCannotHideClosedStorage(t *testing.T) {
 			t.Fatalf("warm fixture failed: %q %v", value, err)
 		}
 	}
-	if err := persist.Global().Close(); err != nil {
+	if err := d.identityStore().Close(); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range calls {

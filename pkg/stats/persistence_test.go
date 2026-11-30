@@ -72,25 +72,27 @@ func TestPersistenceEntryCountsDistinguishUnknownDisabledAndZero(t *testing.T) {
 
 func TestPersistenceHealthSurvivesActiveStoreRotation(t *testing.T) {
 	var health persist.HealthTracker
-	var active *persist.Store
-	collector := NewCollector(&health, func() *persist.Store { return active })
+	var stores persist.Owner
+	collector := NewCollector(&health, stores.Active)
+	t.Cleanup(func() {
+		if err := stores.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	for _, want := range []uint64{1, 2} {
-		store, err := persist.Open(t.TempDir(), persist.WithHealth(&health))
+		store, err := stores.Open(t.TempDir(), persist.WithHealth(&health))
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = store.Close() })
-		active = store
 		if got := collector.persistenceHealth(); !got.Enabled {
 			t.Fatal("collector did not see the newly active store")
 		}
-		if err := store.Close(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Fatal(err)
 		}
 		if got := persistedEntryCount(store, ldapObjPrefix); got != "unknown" {
 			t.Fatalf("closed store reported count %q", got)
 		}
-		active = nil
 		if got := collector.persistenceHealth(); got.Enabled || len(got.Failures) != 1 || got.Failures[0].Failures != want {
 			t.Fatalf("store rotation lost health: %+v, want %d failures", got, want)
 		}

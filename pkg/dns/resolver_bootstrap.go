@@ -38,6 +38,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 	// Create config for resolver
 	cfg := &Config{
 		Metrics:        opts.Metrics,
+		Persistence:    opts.Persistence,
 		CacheLimits:    opts.CacheLimits,
 		NegativeTTL:    opts.NegativeTTL,
 		FallbackWaitMs: int(opts.FallbackWait.Milliseconds()),
@@ -98,6 +99,7 @@ func (r *CachingResolver) invalidateDiscoveryRecords(queries, hosts []string) {
 var sharedResolver struct {
 	mu      sync.RWMutex
 	current *CachingResolver
+	bound   *CachingResolver
 	init    sync.Once
 }
 
@@ -115,6 +117,26 @@ func InitializeGlobalResolver(opts ResolverOptions) {
 		sharedResolver.current = current
 		sharedResolver.mu.Unlock()
 	})
+}
+
+// BindGlobalResolver selects the resolver for a managed runtime until it drains.
+// The compatibility singleton remains available to callers outside that runtime.
+func BindGlobalResolver(opts ResolverOptions) func() {
+	if opts.PrimaryDomain != "" {
+		SetPrimaryDNSDomain(opts.PrimaryDomain)
+		SetDefaultLookupDomain(opts.PrimaryDomain)
+	}
+	current := newResolverWithOSLoader(opts, loadOSDNSServers)
+	sharedResolver.mu.Lock()
+	sharedResolver.bound = current
+	sharedResolver.mu.Unlock()
+	return func() {
+		sharedResolver.mu.Lock()
+		if sharedResolver.bound == current {
+			sharedResolver.bound = nil
+		}
+		sharedResolver.mu.Unlock()
+	}
 }
 
 // GetResolver returns the singleton DNS resolver instance.
@@ -135,6 +157,9 @@ func IsResolverInitialized() bool {
 func initializedResolver() *CachingResolver {
 	sharedResolver.mu.RLock()
 	defer sharedResolver.mu.RUnlock()
+	if sharedResolver.bound != nil {
+		return sharedResolver.bound
+	}
 	return sharedResolver.current
 }
 

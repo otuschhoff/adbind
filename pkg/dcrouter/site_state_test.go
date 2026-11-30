@@ -171,18 +171,15 @@ func resetDCRouterTestState() {
 }
 
 func TestSitePreferencePersistenceAndRestore(t *testing.T) {
-	_ = persist.CloseGlobal()
 	resetDCRouterTestState()
 
 	storeDir := t.TempDir()
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
-			t.Error(err)
-		}
 		resetDCRouterTestState()
 	})
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	stores := new(persist.Owner)
+	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("stores.Open() error = %v", err)
 	}
 
 	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: "example.com"})
@@ -210,15 +207,17 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 		LocalSite: true,
 	}}})
 
+	release := BindPersistence(stores)
+	defer release()
 	PersistStateToPersistStore()
 
 	resetDCRouterTestState()
-	_ = persist.CloseGlobal()
-	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
-		t.Fatalf("persist.InitializeGlobal() restore error = %v", err)
+	_ = stores.Close()
+	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("stores.Open() restore error = %v", err)
 	}
-	if err := RestoreStateFromPersist(); err != nil {
-		t.Fatalf("RestoreStateFromPersist() error = %v", err)
+	if err := RestoreStateFromPersist(stores); err != nil {
+		t.Fatalf("RestoreStateFromPersist(stores) error = %v", err)
 	}
 
 	if got := GetDomainSite("example.com"); got != "Site-A" {

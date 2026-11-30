@@ -23,7 +23,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
-	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 const availabilityBudget = 5 * time.Second
@@ -176,14 +175,17 @@ func newAvailabilityFixture(t testing.TB, count int, policy ldapcache.Policy) *a
 		f.completed[domainIndex].Store(1)
 	}
 	first := capacityDomainWithEntries(t, all, policy)
-	f.domains = append(f.domains, first, availabilityDomain(t, "other.test"))
+	f.domains = append(f.domains, first, availabilityDomain(t, "other.test", first.LDAPCacheState()))
 	f.seedCheckpoints(t)
 	return f
 }
 
-func availabilityDomain(t testing.TB, name string) *Domain {
+func availabilityDomain(t testing.TB, name string, cache *ldapcache.State) *Domain {
 	t.Helper()
-	d, err := New(Config{DNSDomain: name, KerberosKeytab: "unused", KerberosPrincipal: "unused", ExternalInfrastructure: true})
+	d, err := New(Config{
+		DNSDomain: name, KerberosKeytab: "unused", KerberosPrincipal: "unused",
+		ExternalInfrastructure: true, CacheWriter: ldapcache.Writer{State: cache},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +210,15 @@ func (f *availabilityFixture) restart(t testing.TB) {
 	for _, d := range f.domains {
 		d.lifecycleCancel()
 	}
-	if err := persist.CloseGlobal(); err != nil {
+	state := f.domains[0].LDAPCacheState()
+	stores := state.Persistence()
+	if err := stores.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := persist.InitializeGlobal(directory); err != nil {
+	if _, err := stores.Open(directory); err != nil {
 		t.Fatal(err)
 	}
-	f.domains = []*Domain{availabilityDomain(t, "example.test"), availabilityDomain(t, "other.test")}
+	f.domains = []*Domain{availabilityDomain(t, "example.test", state), availabilityDomain(t, "other.test", state)}
 }
 
 func (f *availabilityFixture) usage(t testing.TB) availabilityUsage {
@@ -763,7 +767,7 @@ func TestIdentityAvailabilityMalformedIdentityIsNotFenced(t *testing.T) {
 			attribute.Values = []string{"malformed"}
 		}
 	}
-	if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
+	if err := f.domains[0].cfg.CacheWriter.SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
 	if outcome, err := f.read(t.Context(), 0, 0); outcome != "" || !errors.Is(err, ldapattr.ErrInvalidMapping) {

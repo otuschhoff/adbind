@@ -37,7 +37,7 @@ func (o *Owner) NewContextService(ctx context.Context, cfg Config, kdcOverride s
 }
 
 func (o *Owner) newOwnedService(ctx context.Context, cancel context.CancelFunc, cfg Config, kdcOverride string) *Service {
-	service := newService(o.topology)
+	service := newService(o.topology, o.stores)
 	service.operationCtx, service.operationCancel, service.kdcOverride = ctx, cancel, kdcOverride
 	service.Prepare(cfg)
 	return service

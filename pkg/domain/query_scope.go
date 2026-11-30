@@ -11,7 +11,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 // QueryFence detects store replacement, writes and cache-policy changes across
@@ -66,7 +65,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 	}
-	record, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
+	record, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
 	if err != nil {
 		return "", fmt.Errorf("member record: %w", withIdentityStoreContextCause(ctx, err))
 	}

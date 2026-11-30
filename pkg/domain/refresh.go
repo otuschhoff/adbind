@@ -21,7 +21,7 @@ import (
 const checkpointPrefix = "ldap:checkpoint:v2:"
 
 func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
-	store := persist.Global()
+	store := d.identityStore()
 	if store == nil {
 		return time.Time{}, fmt.Errorf("refresh requires durable cache persistence")
 	}
@@ -275,7 +275,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		return errors.New("empty refresh search base")
 	}
 	commit := d.refreshCommitGuard(ctx, current, guards)
-	store := persist.Global()
+	store := d.identityStore()
 	if store == nil {
 		return fmt.Errorf("refresh requires durable cache persistence")
 	}
@@ -302,7 +302,10 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		minimum = 0
 	}
 	filter := fmt.Sprintf("(&(|(objectClass=user)(objectClass=group)(isDeleted=TRUE))(uSNChanged>=%d)(uSNChanged<=%d))", minimum, highest)
-	scan := refreshScan{host: host, base: base, filter: filter, search: search, current: current, commit: commit, seen: make(map[string]bool)}
+	scan := refreshScan{
+		host: host, base: base, filter: filter, search: search, current: current,
+		commit: commit, seen: make(map[string]bool), store: store,
+	}
 	if scanErr := d.scanRefreshPages(ctx, scan); scanErr != nil {
 		return scanErr
 	}
@@ -368,6 +371,7 @@ func (d *Domain) refreshCommitGuard(ctx context.Context, current func() bool, gu
 }
 
 type refreshScan struct {
+	store        *persist.Store
 	host, filter string
 	base         *ldap.DN
 	search       refreshSearch
@@ -433,34 +437,36 @@ func (d *Domain) applyRefreshPage(scan refreshScan, entries []*ldap.Entry) error
 			live = append(live, entry)
 			continue
 		}
-		if err := d.deleteRefreshTombstone(entry); err != nil {
+		if err := d.deleteRefreshTombstone(scan.store, entry); err != nil {
 			return err
 		}
 	}
-	if err := d.cfg.CacheWriter.SaveProjectedEntries(scan.host, live, refreshProjection()); err != nil {
+	if err := d.cfg.CacheWriter.ForStore(scan.store).SaveProjectedEntries(scan.host, live, refreshProjection()); err != nil {
 		return fmt.Errorf("store projected ldap refresh page: %w", err)
 	}
 	return nil
 }
 
-func (d *Domain) deleteRefreshTombstone(entry *ldap.Entry) error {
+func (d *Domain) deleteRefreshTombstone(store *persist.Store, entry *ldap.Entry) error {
 	guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))
-	dn, err := d.LDAPCacheState().FindDNWithError(d.dnsDomain, "objectguid", guid, d.cfg.Metrics)
+	dn, err := d.LDAPCacheState().FindDNFromStore(store, d.dnsDomain, "objectguid", guid, d.cfg.Metrics)
 	if err != nil {
 		return fmt.Errorf("resolve cached dn for refresh tombstone: %w", err)
 	}
+	writer := d.cfg.CacheWriter.ForStore(store)
 	if dn != "" {
-		if err := d.cfg.CacheWriter.DeleteRecord(dn); err != nil {
+		if err := writer.DeleteRecord(dn); err != nil {
 			return fmt.Errorf("delete previous cached dn for refresh tombstone: %w", err)
 		}
 	}
-	if err := d.cfg.CacheWriter.DeleteRecord(entry.DN); err != nil {
+	if err := writer.DeleteRecord(entry.DN); err != nil {
 		return fmt.Errorf("delete cached refresh tombstone: %w", err)
 	}
 	return nil
 }
 
 func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, seen map[string]bool) error {
+	writer := d.cfg.CacheWriter.ForStore(store)
 	removed := make([]string, 0, 128)
 	collect := func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != d.dnsDomain || seen[strings.ToLower(record.DN)] {
@@ -473,7 +479,7 @@ func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, se
 		if len(removed) < cap(removed) {
 			return nil
 		}
-		if err := d.cfg.CacheWriter.DeleteRecords(removed); err != nil {
+		if err := writer.DeleteRecords(removed); err != nil {
 			return withIdentityStoreContextCause(ctx, err)
 		}
 		if err := ldapContextError(ctx); err != nil {
@@ -486,7 +492,7 @@ func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, se
 		return fmt.Errorf("scan cache for objects missing from full refresh: %w", err)
 	}
 	if len(removed) > 0 {
-		if err := d.cfg.CacheWriter.DeleteRecords(removed); err != nil {
+		if err := writer.DeleteRecords(removed); err != nil {
 			return fmt.Errorf("delete remaining cache objects missing from full refresh: %w", err)
 		}
 	}

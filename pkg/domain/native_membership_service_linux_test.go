@@ -102,15 +102,13 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 		"objectClass": {"domainDNS"}, "objectSid": {domainSID}, "netBIOSName": {"EXAMPLE"},
 	})
 	entries := []*ldap.Entry{root, alice, bob, primary, alias, nested}
-	if err := persist.CloseGlobal(); err != nil {
+	stores := new(persist.Owner)
+	if _, err := stores.Open(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeFixtureGlobalStore(t) })
+	t.Cleanup(func() { closeFixtureStore(t, stores) })
 	for _, entry := range entries {
-		if err := (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -133,7 +131,7 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	}
 	var reads atomic.Int32
 	var invalidate atomic.Bool
-	cacheState := new(ldapcache.State)
+	cacheState := ldapcache.NewState(stores)
 	server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
@@ -179,7 +177,8 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 		return ldaptest.Search(packet, selected...)
 	})
 	client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
-		Server: server.URL, Dialer: server, Trust: server.Trust, Isolated: true, ProxySearch: true, BaseDN: nativeMemberBase,
+		CacheWriter: ldapcache.Writer{State: cacheState},
+		Server:      server.URL, Dialer: server, Trust: server.Trust, Isolated: true, ProxySearch: true, BaseDN: nativeMemberBase,
 		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: server.KDC,
 	})
 	if err != nil {
@@ -280,7 +279,7 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	if checkpointErr := check(t.Context()); !errors.Is(checkpointErr, ldapattr.ErrIdentityChanged) {
 		t.Fatalf("ordinary persistent search stopped invalidating source checkpoint: %v", checkpointErr)
 	}
-	if deleteErr := (ldapcache.Writer{}).DeleteRecord(alice.DN); deleteErr != nil {
+	if deleteErr := (ldapcache.Writer{State: ldapcache.NewState(stores)}).DeleteRecord(alice.DN); deleteErr != nil {
 		t.Fatal(deleteErr)
 	}
 	attempts := 0

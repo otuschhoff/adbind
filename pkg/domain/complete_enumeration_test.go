@@ -14,7 +14,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 func TestCompleteInventoryNeverPromotesPartialResidentCache(t *testing.T) {
@@ -98,8 +97,9 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 					t.Fatal("expiry control unexpectedly changed store revision")
 				}
 			case "store-replacement":
-				if err = persist.CloseGlobal(); err == nil {
-					_, err = persist.InitializeGlobal(t.TempDir())
+				stores := d.LDAPCacheState().Persistence()
+				if err = stores.Close(); err == nil {
+					_, err = stores.Open(t.TempDir())
 				}
 			case "raw-write":
 				err = d.identityStore().SetJSON("source-revision-control", true)

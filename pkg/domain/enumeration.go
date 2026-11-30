@@ -234,7 +234,7 @@ func finishCachedEnumeration[T any](ctx context.Context, entries []T) ([]T, erro
 }
 
 func (d *Domain) enumerateMemoryGroupNames(ctx context.Context) ([]*ldapattr.GroupInfo, error) {
-	if d.idx.store != nil {
+	if d.idx.activeStore() != nil {
 		return nil, nil
 	}
 	sams, err := d.idx.listEligibleGroupSAMsContext(ctx)

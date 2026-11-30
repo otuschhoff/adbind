@@ -1,0 +1,47 @@
+package persist
+
+import (
+	"errors"
+	"testing"
+
+	bolterrors "go.etcd.io/bbolt/errors"
+)
+
+func TestOwnerIsolatesAndRetiresStores(t *testing.T) {
+	t.Parallel()
+	var first, second Owner
+	for _, owner := range []*Owner{&first, &second} {
+		t.Cleanup(func() {
+			if err := owner.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	old, err := first.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := second.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, reopenErr := first.Open(t.TempDir()); reopenErr != nil || got != old {
+		t.Fatalf("repeated Open() = %p, %v; want %p", got, reopenErr, old)
+	}
+	if closeErr := first.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if first.Active() != nil || second.Active() != other {
+		t.Fatal("retiring one owner changed another")
+	}
+	next, err := first.Open(t.TempDir())
+	if err != nil || next == old {
+		t.Fatalf("replacement Open() = %p, %v", next, err)
+	}
+	if err := old.SetJSON("retired", true); !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
+		t.Fatalf("retired store write: %v", err)
+	}
+	if err := other.SetJSON("retained", true); err != nil {
+		t.Fatalf("unrelated owner lost its store: %v", err)
+	}
+}

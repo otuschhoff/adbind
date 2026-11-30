@@ -14,7 +14,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 // CallDurations separates measured cache and LDAP work; the fields need not
@@ -260,7 +259,7 @@ func (d *Domain) verifyCachedMembershipGID(entry *ldap.Entry, gid uint32) (bool,
 }
 
 func (d *Domain) cachedMembershipEntry(ctx context.Context, dn string, memberName *ldap.DN) (*ldap.Entry, bool, error) {
-	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
+	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
 	if err != nil {
 		return nil, false, fmt.Errorf("cached group mapping: %w", withIdentityStoreContextCause(ctx, err))
 	}

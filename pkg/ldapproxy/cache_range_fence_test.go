@@ -16,11 +16,12 @@ import (
 )
 
 func TestCacheRangedReadRejectsConcurrentLegacyMetadataObservation(t *testing.T) {
-	if _, err := persist.InitializeGlobal(filepath.Join(t.TempDir(), "cache.db")); err != nil {
+	stores := new(persist.Owner)
+	if _, err := stores.Open(filepath.Join(t.TempDir(), "cache.db")); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
+		if err := stores.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -51,6 +52,7 @@ func TestCacheRangedReadRejectsConcurrentLegacyMetadataObservation(t *testing.T)
 		}}, nil
 	}}
 	backend, _, options := cachingBackend(t, session)
+	backend.cacheState = ldapcache.NewState(stores)
 	backend.cacheGeneration = func() string { return "unchanged-pool" }
 	q := backendQuery()
 	q.Attributes = []string{"member"}

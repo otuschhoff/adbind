@@ -35,6 +35,7 @@ const (
 
 type index struct {
 	cacheState *ldapcache.State
+	stores     *persist.Owner
 	metrics    *stats.Collector
 	dnsDomain  string
 	store      *persist.Store
@@ -94,6 +95,13 @@ func newIndex(dnsDomain string, store *persist.Store) *index {
 	}
 }
 
+func (i *index) activeStore() *persist.Store {
+	if i.store != nil {
+		return i.store
+	}
+	return i.stores.Active()
+}
+
 func (i *index) key(prefix, sam string) string {
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	if sam == "" {
@@ -122,7 +130,7 @@ func (i *index) metaKey(prefix string) string {
 
 func (i *index) GetUserDNBySAM(sam string) string {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshDN("samaccountname", sam, "user")
 	}
 	sam = strings.ToLower(strings.TrimSpace(sam))
@@ -141,7 +149,7 @@ func (i *index) GetUserDNBySAM(sam string) string {
 
 func (i *index) GetGroupDNBySAM(sam string) string {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshDN("samaccountname", sam, "group")
 	}
 	sam = strings.ToLower(strings.TrimSpace(sam))
@@ -160,7 +168,7 @@ func (i *index) GetGroupDNBySAM(sam string) string {
 
 func (i *index) GetUserDNBySID(sid string) string {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshDN("objectsid", sid, "user")
 	}
 	sid = normalizeSIDKey(sid)
@@ -180,7 +188,7 @@ func (i *index) GetUserDNBySID(sid string) string {
 
 func (i *index) GetGroupDNBySID(sid string) string {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshDN("objectsid", sid, "group")
 	}
 	sid = normalizeSIDKey(sid)
@@ -200,7 +208,7 @@ func (i *index) GetGroupDNBySID(sid string) string {
 
 func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		dn := i.cacheState.FindDN(i.dnsDomain, "samaccountname", sam, i.metrics)
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
@@ -224,7 +232,7 @@ func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 
 func (i *index) GetUserDNByUID(uid uint32) string {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshDN("uidnumber", strconv.FormatUint(uint64(uid), 10), "user")
 	}
 	if uid == 0 {
@@ -242,7 +250,7 @@ func (i *index) GetUserDNByUID(uid uint32) string {
 
 func (i *index) GetGroupDNByGID(gid uint32) string {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshDN("gidnumber", strconv.FormatUint(uint64(gid), 10), "group")
 	}
 	if gid == 0 {
@@ -260,7 +268,7 @@ func (i *index) GetGroupDNByGID(gid uint32) string {
 
 func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		dn := i.cacheState.FindDN(i.dnsDomain, "gidnumber", strconv.FormatUint(uint64(gid), 10), i.metrics)
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if !found || !containsFold(record.Attributes["objectclass"], "group") {
@@ -296,7 +304,7 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 		return nil, fmt.Errorf("start listing group summaries: %w", err)
 	}
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.listStoredGroupSummaries(ctx)
 	}
 	i.mu.RLock()
@@ -323,8 +331,9 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 }
 
 func (i *index) listStoredGroupSummaries(ctx context.Context) ([]groupGIDSummary, error) {
+	store := i.activeStore()
 	var summaries []groupGIDSummary
-	err := i.cacheState.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
+	err := i.cacheState.IterateObjectRecordsFromStoreContext(ctx, store, func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(record) {
 			return nil
 		}
@@ -345,7 +354,7 @@ func (i *index) listStoredGroupSummaries(ctx context.Context) ([]groupGIDSummary
 
 func (i *index) ListUserSAMs() ([]string, error) {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshSAMs(context.Background(), false, false)
 	}
 	i.mu.RLock()
@@ -375,7 +384,7 @@ func (i *index) listEligibleUserSAMsContext(ctx context.Context) ([]string, erro
 		return nil, fmt.Errorf("start listing eligible user names: %w", err)
 	}
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshSAMs(ctx, false, true)
 	}
 	i.mu.RLock()
@@ -409,7 +418,7 @@ func (i *index) listEligibleGroupSAMsContext(ctx context.Context) ([]string, err
 		return nil, fmt.Errorf("start listing eligible group names: %w", err)
 	}
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return i.freshSAMs(ctx, true, true)
 	}
 	i.mu.RLock()
@@ -457,8 +466,8 @@ func (i *index) clearListUserSAM(sam string) {
 	i.mu.Lock()
 	delete(i.listUserSAM, sam)
 	i.mu.Unlock()
-	if i.store != nil {
-		i.store.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListUserSAMPrefix, sam)))
+	if store := i.activeStore(); store != nil {
+		store.ReportFailure(persist.DomainIndex, persist.Delete, store.Delete(i.key(idxListUserSAMPrefix, sam)))
 	}
 }
 
@@ -485,8 +494,8 @@ func (i *index) clearListGroupSAM(sam string) {
 	i.mu.Lock()
 	delete(i.listGroupSAM, sam)
 	i.mu.Unlock()
-	if i.store != nil {
-		i.store.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListGroupSAMPrefix, sam)))
+	if store := i.activeStore(); store != nil {
+		store.ReportFailure(persist.DomainIndex, persist.Delete, store.Delete(i.key(idxListGroupSAMPrefix, sam)))
 	}
 }
 
@@ -507,7 +516,8 @@ func (i *index) SetListGroupsRefreshedAt(ts time.Time) error {
 }
 
 func (i *index) getMetaTimestamp(prefix string) time.Time {
-	if i.store == nil {
+	store := i.activeStore()
+	if store == nil {
 		return time.Time{}
 	}
 	key := i.metaKey(prefix)
@@ -516,13 +526,13 @@ func (i *index) getMetaTimestamp(prefix string) time.Time {
 	}
 
 	var v indexTimestampValue
-	found, err := i.store.GetJSON(key, &v)
-	i.store.ReportFailure(persist.DomainIndex, persist.Read, err)
+	found, err := store.GetJSON(key, &v)
+	store.ReportFailure(persist.DomainIndex, persist.Read, err)
 	if !found || err != nil {
 		return time.Time{}
 	}
 	if v.Unix <= 0 || time.Unix(v.Unix, 0).After(time.Now()) {
-		i.store.ReportFailure(persist.DomainIndex, persist.Read, persist.ErrCorrupt)
+		store.ReportFailure(persist.DomainIndex, persist.Read, persist.ErrCorrupt)
 		return time.Time{}
 	}
 
@@ -530,7 +540,8 @@ func (i *index) getMetaTimestamp(prefix string) time.Time {
 }
 
 func (i *index) setMetaTimestamp(prefix string, ts time.Time) error {
-	if i.store == nil {
+	store := i.activeStore()
+	if store == nil {
 		return nil
 	}
 	key := i.metaKey(prefix)
@@ -538,14 +549,14 @@ func (i *index) setMetaTimestamp(prefix string, ts time.Time) error {
 		return nil
 	}
 	if ts.IsZero() {
-		err := i.store.Delete(key)
-		i.store.ReportFailure(persist.DomainIndex, persist.Delete, err)
+		err := store.Delete(key)
+		store.ReportFailure(persist.DomainIndex, persist.Delete, err)
 		if err != nil {
 			return fmt.Errorf("delete index freshness timestamp: %w", err)
 		}
 		return nil
 	}
-	return i.persistHint(key, indexTimestampValue{Unix: ts.UTC().Unix()})
+	return i.persistHint(store, key, indexTimestampValue{Unix: ts.UTC().Unix()})
 }
 
 func (i *index) GetSAMByDN(dn string) string {
@@ -554,7 +565,7 @@ func (i *index) GetSAMByDN(dn string) string {
 
 func (i *index) GetUIDByDN(dn string) uint32 {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "uidNumber")
@@ -578,7 +589,7 @@ func (i *index) GetUIDByDN(dn string) uint32 {
 
 func (i *index) GetGIDByDN(dn string) uint32 {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "gidNumber")
@@ -602,7 +613,7 @@ func (i *index) GetGIDByDN(dn string) uint32 {
 
 func (i *index) GetUserGroupsBySAM(sam string) []uint32 {
 	i.expireHints()
-	if i.store != nil {
+	if store := i.activeStore(); store != nil {
 		return nil
 	}
 	sam = strings.ToLower(strings.TrimSpace(sam))
@@ -623,8 +634,8 @@ func (i *index) GetUserGroupsBySAM(sam string) []uint32 {
 
 func (i *index) samByDNContext(ctx context.Context, dn string) string {
 	i.expireHints()
-	if i.store != nil {
-		record, found, err := i.cacheState.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, i.metrics)
+	if store := i.activeStore(); store != nil {
+		record, found, err := i.cacheState.LoadObjectRecordByDNFromStoreContext(ctx, store, dn, i.metrics)
 		if err == nil && found {
 			return strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"]))
 		}
@@ -641,8 +652,9 @@ func (i *index) samByDNContext(ctx context.Context, dn string) string {
 }
 
 func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string, error) {
+	store := i.activeStore()
 	var names []string
-	err := i.cacheState.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
+	err := i.cacheState.IterateObjectRecordsFromStoreContext(ctx, store, func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != i.dnsDomain {
 			return nil
 		}

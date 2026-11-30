@@ -10,7 +10,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
-	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -75,7 +74,7 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 		// Keep the live reply for the caller, but do not cache an incomplete search.
 		return sr, nil
 	}
-	if persist.Global() != nil && !noAttributes && !s.noCacheWrites {
+	if s.cacheWriter.State.ActiveStore() != nil && !noAttributes && !s.noCacheWrites {
 		var entries []*ldap.Entry
 		for _, entry := range sr.Entries {
 			if entry == nil || entry.DN == "" {
