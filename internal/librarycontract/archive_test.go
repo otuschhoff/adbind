@@ -79,6 +79,26 @@ func checkArchiveModules(t *testing.T, proxy archiveProxy, directory string, app
 	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "tidy", "-diff")
 }
 
+func TestSDKRootDSEArchiveConsumer(t *testing.T) {
+	if os.Getenv("ADBIND_LIBRARY_ARCHIVES") != "1" {
+		t.Skip("explicit offline archive gate; prepare upstream module archives first")
+	}
+	proxy := prepareArchiveProxy(t)
+	proxy.cache = filepath.Join(t.TempDir(), "empty-module-cache")
+	consumer := t.TempDir()
+	fixtures, err := os.ReadFile(filepath.Join(proxy.root, "ad", "directory", "rootdse_test.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeArchiveFile(t, filepath.Join(consumer, "rootdse_test.go"), fixtures)
+	writeArchiveFile(t, filepath.Join(consumer, "go.mod"), []byte(
+		"module example.test/rootdse-consumer\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
+	env := proxy.environment(runtime.GOOS)
+	archiveCommand(t, consumer, env, "mod", "tidy")
+	checkArchiveModules(t, proxy, consumer, false)
+	archiveCommand(t, consumer, env, "test", "-mod=readonly", "-count=1", ".")
+}
+
 func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 	if os.Getenv("ADBIND_LIBRARY_ARCHIVES") != "1" {
 		t.Skip("explicit L7 offline archive gate; prepare upstream module archives first")
@@ -102,6 +122,7 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+
 				found := false
 				owner := map[string]string{
 					"discovery": "discovery", "kerberos": "kerberos", "ldap": "directory",

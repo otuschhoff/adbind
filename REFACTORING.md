@@ -443,6 +443,41 @@ literal values as the baseline.
 Revert the RP2 commit to restore local spellings. No release, live AD
 check, native Windows qualification, or RP3/RP4 read adoption was performed.
 
+#### RP3 RootDSE implementation receipt
+
+Baseline: `db1e33c3dcae6f2c7372e7b5ac8de7fbff004670`, Go 1.26.11,
+Linux amd64. The approved additive SDK surface is
+[`RootDSEMetadata`, `DecodeRootDSE`, and `ReadRootDSE`](ad/directory/rootdse.go).
+The decoder requires a default naming context, allows the other projected
+attributes to be absent, and rejects malformed, ambiguous, or incomplete
+projected values without returning partial results. The reader sends one
+search through the supplied owner, preserves search causes, and refuses a
+success after observing cancellation. Neither helper establishes server
+identity or domain authority. The raw helper shares only request construction;
+ordinary and raced SDK callers, Windows join, and SSPI remain on their old paths.
+
+The public fixtures check exact request shape and call counts, rejection and
+cancellation, and ownership after mutating source bytes and a returned slice.
+On the existing protected TLS fixture, adding the typed read adds exactly one
+LDAP search and no new connection. RootDSE has no GUID/SID fields; binary
+identity projection is a separate machine-account follow-up.
+
+Offline checks: `go -C ad test -short ./...`, `go -C ad test -short -race ./...`,
+eight shuffled focused RootDSE race runs, SDK vet, Linux/Windows amd64 SDK
+builds, Windows directory test compilation, and configured diff lint passed.
+The [archive gate](ad/README.md#offline-candidate-archives-and-release-checklist)
+(`make sdk-archive-check`) passed, including the public fixtures run in a
+separate module with an ordinary SDK requirement, no replacement, and an
+empty cache populated from the private candidate proxy.
+The root `librarycontract` short run reproduced
+`TestDNSCompatibleExportedSurface` on both build contexts at the clean
+baseline (missing expected site refresh declaration); it passed with that one
+test excluded. The Windows join, SSPI, and release-package short suites passed.
+
+Rollback: revert this commit. No daemon adopter, live AD test, native Windows
+execution, or public SDK release was part of this unit. RP4 still requires
+adapter-specific parity and separate authorization if publication is needed.
+
 ### RP5–RP6: Deliver measured allocation reductions
 
 - **RP5:** start in `pkg/domain` with one profile-supported change, such as

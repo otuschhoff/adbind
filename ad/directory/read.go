@@ -169,15 +169,7 @@ func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {
 	if ctx == nil || searcher == nil {
 		return nil, fmt.Errorf("directory metadata inputs required")
 	}
-	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=*)",
-		[]string{
-			schema.RootDSEDefaultNamingContext,
-			schema.RootDSEConfigurationNamingContext,
-			schema.RootDSERootDomainNamingContext,
-			schema.RootDSEDNSHostName,
-			schema.RootDSESupportedControl,
-		}, nil)
-	entries, err := searcher.Search(ctx, request)
+	entries, err := searcher.Search(ctx, rootDSERequest())
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the searcher's result code and error identity.
 	}
@@ -185,4 +177,18 @@ func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {
 		return nil, ErrMalformed
 	}
 	return ownedEntry(entries[0]), nil
+}
+
+func rootDSERequest() *ldap.SearchRequest {
+	const sizeLimit = 2
+	return ldap.NewSearchRequest(
+		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, sizeLimit, 0, false, "(objectClass=*)",
+		[]string{
+			schema.RootDSEDefaultNamingContext,
+			schema.RootDSEConfigurationNamingContext,
+			schema.RootDSERootDomainNamingContext,
+			schema.RootDSEDNSHostName,
+			schema.RootDSESupportedControl,
+		}, nil,
+	)
 }
