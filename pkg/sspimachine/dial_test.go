@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/testcert"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
 
 type pipeDialer struct {
@@ -181,10 +183,7 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		if query < 2 {
 			entry := fakeAccount()
 			if query == 0 {
-				entry = ldap.NewEntry("", map[string][]string{"defaultNamingContext": {"DC=example,DC=test"}, "dnsHostName": {"dc.example.test"}})
-			}
-			if failure == "wrong-root" && query == 0 {
-				entry = ldap.NewEntry("", map[string][]string{"defaultNamingContext": {"DC=other,DC=test"}, "dnsHostName": {"dc.example.test"}})
+				entry = fixtureRootDSE(failure)
 			}
 			if failure == "wrong-account" && query == 1 {
 				entry = ldap.NewEntry("CN=OTHER,DC=example,DC=test", map[string][]string{"sAMAccountName": {"OTHER$"}})
@@ -208,8 +207,8 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		if err != nil {
 			return err
 		}
-		if failure == "wrong-root" || failure == "wrong-account" && query == 1 {
-			return nil
+		if query == 0 && strings.HasPrefix(failure, "root-") || failure == "wrong-account" && query == 1 {
+			break
 		}
 	}
 	// Keep the connection alive until the client explicitly retires its owner.
@@ -218,7 +217,55 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}
+	if err == nil {
+		return errors.New("unexpected LDAP data after the final fixture response")
+	}
 	return err
+}
+
+func fixtureRootDSE(scenario string) *ldap.Entry {
+	const base = "DC=example,DC=test"
+	const host = "dc.example.test"
+	const contextAttribute = "defaultNamingContext"
+	const optionedContext = "defaultNamingContext;binary"
+	const hostAttribute = "dnsHostName"
+	const contextBound = 2048
+	dn := ""
+	attributes := map[string][]string{contextAttribute: {base}, hostAttribute: {host}}
+	switch scenario {
+	case "":
+		// Unrequested attributes are not evidence in this narrow lookup.
+		attributes[optionedContext] = []string{"ignored"}
+		attributes["supportedControl"] = []string{"ignored"}
+		const equivalent = `dc=\65xample,dc=TEST`
+		attributes[contextAttribute] = []string{strings.Repeat(" ", contextBound-len(equivalent)) + equivalent}
+		attributes[hostAttribute] = []string{"DC.EXAMPLE.TEST"}
+	case "root-wrong-host":
+		attributes[hostAttribute] = []string{"other.example.test"}
+	case "root-oversize-host":
+		const oversizeHostCopies = 5
+		attributes[hostAttribute] = []string{strings.Repeat(host, oversizeHostCopies)}
+	case "root-missing-host":
+		delete(attributes, hostAttribute)
+	case "root-duplicate-host":
+		attributes["DNSHostname"] = []string{host}
+	case "root-optioned-only":
+		delete(attributes, contextAttribute)
+		attributes[optionedContext] = []string{base}
+	case "root-wrong-entry-dn":
+		dn = base
+	default:
+		values := map[string][]string{
+			"root-wrong-domain":      {"DC=other,DC=test"},
+			"root-multi-value":       {base, base},
+			"root-malformed-context": {"not-a-dn"},
+			"root-oversize-context":  {strings.Repeat(" ", contextBound+1-len(base)) + base},
+		}
+		if override, ok := values[scenario]; ok {
+			attributes[contextAttribute] = override
+		}
+	}
+	return ldap.NewEntry(dn, attributes)
 }
 
 func checkFixtureDirectorySearch(query int, search *ber.Packet) error {
@@ -305,7 +352,8 @@ func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {
 				done := make(chan error, 1)
 				go func() { done <- serveFakeMachine(server, source, protection, "") }()
 				var owner *Client
-				conn, raw, err := dialWithFactory(t.Context(), opts, url, trust, &pipeDialer{conn: local}, true,
+				dialer := &pipeDialer{conn: local, calls: atomic.Int32{}}
+				conn, raw, err := dialWithFactory(t.Context(), opts, url, trust, dialer, true,
 					func(ctx context.Context, options Options, state *tls.ConnectionState) (*Client, error) {
 						if protection == "tls" && (state == nil || !state.HandshakeComplete || len(state.VerifiedChains) == 0) {
 							t.Error("native context started before verified TLS")
@@ -316,6 +364,9 @@ func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {
 					})
 				if err != nil {
 					t.Fatal(err)
+				}
+				if dialer.calls.Load() != 1 {
+					t.Fatal("expected exactly one physical dial")
 				}
 				if _, identityErr := owner.Identity(); identityErr != nil {
 					t.Fatal("successful machine bind did not confirm identity", identityErr)
@@ -343,7 +394,11 @@ func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {
 }
 
 func TestSSPIMachineBindFailuresNeverExposeConnection(t *testing.T) {
-	for _, failure := range []string{"premature-success", "tamper-offer", "negative-final", "wrong-root", "wrong-account"} {
+	for _, failure := range []string{
+		"premature-success", "tamper-offer", "negative-final", "wrong-account",
+		"root-wrong-domain", "root-wrong-host", "root-oversize-host", "root-missing-host", "root-duplicate-host",
+		"root-multi-value", "root-malformed-context", "root-optioned-only", "root-oversize-context", "root-wrong-entry-dn",
+	} {
 		t.Run(failure, func(t *testing.T) {
 			opts, source := fakeMachine(t)
 			local, remote := net.Pipe()
@@ -360,12 +415,19 @@ func TestSSPIMachineBindFailuresNeverExposeConnection(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() { done <- serveFakeMachine(remote, source, "gss_seal", failure) }()
-			conn, raw, err := dialWithFactory(t.Context(), opts, "ldap://dc.example.test", nil, &pipeDialer{conn: local}, true,
+			dialer := &pipeDialer{conn: local, calls: atomic.Int32{}}
+			conn, raw, err := dialWithFactory(t.Context(), opts, "ldap://dc.example.test", nil, dialer, true,
 				func(ctx context.Context, opts Options, state *tls.ConnectionState) (*Client, error) {
 					return acquire(ctx, opts, state, source)
 				})
-			if conn != nil || raw != nil || err == nil || source.session.closeCount != 1 {
+			if conn != nil || raw != nil || err == nil || source.session.closeCount != 1 || dialer.calls.Load() != 1 {
 				t.Fatal("failed machine bind exposed connection or retained owner", err, source.session.closeCount)
+			}
+			if strings.HasPrefix(failure, "root-") {
+				var protection *ldaptransport.ProtectionError
+				if !errors.As(err, &protection) || protection.Host != opts.DC {
+					t.Fatal("RootDSE failure lost protection classification or endpoint", err)
+				}
 			}
 			if err := <-done; err != nil {
 				t.Fatal(err)
