@@ -976,6 +976,12 @@ existing SDK pin. These are the same underlying types and error values.
 Raw dialing, binding, frame handling, and trust diagnostics still use
 the transport bridge; this change does not adopt the SDK session owner.
 
+The SDK now exposes diagnostic-aware constructors for both file-backed
+and supplied-PEM trust snapshots. The daemon can move its trust loading
+and reload callers after a release contains these APIs. Keep its warning
+callbacks and error context, and leave session ownership and raw dialing
+on their existing paths.
+
 ### F6 / P1: Offline checks do not close release qualification
 
 External qualification (R9/Phase 20) remains independent. Track exact source,

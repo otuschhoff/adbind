@@ -72,6 +72,20 @@ func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
 	return transport.NewTrustFromPEM(policy, body) //nolint:wrapcheck // Preserve the underlying trust error.
 }
 
+// NewTrustWithDiagnostics loads the host trust snapshot and any configured CA
+// file. It reports optional host trust warnings synchronously to warnf, which
+// may be nil and is not retained. Fatal loading errors are returned.
+func NewTrustWithDiagnostics(policy TrustPolicy, warnf func(format string, args ...any)) (*Trust, error) {
+	return transport.NewTrustWithDiagnostics(policy, warnf) //nolint:wrapcheck // Preserve the underlying trust error.
+}
+
+// NewTrustFromPEMWithDiagnostics loads the host trust snapshot and uses body
+// instead of opening the policy's CA file. Warnings have the same callback
+// contract as [NewTrustWithDiagnostics].
+func NewTrustFromPEMWithDiagnostics(policy TrustPolicy, body []byte, warnf func(format string, args ...any)) (*Trust, error) {
+	return transport.NewTrustFromPEMWithDiagnostics(policy, body, warnf) //nolint:wrapcheck // Preserve the underlying trust error.
+}
+
 // SecurityContext is a scoped binder operation, never a shared credential client.
 type SecurityContext interface {
 	transport.MachineClient
