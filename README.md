@@ -11,9 +11,10 @@ decisions, code-review findings, and consolidated refactoring roadmap.
 Operational instructions and qualification boundaries are in
 [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md).
 
-The [Linux query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md) proposes
-source-verified winbind/SSSD identity adapters, other Linux query socket
-coverage, shared query/cache mappings and LLM-executable implementation phases.
+The [Linux query protocol design history](LINUX_QUERY_PROTOCOL_DESIGN.md)
+records the source-verified query profiles and qualification evidence. The
+[central refactoring plan](REFACTORING.md#linux-query-contracts-and-qualification)
+owns follow-up work.
 LQ01-LQ05 implement shared semantics, owned multi-endpoint lifecycle and opt-in
 native winbind identity/domain/DC and SSSD NSS/idmap queries for eight exact
 frozen client/ABI tuples on Linux amd64, including 32-bit NSS/libwbclient callers.
@@ -1769,7 +1770,9 @@ sudo chmod 775 /var/run/samba/winbindd
 
 ## Implementation
 
-The [Go SDK/library separation](GO_LIBRARY_DESIGN.md) owns the phased migration.
+The [central refactoring plan](REFACTORING.md#ad-sdk-boundaries-and-consumer-status)
+owns SDK follow-up work. [Go SDK/library separation](GO_LIBRARY_DESIGN.md)
+preserves links to the original migration and qualification evidence.
 L0 freezes contracts and verifies the canonical LDAP dependency; L1 establishes
 the independent SDK module, shared work, diagnostics and dual-module gates.
 L2 implements instance-owned discovery and optional Netlogon without importing
@@ -1977,7 +1980,7 @@ adbind/
 ├── test/go.mod               # Historical live/trace boundary, excluded from root archives
 ├── config.yaml.example       # Sample application configuration
 ├── go.mod                    # Application module; unpublished ./ad bootstrap
-├── GO_LIBRARY_DESIGN.md       # SDK migration decisions, qualification and next phases
+├── GO_LIBRARY_DESIGN.md       # Historical SDK migration links
 ├── REFACTORING.md             # Consolidated project-wide backlog
 └── README.md                 # Product, configuration and development entry points
 ```
