@@ -92,7 +92,7 @@ func TestEveryMissingOrInvalidDeliveryFileRefused(t *testing.T) {
 				if testErr != nil {
 					t.Fatal(testErr)
 				}
-				if verifyErr := VerifyDelivery(filepath.Join("..", ".."), dir, "v1.2.3"); verifyErr == nil ||
+				if verifyErr := VerifyDelivery(nil, filepath.Join("..", ".."), dir, "v1.2.3"); verifyErr == nil ||
 					!strings.Contains(verifyErr.Error(), name) {
 					t.Fatal("did not identify individually invalid delivery file", name, verifyErr)
 				}
@@ -380,7 +380,7 @@ func TestProductionDelivery(t *testing.T) {
 			t.Fatal(writeErr)
 		}
 	}
-	if verifyErr := VerifyDelivery(source, dir, version); verifyErr != nil {
+	if verifyErr := VerifyDelivery(nil, source, dir, version); verifyErr != nil {
 		t.Fatal(verifyErr)
 	}
 	before, beforeReadErr := fixture.ReadFile("SHA256SUMS")
@@ -391,11 +391,11 @@ func TestProductionDelivery(t *testing.T) {
 		if renameErr := fixture.Rename(name, name+".held"); renameErr != nil {
 			t.Fatal(renameErr)
 		}
-		if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil || !strings.Contains(verifyErr.Error(), name) {
+		if verifyErr := VerifyDelivery(nil, source, dir, version); verifyErr == nil || !strings.Contains(verifyErr.Error(), name) {
 			t.Fatal("incomplete real release accepted", name, verifyErr)
 		}
 		if name != "SHA256SUMS" {
-			if finalizeErr := FinalizeDelivery(source, dir, version); finalizeErr == nil {
+			if finalizeErr := FinalizeDelivery(nil, source, dir, version); finalizeErr == nil {
 				t.Fatal("incomplete real release finalized", name)
 			}
 			got, readErr := fixture.ReadFile("SHA256SUMS")
@@ -422,11 +422,11 @@ func TestProductionDelivery(t *testing.T) {
 		if writeErr := fixture.WriteFile("SHA256SUMS", body, 0o600); writeErr != nil {
 			t.Fatal(writeErr)
 		}
-		if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil {
+		if verifyErr := VerifyDelivery(nil, source, dir, version); verifyErr == nil {
 			t.Fatal("corrupt/extra/duplicate outer checksums accepted")
 		}
 	}
-	if finalizeErr := FinalizeDelivery(source, dir, version); finalizeErr != nil {
+	if finalizeErr := FinalizeDelivery(nil, source, dir, version); finalizeErr != nil {
 		t.Fatal(finalizeErr)
 	}
 	after, afterReadErr := fixture.ReadFile("SHA256SUMS")
@@ -456,7 +456,7 @@ func TestProductionDelivery(t *testing.T) {
 	if writeErr := fixture.WriteFile("adctl", modified, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	if verifyErr := VerifyDelivery(source, dir, version); verifyErr == nil ||
+	if verifyErr := VerifyDelivery(nil, source, dir, version); verifyErr == nil ||
 		!strings.Contains(verifyErr.Error(), "differs from the raw Linux amd64 executable") {
 		t.Fatal("valid but different raw executable accepted", verifyErr)
 	}

@@ -44,6 +44,8 @@ type installation struct {
 }
 
 type nativeInstall struct {
+	logger *logging.Logger
+
 	plan          *Plan
 	manager       *mgr.Mgr
 	service       *mgr.Service
@@ -80,7 +82,7 @@ func instancePaths(name string) (windowsplatform.Paths, error) {
 
 // Enable only uses trusted known-folder roots. A nondefault name selects a
 // distinct sibling installation, never an arbitrary directory to ACL-repair.
-func Enable(ctx context.Context, opts Options) (Result, error) {
+func Enable(ctx context.Context, appLogger *logging.Logger, opts Options) (Result, error) {
 	if opts.Name == "" {
 		opts.Name = "adbind"
 	}
@@ -94,10 +96,10 @@ func Enable(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return enableNative(ctx, opts, paths, nil)
+	return enableNative(ctx, appLogger, opts, paths, nil)
 }
 
-func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths, after func(string) error) (_ Result, err error) {
+func enableNative(ctx context.Context, appLogger *logging.Logger, opts Options, paths windowsplatform.Paths, after func(string) error) (_ Result, err error) {
 	timeout := opts.Timeout
 	if timeout == 0 {
 		timeout = 30 * time.Second
@@ -128,7 +130,7 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 		}
 		return netutil.ReadPrivateFile(path, limit)
 	}
-	plan, err := Prepare(opts, paths, shortName, read)
+	plan, err := Prepare(appLogger, opts, paths, shortName, read)
 	if err != nil {
 		return Result{}, err
 	}
@@ -139,7 +141,8 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	}
 	defer func() { err = errors.Join(err, manager.Disconnect()) }()
 	n := &nativeInstall{
-		plan: plan, manager: manager, directories: make(map[string]*windowsplatform.ManagedDirectory),
+		logger: appLogger,
+		plan:   plan, manager: manager, directories: make(map[string]*windowsplatform.ManagedDirectory),
 		requireReady: opts.RequireReady, afterMutation: after,
 		next: installation{
 			Owner: owner, Name: opts.Name, SID: sid, Generation: 1, Files: make(map[string]string),
@@ -425,7 +428,7 @@ func (n *nativeInstall) inspectPreviousFile(path, expected, executable string, c
 	defer clear(body)
 	actual := digest(body)
 	if path == n.plan.Paths.Config {
-		cfg, err := config.ParseConfigPlan(body)
+		cfg, err := config.ParseConfigPlan(n.logger, body)
 		if err != nil {
 			return fmt.Errorf("parse previously installed configuration: %w", err)
 		}

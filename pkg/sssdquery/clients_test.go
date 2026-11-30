@@ -270,7 +270,7 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	current.Store(responder)
 	path := "/var/lib/sss/pipes/nss"
 	prepareStockClientDirectories(t, true)
-	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
+	endpoints, err := server.PrepareQueryEndpoints(nil, []server.QueryEndpoint{{
 		Name: "sss", Kind: "sssd-nss", Profile: id, Path: path, Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error { return current.Load().Serve(ctx, conn) }},
 	}},

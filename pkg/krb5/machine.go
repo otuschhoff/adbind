@@ -7,6 +7,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // MachineSecurityContext retains the established LDAP transport contract.
@@ -18,8 +19,8 @@ type MachineSecurityContext interface {
 
 // NewMachineService owns one application generation's shared SDK credential
 // cache. Operations supply their own contexts; Shutdown owns the final drain.
-func NewMachineService(backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
-	return new(Owner).NewMachineService(backend, cfg, kdcOverride)
+func NewMachineService(appLogger *logging.Logger, backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
+	return (&Owner{logger: appLogger}).NewMachineService(backend, cfg, kdcOverride)
 }
 
 // NewMachineService creates a generation-owned service using this owner's topology.
@@ -49,8 +50,8 @@ func (s *Service) ValidateMachineConfig(cfg Config, kdcOverride string) error {
 
 // NewMachineContextService creates an operation-owned credential service.
 // Unsupported backends are rejected before any credentials are acquired.
-func NewMachineContextService(ctx context.Context, backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
-	return new(Owner).NewMachineContextService(ctx, backend, cfg, kdcOverride)
+func NewMachineContextService(ctx context.Context, appLogger *logging.Logger, backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
+	return (&Owner{logger: appLogger}).NewMachineContextService(ctx, backend, cfg, kdcOverride)
 }
 
 // NewMachineContextService creates a bounded machine service using this owner's topology.

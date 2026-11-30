@@ -13,7 +13,7 @@ func TestLDAPMetricsUseRealBackendAggregatesAndOmitDisabledBackend(t *testing.T)
 	if (&Service{}).LDAPMetrics() != nil {
 		t.Fatal("disabled LDAP published fabricated counters")
 	}
-	account, err := domain.New(domain.Config{
+	account, err := domain.New(nil, domain.Config{
 		DNSDomain: "metrics.example.test", KerberosKeytab: "not-opened.keytab",
 		KerberosPrincipal: "METRICS$@METRICS.EXAMPLE.TEST", ExternalInfrastructure: true, LDAPProxyReads: true,
 	})
@@ -25,7 +25,7 @@ func TestLDAPMetricsUseRealBackendAggregatesAndOmitDisabledBackend(t *testing.T)
 			t.Error(closeErr)
 		}
 	}()
-	backend, err := ldapproxy.NewBackend(account)
+	backend, err := ldapproxy.NewBackend(nil, account)
 	if err != nil {
 		t.Fatal(err)
 	}

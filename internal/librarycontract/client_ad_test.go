@@ -29,7 +29,7 @@ func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc stri
 	config := krb5.Config{
 		Keytab: legacy.Keytab, Principal: legacy.Principal, DNSDomain: legacy.Discovery.Domain,
 	}
-	owner, err := krb5.NewMachineService("", config, kdc)
+	owner, err := krb5.NewMachineService(nil, "", config, kdc)
 	if err != nil {
 		t.Fatal(err)
 	}

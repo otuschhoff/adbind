@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/adbind/pkg/join"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 type spnCommandDependencies struct {
@@ -21,8 +22,19 @@ type spnCommandDependencies struct {
 	credentials func(*cobra.Command, *string, *string) error
 }
 
-func newSPNCmd() *cobra.Command {
-	return newSPNCommand(spnCommandDependencies{join.AddSPN, join.ListSPNs, join.DeleteSPN, ensureAdminCredsContext})
+func newSPNCmd(logger *logging.Logger) *cobra.Command {
+	return newSPNCommand(spnCommandDependencies{
+		add: func(ctx context.Context, opts join.AddSPNOptions) (*join.AddSPNResult, error) {
+			return join.AddSPN(ctx, logger, opts)
+		},
+		list: func(ctx context.Context, opts join.ListSPNOptions) (*join.ListSPNResult, error) {
+			return join.ListSPNs(ctx, logger, opts)
+		},
+		del: func(ctx context.Context, opts join.DeleteSPNOptions) (*join.DeleteSPNResult, error) {
+			return join.DeleteSPN(ctx, logger, opts)
+		},
+		credentials: ensureAdminCredsContext,
+	})
 }
 
 func newSPNCommand(input spnCommandDependencies) *cobra.Command {

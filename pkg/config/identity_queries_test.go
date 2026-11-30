@@ -32,7 +32,7 @@ func TestQueryEndpointPlanAdmissionReservationThresholds(t *testing.T) {
 							"service_limits: {max_bytes: %d}\nidentity_queries:\n  enumeration: {enabled: %t}\n"+
 							"  endpoints:\n    - {name: query, enabled: true, kind: %s, path: /run/adbind/query, profile: debian12-amd64%s}\n",
 							global, enumeration, kind, limits)
-						cfg, err := ParseOfflineConfigPlan([]byte(body))
+						cfg, err := ParseOfflineConfigPlan(nil, []byte(body))
 						if (err != nil) != (budget < reservation) {
 							t.Fatal("plan disagrees with required adapter working-set reservation", err)
 						}
@@ -54,7 +54,7 @@ func TestNativeQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
 		body := fmt.Sprintf("domain: {dns_domain: example.test, netbios_name: EXAMPLE}\nwinbind: {enabled: false}\n"+
 			"ldap: {home_dir_base_path: /native-home}\n"+
 			"identity_queries:\n  endpoints:\n    - {name: native, enabled: true, kind: winbind, path: /run/adbind/native, profile: %s}\n", profile.ID())
-		cfg, err := ParseOfflineConfigPlan([]byte(body))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestQueryEndpointPolicyLegacyTranslationAndDisabledDefaults(t *testing.T) {
 		endpoint.Profile != LegacyQueryProfile || endpoint.Mode != "0666" || endpoint.RuntimeGate != "" {
 		t.Fatal("legacy behavior was not preserved", endpoint)
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(queryPolicy("      uid: 123\n      gid: 456\n      limits: {max_workers: 2, io_timeout: 1s}\n")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(queryPolicy("      uid: 123\n      gid: 456\n      limits: {max_workers: 2, io_timeout: 1s}\n")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestQueryEndpointPolicyRejectsAmbiguousOrUnsafeDefinitions(t *testing.T) {
 		"unknown-field":        base + "      take_over: true\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if cfg, err := ParseOfflineConfigPlan([]byte(body)); err == nil {
+			if cfg, err := ParseOfflineConfigPlan(nil, []byte(body)); err == nil {
 				t.Fatal("unsafe/ambiguous policy accepted", cfg.IdentityQueries)
 			}
 		})
@@ -168,13 +168,13 @@ func TestQueryEndpointPolicyRejectsAmbiguousOrUnsafeDefinitions(t *testing.T) {
 	for index := range MaxQueryEndpoints + 1 {
 		body += fmt.Sprintf("    - {name: query-%d, kind: winbind, profile: native-test, path: /run/adbind/query/%d}\n", index, index)
 	}
-	if _, err := ParseOfflineConfigPlan([]byte(body)); err == nil {
+	if _, err := ParseOfflineConfigPlan(nil, []byte(body)); err == nil {
 		t.Fatal("unbounded endpoint count")
 	}
 }
 
 func TestQueryEndpointPolicyRequiresRestartForEveryEndpointSurface(t *testing.T) {
-	current, err := ParseOfflineConfigPlan([]byte(queryPolicy("      uid: 123\n      gid: 456\n")))
+	current, err := ParseOfflineConfigPlan(nil, []byte(queryPolicy("      uid: 123\n      gid: 456\n")))
 	if err != nil {
 		t.Fatal(err)
 	}

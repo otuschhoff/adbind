@@ -8,11 +8,12 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
 )
 
-func startMachineServer(t testing.TB, m *Machine, host string, handler func(*ber.Packet, string) []byte) *Server {
-	return startProtocolServer(t, host, func(s *Server, raw net.Conn, certificate tls.Certificate) {
+func startMachineServer(appLogger *logging.Logger, t testing.TB, m *Machine, host string, handler func(*ber.Packet, string) []byte) *Server {
+	return startProtocolServer(appLogger, t, host, func(s *Server, raw net.Conn, certificate tls.Certificate) {
 		session := machineServerSession{conn: raw, server: s, machine: m}
 		request := session.firstRequest(certificate)
 		for request != nil {

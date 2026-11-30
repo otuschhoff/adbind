@@ -21,7 +21,7 @@ import (
 
 func prepare(t *testing.T, address string, trusted bool) *Server {
 	t.Helper()
-	s, err := Prepare(config.EffectiveListener{Address: address, Transports: []string{"tcp"}, TrustedLocal: trusted},
+	s, err := Prepare(nil, config.EffectiveListener{Address: address, Transports: []string{"tcp"}, TrustedLocal: trusted},
 		config.EffectiveLDAPProxy{SearchBases: []string{"DC=example,DC=test"}, AllowedAttributes: []string{"objectClass", "cn", "member", "sAMAccountName"}},
 		filepath.Join(t.TempDir(), "private"), netutil.Limits{IOTimeout: 2 * time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second})
 	if err != nil {
@@ -40,12 +40,12 @@ func TestCacheScopesSeparateServerPoliciesOnSharedBackend(t *testing.T) {
 	policy := config.EffectiveLDAPProxy{
 		SearchBases: []string{"DC=example,DC=test"}, AllowedAttributes: []string{"cn"}, CacheEnabled: true,
 	}
-	first, err := PrepareWithBackend(listener, policy, filepath.Join(t.TempDir(), "private"), netutil.Limits{}, backend)
+	first, err := PrepareWithBackend(nil, listener, policy, filepath.Join(t.TempDir(), "private"), netutil.Limits{}, backend)
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy.AllowedAttributes = []string{"sn"}
-	second, err := PrepareWithBackend(listener, policy, filepath.Join(t.TempDir(), "private"), netutil.Limits{}, backend)
+	second, err := PrepareWithBackend(nil, listener, policy, filepath.Join(t.TempDir(), "private"), netutil.Limits{}, backend)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,7 @@ func certificateCommand(t *testing.T, path, state string, renew bool, flag strin
 			t.Fatal(err)
 		}
 	}
-	err := manageLinuxLDAPCertificate(cmd, path, state, renew)
+	err := manageLinuxLDAPCertificate(nil, cmd, path, state, renew)
 	return stdout.Bytes(), stderr.String(), err
 }
 

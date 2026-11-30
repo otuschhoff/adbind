@@ -13,11 +13,11 @@ func TestExternalInfrastructureDiscoveryIsExplicit(t *testing.T) {
 		if follow {
 			dnsDomain = "live-generation-w14.test"
 		}
-		routing := dcrouter.NewOwner()
+		routing := dcrouter.NewOwner(nil)
 		live := routing.GetDomainRouter(dnsDomain)
 		live.UpdateDomainSRV([]*net.SRV{{Target: "dc.old.test.", Port: 389}},
 			func(string) ([]string, error) { return []string{"192.0.2.1"}, nil })
-		d, err := New(Config{
+		d, err := New(nil, Config{
 			Routing:   routing,
 			DNSDomain: dnsDomain, KerberosKeytab: "fixture.keytab",
 			KerberosPrincipal: "HOST$@EXAMPLE.TEST", ExternalInfrastructure: true, FollowDiscovery: follow,

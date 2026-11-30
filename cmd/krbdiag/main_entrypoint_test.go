@@ -189,7 +189,7 @@ func runEntrypointFailure(
 	discover kdcDiscovery,
 ) string {
 	t.Helper()
-	cmd := newDiagnosticCommand(discover.legacy, discover.tgs)
+	cmd := newDiagnosticCommand(nil, discover.legacy, discover.tgs)
 	args := []string{mode, configFlag, path}
 	if mode == tgsMode {
 		args = append(args, spn)

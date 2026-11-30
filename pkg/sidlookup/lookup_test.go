@@ -23,7 +23,7 @@ func TestMembershipMappingStrictValuesAndSignedness(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%v", groupType, values), func(t *testing.T) {
 				group := ldap.NewEntry("CN=devs,DC=example,DC=test", map[string][]string{"gidNumber": values, "groupType": {groupType}})
 				user := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {group.DN, group.DN}})
-				lookup := NewLookup(membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+				lookup := NewLookup(nil, membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 					if strings.Contains(req.Filter, "sAMAccountName") {
 						return &ldap.SearchResult{Entries: []*ldap.Entry{user}}, nil
 					}
@@ -55,7 +55,7 @@ func TestMembershipRejectsDuplicateGIDsAndPreservesSearchFailures(t *testing.T) 
 	user := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {group.DN, other.DN}})
 	cause := errors.New("directory unavailable")
 	for _, failure := range []string{"duplicate", "membership-search", "reverse-search"} {
-		lookup := NewLookup(membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		lookup := NewLookup(nil, membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			if strings.Contains(req.Filter, "sAMAccountName") {
 				return &ldap.SearchResult{Entries: []*ldap.Entry{user}}, nil
 			}
@@ -106,7 +106,7 @@ func TestSupplementaryGroupReplyMustMatchMemberDN(t *testing.T) {
 				}
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 			})
-			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			gids, err := NewLookup(nil, searcher, "DC=example,DC=test", "").GetUserGroups("alice")
 			if calls != tt.wantCalls {
 				t.Errorf("searches = %d, want %d", calls, tt.wantCalls)
 			}
@@ -146,7 +146,7 @@ func TestSupplementaryGroupsRejectInvalidMemberDNBeforeSearch(t *testing.T) {
 				}
 				return &ldap.SearchResult{Entries: nil, Referrals: nil, Controls: nil}, nil
 			})
-			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			gids, err := NewLookup(nil, searcher, "DC=example,DC=test", "").GetUserGroups("alice")
 			if calls != 1 {
 				t.Errorf("searches = %d, want only the initial user search", calls)
 			}
@@ -190,7 +190,7 @@ func TestSupplementaryGroupsRejectRangedGroupAttributes(t *testing.T) {
 				}
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 			})
-			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			gids, err := NewLookup(nil, searcher, "DC=example,DC=test", "").GetUserGroups("alice")
 			if calls != 2 {
 				t.Errorf("searches = %d, want 2", calls)
 			}
@@ -236,7 +236,7 @@ func TestSupplementaryGroupsRejectAmbiguousGroupType(t *testing.T) {
 				}
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 			})
-			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			gids, err := NewLookup(nil, searcher, "DC=example,DC=test", "").GetUserGroups("alice")
 			if calls != 2 {
 				t.Errorf("searches = %d, want 2", calls)
 			}
@@ -280,7 +280,7 @@ func TestSupplementaryGroupsRejectMalformedGroupType(t *testing.T) {
 				}
 				return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 			})
-			gids, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+			gids, err := NewLookup(nil, searcher, "DC=example,DC=test", "").GetUserGroups("alice")
 			if calls != 2 {
 				t.Errorf("searches = %d, want 2", calls)
 			}
@@ -319,7 +319,7 @@ func TestSupplementaryGroupsDeduplicateEquivalentMemberDNs(t *testing.T) {
 		calls++
 		return &ldap.SearchResult{Entries: []*ldap.Entry{entry}, Referrals: nil, Controls: nil}, nil
 	})
-	got, err := NewLookup(searcher, "DC=example,DC=test", "").GetUserGroups("alice")
+	got, err := NewLookup(nil, searcher, "DC=example,DC=test", "").GetUserGroups("alice")
 	if err != nil || len(got) != 1 || got[0] != gid {
 		t.Errorf("groups = %v, error = %v; want [%d]", got, err, gid)
 	}
@@ -398,7 +398,7 @@ func TestGetUserGroupsFiltersDistributionAndDeduplicates(t *testing.T) {
 	searcher.results["(&(objectClass=group)(gidNumber=50004))"] = searcher.results[secFilter]
 	searcher.results["(&(objectClass=group)(gidNumber=50006))"] = searcher.results[sec2Filter]
 
-	lookup := NewLookup(searcher, baseDN, "")
+	lookup := NewLookup(nil, searcher, baseDN, "")
 	gids, err := lookup.GetUserGroups(username)
 	if err != nil {
 		t.Fatalf("GetUserGroups returned error: %v", err)
@@ -443,7 +443,7 @@ func TestGetUserSIDsBySIDUsesBaseDNTokenGroupsLookup(t *testing.T) {
 		},
 	}
 
-	lookup := NewLookup(searcher, baseDN, "")
+	lookup := NewLookup(nil, searcher, baseDN, "")
 	sids, err := lookup.GetUserSIDsBySID(targetSID)
 	if err != nil {
 		t.Fatalf("GetUserSIDsBySID returned error: %v", err)
@@ -516,7 +516,7 @@ func TestGetUserAliasSIDsBySIDFiltersDomainLocalSecurityGroups(t *testing.T) {
 		},
 	}
 
-	lookup := NewLookup(searcher, baseDN, "")
+	lookup := NewLookup(nil, searcher, baseDN, "")
 	aliases, err := lookup.GetUserAliasSIDsBySID(targetSID)
 	if err != nil {
 		t.Fatalf("GetUserAliasSIDsBySID returned error: %v", err)

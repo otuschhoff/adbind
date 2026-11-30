@@ -57,6 +57,7 @@ const (
 )
 
 type linuxRuntimeOptions struct {
+	StartupLogger                                         *logging.Logger
 	Routing                                               *dcrouter.Owner
 	StateDirectory, ObserveAddress, RecordSocketDirectory string
 	Source                                                reconfigure.Source
@@ -107,7 +108,6 @@ type linuxEngine struct {
 	cancel            context.CancelFunc
 	lock              *os.File
 	logger            *logging.Logger
-	restore           func() error
 	stores            *persist.Owner
 	routing           *dcrouter.Owner
 	releaseTopology   func()
@@ -146,19 +146,9 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err != nil {
 		return nil, err
 	}
-	health := new(persist.HealthTracker)
-	stores := new(persist.Owner)
-	if opts.Routing == nil {
-		opts.Routing = dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
-	}
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
-		persistenceHealth: health,
-		stores:            stores,
-		routing:           opts.Routing,
-		ldapCache:         ldapcache.NewState(stores),
-		metrics:           stats.NewCollector(health, stores.Active),
-		watchDone:         make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
+		watchDone: make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
 	}
 	engine.ctx, engine.cancel = context.WithCancel(ctx)
 	defer func() {
@@ -171,6 +161,14 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err = engine.bindRuntime(cfg, settings, opts); err != nil {
 		return nil, err
 	}
+	engine.persistenceHealth = persist.NewHealthTracker(engine.logger)
+	engine.stores = persist.NewOwner(engine.logger)
+	engine.routing = opts.Routing
+	if engine.routing == nil {
+		engine.routing = dcrouter.NewOwnerWithLoopGuard(engine.logger, new(netutil.LoopGuard))
+	}
+	engine.ldapCache = ldapcache.NewState(engine.logger, engine.stores)
+	engine.metrics = stats.NewCollector(engine.logger, engine.persistenceHealth, engine.stores.Active)
 	if err = engine.openPersistentCache(); err != nil {
 		return nil, err
 	}
@@ -246,13 +244,9 @@ func (engine *linuxEngine) bindRuntime(cfg *config.Config, settings config.Linux
 	}
 	engine.activated = len(engine.activations) != 0
 	var err error
-	engine.logger, err = settings.Proxy.Logging.NewLogger(opts.Logger)
+	engine.logger, err = settings.Proxy.Logging.NewLogger(opts.StartupLogger, opts.Logger)
 	if err != nil {
 		return fmt.Errorf("initialize Linux engine logger: %w", err)
-	}
-	engine.restore, err = logging.BindDefault(engine.logger)
-	if err != nil {
-		return fmt.Errorf("bind Linux engine default logger: %w", err)
 	}
 	return nil
 }
@@ -293,7 +287,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 	if limitsErr != nil {
 		return fmt.Errorf("configure Linux DNS cache limits: %w", limitsErr)
 	}
-	engine.resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+	engine.resolver = dns.NewResolverWithOptions(engine.logger, dns.ResolverOptions{
 		LoopGuard:            engine.routing.LoopGuard(),
 		Metrics:              engine.metrics,
 		Persistence:          engine.stores,
@@ -357,7 +351,7 @@ func (engine *linuxEngine) publishPendingGeneration(cfg *config.Config, opts lin
 		LDAPStateDirectory: filepath.Join(engine.state, "ldap"), ServeLDAP: engine.manager.ServeLDAP,
 	}
 	var err error
-	engine.proxy, err = proxylisteners.Start(engine.ctx, cfg, forwarders, opts.Listeners)
+	engine.proxy, err = proxylisteners.Start(engine.ctx, engine.logger, cfg, forwarders, opts.Listeners)
 	if err != nil {
 		return fmt.Errorf("start Linux proxy listeners: %w", err)
 	}
@@ -419,7 +413,7 @@ func (engine *linuxEngine) startAutomount(cfg *config.Config, opts linuxRuntimeO
 func (engine *linuxEngine) startQueryListeners(cfg *config.Config, settings config.LinuxSettings, opts linuxRuntimeOptions) error {
 	if settings.WinbindEnabled {
 		var err error
-		engine.winbind, err = server.NewServerWithLimits(settings.SocketPath, engine.manager, cfg.ServiceLimits, &engine.requestCounters)
+		engine.winbind, err = server.NewServerWithLimits(engine.logger, settings.SocketPath, engine.manager, cfg.ServiceLimits, &engine.requestCounters)
 		if err != nil {
 			return fmt.Errorf("initialize legacy winbind server: %w", err)
 		}
@@ -445,7 +439,7 @@ func (engine *linuxEngine) startQueryListeners(cfg *config.Config, settings conf
 		activated := engine.activations
 		engine.activations = nil
 		var err error
-		engine.queries, err = server.PrepareQueryEndpointsWithAdmission(endpoints, cfg.ServiceLimits, activated, engine.queryWork)
+		engine.queries, err = server.PrepareQueryEndpointsWithAdmission(engine.logger, endpoints, cfg.ServiceLimits, activated, engine.queryWork)
 		if err != nil {
 			return fmt.Errorf("prepare linux identity query listeners: %w", err)
 		}
@@ -775,7 +769,7 @@ func (engine *linuxEngine) pendingGeneration(cfg *config.Config) (reconfigure.Ca
 	}
 	if engine.settings.Proxy.LDAP.Enabled {
 		var err error
-		candidate.LDAP, err = ldapproxy.Prepare(engine.settings.Proxy.LDAP, engine.settings.Proxy.LDAPProxy,
+		candidate.LDAP, err = ldapproxy.Prepare(engine.logger, engine.settings.Proxy.LDAP, engine.settings.Proxy.LDAPProxy,
 			filepath.Join(engine.state, "ldap"), cfg.ServiceLimits)
 		if err != nil {
 			return reconfigure.Candidate{}, fmt.Errorf("prepare pending linux ldap proxy: %w", err)
@@ -1077,9 +1071,6 @@ func (engine *linuxEngine) releaseOwnership(ctx context.Context) {
 	}
 	if engine.stores != nil {
 		engine.closeErr = errors.Join(engine.closeErr, engine.stores.Close())
-	}
-	if engine.restore != nil {
-		engine.closeErr = errors.Join(engine.closeErr, engine.restore())
 	}
 	if engine.logger != nil {
 		engine.closeErr = errors.Join(engine.closeErr, engine.logger.CloseContext(context.Background()))

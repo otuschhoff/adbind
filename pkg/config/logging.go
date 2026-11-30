@@ -13,7 +13,7 @@ import (
 )
 
 // NewLogger is an explicit library owner, not a runtime bootstrap.
-func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logger, error) {
+func (settings EffectiveLogging) NewLogger(startup *logging.Logger, opts logging.Options) (*logging.Logger, error) {
 	if err := settings.validateLoggerOptions(opts); err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logge
 		opts.EventLog = &logging.EventLogOptions{}
 	}
 	if settings.SyslogEnabled {
-		opts.Syslog, err = settings.syslogOptions()
+		opts.Syslog, err = settings.syslogOptions(startup)
 		if err != nil {
 			return nil, fmt.Errorf("configure syslog: %w", err)
 		}
@@ -88,7 +88,7 @@ func (settings EffectiveLogging) isNativeMirror(path string) bool {
 	return settings.NativeLocalEnabled && settings.FileEnabled && path == settings.FilePath
 }
 
-func (settings EffectiveLogging) syslogOptions() (*logging.SyslogOptions, error) {
+func (settings EffectiveLogging) syslogOptions(startup *logging.Logger) (*logging.SyslogOptions, error) {
 	host, err := logging.ValidateSyslogAddress(settings.SyslogAddress)
 	if err != nil {
 		return nil, fmt.Errorf("validate syslog destination: %w", err)
@@ -103,7 +103,7 @@ func (settings EffectiveLogging) syslogOptions() (*logging.SyslogOptions, error)
 		}
 		return opts, nil
 	}
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", CAFile: settings.SyslogCAFile})
+	trust, err := ldaptransport.NewTrust(startup, ldaptransport.Policy{Protection: "tls", CAFile: settings.SyslogCAFile})
 	if err != nil {
 		return nil, fmt.Errorf("configure syslog TLS trust: %w", err)
 	}

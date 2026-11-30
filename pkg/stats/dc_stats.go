@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 type dcOpKey struct {
@@ -332,7 +330,7 @@ func (c *Collector) logDCStatsSnapshot() {
 		return keys[i].Op < keys[j].Op
 	})
 
-	logger := logging.Default()
+	logger := c.logger
 	logger.Infof("[DC-STATS] cumulative averages")
 	logger.Infof("%s", dcStatsHeaderLine("all"))
 	for _, key := range keys {

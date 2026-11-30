@@ -15,17 +15,18 @@ import (
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
 // Wire transfers a started, protected domain to generation-owned forwarding,
 // cache and authentication resources. On error the caller still owns the domain.
-func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string, routing *dcrouter.Owner) (reconfigure.Candidate, error) {
+func Wire(appLogger *logging.Logger, cfg *config.Config, current *domain.Domain, stateDirectory string, routing *dcrouter.Owner) (reconfigure.Candidate, error) {
 	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy settings: %w", err)
 	}
-	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
+	resolver := dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
 		LoopGuard:            routing.LoopGuard(),
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
@@ -33,8 +34,8 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string, rou
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 	})
 	candidate := reconfigure.Candidate{
-		ForwardDNS: dnsForwarder(cfg, current, resolver),
-		ForwardKRB: kerberosForwarder(cfg, current, krb5.NewOwner(krb5.RoutingTopology{Routing: routing})),
+		ForwardDNS: dnsForwarder(appLogger, cfg, current, resolver),
+		ForwardKRB: kerberosForwarder(cfg, current, krb5.NewOwner(appLogger, krb5.RoutingTopology{Routing: routing})),
 	}
 	var backend *ldapproxy.Backend
 	if settings.LDAP.Enabled {
@@ -42,11 +43,11 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string, rou
 		if err != nil {
 			return reconfigure.Candidate{}, fmt.Errorf("resolve LDAP cache policy: %w", err)
 		}
-		backend, err = ldapproxy.NewBackendWithCachePolicy(current, policy)
+		backend, err = ldapproxy.NewBackendWithCachePolicy(appLogger, current, policy)
 		if err != nil {
 			return reconfigure.Candidate{}, fmt.Errorf("create LDAP proxy backend: %w", err)
 		}
-		candidate.LDAP, err = ldapproxy.PrepareWithBackend(settings.LDAP, settings.LDAPProxy, filepath.Join(stateDirectory, "ldap"), cfg.ServiceLimits, backend)
+		candidate.LDAP, err = ldapproxy.PrepareWithBackend(appLogger, settings.LDAP, settings.LDAPProxy, filepath.Join(stateDirectory, "ldap"), cfg.ServiceLimits, backend)
 		if err != nil {
 			backend.Close()
 			return reconfigure.Candidate{}, fmt.Errorf("prepare LDAP proxy: %w", err)
@@ -74,7 +75,7 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string, rou
 }
 
 func dnsForwarder(
-	cfg *config.Config, current *domain.Domain, resolver dns.Resolver,
+	appLogger *logging.Logger, cfg *config.Config, current *domain.Domain, resolver dns.Resolver,
 ) func(context.Context, []byte) ([]byte, error) {
 	return func(ctx context.Context, body []byte) ([]byte, error) {
 		controllers, err := current.GetDNSDCs()
@@ -88,7 +89,7 @@ func dnsForwarder(
 			}
 		}
 		resolver.GetServerTierManager().SetDomainServers(cfg.Domain.DNSDomain, addresses)
-		return dns.QueryWithResolver(ctx, resolver, body)
+		return dns.QueryWithResolver(ctx, appLogger, resolver, body)
 	}
 }
 

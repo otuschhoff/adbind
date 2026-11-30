@@ -9,7 +9,7 @@ import (
 )
 
 func TestProductionSubIDProviderDistinguishesDisabledFromOffline(t *testing.T) {
-	owner, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	owner, err := domain.New(nil, domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func TestProductionSubIDProviderDistinguishesDisabledFromOffline(t *testing.T) {
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{
 			SubIDs: config.QueryDatabaseConfig{Enabled: enabled, Schema: "ipa-subid-ad", BaseDN: "OU=SubIDs,DC=example,DC=test"},
 		}}
-		service, err := NewDomainIdentityQueries(owner, cfg)
+		service, err := NewDomainIdentityQueries(nil, owner, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -31,7 +31,7 @@ func TestProductionSubIDProviderDistinguishesDisabledFromOffline(t *testing.T) {
 		}
 		service.Retire()
 		cfg.IdentityQueries.SubIDs.Schema = "guessed"
-		if _, err := NewDomainIdentityQueries(owner, cfg); err == nil {
+		if _, err := NewDomainIdentityQueries(nil, owner, cfg); err == nil {
 			t.Fatal("invalid source policy accepted")
 		}
 	}

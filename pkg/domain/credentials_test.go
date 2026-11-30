@@ -9,7 +9,7 @@ import (
 
 func TestUnsupportedMachineBackendCannotOwnDomain(t *testing.T) {
 	for _, backend := range []credentialbackend.Kind{credentialbackend.SSPI, "unknown"} {
-		d, err := New(Config{CredentialBackend: backend})
+		d, err := New(nil, Config{CredentialBackend: backend})
 		if d != nil || err == nil || (backend == credentialbackend.SSPI && !errors.Is(err, credentialbackend.ErrUnavailable)) {
 			t.Fatal("unsupported backend created domain resources", backend, err)
 		}

@@ -60,7 +60,7 @@ func TestOfflineReportOutputFailure(t *testing.T) {
 				args = append(args, "--ref-file", path)
 			}
 			var healthy, stderr bytes.Buffer
-			cmd := newCommand()
+			cmd := newCommand(nil)
 			cmd.SetArgs(args)
 			cmd.SetOut(&healthy)
 			cmd.SetErr(&stderr)
@@ -81,7 +81,7 @@ func TestOfflineReportOutputFailure(t *testing.T) {
 				t.Run(tc.name, func(t *testing.T) {
 					out := &reportFaultWriter{match: tc.match, fail: tc.fail}
 					stderr.Reset()
-					cmd := newCommand()
+					cmd := newCommand(nil)
 					cmd.SetArgs(args)
 					cmd.SetOut(out)
 					cmd.SetErr(&stderr)

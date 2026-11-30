@@ -34,7 +34,7 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+	server := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
 		}
@@ -43,7 +43,7 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 		}
 		return ldaptest.Search(packet, ldap.NewEntry("OU=Maps,DC=example,DC=test", map[string][]string{"objectClass": {"organizationalUnit"}}))
 	})
-	client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+	client, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 		Server: server.URL, Dialer: server, Trust: server.Trust, Isolated: true, ProxySearch: true,
 		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: server.KDC,
 	})
@@ -51,7 +51,7 @@ func TestMachineReadLeaseUsesProtectedPoolAndDefersRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	d, err := New(Config{
+	d, err := New(nil, Config{
 		DNSDomain: "machine-lease.example.test", KerberosKeytab: path,
 		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true,
 	})

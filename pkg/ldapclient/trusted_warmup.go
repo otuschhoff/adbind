@@ -24,7 +24,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 		return
 	}
 	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" || c.dnsDomain == "" {
-		logging.Infof("[TRUST-WARMUP] Skipping trusted domain warmup for %s (missing kerberos/joined-domain config)", targetDomain)
+		c.logger.Infof("[TRUST-WARMUP] Skipping trusted domain warmup for %s (missing kerberos/joined-domain config)", targetDomain)
 		return
 	}
 
@@ -39,13 +39,13 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 		}
 
 		fireOnce.Do(func() {
-			logging.Infof("[TRUST-WARMUP] Ready for %s via %s (krbDCs=%d ldapDCs=%d)", targetDomain, trigger, len(krbDCs), len(ldapDCs))
+			c.logger.Infof("[TRUST-WARMUP] Ready for %s via %s (krbDCs=%d ldapDCs=%d)", targetDomain, trigger, len(krbDCs), len(ldapDCs))
 			if err := c.prefetchTrustedDomainLDAPTickets(targetDomain, ldapDCs); err != nil {
-				logging.Infof("[TRUST-WARMUP] LDAP TGS warmup failed for %s: %v", targetDomain, err)
+				c.logger.Infof("[TRUST-WARMUP] LDAP TGS warmup failed for %s: %v", targetDomain, err)
 				return
 			}
 
-			logTrustedLDAPSelection(targetDomain, router)
+			logTrustedLDAPSelection(c.logger, targetDomain, router)
 		})
 	}
 
@@ -66,7 +66,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 	go func() {
 		defer wg.Done()
 		if err := discovery.EnsureDomainDiscovered(c.routing, targetDomain, c.resolver); err != nil {
-			logging.Infof("[TRUST-WARMUP] DiscoverDomain failed for %s: %v", targetDomain, err)
+			c.logger.Infof("[TRUST-WARMUP] DiscoverDomain failed for %s: %v", targetDomain, err)
 		}
 		tryPrefetchTrustedLdap("DiscoverDomain completion")
 	}()
@@ -74,19 +74,19 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 	go func() {
 		defer wg.Done()
 		if _, err := c.ensureTrustedCrossRealmTGT(targetDomain); err != nil {
-			logging.Infof("[TRUST-WARMUP] Cross-realm TGT prefetch failed for %s: %v", targetDomain, err)
+			c.logger.Infof("[TRUST-WARMUP] Cross-realm TGT prefetch failed for %s: %v", targetDomain, err)
 		}
 	}()
 
 	wg.Wait()
 }
 
-func logTrustedLDAPSelection(domain string, router *dcrouter.Router) {
+func logTrustedLDAPSelection(appLogger *logging.Logger, domain string, router *dcrouter.Router) {
 	if selected, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
-		logging.Infof("[TRUST-WARMUP] Selected LDAP DC for %s: %s", domain, selected.FQDN)
+		appLogger.Infof("[TRUST-WARMUP] Selected LDAP DC for %s: %s", domain, selected.FQDN)
 		return
 	}
-	logging.Infof("[TRUST-WARMUP] No LDAP-enabled DC selectable for %s", domain)
+	appLogger.Infof("[TRUST-WARMUP] No LDAP-enabled DC selectable for %s", domain)
 }
 
 func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, error) {
@@ -119,7 +119,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, erro
 
 	if c.debugKrb5 {
 		expiry, _ := krb5Service.GetExpiry(crossRealmSPN)
-		logging.Infof("[KRB5] Warmed cross-realm TGT %s (expires: %s)", crossRealmSPN, FormatKrbExpiry(expiry))
+		c.logger.Infof("[KRB5] Warmed cross-realm TGT %s (expires: %s)", crossRealmSPN, FormatKrbExpiry(expiry))
 	}
 	return targetRealm, nil
 }
@@ -133,7 +133,7 @@ func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs
 
 	seeded := krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
 	if c.debugKrb5 {
-		logging.Infof("[TRUST-WARMUP] Seeded trusted realm %s with %d KRB-enabled DCs", targetRealm, seeded)
+		c.logger.Infof("[TRUST-WARMUP] Seeded trusted realm %s with %d KRB-enabled DCs", targetRealm, seeded)
 	}
 
 	for _, dc := range ldapDCs {
@@ -143,12 +143,12 @@ func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs
 		}
 		ticketSPN := fmt.Sprintf("ldap/%s@%s", host, targetRealm)
 		if _, _, _, err := krb5Service.GetServiceTicket(ticketSPN); err != nil {
-			logging.Infof("[TRUST-WARMUP] Failed TGS prefetch for %s in %s: %v", host, targetDomain, err)
+			c.logger.Infof("[TRUST-WARMUP] Failed TGS prefetch for %s in %s: %v", host, targetDomain, err)
 			continue
 		}
 		if c.debugKrb5 {
 			expiry, _ := krb5Service.GetExpiry(ticketSPN)
-			logging.Infof("[TRUST-WARMUP] Prefetched TGS for %s (expires: %s)", ticketSPN, FormatKrbExpiry(expiry))
+			c.logger.Infof("[TRUST-WARMUP] Prefetched TGS for %s (expires: %s)", ticketSPN, FormatKrbExpiry(expiry))
 		}
 	}
 

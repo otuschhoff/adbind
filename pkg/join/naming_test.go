@@ -35,7 +35,7 @@ func TestLinuxJoinNameBoundariesAndSyntax(t *testing.T) {
 
 func TestLinuxJoinAlternativePreservesActualHostnameAndPasswordBytes(t *testing.T) {
 	for _, hostname := range []string{"LONGER-PHYSICAL-HOST", "LONGER-PHYSICAL-HOST.example.com", "LONGER-PHYSICAL-HOST.other.example"} {
-		opts, err := resolveOptionsContext(t.Context(), Options{
+		opts, err := resolveOptionsContext(t.Context(), nil, Options{
 			Domain: "example.com", ComputerName: "alt",
 			AdminUser: "admin", AdminPassword: " \tadmin password \t ", ComputerPassword: " \tmachine password \t ",
 		}, func() (string, error) { return hostname, nil })
@@ -60,16 +60,16 @@ func TestLinuxJoinAlternativePreservesActualHostnameAndPasswordBytes(t *testing.
 
 func TestLinuxJoinInvalidNamePrecedesSecretsAndDiscovery(t *testing.T) {
 	overlong := func() (string, error) { return "ABCDEFGHIJKLMNOP.example.com", nil }
-	if _, err := resolveOptionsContext(t.Context(), Options{}, overlong); !errors.Is(err, ErrComputerNameTooLong) {
+	if _, err := resolveOptionsContext(t.Context(), nil, Options{}, overlong); !errors.Is(err, ErrComputerNameTooLong) {
 		t.Fatal("overlong name reached missing-secret/discovery work", err)
 	}
 	unavailable := func() (string, error) { return "", errors.New("hostname fixture failure") }
-	if _, err := resolveOptionsContext(t.Context(), Options{}, unavailable); err == nil || !strings.Contains(err.Error(), "read hostname") {
+	if _, err := resolveOptionsContext(t.Context(), nil, Options{}, unavailable); err == nil || !strings.Contains(err.Error(), "read hostname") {
 		t.Fatal("hostname failure was silent", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Run(ctx, Options{}); !errors.Is(err, context.Canceled) {
+	if _, err := Run(ctx, nil, Options{}); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled operation reached hostname/credentials/discovery", err)
 	}
 }

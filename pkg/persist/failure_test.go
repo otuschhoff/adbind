@@ -14,7 +14,7 @@ import (
 
 func openFailureTestStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestCorruptJSONPreservesCauseAndExpiredDataRemainsAMiss(t *testing.T) {
 }
 
 func TestClosedStoreOperationsReturnErrors(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

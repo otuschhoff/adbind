@@ -18,7 +18,7 @@ func accessPlan(access string) string {
 
 func TestQueryAccessDefaultsAndIndependentExplicitPermissions(t *testing.T) {
 	for _, access := range []string{"{}", "{ssh: {}, sudo: {}, infopipe: {}}", "{ssh: {allowed_uids: []}}"} {
-		cfg, err := ParseOfflineConfigPlan([]byte(accessPlan(access)))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(accessPlan(access)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func TestQueryAccessDefaultsAndIndependentExplicitPermissions(t *testing.T) {
 			t.Fatal("access declaration enabled a provider/listener")
 		}
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(accessPlan("{ssh: {allowed_uids: [1001]}, sudo: {allowed_uids: [0]}, infopipe: {allowed_uids: [1002, 4294967294]}}")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(accessPlan("{ssh: {allowed_uids: [1001]}, sudo: {allowed_uids: [0]}, infopipe: {allowed_uids: [1002, 4294967294]}}")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +84,12 @@ func TestQueryAccessRejectsUnsafeYAMLAndProgrammaticPolicies(t *testing.T) {
 		"merge": "{ssh: {<<: {allowed_uids: [0]}}}",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := ParseOfflineConfigPlan([]byte(accessPlan(access))); err == nil {
+			if _, err := ParseOfflineConfigPlan(nil, []byte(accessPlan(access))); err == nil {
 				t.Fatal("unsafe caller access accepted", access)
 			}
 		})
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(accessPlan("{}")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(accessPlan("{}")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +120,14 @@ func TestQueryAccessRejectsUnsafeYAMLAndProgrammaticPolicies(t *testing.T) {
 		uids[index] = fmt.Sprint(index)
 	}
 	for count, accepted := range map[int]bool{queryaccess.MaxAllowedUIDs: true, queryaccess.MaxAllowedUIDs + 1: false} {
-		if _, err := ParseOfflineConfigPlan([]byte(accessPlan("{ssh: {allowed_uids: [" + strings.Join(uids[:count], ",") + "]}}"))); (err == nil) != accepted {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(accessPlan("{ssh: {allowed_uids: ["+strings.Join(uids[:count], ",")+"]}}"))); (err == nil) != accepted {
 			t.Fatal("incorrect allowlist capacity boundary", count, err)
 		}
 	}
 }
 
 func TestQueryAccessAbsentSectionDoesNotGrantRoot(t *testing.T) {
-	cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n"))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestQueryAccessAbsentSectionDoesNotGrantRoot(t *testing.T) {
 }
 
 func TestQueryAccessPlanningSnapshotAndRestartIsolation(t *testing.T) {
-	cfg, err := ParseOfflineConfigPlan([]byte(accessPlan("{ssh: {allowed_uids: [1001]}, sudo: {allowed_uids: [0]}, infopipe: {allowed_uids: [1002]}}")))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(accessPlan("{ssh: {allowed_uids: [1001]}, sudo: {allowed_uids: [0]}, infopipe: {allowed_uids: [1002]}}")))
 	if err != nil {
 		t.Fatal(err)
 	}

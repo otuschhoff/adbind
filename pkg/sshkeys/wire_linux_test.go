@@ -64,7 +64,7 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 			_, text := testKey(t, 4)
 			var pages atomic.Int32
 			var hostRead atomic.Bool
-			server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+			server := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 				if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 					return nil
 				}
@@ -162,7 +162,7 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+			client, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 				Server: server.URL, Dialer: server, Trust: trust, Protection: protection, Isolated: true,
 				ProxySearch: true, DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: server.KDC,
 			})
@@ -177,7 +177,7 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 				if host {
 					read = ReadHosts
 				}
-				records, err := read(t.Context(), protectedSession{client}, sourceBase)
+				records, err := read(t.Context(), nil, protectedSession{client}, sourceBase)
 				if err != nil || len(records) != 260 || len(records[0].Keys) != 1 {
 					t.Fatal("protected census incomplete", len(records), err)
 				}

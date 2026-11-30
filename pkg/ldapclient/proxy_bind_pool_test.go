@@ -14,7 +14,7 @@ import (
 
 func TestProxyBindNeverRebindsOrClosesTheExistingMachineConnection(t *testing.T) {
 	var machineBinds, userBinds atomic.Int32
-	server := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 			name, _, err := ldaptest.BindPassword(packet)
 			if err != nil {

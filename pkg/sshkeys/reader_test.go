@@ -118,7 +118,7 @@ func TestSSHProtectedSourcesPublicOnlyKeylessAndComputerIsolation(t *testing.T) 
 			entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{Name: "msSFU30Aliases", Values: []string{"alias.example.test"}})
 		}
 		session := &sourceSession{host: host, entries: []*ldap.Entry{entry}}
-		records, err := read(t.Context(), session, sourceBase)
+		records, err := read(t.Context(), nil, session, sourceBase)
 		if err != nil || len(records) != 1 || len(records[0].Keys) != 1 || session.scans != 2 {
 			t.Fatal(records, err, session.scans)
 		}
@@ -127,11 +127,11 @@ func TestSSHProtectedSourcesPublicOnlyKeylessAndComputerIsolation(t *testing.T) 
 			t.Fatal("source projection not detached")
 		}
 		session = &sourceSession{host: host, entries: []*ldap.Entry{sourceEntry(name, host)}}
-		records, err = read(t.Context(), session, sourceBase)
+		records, err = read(t.Context(), nil, session, sourceBase)
 		if err != nil || len(records) != 1 || len(records[0].Keys) != 0 {
 			t.Fatal("keyless object lost", records, err)
 		}
-		records, err = read(t.Context(), &sourceSession{host: host}, sourceBase)
+		records, err = read(t.Context(), nil, &sourceSession{host: host}, sourceBase)
 		if err != nil || len(records) != 0 {
 			t.Fatal("complete empty source", records, err)
 		}
@@ -142,7 +142,7 @@ func TestSSHProtectedSourcesPublicOnlyKeylessAndComputerIsolation(t *testing.T) 
 			attribute.Values = []string{"top", "user", "computer"}
 		}
 	}
-	records, err := ReadUsers(t.Context(), &sourceSession{entries: []*ldap.Entry{computer}}, sourceBase)
+	records, err := ReadUsers(t.Context(), nil, &sourceSession{entries: []*ldap.Entry{computer}}, sourceBase)
 	if err != nil || len(records) != 0 {
 		t.Fatal("computer key leaked through user inheritance", records, err)
 	}
@@ -200,7 +200,7 @@ func TestSSHSourceFailuresNeverCertifyAbsence(t *testing.T) {
 			case "private-field":
 				entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{Name: "unicodePwd", Values: []string{"secret"}})
 			}
-			if records, err := read(t.Context(), session, sourceBase); records != nil || err == nil {
+			if records, err := read(t.Context(), nil, session, sourceBase); records != nil || err == nil {
 				t.Fatal("invalid source became keys/absence", records, err)
 			}
 			if mode == "user-session" && session.searches != 0 {
@@ -213,14 +213,14 @@ func TestSSHSourceFailuresNeverCertifyAbsence(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := ReadUsers(ctx, &sourceSession{}, sourceBase); !errors.Is(err, context.Canceled) {
+	if _, err := ReadUsers(ctx, nil, &sourceSession{}, sourceBase); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	//lint:ignore SA1012 Verify that a nil context cannot authorize source reads.
-	if _, err := ReadUsers(nil, &sourceSession{}, sourceBase); err == nil { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
+	if _, err := ReadUsers(nil, nil, &sourceSession{}, sourceBase); err == nil { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal("nil context")
 	}
-	if _, err := ReadUsers(t.Context(), nil, sourceBase); err == nil {
+	if _, err := ReadUsers(t.Context(), nil, nil, sourceBase); err == nil {
 		t.Fatal("nil source")
 	}
 }

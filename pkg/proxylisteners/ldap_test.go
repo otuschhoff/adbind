@@ -37,7 +37,7 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 	fwd.LoopGuard = new(netutil.LoopGuard)
 	fwd.LDAPStateDirectory = filepath.Join(t.TempDir(), "private")
 	c := clock()
-	service, err := Start(context.Background(), cfg, fwd, listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
+	service, err := Start(context.Background(), nil, cfg, fwd, listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestLDAPCertificatePreflightAndDisabledIsolation(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "must-not-be-created")
 	fwd := forwarders()
 	fwd.LDAPStateDirectory = missing
-	service, err := Start(context.Background(), cfg, fwd, listeners.Options{})
+	service, err := Start(context.Background(), nil, cfg, fwd, listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,13 +125,13 @@ func TestLDAPCertificatePreflightAndDisabledIsolation(t *testing.T) {
 	}
 	enableLDAP(cfg, 1389)
 	fwd.LDAPStateDirectory = ""
-	if service, err := Start(context.Background(), cfg, fwd, listeners.Options{}); service != nil || err == nil {
+	if service, err := Start(context.Background(), nil, cfg, fwd, listeners.Options{}); service != nil || err == nil {
 		t.Fatal("enabled LDAP generated identity without explicit private state")
 	}
 	cfg.Listeners.LDAP.TLSCertificate = filepath.Join(t.TempDir(), "missing-cert.pem")
 	cfg.Listeners.LDAP.TLSPrivateKey = filepath.Join(t.TempDir(), "missing-key.pem")
 	fwd.LDAPStateDirectory = missing
-	if service, err := Start(context.Background(), cfg, fwd, listeners.Options{}); service != nil || err == nil {
+	if service, err := Start(context.Background(), nil, cfg, fwd, listeners.Options{}); service != nil || err == nil {
 		t.Fatal("invalid supplied identity silently fell back")
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {

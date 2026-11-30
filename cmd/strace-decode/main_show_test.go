@@ -46,7 +46,7 @@ func TestShowPacketCount(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var output bytes.Buffer
-			cmd := newCommand()
+			cmd := newCommand(nil)
 			cmd.SetOut(&output)
 			cmd.SetArgs(append([]string{"show", "--file", path}, tc.args...))
 			if err := cmd.ExecuteContext(t.Context()); err != nil {

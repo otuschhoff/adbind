@@ -24,9 +24,9 @@ import (
 
 func generationPlan(t *testing.T) *config.Config {
 	t.Helper()
-	cfg, err := config.ParseConfigPlan([]byte("runtime: {profile: windows_proxy}\n" +
-		"domain: {dns_domain: retirement.example.test}\n" +
-		"kerberos: {keytab: synthetic.keytab, principal: 'MACHINE$@RETIREMENT.EXAMPLE.TEST'}\n" +
+	cfg, err := config.ParseConfigPlan(nil, []byte("runtime: {profile: windows_proxy}\n"+
+		"domain: {dns_domain: retirement.example.test}\n"+
+		"kerberos: {keytab: synthetic.keytab, principal: 'MACHINE$@RETIREMENT.EXAMPLE.TEST'}\n"+
 		"listeners:\n  dns: {enabled: false}\n  kerberos: {enabled: false}\n  ldap: {enabled: false}\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -52,18 +52,14 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				restore, err := logging.BindDefault(logger)
-				if err != nil {
-					t.Fatal(err)
-				}
 				ownerRelease, watcherRelease := make(chan struct{}), make(chan struct{})
 				var ownerOnce, watcherOnce sync.Once
 				releaseOwner := func() { ownerOnce.Do(func() { close(ownerRelease) }) }
 				releaseWatcher := func() { watcherOnce.Do(func() { close(watcherRelease) }) }
-				var closes, restores atomic.Int32
-				var closeCause, restoreCause error
+				var closes atomic.Int32
+				var closeCause error
 				if scenario == "cleanup-errors" {
-					closeCause, restoreCause = errors.New("generation cleanup failure"), errors.New("binding cleanup failure")
+					closeCause = errors.New("generation cleanup failure")
 				}
 				manager := reconfigure.NewProxy(func(context.Context, *config.Config) (reconfigure.Candidate, error) {
 					return reconfigure.Candidate{
@@ -72,7 +68,7 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 						Close: func() error {
 							closes.Add(1)
 							<-ownerRelease
-							return errors.Join(closeCause, logging.Emit(logging.Event{
+							return errors.Join(closeCause, logger.Emit(logging.Event{
 								ID:       logging.EventLegacy,
 								Severity: logging.SevInfo, Component: "retirement", Message: "late owner diagnostic",
 							}))
@@ -85,16 +81,13 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 					releaseWatcher()
 					if engine != nil {
 						if closeEngineErr := engine.Close(context.Background()); closeEngineErr != nil &&
-							!errors.Is(closeEngineErr, closeCause) && !errors.Is(closeEngineErr, restoreCause) {
+							!errors.Is(closeEngineErr, closeCause) {
 							t.Error(closeEngineErr)
 						}
 						<-engine.watching
 					}
 					if closeManagerErr := manager.Close(context.Background()); closeManagerErr != nil && !errors.Is(closeManagerErr, closeCause) {
 						t.Error(closeManagerErr)
-					}
-					if restoreErr := restore(); restoreErr != nil {
-						t.Error(restoreErr)
 					}
 					if closeLoggerErr := logger.CloseContext(context.Background()); closeLoggerErr != nil {
 						t.Error(closeLoggerErr)
@@ -106,17 +99,11 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 				if reloadErr := manager.Reload(t.Context(), source, false); reloadErr != nil {
 					t.Fatal(reloadErr)
 				}
-				service, err := proxylisteners.Start(t.Context(), cfg, proxylisteners.Forwarders{}, listeners.Options{})
+				service, err := proxylisteners.Start(t.Context(), nil, cfg, proxylisteners.Forwarders{}, listeners.Options{})
 				if err != nil {
 					t.Fatal(err)
 				}
-				engine = newGenerationEngine(service, logger, manager, InstalledOptions{}, func() error {
-					restores.Add(1)
-					if logger.Health().Closed || manager.Status().Retired != 0 {
-						t.Error("binding restored before manager drain or after logger teardown")
-					}
-					return errors.Join(restore(), restoreCause)
-				})
+				engine = newGenerationEngine(service, logger, manager, InstalledOptions{})
 				var missingContext context.Context
 				if closeEngineErr := engine.Close(missingContext); closeEngineErr == nil || engine.monitor.Err() != nil ||
 					manager.Status().Closed || logger.Health().Closed {
@@ -125,8 +112,8 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 				go func() {
 					defer close(engine.watching)
 					<-watcherRelease
-					if logging.Default() != logger {
-						t.Error("returning watcher lost its diagnostic binding")
+					if logger.Health().Closed {
+						t.Error("diagnostics closed before drain")
 					}
 					if emitErr := logger.Emit(logging.Event{
 						ID: logging.EventLegacy, Severity: logging.SevInfo,
@@ -150,7 +137,7 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 				synctest.Wait()
 				assertRetained := func() {
 					t.Helper()
-					if restores.Load() != 0 || logger.Health().Closed || logging.Default() != logger {
+					if logger.Health().Closed {
 						t.Fatal("caller timeout released diagnostics before final disposal")
 					}
 					select {
@@ -184,14 +171,14 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 				releaseWatcher()
 				err = <-done
 				if (closeCause == nil && err != nil) || closeCause != nil &&
-					(!errors.Is(err, closeCause) || !errors.Is(err, restoreCause)) {
+					(!errors.Is(err, closeCause)) {
 					t.Fatal("final cleanup lost causes or retained a caller deadline", err)
 				}
-				if errors.Is(err, context.DeadlineExceeded) || closes.Load() != 1 || restores.Load() != 1 ||
-					!logger.Health().Closed || logging.Default() == logger {
+				if errors.Is(err, context.DeadlineExceeded) || closes.Load() != 1 ||
+					!logger.Health().Closed {
 					t.Fatal("final disposal was incomplete, duplicated or latched a caller timeout", err)
 				}
-				if again := engine.Close(t.Context()); !errors.Is(again, closeCause) || !errors.Is(again, restoreCause) {
+				if again := engine.Close(t.Context()); !errors.Is(again, closeCause) {
 					t.Fatal("repeated close lost final cleanup result", again)
 				}
 				body, err := readFixtureLog(root)
@@ -219,10 +206,6 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		restore, err := logging.BindDefault(logger)
-		if err != nil {
-			t.Fatal(err)
-		}
 		manager := reconfigure.NewProxy(func(ctx context.Context, _ *config.Config) (reconfigure.Candidate, error) {
 			return reconfigure.Candidate{
 				ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
@@ -235,11 +218,11 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 		if reloadErr := manager.Reload(t.Context(), initial, false); reloadErr != nil {
 			t.Fatal(reloadErr)
 		}
-		service, err := proxylisteners.Start(t.Context(), cfg, proxylisteners.Forwarders{}, listeners.Options{})
+		service, err := proxylisteners.Start(t.Context(), nil, cfg, proxylisteners.Forwarders{}, listeners.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		engine := newGenerationEngine(service, logger, manager, InstalledOptions{}, restore)
+		engine := newGenerationEngine(service, logger, manager, InstalledOptions{})
 		entered, release := make(chan struct{}), make(chan struct{})
 		var enteredOnce, releaseOnce sync.Once
 		unblock := func() { releaseOnce.Do(func() { close(release) }) }
@@ -275,7 +258,7 @@ func TestGenerationEngineLateReloadRetainsDiagnosticsAndInstanceGuard(t *testing
 			t.Fatal("late source did not produce bounded shutdown timeout", waitErr)
 		}
 		synctest.Wait()
-		if logger.Health().Closed || logging.Default() != logger || resource.isClosed() {
+		if logger.Health().Closed || resource.isClosed() {
 			t.Fatal("incomplete shutdown released diagnostics or duplicate-instance protection")
 		}
 		unblock()

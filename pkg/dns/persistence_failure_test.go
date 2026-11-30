@@ -32,7 +32,7 @@ func assertPersistenceFailure(t *testing.T, health *persist.HealthTracker, area,
 
 func TestClosedPersistenceKeepsDNSMemoryUsable(t *testing.T) {
 	health := new(persist.HealthTracker)
-	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
+	store, err := persist.Open(nil, t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestClosedPersistenceKeepsDNSMemoryUsable(t *testing.T) {
 		t.Fatal(closeErr)
 	}
 	assertPersistenceFailure(t, health, "dns_srv", "hydrate", func() {
-		cache := NewPersistentCache(store, time.Minute, false)
+		cache := NewPersistentCache(nil, store, time.Minute, false)
 		assertPersistenceFailure(t, health, "dns_srv", "write", func() {
 			cache.Set("private-key", []*net.SRV{{Target: "dc.example.test.", Port: 389}}, time.Minute)
 		})
@@ -63,7 +63,7 @@ func TestClosedPersistenceKeepsDNSMemoryUsable(t *testing.T) {
 	})
 
 	assertPersistenceFailure(t, health, "dns_host", "hydrate", func() {
-		cache := NewPersistentHostCache(store, time.Minute, false)
+		cache := NewPersistentHostCache(nil, store, time.Minute, false)
 		assertPersistenceFailure(t, health, "dns_host", "write", func() { cache.Set("private-key", []string{"192.0.2.1"}, time.Minute) })
 		if addresses, negative, expired := cache.Get("private-key"); len(addresses) != 1 || negative || expired {
 			t.Fatal("failed write damaged valid host memory")
@@ -86,7 +86,7 @@ func TestClosedPersistenceKeepsDNSMemoryUsable(t *testing.T) {
 func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 	dir := t.TempDir()
 	health := new(persist.HealthTracker)
-	store, err := persist.Open(dir, persist.WithHealth(health))
+	store, err := persist.Open(nil, dir, persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 		t.Fatal(closeErr)
 	}
 	assertPersistenceFailure(t, health, "dns_wire", "delete", func() { cache.removeName(name.String()) })
-	recovered, err := persist.Open(dir)
+	recovered, err := persist.Open(nil, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 
 func TestWireCorruptDiskReadIsObservable(t *testing.T) {
 	health := new(persist.HealthTracker)
-	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
+	store, err := persist.Open(nil, t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestWireCorruptDiskReadIsObservable(t *testing.T) {
 
 func TestCorruptDNSHydrationIsObservable(t *testing.T) {
 	health := new(persist.HealthTracker)
-	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
+	store, err := persist.Open(nil, t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,13 +170,13 @@ func TestCorruptDNSHydrationIsObservable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assertPersistenceFailure(t, health, "dns_srv", "hydrate", func() { NewPersistentCache(store, time.Minute, false) })
-	assertPersistenceFailure(t, health, "dns_host", "hydrate", func() { NewPersistentHostCache(store, time.Minute, false) })
+	assertPersistenceFailure(t, health, "dns_srv", "hydrate", func() { NewPersistentCache(nil, store, time.Minute, false) })
+	assertPersistenceFailure(t, health, "dns_host", "hydrate", func() { NewPersistentHostCache(nil, store, time.Minute, false) })
 }
 
 func TestWirePersistenceFailureKeepsMemoryAndReportsMiss(t *testing.T) {
 	health := new(persist.HealthTracker)
-	store, err := persist.Open(t.TempDir(), persist.WithHealth(health))
+	store, err := persist.Open(nil, t.TempDir(), persist.WithHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,8 +211,8 @@ func TestWirePersistenceFailureKeepsMemoryAndReportsMiss(t *testing.T) {
 }
 
 func TestDisabledDNSPersistenceKeepsMemoryUsable(t *testing.T) {
-	srv := NewPersistentCache(nil, time.Minute, false)
-	host := NewPersistentHostCache(nil, time.Minute, false)
+	srv := NewPersistentCache(nil, nil, time.Minute, false)
+	host := NewPersistentHostCache(nil, nil, time.Minute, false)
 	srv.Set("key", []*net.SRV{{Target: "dc.example.test.", Port: 389}}, time.Minute)
 	host.Set("key", []string{"192.0.2.1"}, time.Minute)
 	if records, _, _ := srv.Get("key"); len(records) != 1 {

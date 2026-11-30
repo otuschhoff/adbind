@@ -118,11 +118,11 @@ func syntheticReferenceTrace(t *testing.T, scenario string) string {
 
 func TestDumpPacketFlagIsolation(t *testing.T) {
 	path := syntheticReferenceTrace(t, "wbinfo-r")
-	enabled := newCommand()
+	enabled := newCommand(nil)
 	if err := enabled.PersistentFlags().Set("dump-packet", "true"); err != nil {
 		t.Fatal(err)
 	}
-	defaults := newCommand()
+	defaults := newCommand(nil)
 
 	var enabledOut, defaultOut bytes.Buffer
 	enabled.SetArgs([]string{"show", "--file", path})
@@ -161,7 +161,7 @@ func TestDumpPacketFlagExplicitValues(t *testing.T) {
 		{name: "explicit false disables dumps", flag: "--dump-packet=false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := newCommand()
+			cmd := newCommand(nil)
 			var out bytes.Buffer
 			cmd.SetArgs([]string{"show", "--file", path, tc.flag})
 			cmd.SetOut(&out)

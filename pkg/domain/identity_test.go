@@ -14,17 +14,17 @@ import (
 
 func identityDomain(t *testing.T, entries ...*ldap.Entry) *Domain {
 	t.Helper()
-	stores := new(persist.Owner)
+	stores := persist.NewOwner(nil)
 	if _, err := stores.Open(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeFixtureStore(t, stores) })
 	for _, entry := range entries {
-		if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+		if err := (ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}

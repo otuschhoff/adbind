@@ -429,7 +429,7 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 		done <- trailingErr
 	}()
 	output, err := captureReplayOutput(t, func() error {
-		command := newCommand()
+		command := newCommand(nil)
 		command.SetArgs([]string{"live-test", "--file", path, "--socket", socket, "--timeout", "1s", "--allow-sensitive-replay", "--dump-packet"})
 		return command.ExecuteContext(context.Background())
 	})
@@ -676,7 +676,7 @@ func TestReplayOrdinaryDecodeStillShowsFields(t *testing.T) {
 func TestReplayCLIPropagatesCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	command := newCommand()
+	command := newCommand(nil)
 	command.SetOut(io.Discard)
 	command.SetErr(io.Discard)
 	command.SetArgs([]string{"live-test", "--file", "must-not-be-read", "--socket", "/synthetic/must-not-be-contacted"})

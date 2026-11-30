@@ -9,7 +9,7 @@ import (
 )
 
 func TestIndexDNUIDGIDFromMaybeIndexRecord(t *testing.T) {
-	idx := newIndex("testdomain.local", nil)
+	idx := newIndex(nil, "testdomain.local", nil)
 	rec := ldapcache.ObjectRecord{
 		DN: "CN=alice,DC=testdomain,DC=local",
 		Attributes: map[string][]string{
@@ -31,7 +31,7 @@ func TestIndexDNUIDGIDFromMaybeIndexRecord(t *testing.T) {
 }
 
 func TestIndexDNUIDGIDSettersAndGetters(t *testing.T) {
-	idx := newIndex("testdomain.local", nil)
+	idx := newIndex(nil, "testdomain.local", nil)
 	dn := "CN=devs,DC=testdomain,DC=local"
 
 	idx.setDNUID(dn, 22001)
@@ -46,7 +46,7 @@ func TestIndexDNUIDGIDSettersAndGetters(t *testing.T) {
 }
 
 func TestIndexListUserSAMsFromMemorySorted(t *testing.T) {
-	idx := newIndex("testdomain.local", nil)
+	idx := newIndex(nil, "testdomain.local", nil)
 	idx.set(idxUserSAMPrefix, "bob", "CN=bob,DC=testdomain,DC=local")
 	idx.set(idxUserSAMPrefix, "alice", "CN=alice,DC=testdomain,DC=local")
 
@@ -64,17 +64,17 @@ func TestIndexListUserSAMsFromMemorySorted(t *testing.T) {
 
 func TestIndexListUserSAMsRejectsUnverifiedStoreHints(t *testing.T) {
 	dir := t.TempDir()
-	store, err := persist.Open(filepath.Join(dir, "cache"))
+	store, err := persist.Open(nil, filepath.Join(dir, "cache"))
 	if err != nil {
 		t.Fatalf("persist.Open() failed: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	seed := newIndex("testdomain.local", store)
+	seed := newIndex(nil, "testdomain.local", store)
 	seed.set(idxUserSAMPrefix, "charlie", "CN=charlie,DC=testdomain,DC=local")
 	seed.set(idxUserSAMPrefix, "alice", "CN=alice,DC=testdomain,DC=local")
 
-	idx := newIndex("testdomain.local", store)
+	idx := newIndex(nil, "testdomain.local", store)
 	got, err := idx.ListUserSAMs()
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestIndexListUserSAMsRejectsUnverifiedStoreHints(t *testing.T) {
 }
 
 func TestIndexMaybeIndexRecordMaintainsEligibleListUsers(t *testing.T) {
-	idx := newIndex("testdomain.local", nil)
+	idx := newIndex(nil, "testdomain.local", nil)
 	rec := ldapcache.ObjectRecord{
 		DN: "CN=alice,DC=testdomain,DC=local",
 		Attributes: map[string][]string{
@@ -119,7 +119,7 @@ func TestIndexMaybeIndexRecordMaintainsEligibleListUsers(t *testing.T) {
 }
 
 func TestIndexUserAndGroupSIDSettersAndGetters(t *testing.T) {
-	idx := newIndex("testdomain.local", nil)
+	idx := newIndex(nil, "testdomain.local", nil)
 	userDN := "CN=alice,DC=testdomain,DC=local"
 	groupDN := "CN=devs,DC=testdomain,DC=local"
 
@@ -135,7 +135,7 @@ func TestIndexUserAndGroupSIDSettersAndGetters(t *testing.T) {
 }
 
 func TestIndexMaybeIndexRecordPopulatesSIDIndexes(t *testing.T) {
-	idx := newIndex("testdomain.local", nil)
+	idx := newIndex(nil, "testdomain.local", nil)
 
 	userRec := ldapcache.ObjectRecord{
 		DN: "CN=alice,DC=testdomain,DC=local",

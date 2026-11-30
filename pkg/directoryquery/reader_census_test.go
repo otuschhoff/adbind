@@ -241,7 +241,7 @@ func TestReadRejectsUnavailableSessionBeforeSearch(t *testing.T) {
 
 func checkCensusFailure(ctx context.Context, t *testing.T, f *censusFixture, want error, text string) {
 	t.Helper()
-	got, err := Read(ctx, f, censusBase, censusProfile(), func(*ldap.Entry) (string, error) {
+	got, err := Read(ctx, nil, f, censusBase, censusProfile(), func(*ldap.Entry) (string, error) {
 		t.Fatal("incomplete inventory reached projector")
 		return "", nil
 	})
@@ -275,7 +275,7 @@ func TestReadEnforcesCumulativeByteBound(t *testing.T) {
 			}
 			f := newCensusFixture(t, steps)
 			projectCalls := 0
-			got, err := Read(t.Context(), f, censusBase, censusProfile(), func(e *ldap.Entry) (string, error) {
+			got, err := Read(t.Context(), nil, f, censusBase, censusProfile(), func(e *ldap.Entry) (string, error) {
 				projectCalls++
 				return e.GetEqualFoldAttributeValue("cn"), nil
 			})
@@ -336,7 +336,7 @@ func TestReadConsecutiveCompleteInventories(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCensusFixture(t, append(censusAdmission(), tc.pages...))
-			got, err := Read(t.Context(), f, censusBase, censusProfile(), projectPort)
+			got, err := Read(t.Context(), nil, f, censusBase, censusProfile(), projectPort)
 			if err != nil || got == nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("Read = %v, %v; want non-nil %v", got, err, tc.want)
 			}
@@ -374,7 +374,7 @@ func TestReadUsesBinaryPublishedAttribute(t *testing.T) {
 				steps = append(steps, page)
 			}
 			f := newCensusFixture(t, steps)
-			got, err := Read(t.Context(), f, censusBase, profile, func(e *ldap.Entry) ([]byte, error) {
+			got, err := Read(t.Context(), nil, f, censusBase, profile, func(e *ldap.Entry) ([]byte, error) {
 				if duplicate {
 					t.Fatal("duplicate attribute reached projector")
 				}
@@ -464,7 +464,7 @@ func TestReadRefusesIncompleteInventory(t *testing.T) {
 			}
 			f := newCensusFixture(t, append(censusAdmission(), tc.pages...))
 			projected := 0
-			got, err := Read(t.Context(), f, censusBase, censusProfile(), func(e *ldap.Entry) (string, error) {
+			got, err := Read(t.Context(), nil, f, censusBase, censusProfile(), func(e *ldap.Entry) (string, error) {
 				projected++
 				if errors.Is(tc.want, projectionError) && projected == 2 {
 					return "", projectionError
@@ -518,7 +518,7 @@ func TestReadCancellationOrSourceChangeAtScanBoundary(t *testing.T) {
 				steps = append(steps, censusPage("", "", censusEntry("alpha", "0123456789abcdef", usn, "443")))
 			}
 			f := newCensusFixture(t, steps)
-			got, err := Read(ctx, f, censusBase, censusProfile(), func(e *ldap.Entry) (string, error) {
+			got, err := Read(ctx, nil, f, censusBase, censusProfile(), func(e *ldap.Entry) (string, error) {
 				if f.calls == len(steps) {
 					if tc.cancel {
 						cancel()
@@ -555,7 +555,7 @@ func TestReadCallerDeadlineDuringContinuation(t *testing.T) {
 				<-searchCtx.Done()
 			}
 		}
-		got, err := Read(ctx, f, censusBase, censusProfile(), func(*ldap.Entry) (string, error) {
+		got, err := Read(ctx, nil, f, censusBase, censusProfile(), func(*ldap.Entry) (string, error) {
 			t.Fatal("incomplete inventory reached projector")
 			return "", nil
 		})
@@ -570,7 +570,7 @@ func TestReadProjectionMustBeSerializable(t *testing.T) {
 
 	alpha := censusEntry("alpha", "0123456789abcdef", "1", "443")
 	f := newCensusFixture(t, append(censusAdmission(), censusPage("", "", alpha)))
-	got, err := Read(t.Context(), f, censusBase, censusProfile(), func(*ldap.Entry) (chan int, error) {
+	got, err := Read(t.Context(), nil, f, censusBase, censusProfile(), func(*ldap.Entry) (chan int, error) {
 		return make(chan int), nil
 	})
 	if _, ok := errors.AsType[*json.UnsupportedTypeError](err); !ok || got != nil {

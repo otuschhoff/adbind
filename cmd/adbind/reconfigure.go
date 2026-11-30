@@ -26,11 +26,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/proxygeneration"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
 func runtimeTopology(routing *dcrouter.Owner) any {
+	if routing == nil {
+		return nil
+	}
 	type topology struct {
 		Domain    string
 		Site      string
@@ -102,16 +106,18 @@ func (g reloadGeneration) renderHostPlanWithReadiness(cfg *config.Config, dnsRea
 	return changes, nil
 }
 
-func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration) reconfigure.Prepare {
-	return generationFactory(template, options, infrastructure, owner, logDuration, logStats, statsInterval, "", nil, nil)
+func runtimeFactory(appLogger *logging.Logger, template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration) reconfigure.Prepare {
+	return generationFactory(appLogger, template, options, infrastructure, owner, logDuration, logStats, statsInterval, "", nil, nil)
 }
 
-func resolveReloadLDAPController(ctx context.Context, host string, resolver *dns.CachingResolver) (dcrouter.DC, error) {
+func resolveReloadLDAPController(ctx context.Context, logger *logging.Logger, host string, resolver *dns.CachingResolver) (dcrouter.DC, error) {
 	var addresses []string
 	if address, err := netip.ParseAddr(host); err == nil {
 		addresses = []string{address.String()}
 	} else {
-		lookup := dns.LookupHostCachedContext
+		lookup := func(ctx context.Context, host string) ([]string, error) {
+			return dns.LookupHostCachedContext(ctx, logger, host)
+		}
 		if resolver != nil {
 			lookup = resolver.LookupHost
 		}
@@ -157,17 +163,18 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 	return nil
 }
 
-func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool), enumeration *identityquery.EnumerationAccounting) reconfigure.Prepare {
+func generationFactory(appLogger *logging.Logger, template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool), enumeration *identityquery.EnumerationAccounting) reconfigure.Prepare {
 	if options.Routing == nil {
-		options.Routing = dcrouter.NewOwner()
+		options.Routing = dcrouter.NewOwner(appLogger)
 	}
 	if options.KerberosOwner == nil {
-		options.KerberosOwner = krb5.NewOwnerWithPersistence(options.CacheWriter.State.Persistence(), options.Resolver, krb5.RoutingTopology{Routing: options.Routing})
+		options.KerberosOwner = krb5.NewOwnerWithPersistence(appLogger, options.CacheWriter.State.Persistence(), options.Resolver, krb5.RoutingTopology{Routing: options.Routing})
 	}
 	template.Routing = options.Routing
 	template.LoopGuard = options.Routing.LoopGuard()
 	template.KerberosOwner = options.KerberosOwner
 	setup := reloadGeneration{
+		logger:   appLogger,
 		template: template, options: options, infrastructure: infrastructure, owner: owner,
 		logDuration: logDuration, logStats: logStats, statsInterval: statsInterval,
 		proxyState: proxyState, hostReady: hostReady, enumeration: enumeration,
@@ -176,6 +183,8 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 }
 
 type reloadGeneration struct {
+	logger *logging.Logger
+
 	template              ldapclient.Config
 	options               domain.BootstrapOptions
 	infrastructure        *domain.Infrastructure
@@ -226,7 +235,7 @@ func (g reloadGeneration) prepareLDAP(cfg *config.Config) (ldapclient.Config, do
 	return ldapConfig, generationOptions, separateProxy, nil
 }
 
-func routeReloadLDAP(ctx context.Context, ldapConfig *ldapclient.Config, router *dcrouter.Router, dnsDomain string) (dcrouter.DC, error) {
+func routeReloadLDAP(ctx context.Context, logger *logging.Logger, ldapConfig *ldapclient.Config, router *dcrouter.Router, dnsDomain string) (dcrouter.DC, error) {
 	if ldapConfig.Server == "" {
 		if dc, found := router.GetDCWithRole(dcrouter.DCRoleLDAP); found && len(dc.IPs) > 0 {
 			ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), "389")
@@ -240,7 +249,7 @@ func routeReloadLDAP(ctx context.Context, ldapConfig *ldapclient.Config, router 
 			return dc, nil
 		}
 	}
-	controller, err := resolveReloadLDAPController(ctx, ldaputil.ExtractHostFromURL(ldapConfig.Server), ldapConfig.Resolver)
+	controller, err := resolveReloadLDAPController(ctx, logger, ldaputil.ExtractHostFromURL(ldapConfig.Server), ldapConfig.Resolver)
 	if err != nil {
 		return dcrouter.DC{}, err
 	}
@@ -288,7 +297,7 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 		return reconfigure.Candidate{}, err
 	}
 	router := g.options.Routing.GetDomainRouter(cfg.Domain.DNSDomain)
-	selected, err := routeReloadLDAP(ctx, &ldapConfig, router, cfg.Domain.DNSDomain)
+	selected, err := routeReloadLDAP(ctx, g.logger, &ldapConfig, router, cfg.Domain.DNSDomain)
 	if err != nil {
 		return reconfigure.Candidate{}, err
 	}
@@ -296,7 +305,7 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 	if err != nil {
 		return reconfigure.Candidate{}, err
 	}
-	client, err := ldapclient.NewADClientContext(ctx, ldapConfig)
+	client, err := ldapclient.NewADClientContext(ctx, g.logger, ldapConfig)
 	if err != nil {
 		return reconfigure.Candidate{}, errors.Join(err, closeMachine())
 	}
@@ -311,9 +320,9 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 	}
 	var currentDomain *domain.Domain
 	if g.proxyState != "" {
-		currentDomain, err = domain.StartProtectedGeneration(ctx, cfg, generationOptions, client, selected)
+		currentDomain, err = domain.StartProtectedGeneration(ctx, g.logger, cfg, generationOptions, client, selected)
 	} else {
-		currentDomain, err = domain.StartGenerationFromApp(ctx, cfg, generationOptions, client)
+		currentDomain, err = domain.StartGenerationFromApp(ctx, g.logger, cfg, generationOptions, client)
 	}
 	if err != nil {
 		return closeClient, fmt.Errorf("start reload domain generation: %w", err)
@@ -329,6 +338,7 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 		Close:      g.closeDomain(client, currentDomain, handler),
 	}
 	setup := reloadProxySetup{
+		logger: g.logger,
 		config: cfg, ldap: ldapConfig, options: generationOptions,
 		controller: selected, state: g.proxyState, separate: separateProxy,
 	}
@@ -342,7 +352,7 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 }
 
 func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Context, []byte) ([]byte, error), func(context.Context, []byte, string) ([]byte, string, string, error), error) {
-	privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{
+	privateDNS := dns.NewResolverWithOptions(g.logger, dns.ResolverOptions{
 		LoopGuard:            g.options.Routing.LoopGuard(),
 		Metrics:              g.options.Metrics,
 		Persistence:          g.options.CacheWriter.State.Persistence(),
@@ -377,7 +387,7 @@ func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Co
 		return nil, nil, fmt.Errorf("prepare reload Kerberos forwarder: %w", err)
 	}
 	forwardDNS := func(ctx context.Context, packet []byte) ([]byte, error) {
-		return dns.QueryWithResolver(ctx, privateDNS, packet)
+		return dns.QueryWithResolver(ctx, g.logger, privateDNS, packet)
 	}
 	return forwardDNS, forwardKRB, nil
 }
@@ -402,7 +412,7 @@ func (g reloadGeneration) prepareHandlers(cfg *config.Config, currentDomain *dom
 	var handler *handlers.Handler
 	var err error
 	if g.proxyState == "" || cfg.WinbindEnabled() {
-		handler, err = handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+		handler, err = handlers.NewDomainHandler(g.logger, currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 	}
 	if err != nil {
 		if currentDomain != nil {
@@ -415,7 +425,7 @@ func (g reloadGeneration) prepareHandlers(cfg *config.Config, currentDomain *dom
 	}
 	var queries *identityquery.Service
 	if cfg.ReadOnlyQueriesEnabled() {
-		queries, err = handlers.NewDomainIdentityQueriesWithEnumeration(currentDomain, cfg, g.enumeration)
+		queries, err = handlers.NewDomainIdentityQueriesWithEnumeration(g.logger, currentDomain, cfg, g.enumeration)
 		if err != nil {
 			if currentDomain != nil {
 				err = errors.Join(err, currentDomain.Close())
@@ -523,6 +533,8 @@ func reloadDomainReady(current *domain.Domain) bool {
 }
 
 type reloadProxySetup struct {
+	logger *logging.Logger
+
 	config     *config.Config
 	ldap       ldapclient.Config
 	options    domain.BootstrapOptions
@@ -540,7 +552,7 @@ func (s *reloadProxySetup) wire(ctx context.Context, current *domain.Domain) (re
 			return reconfigure.Candidate{}, errors.Join(err, current.Close())
 		}
 	}
-	candidate, err := proxygeneration.Wire(s.config, proxy, s.state, s.options.Routing)
+	candidate, err := proxygeneration.Wire(s.logger, s.config, proxy, s.state, s.options.Routing)
 	if err != nil {
 		return reconfigure.Candidate{}, errors.Join(err, proxy.Close(), current.Close())
 	}
@@ -569,7 +581,7 @@ func (s *reloadProxySetup) startMachineDomain(ctx context.Context) (*domain.Doma
 	if err != nil {
 		return nil, err
 	}
-	client, err := ldapclient.NewADClientContext(ctx, cfg)
+	client, err := ldapclient.NewADClientContext(ctx, s.logger, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open reload proxy client: %w", err)
 	}
@@ -581,7 +593,7 @@ func (s *reloadProxySetup) startMachineDomain(ctx context.Context) (*domain.Doma
 	}
 	options := s.options
 	options.ProxyMachine = true
-	proxy, err := domain.StartProtectedGeneration(ctx, s.config, options, client, s.controller)
+	proxy, err := domain.StartProtectedGeneration(ctx, s.logger, s.config, options, client, s.controller)
 	if err != nil {
 		client.Close()
 		return nil, fmt.Errorf("start reload proxy domain generation: %w", err)

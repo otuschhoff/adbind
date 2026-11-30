@@ -22,7 +22,7 @@ func TestDomainsOwnOrBorrowOneGenerationCredentialOwner(t *testing.T) {
 		DNSDomain: "generation-owner.test", KerberosKeytab: "missing.keytab",
 		KerberosPrincipal: "MACHINE$@GENERATION-OWNER.TEST", ExternalInfrastructure: true,
 	}
-	first, err := New(cfg)
+	first, err := New(nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestDomainsOwnOrBorrowOneGenerationCredentialOwner(t *testing.T) {
 		t.Fatal("domain did not own its shared SDK credential cache")
 	}
 	cfg.MachineService = first.machineService
-	second, err := New(cfg)
+	second, err := New(nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestDomainsOwnOrBorrowOneGenerationCredentialOwner(t *testing.T) {
 		t.Fatal("owned domain left credential admission open")
 	}
 	cfg.KerberosPrincipal = "OTHER$@GENERATION-OWNER.TEST"
-	if current, err := New(cfg); current != nil || err == nil {
+	if current, err := New(nil, cfg); current != nil || err == nil {
 		t.Fatal("mismatched borrowed owner accepted")
 	}
 }
@@ -122,12 +122,12 @@ func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 	if writeErr := os.WriteFile(path, body, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	peer := ldaptest.StartMachine(t, kt, nil)
+	peer := ldaptest.StartMachine(nil, t, kt, nil)
 	cfg := Config{
 		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST",
 		KerberosKDCOverride: peer.KDC, ExternalInfrastructure: true,
 	}
-	owner, err := krb5.NewMachineService(cfg.CredentialBackend,
+	owner, err := krb5.NewMachineService(nil, cfg.CredentialBackend,
 		krb5.Config{Keytab: path, Principal: cfg.KerberosPrincipal, DNSDomain: cfg.DNSDomain}, peer.KDC)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 		}
 	})
 	cfg.MachineService = owner
-	first, err := New(cfg)
+	first, err := New(nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	second, err := New(cfg)
+	second, err := New(nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

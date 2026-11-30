@@ -114,7 +114,7 @@ func TestLinuxPackageRejectsMissingExtraAndWrongTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := CollectLinux(dir, dir, "dev", "linux-amd64"); err == nil || !strings.Contains(err.Error(), "exactly") {
+	if _, err := CollectLinux(nil, dir, dir, "dev", "linux-amd64"); err == nil || !strings.Contains(err.Error(), "exactly") {
 		t.Fatal("extra staging credential accepted", err)
 	}
 }
@@ -126,7 +126,7 @@ func TestLinuxProductionArtifacts(t *testing.T) {
 	}
 	target, version := os.Getenv("ADBIND_LINUX_RELEASE_TEST_TARGET"), os.Getenv("ADBIND_LINUX_RELEASE_TEST_VERSION")
 	source := filepath.Join("..", "..")
-	files, err := CollectLinux(source, dir, version, target)
+	files, err := CollectLinux(nil, source, dir, version, target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,14 +138,14 @@ func TestLinuxProductionArtifacts(t *testing.T) {
 	if err != nil || !bytes.Equal(first, second) {
 		t.Fatal("actual Linux artifact archive not reproducible", err)
 	}
-	if _, err := CollectLinux(source, dir, "v0.0.0-mismatch", target); err == nil {
+	if _, err := CollectLinux(nil, source, dir, "v0.0.0-mismatch", target); err == nil {
 		t.Fatal("wrong linked executable version accepted")
 	}
 	other := "linux-arm64"
 	if target == other {
 		other = "linux-amd64"
 	}
-	if _, err := CollectLinux(source, dir, version, other); err == nil {
+	if _, err := CollectLinux(nil, source, dir, version, other); err == nil {
 		t.Fatal("wrong native architecture accepted")
 	}
 	if err := verifyLinuxExecutable(files["adbind"], "adctl", version, target); err == nil {

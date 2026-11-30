@@ -137,13 +137,13 @@ func TestCertificateProtectedCompleteBinarySource(t *testing.T) {
 	der := testcert.DER(t, 0)
 	for _, binary := range []bool{false, true} {
 		session := &sourceSession{entries: []*ldap.Entry{sourceEntry(der, 0, binary)}}
-		records, err := Read(t.Context(), session, sourceBase)
+		records, err := Read(t.Context(), nil, session, sourceBase)
 		if err != nil || len(records) != 1 || len(records[0].Certificates) != 1 || session.scans != 2 {
 			t.Fatal(records, err, session.scans)
 		}
 	}
 	empty := &sourceSession{}
-	if records, err := Read(t.Context(), empty, sourceBase); err != nil || len(records) != 0 || empty.scans != 2 {
+	if records, err := Read(t.Context(), nil, empty, sourceBase); err != nil || len(records) != 0 || empty.scans != 2 {
 		t.Fatal("unproven absence", records, err)
 	}
 }
@@ -185,7 +185,7 @@ func TestCertificateSourceFailuresNeverReturnPartialMappings(t *testing.T) {
 			case "bad-usn":
 				entry.GetAttributeValues("uSNChanged")[0] = "0"
 			}
-			if records, err := Read(t.Context(), session, sourceBase); records != nil || err == nil {
+			if records, err := Read(t.Context(), nil, session, sourceBase); records != nil || err == nil {
 				t.Fatal("invalid source became success or absence", records, err)
 			}
 			if session.scans > directoryquery.MaxScans {

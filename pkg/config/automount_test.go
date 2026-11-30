@@ -221,7 +221,7 @@ func TestAutomountDurationYAMLRoundTrip(t *testing.T) {
 
 func TestAutomountWindowsPolicyAndDefaults(t *testing.T) {
 	base := "runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"
-	original, err := ParseOfflineConfigPlan([]byte(base))
+	original, err := ParseOfflineConfigPlan(nil, []byte(base))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestAutomountWindowsPolicyAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, block := range []string{"{}", "{enabled: false}", "{enabled: false, schema: sun, idle_timeout: 0}"} {
-		cfg, parseErr := ParseOfflineConfigPlan([]byte(base + "automount_sync: " + block + "\n"))
+		cfg, parseErr := ParseOfflineConfigPlan(nil, []byte(base+"automount_sync: "+block+"\n"))
 		if parseErr != nil {
 			t.Fatal(parseErr)
 		}
@@ -243,7 +243,7 @@ func TestAutomountWindowsPolicyAndDefaults(t *testing.T) {
 		"{enabled: true, base_dn: 'OU=Maps,DC=example,DC=test', allowed_mount_roots: [/home]}",
 		"{enabled: true}", "{schema: auto}", "{allowed_mount_roots: []}", "{idle_timeout: -1s}", "{unexpected: true}",
 	} {
-		if cfg, parseErr := ParseOfflineConfigPlan([]byte(base + "automount_sync: " + block + "\n")); cfg != nil || parseErr == nil {
+		if cfg, parseErr := ParseOfflineConfigPlan(nil, []byte(base+"automount_sync: "+block+"\n")); cfg != nil || parseErr == nil {
 			t.Fatal("enabled or invalid automount Windows policy accepted", block, parseErr)
 		}
 	}

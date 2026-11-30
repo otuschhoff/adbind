@@ -24,7 +24,7 @@ func TestProtectedProxyWritableAndIdentityReads(t *testing.T) {
 	sid := string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0})
 	for _, rodc := range []string{"FALSE", "TRUE", ""} {
 		t.Run(rodc, func(t *testing.T) {
-			fixture := ldaptest.Start(t, "dc.testdomain.local", func(packet *ber.Packet) []byte {
+			fixture := ldaptest.Start(nil, t, "dc.testdomain.local", func(packet *ber.Packet) []byte {
 				if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				}

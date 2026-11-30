@@ -31,7 +31,7 @@ func TestHostPreviewOutputFailureIsNotSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("private preview output failure")
-	cmd := newLinuxCommand()
+	cmd := newLinuxCommand(nil)
 	cmd.SetArgs([]string{"--config", path, "--host-config-dry-run"})
 	cmd.SetOut(previewFailureWriter{failure})
 	if err := cmd.ExecuteContext(t.Context()); !errors.Is(err, failure) {
@@ -131,7 +131,7 @@ host_integration:
 	}
 	var output bytes.Buffer
 	for iteration := 0; iteration < 2; iteration++ {
-		command := newLinuxCommand()
+		command := newLinuxCommand(nil)
 		command.SetArgs([]string{
 			"--config", path, "--host-config-dry-run", "--pprof", "--pprof-addr", "not-a-bind-address",
 			"--log-file", filepath.Join(root, "logs", "should-not-exist.jsonl"), "--flush-cache",
@@ -187,7 +187,7 @@ func TestHostPreviewInvalidPolicyAndCancellationProduceNoPlan(t *testing.T) {
 			if scenario == "cancel-before" {
 				cancel()
 			}
-			command := newLinuxCommand()
+			command := newLinuxCommand(nil)
 			args := []string{"--config", path, "--host-config-dry-run"}
 			switch scenario {
 			case "print-certificate":

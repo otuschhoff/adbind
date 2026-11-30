@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -25,8 +26,8 @@ type linuxProxyPlan struct {
 	CacheLimits      config.CacheLimitsConfig `json:"cache_limits"`
 }
 
-func checkLinuxProxyConfig(path string, output io.Writer) error {
-	cfg, err := loadOfflineConfigPlan(path)
+func checkLinuxProxyConfig(appLogger *logging.Logger, path string, output io.Writer) error {
+	cfg, err := loadOfflineConfigPlan(appLogger, path)
 	if err != nil {
 		return err
 	}
@@ -63,21 +64,21 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 	return nil
 }
 
-func loadOfflineConfigPlan(path string) (*config.Config, error) {
+func loadOfflineConfigPlan(appLogger *logging.Logger, path string) (*config.Config, error) {
 	body, err := netutil.ReadRegularFile(path, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("read offline configuration: %w", err)
 	}
 	defer clear(body)
-	cfg, err := config.ParseOfflineConfigPlan(body)
+	cfg, err := config.ParseOfflineConfigPlan(appLogger, body)
 	if err != nil {
 		return nil, fmt.Errorf("parse offline configuration: %w", err)
 	}
 	return cfg, nil
 }
 
-func previewHostConfig(path string, output io.Writer) error {
-	cfg, err := loadOfflineConfigPlan(path)
+func previewHostConfig(appLogger *logging.Logger, path string, output io.Writer) error {
+	cfg, err := loadOfflineConfigPlan(appLogger, path)
 	if err != nil {
 		return err
 	}

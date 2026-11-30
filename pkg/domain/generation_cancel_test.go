@@ -41,7 +41,7 @@ func TestDomainCloseCancelsAndJoinsVerificationWithoutClosingBorrowedOwner(t *te
 		KerberosKDCOverride: peer.LocalAddr().String(), ExternalInfrastructure: true,
 	}
 	credentials := krb5.Config{Keytab: path, Principal: cfg.KerberosPrincipal, DNSDomain: cfg.DNSDomain}
-	owner, err := krb5.NewMachineService(cfg.CredentialBackend, credentials, cfg.KerberosKDCOverride)
+	owner, err := krb5.NewMachineService(nil, cfg.CredentialBackend, credentials, cfg.KerberosKDCOverride)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestDomainCloseCancelsAndJoinsVerificationWithoutClosingBorrowedOwner(t *te
 		}
 	})
 	cfg.MachineService = owner
-	current, err := New(cfg)
+	current, err := New(nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

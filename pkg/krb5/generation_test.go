@@ -29,7 +29,7 @@ func generationFixture(t *testing.T) (Config, *ldaptest.Machine) {
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return Config{Keytab: path, Principal: "MACHINE$@EXAMPLE.TEST", DNSDomain: "example.test"}, ldaptest.StartMachine(t, kt, nil)
+	return Config{Keytab: path, Principal: "MACHINE$@EXAMPLE.TEST", DNSDomain: "example.test"}, ldaptest.StartMachine(nil, t, kt, nil)
 }
 
 func cleanupGenerationService(t *testing.T, owner *Service) {
@@ -45,7 +45,7 @@ func cleanupGenerationService(t *testing.T, owner *Service) {
 
 func TestGenerationMachineServiceSharesOneCredentialCacheAndClosesIndependently(t *testing.T) {
 	cfg, peer := generationFixture(t)
-	kerberos := NewOwner(testTopologyProvider{servers: map[string][]string{"example.test": {peer.KDC}}})
+	kerberos := NewOwner(nil, testTopologyProvider{servers: map[string][]string{"example.test": {peer.KDC}}})
 	defaultOwner := kerberos.Service()
 	cleanupGenerationService(t, defaultOwner)
 	before, configured := defaultOwner.getClientConfig()
@@ -89,7 +89,7 @@ func TestGenerationMachineServiceSharesOneCredentialCacheAndClosesIndependently(
 	if t.Failed() || first == nil || peer.ASRequests.Load() != 1 {
 		t.Fatal("burst did not share exactly one AS exchange", peer.ASRequests.Load())
 	}
-	other, err := NewMachineService(credentialbackend.Keytab, cfg, peer.KDC)
+	other, err := NewMachineService(nil, credentialbackend.Keytab, cfg, peer.KDC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestGenerationMachineServiceSharesOneCredentialCacheAndClosesIndependently(
 
 func TestGenerationMachineServiceReportsIncompleteLeaseDrainAndCanFinish(t *testing.T) {
 	cfg, peer := generationFixture(t)
-	owner, err := NewMachineService(credentialbackend.Keytab, cfg, peer.KDC)
+	owner, err := NewMachineService(nil, credentialbackend.Keytab, cfg, peer.KDC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,14 +153,14 @@ func TestGenerationMachineServiceReportsIncompleteLeaseDrainAndCanFinish(t *test
 func TestGenerationMachineServiceContextAndConfigurationBoundaries(t *testing.T) {
 	cfg := Config{Keytab: "missing.keytab", Principal: "MACHINE$@EXAMPLE.TEST", DNSDomain: "example.test"}
 	for _, backend := range []credentialbackend.Kind{credentialbackend.SSPI, "invalid"} {
-		if owner, err := NewMachineService(backend, cfg, ""); owner != nil || err == nil {
+		if owner, err := NewMachineService(nil, backend, cfg, ""); owner != nil || err == nil {
 			t.Fatal("unsupported machine owner accepted", err)
 		}
 	}
-	if owner, err := NewMachineService(credentialbackend.Keytab, Config{}, ""); owner != nil || err == nil {
+	if owner, err := NewMachineService(nil, credentialbackend.Keytab, Config{}, ""); owner != nil || err == nil {
 		t.Fatal("missing identity accepted")
 	}
-	owner, err := NewMachineService(credentialbackend.Keytab, cfg, "127.0.0.1:88")
+	owner, err := NewMachineService(nil, credentialbackend.Keytab, cfg, "127.0.0.1:88")
 	if err != nil {
 		t.Fatal(err)
 	}

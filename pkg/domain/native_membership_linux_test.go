@@ -43,7 +43,7 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 	var client *ldapclient.ADClient
 	var retire atomic.Bool
 	var reads atomic.Int32
-	server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+	server := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
 		}
@@ -82,7 +82,7 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 		}
 		return ldaptest.Search(packet, nativeTokenEntry("S-1-5-21-5-7-6-2001", "S-1-5-21-3-6-5-2002"))
 	})
-	client, err = ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+	client, err = ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{
 		Server: server.URL, Dialer: server, Trust: server.Trust, Isolated: true, ProxySearch: true,
 		DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: server.KDC,
 	})
@@ -90,7 +90,7 @@ func TestNativeTokenProtectedMachineSessionFencesRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	d, err = New(Config{
+	d, err = New(nil, Config{
 		DNSDomain: "example.test", KerberosKeytab: path,
 		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true,
 	})

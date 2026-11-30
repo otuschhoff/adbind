@@ -137,7 +137,7 @@ func (h *Handler) finishCallStats(req *protocol.WinbinddRequest, cmd uint32, tot
 	}
 
 	if total < 0 || breakdown.cache < 0 || breakdown.ldap < 0 {
-		logging.Warn("[CALL-STATS] Ignoring sample with negative duration")
+		h.logger.Warn("[CALL-STATS] Ignoring sample with negative duration")
 		return
 	}
 
@@ -193,30 +193,30 @@ func (h *Handler) logCallStatsSnapshot() {
 }
 
 func (h *Handler) logCumulativeCallStats(keys []uint32, cumulativeWindowSec float64) {
-	logging.Infof("[CALL-STATS] cumulative averages")
-	logging.Infof("%s", callStatsHeaderLine("all"))
+	h.logger.Infof("[CALL-STATS] cumulative averages")
+	h.logger.Infof("%s", callStatsHeaderLine("all"))
 	for _, cmd := range keys {
 		agg := h.callStats[cmd]
 		if agg == nil || agg.count == 0 {
 			continue
 		}
-		logging.Infof("%s", callStatsDataLine(
+		h.logger.Infof("%s", callStatsDataLine(
 			"all",
 			cmd,
 			callCommandName(cmd),
 			agg.count,
 			callsPerHour(agg.count, cumulativeWindowSec),
-			formatAvgDurationMs(agg.totalNs, agg.count),
-			formatAvgDurationMs(agg.cacheNs, agg.count),
-			formatAvgDurationMs(agg.ldapNs, agg.count),
-			formatAvgDurationMs(agg.appNs, agg.count),
+			formatAvgDurationMs(h.logger, agg.totalNs, agg.count),
+			formatAvgDurationMs(h.logger, agg.cacheNs, agg.count),
+			formatAvgDurationMs(h.logger, agg.ldapNs, agg.count),
+			formatAvgDurationMs(h.logger, agg.appNs, agg.count),
 		))
 	}
 }
 
 func (h *Handler) logIntervalCallStats(keys []uint32, intervalWindowSec float64) {
-	logging.Infof("[CALL-STATS] interval averages (since last print)")
-	logging.Infof("%s", callStatsHeaderLine("delta"))
+	h.logger.Infof("[CALL-STATS] interval averages (since last print)")
+	h.logger.Infof("%s", callStatsHeaderLine("delta"))
 	for _, cmd := range keys {
 		agg := h.callStats[cmd]
 		if agg == nil {
@@ -232,16 +232,16 @@ func (h *Handler) logIntervalCallStats(keys []uint32, intervalWindowSec float64)
 			continue
 		}
 
-		logging.Infof("%s", callStatsDataLine(
+		h.logger.Infof("%s", callStatsDataLine(
 			"delta",
 			cmd,
 			callCommandName(cmd),
 			deltaCount,
 			callsPerHour(deltaCount, intervalWindowSec),
-			formatAvgDurationMs(deltaTotal, deltaCount),
-			formatAvgDurationMs(deltaCache, deltaCount),
-			formatAvgDurationMs(deltaLDAP, deltaCount),
-			formatAvgDurationMs(deltaApp, deltaCount),
+			formatAvgDurationMs(h.logger, deltaTotal, deltaCount),
+			formatAvgDurationMs(h.logger, deltaCache, deltaCount),
+			formatAvgDurationMs(h.logger, deltaLDAP, deltaCount),
+			formatAvgDurationMs(h.logger, deltaApp, deltaCount),
 		))
 
 		agg.lastCount = agg.count
@@ -298,20 +298,20 @@ func callStatsDataLine(kind string, cmd uint32, name string, count uint64, calls
 	)
 }
 
-func avgDuration(totalNs uint64, count uint64) time.Duration {
+func avgDuration(appLogger *logging.Logger, totalNs uint64, count uint64) time.Duration {
 	if count == 0 {
 		return 0
 	}
 	avg := totalNs / count
 	if avg > math.MaxInt64 {
-		logging.Warn("[CALL-STATS] Average duration exceeds representable range; reporting maximum")
+		appLogger.Warn("[CALL-STATS] Average duration exceeds representable range; reporting maximum")
 		return time.Duration(math.MaxInt64)
 	}
 	return time.Duration(avg)
 }
 
-func formatAvgDurationMs(totalNs uint64, count uint64) string {
-	avg := avgDuration(totalNs, count)
+func formatAvgDurationMs(appLogger *logging.Logger, totalNs uint64, count uint64) string {
+	avg := avgDuration(appLogger, totalNs, count)
 	if avg == 0 {
 		return ""
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-func logLDAPSearchRequest(debug bool, serverHost string, req *ldap.SearchRequest) {
+func logLDAPSearchRequest(appLogger *logging.Logger, debug bool, serverHost string, req *ldap.SearchRequest) {
 	if !debug || req == nil {
 		return
 	}
@@ -19,7 +19,7 @@ func logLDAPSearchRequest(debug bool, serverHost string, req *ldap.SearchRequest
 		attrs = strings.Join(req.Attributes, ",")
 	}
 
-	logging.Debugf(
+	appLogger.Debugf(
 		"[LDAP][REQ] server=%s op=search base=%q scope=%s deref=%d size_limit=%d time_limit=%d filter=%q attrs=[%s]",
 		strings.TrimSpace(serverHost),
 		req.BaseDN,

@@ -36,7 +36,7 @@ func qualifyNativeObsoleteInputs(t *testing.T, opts Options, paths windowsplatfo
 	if err := os.WriteFile(opts.Config, []byte(body+"logging:\n  syslog:\n    enabled: false\n    transport: tls\n    tls_certificate: '"+cert+"'\n    tls_private_key: '"+key+"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enableNative(t.Context(), opts, paths, nil); err != nil {
+	if _, err := enableNative(t.Context(), nil, opts, paths, nil); err != nil {
 		t.Fatal("install optional inputs", err)
 	}
 	before := captureNativeInstallation(t, opts.Name, paths)
@@ -44,7 +44,7 @@ func qualifyNativeObsoleteInputs(t *testing.T, opts Options, paths windowsplatfo
 	cause := errors.New("obsolete input removal failure")
 	for _, base := range []string{"syslog-client.pem", "syslog-client.key"} {
 		t.Run("obsolete-rollback-"+base, func(t *testing.T) {
-			_, err := enableNative(t.Context(), opts, paths, func(stage string) error {
+			_, err := enableNative(t.Context(), nil, opts, paths, func(stage string) error {
 				if stage == "remove-file:"+base {
 					return cause
 				}
@@ -57,7 +57,7 @@ func qualifyNativeObsoleteInputs(t *testing.T, opts Options, paths windowsplatfo
 			assertNativeInstallation(t, before, captureNativeInstallation(t, opts.Name, paths))
 		})
 	}
-	if _, err := enableNative(t.Context(), opts, paths, nil); err != nil {
+	if _, err := enableNative(t.Context(), nil, opts, paths, nil); err != nil {
 		t.Fatal("remove obsolete inputs", err)
 	}
 	for _, base := range []string{"syslog-client.pem", "syslog-client.key"} {

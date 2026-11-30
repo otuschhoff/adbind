@@ -41,10 +41,17 @@ import (
 var version = "v0.8.5+dev"
 
 func main() {
-	if err := newLinuxCommand().Execute(); err != nil {
+	os.Exit(linuxMain())
+}
+
+func linuxMain() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
+	if err := newLinuxCommand(logger).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func configureLegacyProfiling(logger *logging.Logger, addr string, blockRate, mutexFraction int) string {
@@ -147,6 +154,8 @@ func restoreLegacyHostConfiguration(ctx context.Context, owner *hostconfig.Manag
 }
 
 type linuxCommandOptions struct {
+	logger *logging.Logger
+
 	configPath           string
 	debugKrb5            bool
 	debugGSSAPI          bool
@@ -189,8 +198,8 @@ type linuxCommandOptions struct {
 	renewLDAPCertificate bool
 }
 
-func newLinuxCommand() *cobra.Command {
-	opts := &linuxCommandOptions{}
+func newLinuxCommand(appLogger *logging.Logger) *cobra.Command {
+	opts := &linuxCommandOptions{logger: appLogger}
 	rootCmd := &cobra.Command{
 		Use:           "adbind",
 		Short:         "Active Directory winbindd protocol handler",
@@ -251,21 +260,21 @@ func newLinuxCommand() *cobra.Command {
 
 func (opts *linuxCommandOptions) run(cmd *cobra.Command, _ []string) error {
 	if opts.checkConfig {
-		return checkLinuxCommandConfig(cmd, opts.configPath)
+		return checkLinuxCommandConfig(opts.logger, cmd, opts.configPath)
 	}
 	if opts.hostConfigDryRun && (opts.printLDAPCertificate || opts.renewLDAPCertificate) {
 		return errors.New("--host-config-dry-run cannot be combined with certificate management")
 	}
 	if opts.printLDAPCertificate || opts.renewLDAPCertificate {
-		return manageLinuxLDAPCertificate(cmd, opts.configPath, opts.stateDirectory, opts.renewLDAPCertificate)
+		return manageLinuxLDAPCertificate(opts.logger, cmd, opts.configPath, opts.stateDirectory, opts.renewLDAPCertificate)
 	}
 	if opts.hostConfigDryRun {
 		if err := cmd.Context().Err(); err != nil {
 			return fmt.Errorf("%w", err)
 		}
-		return previewHostConfig(opts.configPath, cmd.OutOrStdout())
+		return previewHostConfig(opts.logger, opts.configPath, cmd.OutOrStdout())
 	}
-	cfg, err := config.LoadConfig(opts.configPath)
+	cfg, err := config.LoadConfig(opts.logger, opts.configPath)
 	if err != nil {
 		return fmt.Errorf("failed to load configuration: %w", err)
 	}
@@ -275,7 +284,7 @@ func (opts *linuxCommandOptions) run(cmd *cobra.Command, _ []string) error {
 	return opts.runLegacy(cfg)
 }
 
-func checkLinuxCommandConfig(cmd *cobra.Command, configPath string) error {
+func checkLinuxCommandConfig(appLogger *logging.Logger, cmd *cobra.Command, configPath string) error {
 	var incompatible string
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
 		if incompatible == "" && flag.Name != "config" && flag.Name != "check-config" {
@@ -288,7 +297,7 @@ func checkLinuxCommandConfig(cmd *cobra.Command, configPath string) error {
 	if err := cmd.Context().Err(); err != nil {
 		return fmt.Errorf("%w", err)
 	}
-	return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
+	return checkLinuxProxyConfig(appLogger, configPath, cmd.OutOrStdout())
 }
 
 func (opts *linuxCommandOptions) runSharedRuntime(cmd *cobra.Command, cfg *config.Config) error {
@@ -299,7 +308,7 @@ func (opts *linuxCommandOptions) runSharedRuntime(cmd *cobra.Command, cfg *confi
 			return fmt.Errorf("resolve log file path: %w", err)
 		}
 	}
-	return runLinuxRuntime(cmd, opts.configPath, cfg, linuxRuntimeOptions{
+	return runLinuxRuntime(opts.logger, cmd, opts.configPath, cfg, linuxRuntimeOptions{
 		StateDirectory: opts.stateDirectory, ObserveAddress: opts.observeAddr, RecordSocketDirectory: opts.recordSocketDir,
 		Logger: logging.Options{
 			Debug: opts.debugKrb5 || opts.debugKrb5Cache || opts.debugGSSAPI || opts.debugGSSAPISPN || opts.debugLDAP ||
@@ -332,20 +341,20 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 
 	// Initialize logger with debug flag
 	debugEnabled := opts.debugKrb5 || opts.debugKrb5Cache || opts.debugGSSAPI || opts.debugGSSAPISPN || opts.debugLDAP || opts.debugLDAPCache || opts.debugSocket || opts.debugSockRq || opts.debugDNSCache || opts.debugDNSLookups || opts.debugDNSMgr || opts.debugDCRouter
-	if loggingInitWithOptionsErr := logging.InitWithOptions(logging.Options{
+	logger, err := logging.NewLoggerWithOptions(logging.Options{
 		Debug:          debugEnabled,
 		MirrorFilePath: opts.logFile,
 		AutoSuffixFile: opts.logFileAutoSuffix,
-	}); loggingInitWithOptionsErr != nil {
-		return fmt.Errorf("initialize logging: %w", loggingInitWithOptionsErr)
+	})
+	if err != nil {
+		return fmt.Errorf("initialize logging: %w", err)
 	}
-	logger := logging.Default()
 	defer func() { runErr = errors.Join(runErr, logger.Close()) }()
 	if mirrorPath := logger.MirrorFilePath(); mirrorPath != "" {
 		logger.Infof("Log mirroring enabled: %s", mirrorPath)
 	}
-	stores := new(persist.Owner)
-	cacheState := ldapcache.NewState(stores)
+	stores := persist.NewOwner(logger)
+	cacheState := ldapcache.NewState(logger, stores)
 	cacheState.SetDebug(opts.debugLDAPCache)
 
 	if opts.pprofEnabled {
@@ -371,7 +380,7 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 		effectiveDNSFallback = strings.TrimSpace(cfg.DNSCache.DNSFallback)
 	}
 
-	health := new(persist.HealthTracker)
+	health := persist.NewHealthTracker(logger)
 	writer := ldapcache.Writer{State: cacheState, Health: health}
 	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache, writer) {
 		defer closeLegacyCache(logger, stores)
@@ -379,7 +388,7 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 
 	statsStop := make(chan struct{})
 	defer close(statsStop)
-	metrics := stats.NewCollector(health, stores.Active)
+	metrics := stats.NewCollector(logger, health, stores.Active)
 	go metrics.StartPeriodicStatsLogger(statsStop)
 	if opts.logDCStats {
 		go metrics.StartPeriodicDCStatsLoggerWithInterval(time.Duration(opts.logDCStatsIntvl)*time.Second, statsStop)
@@ -454,10 +463,10 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		return err
 	}
 	records := new(logging.RecordRegistry)
-	routing := dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
+	routing := dcrouter.NewOwnerWithLoopGuard(logger, new(netutil.LoopGuard))
 	routing.SetDCRouterDebug(opts.debugDCRouter)
 	defer routing.BindPersistence(writer.State.Persistence())()
-	kerberos := krb5.NewOwnerWithPersistence(writer.State.Persistence(), nil, krb5.RoutingTopology{Routing: routing})
+	kerberos := krb5.NewOwnerWithPersistence(logger, writer.State.Persistence(), nil, krb5.RoutingTopology{Routing: routing})
 	defer shutdownLegacyKerberos(kerberos)
 	ldapConfig := ldapclient.Config{
 		Routing:                  routing,
@@ -525,7 +534,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 	var infrastructure *domain.Infrastructure
 	var requestCounters stats.RequestCounters
 	manager := reconfigure.New(func(ctx context.Context, next *config.Config) (reconfigure.Candidate, error) {
-		return runtimeFactory(ldapConfig, bootstrapOptions, infrastructure, hostOwner, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)(ctx, next)
+		return runtimeFactory(logger, ldapConfig, bootstrapOptions, infrastructure, hostOwner, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)(ctx, next)
 	}, reconfigure.WithRequestCounters(&requestCounters))
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -534,7 +543,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 			logger.Warnf("Generation owner close failed: %v", managerCloseErr)
 		}
 	}()
-	infrastructure, err = domain.StartInfrastructureWithForwarders(cfg, bootstrapOptions, domain.InfrastructureForwarders{DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB})
+	infrastructure, err = domain.StartInfrastructureWithForwarders(logger, cfg, bootstrapOptions, domain.InfrastructureForwarders{DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB})
 	if err != nil {
 		return fmt.Errorf("start domain infrastructure: %w", err)
 	}
@@ -554,9 +563,9 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 	var srv *server.Server
 	var err error
 	if usingSystemd {
-		srv, err = server.NewServerWithListenerAndLimits(cfg.SocketPath, deferredHandler, listener, cfg.ServiceLimits, requests)
+		srv, err = server.NewServerWithListenerAndLimits(logger, cfg.SocketPath, deferredHandler, listener, cfg.ServiceLimits, requests)
 	} else {
-		srv, err = server.NewServerWithLimits(cfg.SocketPath, deferredHandler, cfg.ServiceLimits, requests)
+		srv, err = server.NewServerWithLimits(logger, cfg.SocketPath, deferredHandler, cfg.ServiceLimits, requests)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
@@ -590,7 +599,7 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 		return fmt.Errorf("server error: %w", serverErr)
 	default:
 	}
-	source := reconfigure.FileSource(opts.configPath, func(next *config.Config) {
+	source := reconfigure.FileSource(logger, opts.configPath, func(next *config.Config) {
 		if next.Kerberos != nil && opts.gssapiSPN != "" {
 			next.Kerberos.ServiceSPN = opts.gssapiSPN
 		}

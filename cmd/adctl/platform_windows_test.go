@@ -20,7 +20,7 @@ func TestWindowsUnsupportedCommandsFailBeforePromptOrMutation(t *testing.T) {
 		{"spn", "list"},
 		{"spn", "del", "host/fixture"},
 	} {
-		cmd := newControlCommand()
+		cmd := newControlCommand(nil)
 		cmd.SetOut(io.Discard)
 		cmd.SetErr(io.Discard)
 		cmd.SetArgs(args)
@@ -33,7 +33,7 @@ func TestWindowsUnsupportedCommandsFailBeforePromptOrMutation(t *testing.T) {
 func TestWindowsJoinDryRunAndLiveGate(t *testing.T) {
 	for _, dryRun := range []bool{false, true} {
 		called := false
-		cmd := newWindowsJoinCommand(func(o windowsjoin.Options) (windowsjoin.Plan, error) {
+		cmd := newWindowsJoinCommand(nil, func(o windowsjoin.Options) (windowsjoin.Plan, error) {
 			called = true
 			if !o.DryRun || o.Domain != "ad.example.com" || o.Account != "ADBW20T01$" ||
 				o.Server != "dc.ad.example.com" || o.User != "delegate@ad.example.com" ||
@@ -173,7 +173,7 @@ func TestWindowsJoinCancellationAfterPassword(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	cmd := newControlCommand()
+	cmd := newControlCommand(nil)
 	cmd.SetContext(ctx)
 	cmd.SetErr(io.Discard)
 	var output bytes.Buffer
@@ -218,7 +218,7 @@ func TestWindowsJoinStatusDefaultOwnership(t *testing.T) {
 }
 
 func TestWindowsServiceCommandsAreRegistered(t *testing.T) {
-	root := newControlCommand()
+	root := newControlCommand(nil)
 	for _, name := range []string{"enable", "disable", "show", "restart", "status", "log"} {
 		cmd, remaining, err := root.Find([]string{"service", name})
 		if err != nil || len(remaining) != 0 || cmd.Name() != name || cmd.Flags().Lookup("name") == nil ||
@@ -387,7 +387,7 @@ func TestWindowsJoinAllLiveModesRemainGated(t *testing.T) {
 		{"--resume", strings.Repeat("a", 32)},
 	} {
 		var out, diagnostics bytes.Buffer
-		cmd := newWindowsJoinCommand(func(windowsjoin.Options) (windowsjoin.Plan, error) {
+		cmd := newWindowsJoinCommand(nil, func(windowsjoin.Options) (windowsjoin.Plan, error) {
 			t.Fatal("production gate allowed validation or input")
 			return windowsjoin.Plan{}, nil
 		})
@@ -462,7 +462,7 @@ func TestWindowsJoinStatusCommand(t *testing.T) {
 			}
 		})
 	}
-	root := newControlCommand()
+	root := newControlCommand(nil)
 	cmd, remaining, err := root.Find([]string{"join", "status"})
 	if err != nil || len(remaining) != 0 || cmd.Name() != "status" {
 		t.Fatal("join status is not registered")

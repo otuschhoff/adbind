@@ -59,6 +59,8 @@ func (a *authorization) close() {
 
 // Backend coordinates protected LDAP reads, caching, and authentication.
 type Backend struct {
+	logger *logging.Logger
+
 	cacheState                                                                 *ldapcache.State
 	machine                                                                    func() ([]readSession, error)
 	disableHedge                                                               bool
@@ -91,19 +93,19 @@ func (b *Backend) Snapshot() ReadStats {
 }
 
 // NewBackend creates a proxy backend using the current cache policy.
-func NewBackend(d *domain.Domain) (*Backend, error) {
+func NewBackend(appLogger *logging.Logger, d *domain.Domain) (*Backend, error) {
 	if d == nil {
-		return NewBackendWithCachePolicy(nil, ldapcache.DefaultPolicy())
+		return NewBackendWithCachePolicy(appLogger, nil, ldapcache.DefaultPolicy())
 	}
-	return NewBackendWithCachePolicy(d, d.LDAPCacheState().CurrentPolicy())
+	return NewBackendWithCachePolicy(appLogger, d, d.LDAPCacheState().CurrentPolicy())
 }
 
 // NewBackendWithCachePolicy creates a backend with an explicit cache policy.
-func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Backend, error) {
+func NewBackendWithCachePolicy(appLogger *logging.Logger, d *domain.Domain, policy ldapcache.Policy) (*Backend, error) {
 	if d == nil || !d.ProxyReadsEnabled() {
 		return nil, errors.New("LDAP proxy backend requires a domain configured with LDAPProxyReads")
 	}
-	backend := &Backend{cacheGeneration: d.ProxyReadCacheGeneration, disableHedge: !d.ProxyReadHedgeEnabled(), machine: func() ([]readSession, error) {
+	backend := &Backend{logger: appLogger, cacheGeneration: d.ProxyReadCacheGeneration, disableHedge: !d.ProxyReadHedgeEnabled(), machine: func() ([]readSession, error) {
 		sessions, err := d.BorrowProxyReadSessions()
 		if err != nil {
 			return nil, fmt.Errorf("borrow protected LDAP read sessions: %w", err)
@@ -151,6 +153,8 @@ type readLease struct {
 func (s *readLease) Close() { s.once.Do(s.release) }
 
 type readResult struct {
+	logger *logging.Logger
+
 	result *ldap.SearchResult
 	lease  *readLease
 	query  Query
@@ -183,7 +187,7 @@ func (r *readResult) abandonUpstreamPage() {
 	}
 	cancel()
 	if err != nil {
-		logging.Warnf("[LDAP-SVC] paging cleanup failed kind=%s", dcrouter.ClassifyError(err))
+		r.logger.Warnf("[LDAP-SVC] paging cleanup failed kind=%s", dcrouter.ClassifyError(err))
 	}
 }
 
@@ -361,7 +365,7 @@ func (b *Backend) searchLease(ctx context.Context, lease *readLease, q Query, us
 			return nil, err
 		}
 	}
-	return &readResult{result: result, lease: lease, query: q}, err
+	return &readResult{logger: b.logger, result: result, lease: lease, query: q}, err
 }
 
 func completeLeaseResult(ctx context.Context, lease *readLease, q Query, result *ldap.SearchResult) error {

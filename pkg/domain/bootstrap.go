@@ -21,6 +21,7 @@ import (
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
+	Logger *logging.Logger
 	// Routing is shared by infrastructure and every generation of the runtime.
 	Routing     *dcrouter.Owner
 	Metrics     *stats.Collector
@@ -116,7 +117,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 
 // StartFromApp constructs and starts a Domain from application config.
 // Returns (nil, nil) when domain lifecycle is not enabled.
-func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
+func StartFromApp(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
 	if cfg != nil {
 		if cfg.Profile() == config.WindowsProxyProfile {
 			return nil, config.ErrRuntimeUnsupported
@@ -126,10 +127,10 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		}
 	}
 	if opts.ExternalInfrastructure {
-		return startWithExternalInfrastructure(ctx, cfg, opts)
+		return startWithExternalInfrastructure(ctx, appLogger, cfg, opts)
 	}
 	if opts.CacheWriter.State == nil {
-		opts.CacheWriter.State = new(ldapcache.State)
+		opts.CacheWriter.State = ldapcache.NewState(appLogger, nil)
 	}
 	dnsLimits, err := configureDomainCaches(cfg, opts.CacheWriter.State)
 	if err != nil {
@@ -141,14 +142,14 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	}
 
 	if domainCfg.Routing == nil {
-		domainCfg.Routing = dcrouter.NewOwner()
+		domainCfg.Routing = dcrouter.NewOwner(appLogger)
 	}
 	if opts.DebugDCRouter {
 		domainCfg.Routing.SetDCRouterDebug(true)
 	}
 	// Restore may refresh site SRV records, so build the resolver first.
 	if domainCfg.Resolver == nil {
-		domainCfg.Resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+		domainCfg.Resolver = dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
 			LoopGuard:            domainCfg.Routing.LoopGuard(),
 			Metrics:              opts.Metrics,
 			Persistence:          opts.CacheWriter.State.Persistence(),
@@ -164,9 +165,9 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		})
 	}
 
-	restoreDNSRouting(domainCfg.Routing, opts.CacheWriter.State.Persistence(), domainCfg.Resolver)
+	restoreDNSRouting(appLogger, domainCfg.Routing, opts.CacheWriter.State.Persistence(), domainCfg.Resolver)
 
-	d, err := New(domainCfg)
+	d, err := New(appLogger, domainCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -185,8 +186,8 @@ type Infrastructure struct {
 }
 
 // StartInfrastructureFromApp starts legacy runtime infrastructure using the default forwarders.
-func StartInfrastructureFromApp(cfg *config.Config, opts BootstrapOptions) (*Infrastructure, error) {
-	return StartInfrastructureWithForwarders(cfg, opts, InfrastructureForwarders{})
+func StartInfrastructureFromApp(appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions) (*Infrastructure, error) {
+	return StartInfrastructureWithForwarders(appLogger, cfg, opts, InfrastructureForwarders{})
 }
 
 // InfrastructureForwarders optionally override DNS and Kerberos request forwarding.
@@ -199,7 +200,7 @@ type InfrastructureForwarders struct {
 // StartInfrastructureWithForwarders configures the legacy runtime's caches and
 // starts its loopback DNS and Kerberos listeners. Configuration errors are
 // returned; listener failures are logged and do not prevent partial startup.
-func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions, forwarders InfrastructureForwarders) (*Infrastructure, error) {
+func StartInfrastructureWithForwarders(appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions, forwarders InfrastructureForwarders) (*Infrastructure, error) {
 	if cfg == nil {
 		return nil, errors.New("infrastructure requires configuration")
 	}
@@ -207,7 +208,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 		return nil, config.ErrRuntimeUnsupported
 	}
 	if opts.Routing == nil {
-		opts.Routing = dcrouter.NewOwner()
+		opts.Routing = dcrouter.NewOwner(appLogger)
 	}
 	if err := cfg.RequireLegacyRuntime(); err != nil {
 		return nil, fmt.Errorf("start domain infrastructure: %w", err)
@@ -228,7 +229,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	}
 	resolver := opts.Resolver
 	if resolver == nil {
-		resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+		resolver = dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
 			LoopGuard:            opts.Routing.LoopGuard(),
 			Metrics:              opts.Metrics,
 			Persistence:          opts.CacheWriter.State.Persistence(),
@@ -243,42 +244,42 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 			BootstrapFallbackDNS: opts.DNSBootstrapFallback,
 		})
 	}
-	restoreDNSRouting(opts.Routing, opts.CacheWriter.State.Persistence(), resolver)
+	restoreDNSRouting(appLogger, opts.Routing, opts.CacheWriter.State.Persistence(), resolver)
 	if opts.KerberosOwner == nil {
-		opts.KerberosOwner = krb5.NewOwnerWithPersistence(opts.CacheWriter.State.Persistence(), resolver, krb5.RoutingTopology{Routing: opts.Routing})
+		opts.KerberosOwner = krb5.NewOwnerWithPersistence(appLogger, opts.CacheWriter.State.Persistence(), resolver, krb5.RoutingTopology{Routing: opts.Routing})
 	}
 	infrastructure := &Infrastructure{Resolver: resolver}
 	if forwarders.DNS == nil {
-		infrastructure.DNS, err = dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits, resolver)
+		infrastructure.DNS, err = dns.StartLocalResolverServiceWithLimits(appLogger, "127.0.0.1:53", cfg.ServiceLimits, resolver)
 	} else {
-		infrastructure.DNS, err = dns.StartResolverServiceWithHandler("127.0.0.1:53", cfg.ServiceLimits, forwarders.DNS)
+		infrastructure.DNS, err = dns.StartResolverServiceWithHandler(appLogger, "127.0.0.1:53", cfg.ServiceLimits, forwarders.DNS)
 	}
 	if err != nil {
-		logging.Warnf("[DOMAIN] DNS proxy unavailable: %v", err)
+		appLogger.Warnf("[DOMAIN] DNS proxy unavailable: %v", err)
 	}
 	infrastructure.Kerberos, err = startInfrastructureKerberos(cfg, opts.KerberosOwner, forwarders)
 	if err != nil {
-		logging.Warnf("[DOMAIN] Kerberos proxy unavailable: %v", err)
+		appLogger.Warnf("[DOMAIN] Kerberos proxy unavailable: %v", err)
 	}
 	return infrastructure, nil
 }
 
-func restoreDNSRouting(routing *dcrouter.Owner, stores *persist.Owner, resolver *dns.CachingResolver) {
+func restoreDNSRouting(appLogger *logging.Logger, routing *dcrouter.Owner, stores *persist.Owner, resolver *dns.CachingResolver) {
 	if stores.Active() == nil {
 		return
 	}
 	if err := routing.RestoreStateFromPersist(stores, resolver); err != nil {
-		logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", err)
+		appLogger.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", err)
 	}
 	resolver.RefreshDomainServersFromTopology()
 }
 
-func configureDomainResolvers(cfg *Config, dnsDomain string) {
+func configureDomainResolvers(appLogger *logging.Logger, cfg *Config, dnsDomain string) {
 	if cfg.Routing == nil {
-		cfg.Routing = dcrouter.NewOwner()
+		cfg.Routing = dcrouter.NewOwner(appLogger)
 	}
 	if cfg.Resolver == nil {
-		cfg.Resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+		cfg.Resolver = dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
 			LoopGuard: cfg.Routing.LoopGuard(),
 			Metrics:   cfg.Metrics, NegativeTTL: cfg.NegativeDNSCacheTTL, FallbackWait: cfg.DNSFallbackWait,
 			DebugCache: cfg.DebugDNSCache, DebugLookups: cfg.DebugDNSLookups, DebugManager: cfg.DebugDNSMgr,
@@ -287,7 +288,7 @@ func configureDomainResolvers(cfg *Config, dnsDomain string) {
 		})
 	}
 	if cfg.KerberosOwner == nil {
-		cfg.KerberosOwner = krb5.NewOwnerWithPersistence(cfg.CacheWriter.State.Persistence(), cfg.Resolver, krb5.RoutingTopology{Routing: cfg.Routing})
+		cfg.KerberosOwner = krb5.NewOwnerWithPersistence(appLogger, cfg.CacheWriter.State.Persistence(), cfg.Resolver, krb5.RoutingTopology{Routing: cfg.Routing})
 	}
 }
 
@@ -330,7 +331,7 @@ func LDAPDialerWithLoopGuard(dc dcrouter.DC, guard *netutil.LoopGuard) Directory
 
 // StartGenerationFromApp adopts a probed LDAP client in an isolated generation
 // for the legacy runtime. It returns nil without error when domain use is disabled.
-func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient) (*Domain, error) {
+func StartGenerationFromApp(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient) (*Domain, error) {
 	if cfg != nil {
 		if cfg.Profile() == config.WindowsProxyProfile {
 			return nil, config.ErrRuntimeUnsupported
@@ -339,13 +340,13 @@ func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts Bootst
 			return nil, fmt.Errorf("start legacy domain generation: %w", err)
 		}
 	}
-	return StartProtectedGeneration(ctx, cfg, opts, client, dcrouter.DC{})
+	return StartProtectedGeneration(ctx, appLogger, cfg, opts, client, dcrouter.DC{})
 }
 
 // StartProtectedGeneration adopts a positively probed client in an isolated
 // routing snapshot. The optional controller supplies pinned endpoint metadata.
 // The runtime should use the same routing owner for opts and the LDAP client.
-func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient, controller dcrouter.DC) (*Domain, error) {
+func StartProtectedGeneration(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient, controller dcrouter.DC) (*Domain, error) {
 	if cfg == nil {
 		return nil, errors.New("protected generation requires configuration")
 	}
@@ -368,7 +369,7 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 			return nil, err
 		}
 	}
-	current, err := New(domainCfg)
+	current, err := New(appLogger, domainCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -392,12 +393,12 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 	return current, nil
 }
 
-func startWithExternalInfrastructure(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
+func startWithExternalInfrastructure(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
 		return nil, nil
 	}
-	domain, err := New(domainCfg)
+	domain, err := New(appLogger, domainCfg)
 	if err != nil {
 		return nil, err
 	}

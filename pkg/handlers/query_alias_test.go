@@ -10,7 +10,7 @@ import (
 func TestProductionAliasesExcludeGuessedDNSLabelsAndHonorExplicitNetbios(t *testing.T) {
 	h := productionQueryHandler(t)
 	cfg := &config.Config{Domain: config.DomainConfig{Name: "EXAMPLE", NameAuto: true, NetbiosName: "AD"}}
-	scoped, err := NewDomainHandler(h.domainObj, h.authBackend, "EXAMPLE", "example.test", 33, cfg)
+	scoped, err := NewDomainHandler(nil, h.domainObj, h.authBackend, "EXAMPLE", "example.test", 33, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestProductionAliasesExcludeGuessedDNSLabelsAndHonorExplicitNetbios(t *test
 			t.Fatalf("explicit/DNS qualifier: %+v %v", user, err)
 		}
 	}
-	if _, err := NewDomainHandler(h.domainObj, h.authBackend, "AD", "foreign.test", 33, cfg); err == nil {
+	if _, err := NewDomainHandler(nil, h.domainObj, h.authBackend, "AD", "foreign.test", 33, cfg); err == nil {
 		t.Fatal("handler used a different Domain owner's DNS scope")
 	}
 }

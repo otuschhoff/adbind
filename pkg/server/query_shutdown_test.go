@@ -52,7 +52,7 @@ func TestQueryEndpointDrainTimeoutDoesNotClaimReleasedWork(t *testing.T) {
 		<-release
 		return nil
 	})
-	set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{ShutdownTimeout: 20 * time.Millisecond}, nil)
+	set, err := PrepareQueryEndpoints(nil, endpoints, netutil.Limits{ShutdownTimeout: 20 * time.Millisecond}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestQueryEndpointsRejectNilActivationWithoutPanic(t *testing.T) {
 	endpoints := queryFixture(t, 1, func(context.Context, net.Conn) error { return nil })
 	endpoints[0].ActivationName = "missing"
 	for _, listener := range []net.Listener{nil, (*net.UnixListener)(nil)} {
-		set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, map[string]net.Listener{"missing": listener})
+		set, err := PrepareQueryEndpoints(nil, endpoints, netutil.Limits{}, map[string]net.Listener{"missing": listener})
 		if err == nil {
 			if stopErr := set.Stop(); stopErr != nil {
 				t.Error(stopErr)

@@ -19,7 +19,7 @@ func TestAutomountLegacyRuntimeMergeCompatibility(t *testing.T) {
 	body := "domain: {dns_domain: example.test}\nldap: {bind_dn: fixture, bind_password: fixture}\n" +
 		"runtime: {<<: {profile: linux_winbind}}\n"
 	for _, block := range []string{"", "automount_sync: {enabled: false}\n"} {
-		cfg, err := ParseOfflineConfigPlan([]byte(body + block))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(body+block))
 		if err != nil || cfg.HasLinuxRuntimeOptions() {
 			t.Fatal("automount YAML validation changed existing legacy merge behavior", err)
 		}
@@ -59,7 +59,7 @@ func TestAutomountPolicyExactResourceBounds(t *testing.T) {
 
 func automountPlan(t *testing.T, fields string) *Config {
 	t.Helper()
-	cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" + automountPolicyYAML + fields))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\n"+automountPolicyYAML+fields))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,17 +94,17 @@ func TestAutomountEnabledDefaultsAndRuntimeGate(t *testing.T) {
 	if err := os.WriteFile(path, []byte("domain: {dns_domain: example.test}\nkerberos: {keytab: '"+filepath.Join(filepath.Dir(path), "absent.keytab")+"'}\n"+automountPolicyYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := LoadConfigPlan(path); cfg == nil || err != nil {
+	if cfg, err := LoadConfigPlan(nil, path); cfg == nil || err != nil {
 		t.Fatal("enabled policy unavailable for planning", err)
 	}
-	if cfg, err := LoadConfig(path); cfg == nil || err != nil {
+	if cfg, err := LoadConfig(nil, path); cfg == nil || err != nil {
 		t.Fatal("production loader rejected supported policy", err)
 	}
 }
 
 func TestAutomountLegacySelectionAndEffectiveJSONUnchanged(t *testing.T) {
 	base := "domain: {dns_domain: EXAMPLE.TEST.}\nldap: {bind_dn: fixture, bind_password: fixture}\n"
-	for _, parse := range []func([]byte) (*Config, error){ParseConfigPlan, ParseOfflineConfigPlan, ParseRuntimeConfigPlan} {
+	for _, parse := range []func([]byte) (*Config, error){func(data []byte) (*Config, error) { return ParseConfigPlan(nil, data) }, func(data []byte) (*Config, error) { return ParseOfflineConfigPlan(nil, data) }, func(data []byte) (*Config, error) { return ParseRuntimeConfigPlan(nil, data) }} {
 		original, err := parse([]byte(base))
 		if err != nil {
 			t.Fatal(err)
@@ -163,7 +163,7 @@ func TestAutomountIndependentListenerPolicies(t *testing.T) {
 			}
 		}
 	}
-	if _, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" + automountPolicyYAML +
+	if _, err := ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\n"+automountPolicyYAML+
 		"ldap: {bind_dn: fixture, bind_password: never-echo-this}\n")); err == nil || strings.Contains(err.Error(), "never-echo-this") {
 		t.Fatal("machine sync accepted simple-bind credentials or leaked input", err)
 	}
@@ -197,7 +197,7 @@ func TestAutomountYAMLValidationAndBounds(t *testing.T) {
 		`OU=Linux,2.5.4.0=Parent,DC=example,DC=test`,
 	} {
 		body := "domain: {dns_domain: example.test}\nautomount_sync: {enabled: true, base_dn: '" + dn + "', allowed_mount_roots: [/home]}\n"
-		cfg, err := ParseOfflineConfigPlan([]byte(body))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(body))
 		if err != nil || cfg.AutomountSync.BaseDN != dn {
 			t.Fatal("valid OU DN altered or rejected", dn, err)
 		}
@@ -224,7 +224,7 @@ func TestAutomountYAMLValidationAndBounds(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := []byte("domain: {dns_domain: example.test}\nautomount_sync: " + block + "\n")
-			for _, parse := range []func([]byte) (*Config, error){ParseConfigPlan, ParseOfflineConfigPlan, ParseRuntimeConfigPlan} {
+			for _, parse := range []func([]byte) (*Config, error){func(data []byte) (*Config, error) { return ParseConfigPlan(nil, data) }, func(data []byte) (*Config, error) { return ParseOfflineConfigPlan(nil, data) }, func(data []byte) (*Config, error) { return ParseRuntimeConfigPlan(nil, data) }} {
 				cfg, err := parse(body)
 				if cfg != nil || err == nil || strings.Contains(err.Error(), "never-echo-this") {
 					t.Fatal("invalid policy accepted or leaked supplied value", block, err)

@@ -53,7 +53,7 @@ func TestSudoRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 				t.Fatal(writeFileErr)
 			}
 			var pages atomic.Int32
-			server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
+			server := ldaptest.StartMachine(nil, t, kt, func(packet *ber.Packet, identity string) []byte {
 				if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 					return nil
 				}
@@ -139,13 +139,13 @@ func TestSudoRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{Server: server.URL, Dialer: server, Trust: trust, Protection: protection, Isolated: true, ProxySearch: true, DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: server.KDC})
+			client, err := ldapclient.NewADClientContext(t.Context(), nil, ldapclient.Config{Server: server.URL, Dialer: server, Trust: trust, Protection: protection, Isolated: true, ProxySearch: true, DNSDomain: "example.test", KerberosKeytab: path, KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", KerberosKDCOverride: server.KDC})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer client.Close()
 			revision := client.LDAPCacheState().QueryRevision()
-			records, err := Read(t.Context(), protectedSession{client}, sourceBase)
+			records, err := Read(t.Context(), nil, protectedSession{client}, sourceBase)
 			if err != nil || len(records) != 260 || len(records[0].Values("sudoCommand")) != 2 {
 				t.Fatal("protected sudo census incomplete", len(records), err)
 			}

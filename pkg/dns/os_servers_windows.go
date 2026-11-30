@@ -10,10 +10,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-func loadOSDNSServers() []string {
+func loadOSDNSServers(appLogger *logging.Logger) []string {
 	servers, err := adapterDNSServers()
 	if err != nil {
-		logging.Errorf("[DNS-SERVERS] Native adapter DNS discovery failed: %v", err)
+		appLogger.Errorf("[DNS-SERVERS] Native adapter DNS discovery failed: %v", err)
 	}
 	return servers
 }

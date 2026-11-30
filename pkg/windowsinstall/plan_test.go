@@ -63,7 +63,7 @@ func TestPlanIsImmutableBoundedAndSecretFree(t *testing.T) {
 	opts, paths, body := planFixture(t, "")
 	before := bytes.Clone(body)
 	defer clear(before)
-	p, err := Prepare(opts, paths, "HOST", func(string, int64) ([]byte, error) { return bytes.Clone(body), nil })
+	p, err := Prepare(nil, opts, paths, "HOST", func(string, int64) ([]byte, error) { return bytes.Clone(body), nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestPlanIsImmutableBoundedAndSecretFree(t *testing.T) {
 	if writeFileErr := os.WriteFile(path, file.body, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	cfg, err := config.LoadConfigPlan(path)
+	cfg, err := config.LoadConfigPlan(nil, path)
 	if err != nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal != "HOST$@EXAMPLE.TEST" ||
 		cfg.Kerberos.CredentialBackend != "keytab" {
 		t.Fatalf("managed config does not round-trip: %v", err)
@@ -110,7 +110,7 @@ func TestPlanRiskAndIdentityFailuresAreExplicit(t *testing.T) {
 		t.Run(test.want, func(t *testing.T) {
 			opts, paths, body := planFixture(t, test.extra)
 			opts.Principal = test.principal
-			p, err := Prepare(opts, paths, "HOST", func(string, int64) ([]byte, error) { return bytes.Clone(body), nil })
+			p, err := Prepare(nil, opts, paths, "HOST", func(string, int64) ([]byte, error) { return bytes.Clone(body), nil })
 			if p != nil {
 				p.Close()
 			}

@@ -17,20 +17,19 @@ func main() {
 }
 
 func controlMain() int {
-	if err := logging.Init(true); err != nil {
-		log.Printf("Warning: failed to initialize logging: %v", err)
-	}
+	logger := logging.NewStartupLogger(true)
+	defer logger.DrainStartup()
 
 	ctx, cancel := controlContext()
 	defer cancel()
-	if err := newControlCommand().ExecuteContext(ctx); err != nil {
+	if err := newControlCommand(logger).ExecuteContext(ctx); err != nil {
 		log.Printf("Error: %v", err)
 		return commandExitCode(err)
 	}
 	return 0
 }
 
-func newControlCommand() *cobra.Command {
+func newControlCommand(appLogger *logging.Logger) *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:           "adctl",
 		Short:         "Active Directory control tool for adbind",
@@ -40,9 +39,9 @@ func newControlCommand() *cobra.Command {
 		Version:       version,
 	}
 
-	rootCmd.AddCommand(newJoinCmd())
-	rootCmd.AddCommand(newSPNCmd())
-	addPlatformCommands(rootCmd)
+	rootCmd.AddCommand(newJoinCmd(appLogger))
+	rootCmd.AddCommand(newSPNCmd(appLogger))
+	addPlatformCommands(appLogger, rootCmd)
 
 	return rootCmd
 }

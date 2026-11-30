@@ -10,7 +10,7 @@ import (
 func TestCredentialsTimeoutFallbackPrecedesOverallDeadline(t *testing.T) {
 	// Exercise the real deadline/cleanup policy without spending its fallback
 	// margin on native scheduler stalls or credential-verifier CPU time.
-	synctest.Test(t, testCredentialsTimeoutFallbackPrecedesOverallDeadline)
+	synctest.Test(t, func(t *testing.T) { testCredentialsTimeoutFallbackPrecedesOverallDeadline(t) })
 }
 
 func testCredentialsTimeoutFallbackPrecedesOverallDeadline(t *testing.T) {

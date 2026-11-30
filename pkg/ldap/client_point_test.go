@@ -240,7 +240,7 @@ func TestLegacyClientRejectsInvalidPointKeys(t *testing.T) {
 func runPointRead(t *testing.T, read pointRead, tc pointCase) {
 	t.Helper()
 	conn, peer := searchTestConnection(t)
-	client := NewClient(&mockConnProvider{conn: conn, baseDN: pointBase})
+	client := NewClient(nil, &mockConnProvider{conn: conn, baseDN: pointBase})
 	type result struct {
 		identity pointIdentity
 		err      error

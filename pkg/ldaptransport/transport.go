@@ -173,8 +173,13 @@ func ValidatePolicy(policy Policy) error {
 
 // NewTrust snapshots host trust and loads the optional CA file specified by
 // policy. It logs host trust warnings and returns configuration or load errors.
-func NewTrust(policy Policy) (*Trust, error) {
-	trust, err := core.NewTrustWithDiagnostics(policy, logging.Warnf)
+func NewTrust(appLogger *logging.Logger, policy Policy) (*Trust, error) {
+	return NewTrustWithDiagnostics(policy, appLogger.Warnf)
+}
+
+// NewTrustWithDiagnostics snapshots trust using a caller-owned warning callback.
+func NewTrustWithDiagnostics(policy Policy, warnf func(string, ...any)) (*Trust, error) {
+	trust, err := core.NewTrustWithDiagnostics(policy, warnf)
 	if err != nil {
 		return trust, fmt.Errorf("load LDAP trust: %w", err)
 	}
@@ -183,8 +188,8 @@ func NewTrust(policy Policy) (*Trust, error) {
 
 // NewTrustFromPEM snapshots host trust and uses the supplied CA bytes instead
 // of opening the policy's CA file. The bytes contribute to the trust fingerprint.
-func NewTrustFromPEM(policy Policy, body []byte) (*Trust, error) {
-	trust, err := core.NewTrustFromPEMWithDiagnostics(policy, body, logging.Warnf)
+func NewTrustFromPEM(appLogger *logging.Logger, policy Policy, body []byte) (*Trust, error) {
+	trust, err := core.NewTrustFromPEMWithDiagnostics(policy, body, appLogger.Warnf)
 	if err != nil {
 		return trust, fmt.Errorf("load LDAP trust from PEM: %w", err)
 	}

@@ -32,13 +32,13 @@ func contractHostTrust(t *testing.T) {
 
 func contractReadClient(t *testing.T, handler func(*ber.Packet) []byte) *ADClient {
 	t.Helper()
-	server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 			return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 		}
 		return handler(packet)
 	})
-	client, err := NewADClientContext(t.Context(), Config{
+	client, err := NewADClientContext(t.Context(), nil, Config{
 		Server: server.URL, Trust: server.Trust, Dialer: server, BaseDN: contractBaseDN,
 		Isolated: true, AllowAnonymousRootBind: true, PageSize: 2,
 	})

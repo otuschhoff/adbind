@@ -97,7 +97,7 @@ func TestLegacySocketFrameIOBoundaries(t *testing.T) {
 				resp := second
 				return &resp, nil
 			}}
-			svc, err := NewServer("", handler)
+			svc, err := NewServer(nil, "", handler)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -205,7 +205,7 @@ func TestNativeDeclaredExtraDataAtSocket(t *testing.T) {
 				received <- request
 				return &protocol.WinbinddResponse{Result: protocol.WinbindResultOK}, nil
 			}}
-			service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{}, nil)
+			service, err := NewServerWithListenerAndLimits(nil, "", handler, listener, netutil.Limits{}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -269,7 +269,7 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := &blockingContextHandler{entered: make(chan struct{}), finished: make(chan struct{})}
-	service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{ShutdownTimeout: time.Second}, nil)
+	service, err := NewServerWithListenerAndLimits(nil, "", handler, listener, netutil.Limits{ShutdownTimeout: time.Second}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestServerStopDrainsContextHandler(t *testing.T) {
 }
 
 func TestServerExpiresPartialClient(t *testing.T) {
-	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond}, nil)
+	service, err := NewServerWithLimits(nil, "", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestServerExpiresPartialClient(t *testing.T) {
 }
 
 func TestServerUnreadResponseExpires(t *testing.T) {
-	service, err := NewServerWithLimits("", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond}, nil)
+	service, err := NewServerWithLimits(nil, "", &mockHandler{}, netutil.Limits{IOTimeout: 20 * time.Millisecond}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestServerConcurrentStopAndRejectedAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewServerWithListenerAndLimits("", &mockHandler{}, listener, netutil.Limits{MaxBytes: 1, ShutdownTimeout: time.Second}, nil)
+	service, err := NewServerWithListenerAndLimits(nil, "", &mockHandler{}, listener, netutil.Limits{MaxBytes: 1, ShutdownTimeout: time.Second}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestNewServer(t *testing.T) {
 	handler := &mockHandler{}
 	socketPath := "/tmp/test.sock"
 
-	server, err := NewServer(socketPath, handler)
+	server, err := NewServer(nil, socketPath, handler)
 	if err != nil {
 		t.Fatalf("NewServer() unexpected error: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestNewServer(t *testing.T) {
 
 func TestServer_Stop_NoListener(t *testing.T) {
 	handler := &mockHandler{}
-	server, err := NewServer("", handler)
+	server, err := NewServer(nil, "", handler)
 	if err != nil {
 		t.Fatal("construct server fixture:", err)
 	}
@@ -587,7 +587,7 @@ func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 
 	want := []byte("G7001\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
-	got := readXIDsToSIDsSideband(serverConn, reader)
+	got := readXIDsToSIDsSideband(nil, serverConn, reader)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readXIDsToSIDsSideband() = %q, want %q", got, want)
 	}
@@ -599,7 +599,7 @@ func TestReadXIDsToSIDsSideband_InvalidPrefix(t *testing.T) {
 	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("X7001\n\x00"))
-	got := readXIDsToSIDsSideband(serverConn, reader)
+	got := readXIDsToSIDsSideband(nil, serverConn, reader)
 	if len(got) != 0 {
 		t.Fatalf("readXIDsToSIDsSideband() = %q, want nil", got)
 	}
@@ -612,7 +612,7 @@ func TestReadLookupRIDSSideband_Valid(t *testing.T) {
 
 	want := []byte("7507\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
-	got := readLookupRIDSSideband(serverConn, reader)
+	got := readLookupRIDSSideband(nil, serverConn, reader)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readLookupRIDSSideband() = %q, want %q", got, want)
 	}
@@ -624,7 +624,7 @@ func TestReadLookupRIDSSideband_InvalidToken(t *testing.T) {
 	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("75x7\n\x00"))
-	got := readLookupRIDSSideband(serverConn, reader)
+	got := readLookupRIDSSideband(nil, serverConn, reader)
 	if len(got) != 0 {
 		t.Fatalf("readLookupRIDSSideband() = %q, want nil", got)
 	}
@@ -637,7 +637,7 @@ func TestReadRequestSidebandSIDToUID_Valid(t *testing.T) {
 
 	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
-	got := readRequestSideband(serverConn, reader, protocol.WinbindCmdPing)
+	got := readRequestSideband(nil, serverConn, reader, protocol.WinbindCmdPing)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readRequestSideband(cmd25) = %q, want %q", got, want)
 	}
@@ -649,7 +649,7 @@ func TestReadRequestSidebandSIDToUID_InvalidPrefix(t *testing.T) {
 	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("U10001\n\x00"))
-	got := readRequestSideband(serverConn, reader, protocol.WinbindCmdPing)
+	got := readRequestSideband(nil, serverConn, reader, protocol.WinbindCmdPing)
 	if len(got) != 0 {
 		t.Fatalf("readRequestSideband(cmd25 invalid) = %q, want nil", got)
 	}
@@ -662,7 +662,7 @@ func TestReadRequestSidebandCmd46SidAliases_Valid(t *testing.T) {
 
 	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
 	reader := preloadSideband(t, serverConn, clientConn, want)
-	got := readRequestSideband(serverConn, reader, 46)
+	got := readRequestSideband(nil, serverConn, reader, 46)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readRequestSideband(cmd46) = %q, want %q", got, want)
 	}
@@ -674,7 +674,7 @@ func TestReadRequestSidebandCmd46SidAliases_InvalidPrefix(t *testing.T) {
 	defer closeSocketFixture(t, clientConn)
 
 	reader := preloadSideband(t, serverConn, clientConn, []byte("U10001\n\x00"))
-	got := readRequestSideband(serverConn, reader, 46)
+	got := readRequestSideband(nil, serverConn, reader, 46)
 	if len(got) != 0 {
 		t.Fatalf("readRequestSideband(cmd46 invalid) = %q, want nil", got)
 	}
@@ -714,14 +714,14 @@ func TestReadSidebandUnavailable(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer closeSocketFixture(t, serverConn)
 	defer closeSocketFixture(t, clientConn)
-	if got := readXIDsToSIDsSideband(serverConn, bufio.NewReader(serverConn)); len(got) != 0 {
+	if got := readXIDsToSIDsSideband(nil, serverConn, bufio.NewReader(serverConn)); len(got) != 0 {
 		t.Fatalf("unavailable sideband = %q, want nil", got)
 	}
 }
 
 func TestSetRecordSocketDirCreatesDirectory(t *testing.T) {
 	tmp := t.TempDir()
-	server, err := NewServer("/tmp/test.sock", &mockHandler{})
+	server, err := NewServer(nil, "/tmp/test.sock", &mockHandler{})
 	if err != nil {
 		t.Fatalf("NewServer() error: %v", err)
 	}
@@ -758,21 +758,21 @@ func TestSocketRecordingSharesRetentionAcrossServers(t *testing.T) {
 		if record == nil {
 			t.Fatal("recording stopped before the cap was reached")
 		}
-		t.Cleanup(func() { closeSocketRecorder(record) })
+		t.Cleanup(func() { closeSocketRecorder(nil, record) })
 		if first == nil {
 			first = record
 		}
 	}
 	if record := replacement.startSocketRecording(nil); record != nil {
-		closeSocketRecorder(record)
+		closeSocketRecorder(nil, record)
 		t.Fatal("second server bypassed the shared active cap")
 	}
-	closeSocketRecorder(first)
+	closeSocketRecorder(nil, first)
 	record := replacement.startSocketRecording(nil)
 	if record == nil {
 		t.Fatal("closing a recording did not free a shared slot")
 	}
-	closeSocketRecorder(record)
+	closeSocketRecorder(nil, record)
 }
 
 func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
@@ -894,19 +894,10 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeSocketFixture(t, logger)
-	restore, err := logging.BindDefault(logger)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if restoreErr := restore(); restoreErr != nil {
-			t.Error(restoreErr)
-		}
-	}()
 	secret := []byte("synthetic-secret-session-key")
 	response := &protocol.WinbinddResponse{StructVersion: 2, ExtraData: secret}
 	copy(response.Data[256:], secret)
-	server, err := NewServer("unused", &mockHandler{handleFunc: func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) { return response, nil }})
+	server, err := NewServer(logger, "unused", &mockHandler{handleFunc: func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) { return response, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}

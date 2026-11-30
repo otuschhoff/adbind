@@ -10,15 +10,22 @@ import (
 	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/adbind/internal/diagsignal"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 var version = "v0.8.5+dev"
 
 func main() {
-	os.Exit(runSignalDiagnostic(newDiagnosticCommand(dns.LoadOSDNSServers)))
+	os.Exit(dnsMain())
 }
 
-func newDiagnosticCommand(loadOS func() []string) *cobra.Command {
+func dnsMain() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
+	return runSignalDiagnostic(newDiagnosticCommand(logger, func() []string { return dns.LoadOSDNSServers(logger) }))
+}
+
+func newDiagnosticCommand(logger *logging.Logger, loadOS func() []string) *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:           "dnsdiag",
 		Short:         "DNS subsystem diagnostic tool",
@@ -28,7 +35,7 @@ func newDiagnosticCommand(loadOS func() []string) *cobra.Command {
 		Version:       version,
 	}
 
-	rootCmd.AddCommand(newLiveTestCmd(loadOS))
+	rootCmd.AddCommand(newLiveTestCmd(logger, loadOS))
 	return rootCmd
 }
 

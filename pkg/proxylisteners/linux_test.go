@@ -19,7 +19,7 @@ func linuxListenerPlan(t *testing.T, host string, dnsPort, kerberosPort int) *co
 	t.Helper()
 	body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n"+
 		"listeners:\n  dns: {address: '%s', port: %d}\n  kerberos: {address: '%s', port: %d}\n", host, dnsPort, host, kerberosPort)
-	cfg, err := config.ParseOfflineConfigPlan([]byte(body))
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestLinuxListenerProtocolsAndIndependentRecovery(t *testing.T) {
 				c := clock()
 				fwd := forwarders()
 				fwd.LoopGuard = new(netutil.LoopGuard)
-				service, err := Start(t.Context(), linuxListenerPlan(t, host, dnsPort, kerberosPort), fwd,
+				service, err := Start(t.Context(), nil, linuxListenerPlan(t, host, dnsPort, kerberosPort), fwd,
 					listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
 				if err != nil {
 					t.Fatal(err)
@@ -121,13 +121,13 @@ func TestLinuxListenerProtocolsAndIndependentRecovery(t *testing.T) {
 }
 
 func TestLinuxDisabledListenersHaveNoRetryWorkers(t *testing.T) {
-	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n" +
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n"+
 		"listeners: {dns: {enabled: false}, kerberos: {enabled: false}, ldap: {enabled: false}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := clock()
-	service, err := Start(context.Background(), cfg, Forwarders{}, listeners.Options{Clock: c})
+	service, err := Start(context.Background(), nil, cfg, Forwarders{}, listeners.Options{Clock: c})
 	if err != nil {
 		t.Fatal(err)
 	}

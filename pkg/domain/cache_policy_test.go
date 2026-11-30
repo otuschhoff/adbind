@@ -13,7 +13,7 @@ func TestWatchedDNDefaultMatchesConfigurationAndRetainsCap(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		profile = config.WindowsProxyProfile
 	}
-	cfg, err := config.ParseOfflineConfigPlan([]byte("runtime: {profile: " + profile + "}\ndomain: {dns_domain: example.test}\n"))
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte("runtime: {profile: "+profile+"}\ndomain: {dns_domain: example.test}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

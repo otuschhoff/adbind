@@ -67,7 +67,7 @@ func (o *Owner) SetDomainSitePreferenceWithMatchedIP(domain string, site string,
 			sites.mu.Unlock()
 			o.PersistStateToPersistStore()
 		}
-		logging.Debugf("Site preference DNS refresh for %s: %v", domain, err)
+		o.logger.Debugf("Site preference DNS refresh for %s: %v", domain, err)
 	}
 }
 
@@ -90,7 +90,7 @@ func (o *Owner) RefreshSitePreference(ctx context.Context, domain, site, matched
 	sites.storeAddresses(key, answer)
 	sites.mu.Unlock()
 	if len(answer.records) > 0 {
-		updateResolvedSite(o.GetDomainRouter(key), site, answer, resolver)
+		updateResolvedSite(o.logger, o.GetDomainRouter(key), site, answer, resolver)
 	}
 	o.PersistStateToPersistStore()
 	return lookupErr
@@ -116,7 +116,7 @@ func (o *Owner) UpdateSiteDNSServersFromSRV(dnsDomain string, site string, resol
 	defer cancel()
 	answer, err := lookupSite(ctx, dnsDomain, site, resolver)
 	if err != nil {
-		logging.Debugf("Site DNS refresh for %s: %v", dnsDomain, err)
+		o.logger.Debugf("Site DNS refresh for %s: %v", dnsDomain, err)
 		return
 	}
 	sites := &o.sites
@@ -142,10 +142,10 @@ type siteAnswer struct {
 	ordered   []string
 }
 
-func updateResolvedSite(router *Router, site string, answer siteAnswer, resolver DiscoveryResolver) {
+func updateResolvedSite(appLogger *logging.Logger, router *Router, site string, answer siteAnswer, resolver DiscoveryResolver) {
 	known := dnsProbeBaseline(router)
 	router.UpdateResolvedSiteSRV(site, answer.records, answer.addresses)
-	probeNewDNSControllers(router, answer.records, known, resolver)
+	probeNewDNSControllers(appLogger, router, answer.records, known, resolver)
 }
 
 func lookupSite(ctx context.Context, domain, site string, resolver DiscoveryResolver) (siteAnswer, error) {
@@ -248,11 +248,11 @@ func (o *Owner) UpdateRouterSite(dnsDomain string, router *Router, resolver Disc
 	defer cancel()
 	answer, err := lookupSite(ctx, dnsDomain, site, resolver)
 	if err != nil {
-		logging.Debugf("Site router refresh for %s: %v", dnsDomain, err)
+		o.logger.Debugf("Site router refresh for %s: %v", dnsDomain, err)
 		return
 	}
 	if ctx.Err() != nil || len(answer.records) == 0 {
 		return
 	}
-	updateResolvedSite(router, site, answer, resolver)
+	updateResolvedSite(o.logger, router, site, answer, resolver)
 }

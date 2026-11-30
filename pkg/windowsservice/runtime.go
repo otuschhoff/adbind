@@ -74,13 +74,11 @@ type preparedEngine struct {
 
 func (r *runtimeOwner) diagnostic(code string) {
 	logger := r.opts.Logger
-	if logger == nil {
-		r.mu.Lock()
-		if owner, ok := r.engine.(interface{ DiagnosticLogger() *logging.Logger }); ok {
-			logger = owner.DiagnosticLogger()
-		}
-		r.mu.Unlock()
+	r.mu.Lock()
+	if owner, ok := r.engine.(interface{ DiagnosticLogger() *logging.Logger }); ok {
+		logger = owner.DiagnosticLogger()
 	}
+	r.mu.Unlock()
 	diagnosticTo(logger, code)
 }
 

@@ -164,7 +164,7 @@ func TestLinuxQueryPlanIsNonMutatingAndReportsCodecGate(t *testing.T) {
 				"identity_queries:\n  endpoints:\n    - {name: sss-nss, enabled: %t, kind: sssd-nss, path: '%s', profile: sssd-frozen-test}\n",
 				key, enabled, socket))
 			var output bytes.Buffer
-			if err := checkLinuxProxyConfig(path, &output); err != nil {
+			if err := checkLinuxProxyConfig(nil, path, &output); err != nil {
 				t.Fatal(err)
 			}
 			var plan linuxProxyPlan

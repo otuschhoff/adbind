@@ -5,7 +5,9 @@ package main
 
 import (
 	"log"
+	"os"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/server"
 )
@@ -53,15 +55,23 @@ func (m *mockHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Wi
 }
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
 	log.Println("Testing socket creation...")
 
 	// Create a minimal server
 	srv, err := server.NewServer(
+		logger,
 		"/var/run/samba/winbindd/pipe",
 		&mockHandler{},
 	)
 	if err != nil {
-		log.Fatalf("Failed to create server: %v", err)
+		log.Printf("Failed to create server: %v", err)
+		return 1
 	}
 
 	srv.SetDebugSocketSetup(true)
@@ -70,6 +80,8 @@ func main() {
 	// Start server (blocks)
 	log.Println("Starting server...")
 	if err := srv.Start(); err != nil {
-		log.Fatalf("Server failed: %v", err)
+		log.Printf("Server failed: %v", err)
+		return 1
 	}
+	return 0
 }

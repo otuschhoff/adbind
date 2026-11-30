@@ -7,14 +7,15 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
 // ForegroundSource requires private local inputs before each bounded fingerprint
 // pass. An installed service instead uses its immutable ownership manifest.
-func ForegroundSource(path string, override func(*config.Config)) reconfigure.Source {
-	source := reconfigure.FileSource(path, override, nil)
+func ForegroundSource(appLogger *logging.Logger, path string, override func(*config.Config)) reconfigure.Source {
+	source := reconfigure.FileSource(appLogger, path, override, nil)
 	return func(ctx context.Context) (_ reconfigure.Snapshot, err error) {
 		if contextErr := ctx.Err(); contextErr != nil {
 			return reconfigure.Snapshot{}, fmt.Errorf("load Windows service configuration snapshot: %w", contextErr)
@@ -24,7 +25,7 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 			return reconfigure.Snapshot{}, fmt.Errorf("foreground config requires private local access: %w", err)
 		}
 		defer func() { err = errors.Join(err, file.Close()) }()
-		inputs, err := foregroundInputs(path, override)
+		inputs, err := foregroundInputs(appLogger, path, override)
 		if err != nil {
 			return reconfigure.Snapshot{}, err
 		}
@@ -44,8 +45,8 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 	}
 }
 
-func foregroundInputs(path string, override func(*config.Config)) ([]string, error) {
-	cfg, err := config.LoadConfigPlan(path)
+func foregroundInputs(appLogger *logging.Logger, path string, override func(*config.Config)) ([]string, error) {
+	cfg, err := config.LoadConfigPlan(appLogger, path)
 	if err != nil {
 		return nil, fmt.Errorf("load foreground config plan: %w", err)
 	}
@@ -68,12 +69,16 @@ func foregroundInputs(path string, override func(*config.Config)) ([]string, err
 
 // RunProxyForeground runs the same proxy/logging/lifecycle owners as SCM. Only
 // this non-manifest configuration source is watched for validated reloads.
-func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts InstalledOptions) error {
-	if source == nil || opts.ServiceSID != "" || opts.Generation != 0 {
+func RunProxyForeground(ctx context.Context, sourceFor func(*logging.Logger) reconfigure.Source, opts InstalledOptions) error {
+	if sourceFor == nil || opts.ServiceSID != "" || opts.Generation != 0 {
 		return errors.New("foreground proxy requires its own source, without a managed SID/generation")
 	}
-	source = checkForegroundSource(source, opts)
-	snapshot, err := source(ctx)
+	source := sourceFor(opts.StartupLogger)
+	if source == nil {
+		return errors.New("foreground proxy requires a startup source")
+	}
+	risk := opts
+	snapshot, err := checkForegroundSource(source, risk)(ctx)
 	if err != nil {
 		return err
 	}
@@ -89,11 +94,17 @@ func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts Ins
 	}
 	opts.Generation = 1
 	return RunForeground(ctx, Options{
-		Name: opts.Name, StateDirectory: opts.StateDirectory,
+		Name: opts.Name, StateDirectory: opts.StateDirectory, Logger: opts.StartupLogger,
 		StartTimeout: 30 * time.Second, ShutdownTimeout: snapshot.Config.ServiceLimits.WithDefaults().ShutdownTimeout,
 	},
 		func(ctx context.Context) (Engine, error) {
-			engine, err := prepareProxy(ctx, snapshot.Config, opts, source)
+			engine, err := prepareProxy(ctx, snapshot.Config, opts, func(logger *logging.Logger) reconfigure.Source {
+				reload := sourceFor(logger)
+				if reload == nil {
+					return nil
+				}
+				return checkForegroundSource(reload, risk)
+			})
 			if err != nil {
 				return nil, err
 			}

@@ -358,7 +358,7 @@ func TestConfiguredCollectorFailurePreservesLocalDiagnosticsAndRecovery(t *testi
 		t.Fatal(closeErr)
 	}
 	settings := configuredFileSyslog(t, "tcp", address)
-	logger, err := settings.NewLogger(logging.Options{DisableConsole: true, Structured: &logging.DispatcherOptions{
+	logger, err := settings.NewLogger(nil, logging.Options{DisableConsole: true, Structured: &logging.DispatcherOptions{
 		RetryMin: time.Millisecond, RetryMax: 2 * time.Millisecond, Instance: "collector-qualification", Generation: 12,
 	}})
 	if err != nil {
@@ -496,7 +496,7 @@ func TestConfiguredSyslogHostCAAndClientCertificate(t *testing.T) {
 	}
 	settings := configuredFileSyslog(t, "tls", net.JoinHostPort("localhost", port))
 	settings.SyslogCAFile, settings.SyslogCertFile, settings.SyslogKeyFile = ca, certificatePath, keyPath
-	options, err := settings.syslogOptions()
+	options, err := settings.syslogOptions(nil)
 	if err != nil {
 		t.Fatal("host/additional CA or client key loading failed", err)
 	}

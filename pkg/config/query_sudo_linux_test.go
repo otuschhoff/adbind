@@ -21,12 +21,12 @@ func TestSudoExplicitIndependentPolicyAndExactAdmission(t *testing.T) {
 		"null", "[]", "{}", "{enabled: true}", "{schema: guessed}", "{schema: 123}", "{base_dn: 123}", "{enabled: 'true'}",
 		"{base_dn: 'OU=Sudo,DC=child,DC=example,DC=test'}", "{private_attribute: secret}",
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(sudoPlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(sudoPlan(policy))); err == nil {
 			t.Fatal("invalid source policy", policy)
 		}
 	}
 	for _, n := range []int64{netutil.FramedQuerySudoConnectionBytes - 1, netutil.FramedQuerySudoConnectionBytes} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n) + sudoPlan(sudoPolicy)))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n)+sudoPlan(sudoPolicy)))
 		if (err == nil) != (n == netutil.FramedQuerySudoConnectionBytes) {
 			t.Fatal(n, err)
 		}

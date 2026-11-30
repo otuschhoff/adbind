@@ -20,12 +20,12 @@ func closeFixtureStore(t testing.TB, stores *persist.Owner) {
 
 func openDomainCache(t testing.TB) *ldapcache.State {
 	t.Helper()
-	stores := new(persist.Owner)
+	stores := persist.NewOwner(nil)
 	if _, err := stores.Open(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeFixtureStore(t, stores) })
-	return ldapcache.NewState(stores)
+	return ldapcache.NewState(nil, stores)
 }
 
 func TestScopedCacheRejectsForeignIdentitiesAndBoundsHints(t *testing.T) {
@@ -38,7 +38,7 @@ func TestScopedCacheRejectsForeignIdentitiesAndBoundsHints(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	domain, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "local.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	domain, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "local.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestScopedCacheRejectsForeignIdentitiesAndBoundsHints(t *testing.T) {
 	if group, _, err := domain.GetGroupByGIDTimed(2001); err == nil || group != nil {
 		t.Fatal("foreign timed group accepted")
 	}
-	index := newIndex("local.test", nil)
+	index := newIndex(nil, "local.test", nil)
 	for number := 0; number < 20000; number++ {
 		index.setUserSID(fmt.Sprintf("S-1-5-21-%d", number), fmt.Sprintf("CN=user%d,DC=local,DC=test", number))
 	}
@@ -78,7 +78,7 @@ func TestLookupSIDCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", userEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestLookupNameCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", groupEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestGetUserByUIDCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", userEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestGetGroupByGIDCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", groupEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestGetUserByUIDCacheFirstNormalizesUsernameLowercase(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", userEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestGetGroupByGIDCacheFirstNormalizesGroupNameLowercase(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", groupEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestGetGroupByGIDCacheFirstNormalizesGroupNameLowercase(t *testing.T) {
 func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
 	state := openDomainCache(t)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
 func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
 	state := openDomainCache(t)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
 func TestListGroupsFromPersistedSummaryIndexNoClient(t *testing.T) {
 	state := openDomainCache(t)
 
-	seed, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	seed, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -287,7 +287,7 @@ func TestListGroupsFromPersistedSummaryIndexNoClient(t *testing.T) {
 	(ldapcache.Writer{State: state}).SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"alice", "bob"}}))
 
 	// Recreate the domain so enumeration comes from persisted summary indexes, not in-memory state.
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -326,7 +326,7 @@ func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", userEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -343,7 +343,7 @@ func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 func TestListUsersReturnsOnlyEligibleADUsers(t *testing.T) {
 	state := openDomainCache(t)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -394,7 +394,7 @@ func TestListUsersReturnsOnlyEligibleADUsers(t *testing.T) {
 func TestListGroupsReturnsOnlyEligibleADGroups(t *testing.T) {
 	state := openDomainCache(t)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -452,7 +452,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", opsEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -472,7 +472,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 func TestGetUserGroupsRejectsUnverifiedIndexNoClient(t *testing.T) {
 	state := openDomainCache(t)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -488,7 +488,7 @@ func TestGetUserGroupsRejectsUnverifiedIndexNoClient(t *testing.T) {
 func TestGetUserGroupsTimedRejectsUnverifiedIndexNoClient(t *testing.T) {
 	state := openDomainCache(t)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -577,7 +577,7 @@ func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", legacyB)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -604,7 +604,7 @@ func TestGetDomainSIDCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", domainEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -630,7 +630,7 @@ func TestGetComputerSIDCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", computerEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -654,7 +654,7 @@ func TestGetNetbiosNameCacheFirstNoClient(t *testing.T) {
 	}
 	(ldapcache.Writer{State: state}).SaveEntry("dc1.testdomain.local", crossRefEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: state}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}

@@ -1,5 +1,7 @@
 package dns
 
+import "github.com/otuschhoff/adbind/pkg/logging"
+
 // TopologyDNSProvider exposes domain DNS servers to a resolver.
 // Providers must support concurrent reads and may optionally implement HealthProvider.
 type TopologyDNSProvider interface {
@@ -20,6 +22,6 @@ func (r *CachingResolver) beginDNSAttempt(query, server string) (func(error), bo
 }
 
 // LoadOSDNSServers reads the platform resolver configuration.
-func LoadOSDNSServers() []string {
-	return loadOSDNSServers()
+func LoadOSDNSServers(appLogger *logging.Logger) []string {
+	return loadOSDNSServers(appLogger)
 }

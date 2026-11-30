@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -80,12 +81,12 @@ type DeleteSPNResult struct {
 }
 
 // ListSPNs returns machine service principals from the joined host's keytab.
-func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) {
+func ListSPNs(ctx context.Context, appLogger *logging.Logger, opts ListSPNOptions) (*ListSPNResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("list machine SPNs: %w", err)
 	}
 
-	resolved, err := resolveJoinedHostConfig(opts.ConfigPath, opts.KeytabPath)
+	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +104,7 @@ func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) 
 }
 
 // DeleteSPN removes a service principal from the machine account and local keytab transactionally.
-func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, resultErr error) {
+func DeleteSPN(ctx context.Context, appLogger *logging.Logger, opts DeleteSPNOptions) (_ *DeleteSPNResult, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -115,7 +116,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 		return nil, fmt.Errorf("spn is required")
 	}
 
-	resolved, err := resolveJoinedHostConfig(opts.ConfigPath, opts.KeytabPath)
+	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
 	if err != nil {
 		return nil, err
 	}
@@ -125,14 +126,14 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 	}
 	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
 
-	conn, ldapHost, err := connectSPNDirectory(ctx, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
+	conn, ldapHost, err := connectSPNDirectory(ctx, appLogger, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
 	if err != nil {
 		return nil, err
 	}
 	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
-	target, err := resolveSPNTarget(directory, resolved, ldapHost, spnValue)
+	target, err := resolveSPNTarget(appLogger, directory, resolved, ldapHost, spnValue)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +188,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, 
 }
 
 // AddSPN publishes a service principal to the machine account and local keytab transactionally.
-func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr error) {
+func AddSPN(ctx context.Context, appLogger *logging.Logger, opts AddSPNOptions) (_ *AddSPNResult, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -199,7 +200,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 		return nil, fmt.Errorf("spn is required")
 	}
 
-	resolved, err := resolveJoinedHostConfig(opts.ConfigPath, opts.KeytabPath)
+	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
 	if err != nil {
 		return nil, err
 	}
@@ -209,14 +210,14 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 	}
 	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
 
-	conn, ldapHost, err := connectSPNDirectory(ctx, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
+	conn, ldapHost, err := connectSPNDirectory(ctx, appLogger, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
 	if err != nil {
 		return nil, err
 	}
 	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
-	target, err := resolveSPNTarget(directory, resolved, ldapHost, spnValue)
+	target, err := resolveSPNTarget(appLogger, directory, resolved, ldapHost, spnValue)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +270,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr
 	}, nil
 }
 
-func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joinedHostConfig, adminUser, adminPassword, server string) (*ldap.Conn, string, error) {
+func connectSPNDirectory(ctx context.Context, appLogger *logging.Logger, tx *joinTransaction, resolved *joinedHostConfig, adminUser, adminPassword, server string) (*ldap.Conn, string, error) {
 	adminUser = strings.TrimSpace(adminUser)
 	if adminUser == "" {
 		return nil, "", fmt.Errorf("admin user is required")
@@ -279,9 +280,9 @@ func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joi
 	}
 	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
 
-	routing := dcrouter.NewOwner()
+	routing := dcrouter.NewOwner(appLogger)
 	routing.SetPrimaryDomain(resolved.Domain)
-	resolver := newJoinResolver(routing, resolved.Domain)
+	resolver := newJoinResolver(appLogger, routing, resolved.Domain)
 	if err := routing.DiscoverDomainContext(ctx, resolved.Domain, resolver); err != nil {
 		return nil, "", fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
@@ -295,7 +296,7 @@ func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joi
 		return nil, "", err
 	}
 	tx.record.LDAPServer = ldapURL
-	conn, err := connectAdminLDAPWithResolver(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath, resolver)
+	conn, err := connectAdminLDAPWithResolver(ctx, appLogger, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath, resolver)
 	return conn, ldapHost, err
 }
 
@@ -304,7 +305,7 @@ type spnTarget struct {
 	baseDN, spn, sid, guid string
 }
 
-func resolveSPNTarget(directory operationDirectory, resolved *joinedHostConfig, ldapHost, spn string) (spnTarget, error) {
+func resolveSPNTarget(appLogger *logging.Logger, directory operationDirectory, resolved *joinedHostConfig, ldapHost, spn string) (spnTarget, error) {
 	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
 	if err != nil {
 		return spnTarget{}, err
@@ -316,7 +317,7 @@ func resolveSPNTarget(directory operationDirectory, resolved *joinedHostConfig, 
 	if entry == nil {
 		return spnTarget{}, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
 	}
-	if proofErr := verifySPNAccountOwnership(directory.ctx, resolved, directory.tx.record.LDAPServer, ldapHost, baseDN, entry); proofErr != nil {
+	if proofErr := verifySPNAccountOwnership(directory.ctx, appLogger, resolved, directory.tx.record.LDAPServer, ldapHost, baseDN, entry); proofErr != nil {
 		return spnTarget{}, proofErr
 	}
 	spn, err = validatedSPN(spn, resolved.Realm)
@@ -343,13 +344,13 @@ type joinedHostConfig struct {
 	JoinIdentity     *keytabutil.JoinIdentity
 }
 
-func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) (*joinedHostConfig, error) {
+func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, keytabPathOverride string) (*joinedHostConfig, error) {
 	configPath := strings.TrimSpace(configPathInput)
 	if configPath == "" {
 		configPath = defaultConfigPath
 	}
 
-	cfg, err := config.LoadConfig(configPath)
+	cfg, err := config.LoadConfig(appLogger, configPath)
 	if err != nil {
 		return nil, fmt.Errorf("load config %s: %w", configPath, err)
 	}

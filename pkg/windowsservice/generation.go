@@ -34,7 +34,6 @@ type GenerationEngine struct {
 	logger   *logging.Logger
 	manager  *reconfigure.Manager
 	opts     InstalledOptions
-	restore  func() error
 	cancel   context.CancelFunc
 	monitor  context.Context
 	watching chan struct{}
@@ -44,9 +43,9 @@ type GenerationEngine struct {
 	closeErr error
 }
 
-func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger, manager *reconfigure.Manager, opts InstalledOptions, restore func() error) *GenerationEngine {
+func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger, manager *reconfigure.Manager, opts InstalledOptions) *GenerationEngine {
 	engine := &GenerationEngine{
-		service: service, logger: logger, manager: manager, opts: opts, restore: restore,
+		service: service, logger: logger, manager: manager, opts: opts,
 		done: make(chan error, 1), watching: make(chan struct{}), closed: make(chan struct{}),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -138,7 +137,7 @@ func (e *GenerationEngine) Close(ctx context.Context) error {
 			e.closeErr = e.service.Close()
 			e.closeErr = errors.Join(e.closeErr, e.manager.Close(drain))
 			<-e.watching
-			e.closeErr = errors.Join(e.closeErr, e.restore(), e.logger.CloseContext(drain))
+			e.closeErr = errors.Join(e.closeErr, e.logger.CloseContext(drain))
 			close(e.closed)
 		}()
 	})

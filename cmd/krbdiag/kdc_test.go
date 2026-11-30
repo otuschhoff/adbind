@@ -173,7 +173,7 @@ func TestDiagnosticLoginCancelsKDCRead(t *testing.T) {
 				defer cl.Destroy()
 				go func() { result <- diagnosticLogin(ctx, cl.Login) }()
 			} else {
-				cl, err := newDiagnosticKerberos(fixtureUser, fixtureRealm, kt, cfg, nil)
+				cl, err := newDiagnosticKerberos(nil, fixtureUser, fixtureRealm, kt, cfg, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -225,7 +225,7 @@ func TestDiagnosticKDCAuthenticatedTicketExchange(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tcp, udp := listenDiagnosticKDC(t)
 			cfg, kt, fixtureKey := diagnosticKDCFixture(t, tcp.Addr().String(), 1)
-			cl, err := newDiagnosticKerberos(fixtureUser, fixtureRealm, kt, cfg, nil)
+			cl, err := newDiagnosticKerberos(nil, fixtureUser, fixtureRealm, kt, cfg, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -288,7 +288,7 @@ func TestDiagnosticLoginPreservesKDCRejection(t *testing.T) {
 	t.Parallel()
 	tcp, udp := listenDiagnosticKDC(t)
 	cfg, kt, _ := diagnosticKDCFixture(t, tcp.Addr().String(), 2)
-	cl, err := newDiagnosticKerberos(fixtureUser, fixtureRealm, kt, cfg, nil)
+	cl, err := newDiagnosticKerberos(nil, fixtureUser, fixtureRealm, kt, cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,7 @@ func TestDiagnosticKDCEnvelopeRoutesByExchangeRealm(t *testing.T) {
 	target, targetUDP := listenDiagnosticKDC(t)
 	cfg, kt, _ := diagnosticKDCFixture(t, home.Addr().String(), 1)
 	cfg.Realms = append(cfg.Realms, krbconfig.Realm{Realm: "TARGET.TEST", KDC: []string{target.Addr().String()}})
-	cl, err := newDiagnosticKerberos(fixtureUser, fixtureRealm, kt, cfg, nil)
+	cl, err := newDiagnosticKerberos(nil, fixtureUser, fixtureRealm, kt, cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

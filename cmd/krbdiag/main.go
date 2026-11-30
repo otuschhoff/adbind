@@ -20,6 +20,7 @@ import (
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -27,7 +28,13 @@ import (
 var errDiagnosticDNSSocketClose = errors.New("close diagnostic DNS socket")
 
 func main() {
-	os.Exit(runSignalDiagnostic(newDiagnosticCommand(runLegacyDiscovery, runTGS)))
+	os.Exit(krbMain())
+}
+
+func krbMain() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
+	return runSignalDiagnostic(newDiagnosticCommand(logger, runLegacyDiscovery, runTGS))
 }
 
 func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
@@ -39,6 +46,7 @@ func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
 }
 
 func newDiagnosticCommand(
+	logger *logging.Logger,
 	legacy func(context.Context, *diagnosticProgress, string, bool) (string, error),
 	tgs func(context.Context, *diagnosticProgress, string, string) (string, error),
 ) *cobra.Command {
@@ -58,7 +66,7 @@ func newDiagnosticCommand(
 		Use:   "legacy-discovery",
 		Short: "Run the legacy discovery flow",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runWithProgress(cmd, func(ctx context.Context, progress *diagnosticProgress) (string, error) {
+			return runWithProgress(cmd, logger, func(ctx context.Context, progress *diagnosticProgress) (string, error) {
 				return legacy(ctx, progress, configPath, debug)
 			})
 		},
@@ -71,7 +79,7 @@ func newDiagnosticCommand(
 		Short: "Get a TGS ticket for the specified SPN",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runWithProgress(cmd, func(ctx context.Context, progress *diagnosticProgress) (string, error) {
+			return runWithProgress(cmd, logger, func(ctx context.Context, progress *diagnosticProgress) (string, error) {
 				return tgs(ctx, progress, configPath, args[0])
 			})
 		},
@@ -102,7 +110,7 @@ func (discover kdcDiscovery) legacy(
 	configPath string,
 	debug bool,
 ) (_ string, resultErr error) {
-	cfg, err := loadDiagnosticConfiguration(ctx, progress, configPath)
+	cfg, err := loadDiagnosticConfiguration(ctx, progress.logger, progress, configPath)
 	if err != nil {
 		return "", err
 	}
@@ -144,7 +152,7 @@ func (discover kdcDiscovery) legacy(
 	}
 
 	krbClient, err := loadDiagnosticKerberos(
-		ctx, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, progress.client,
+		ctx, progress.logger, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, progress.client,
 	)
 	if err != nil {
 		return "", err
@@ -390,7 +398,7 @@ func (discover kdcDiscovery) tgs(
 	configPath string,
 	spn string,
 ) (_ string, resultErr error) {
-	cfg, err := loadDiagnosticConfiguration(ctx, progress, configPath)
+	cfg, err := loadDiagnosticConfiguration(ctx, progress.logger, progress, configPath)
 	if err != nil {
 		return "", err
 	}
@@ -470,7 +478,7 @@ func (discover kdcDiscovery) tgs(
 
 	// Create Kerberos client
 	krbClient, err := loadDiagnosticKerberos(
-		ctx, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, progress.client,
+		ctx, progress.logger, username, principalRealm, cfg.Kerberos.Keytab, krb5confPath, progress.client,
 	)
 	if err != nil {
 		return "", err
@@ -545,7 +553,7 @@ func (discover kdcDiscovery) tgs(
 
 func loadDiagnosticConfiguration(
 	ctx context.Context,
-	progress *diagnosticProgress,
+	appLogger *logging.Logger, progress *diagnosticProgress,
 	configPath string,
 ) (*appconfig.Config, error) {
 	if admissionErr := diagnosticAdmissionError(ctx); admissionErr != nil {
@@ -554,7 +562,7 @@ func loadDiagnosticConfiguration(
 	if err := progress.printf("Loading configuration from: %s", configPath); err != nil {
 		return nil, err
 	}
-	cfg, err := appconfig.LoadConfig(configPath)
+	cfg, err := appconfig.LoadConfig(appLogger, configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load configuration: %w", err)
 	}

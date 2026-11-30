@@ -52,8 +52,8 @@ func capacityDomain(tb testing.TB, count int) *Domain {
 
 func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldapcache.Policy) *Domain {
 	tb.Helper()
-	stores := new(persist.Owner)
-	state := ldapcache.NewState(stores)
+	stores := persist.NewOwner(nil)
+	state := ldapcache.NewState(nil, stores)
 	if err := state.ConfigurePolicy(policy); err != nil {
 		tb.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 			tb.Fatal(updateErr)
 		}
 	}
-	d, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused", ExternalInfrastructure: true, CacheWriter: ldapcache.Writer{State: state}})
+	d, err := New(nil, Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused", ExternalInfrastructure: true, CacheWriter: ldapcache.Writer{State: state}})
 	if err != nil {
 		tb.Fatal(err)
 	}

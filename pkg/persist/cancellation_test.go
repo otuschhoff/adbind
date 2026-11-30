@@ -10,7 +10,7 @@ import (
 )
 
 func TestContextIterationStopsAtRecordAndPageBoundaries(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func (ctx *cancellingStoreContext) Err() error {
 }
 
 func TestContextIterationStopsWithinExpiredPage(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestContextIterationStopsWithinExpiredPage(t *testing.T) {
 }
 
 func TestContextIterationPreservesCallbackDeadline(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

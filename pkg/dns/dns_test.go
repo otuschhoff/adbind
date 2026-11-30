@@ -28,7 +28,7 @@ func (p *staticDNSProvider) DNSServers(domain string) []string {
 
 // TestMemoryCache_PositiveHit tests positive cache hits.
 func TestMemoryCache_PositiveHit(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 
 	servers := []*net.SRV{
 		{Target: "dc1.example.com", Port: 389},
@@ -47,7 +47,7 @@ func TestMemoryCache_PositiveHit(t *testing.T) {
 
 // TestMemoryCache_NegativeHit tests negative cache hits.
 func TestMemoryCache_NegativeHit(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 
 	cache.SetNegative("_ldap._tcp.dc._msdcs.invalid.com", 1*time.Hour)
 
@@ -65,7 +65,7 @@ func TestMemoryCache_NegativeHit(t *testing.T) {
 
 // TestMemoryCache_Expiry tests cache expiration.
 func TestMemoryCache_Expiry(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 
 	servers := []*net.SRV{{Target: "dc1.example.com", Port: 389}}
 	cache.Set("test", servers, 100*time.Millisecond)
@@ -87,7 +87,7 @@ func TestMemoryCache_Expiry(t *testing.T) {
 
 // TestMemoryCache_Remove tests cache removal.
 func TestMemoryCache_Remove(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 
 	servers := []*net.SRV{{Target: "dc1.example.com", Port: 389}}
 	cache.Set("test", servers, 1*time.Hour)
@@ -102,7 +102,7 @@ func TestMemoryCache_Remove(t *testing.T) {
 
 // TestMemoryCache_Clear tests clearing all cache entries.
 func TestMemoryCache_Clear(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 
 	servers := []*net.SRV{{Target: "dc1.example.com", Port: 389}}
 	cache.Set("test1", servers, 1*time.Hour)
@@ -120,7 +120,7 @@ func TestMemoryCache_Clear(t *testing.T) {
 
 // TestMemoryHostCache_PositiveHit tests positive host cache hits.
 func TestMemoryHostCache_PositiveHit(t *testing.T) {
-	cache := NewMemoryHostCache(1 * time.Hour)
+	cache := NewMemoryHostCache(nil, 1*time.Hour)
 
 	addresses := []string{"192.168.1.1", "192.168.1.2"}
 	cache.Set("dc1.example.com", addresses, 1*time.Hour)
@@ -136,7 +136,7 @@ func TestMemoryHostCache_PositiveHit(t *testing.T) {
 
 // TestMemoryHostCache_NegativeHit tests negative host cache hits.
 func TestMemoryHostCache_NegativeHit(t *testing.T) {
-	cache := NewMemoryHostCache(1 * time.Hour)
+	cache := NewMemoryHostCache(nil, 1*time.Hour)
 
 	cache.SetNegative("invalid.example.com", 1*time.Hour)
 
@@ -154,7 +154,7 @@ func TestMemoryHostCache_NegativeHit(t *testing.T) {
 
 // TestServerTierManager_OSServers tests OS server management.
 func TestServerTierManager_OSServers(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	osServers := []string{"8.8.8.8", "8.8.4.4"}
 	tm.SetOSServers(osServers)
@@ -166,7 +166,7 @@ func TestServerTierManager_OSServers(t *testing.T) {
 
 // TestServerTierManager_DomainServers tests domain server management.
 func TestServerTierManager_DomainServers(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	domain := "example.com"
 	servers := []string{"192.168.1.10", "192.168.1.11"}
@@ -180,7 +180,7 @@ func TestServerTierManager_DomainServers(t *testing.T) {
 
 // TestServerTierManager_LookupPlan_NoSite tests lookup plan without site preference.
 func TestServerTierManager_LookupPlan_NoSite(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	osServers := []string{"8.8.8.8"}
 	domainServers := []string{"192.168.1.10", "192.168.1.11"}
@@ -200,7 +200,7 @@ func TestServerTierManager_LookupPlan_NoSite(t *testing.T) {
 
 // TestServerTierManager_LookupPlan_WithSite tests lookup plan remains domain-wide even with site preference set.
 func TestServerTierManager_LookupPlan_WithSite(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	osServers := []string{"8.8.8.8"}
 	domainServers := []string{"192.168.1.10", "192.168.1.11"}
@@ -225,7 +225,7 @@ func TestServerTierManager_LookupPlan_WithSite(t *testing.T) {
 
 // TestServerTierManager_SetSitePreference tests setting site preference.
 func TestServerTierManager_SetSitePreference(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	err := tm.SetSitePreference("example.com", "SITE-A")
 	if err != nil {
@@ -235,9 +235,9 @@ func TestServerTierManager_SetSitePreference(t *testing.T) {
 
 // TestResolver_CacheIntegration tests resolver cache integration.
 func TestResolver_CacheIntegration(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
-	hostCache := NewMemoryHostCache(1 * time.Hour)
-	tiers := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Hour)
+	hostCache := NewMemoryHostCache(nil, 1*time.Hour)
+	tiers := NewServerTierManager(nil, 20*time.Millisecond)
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Hour,
@@ -349,7 +349,7 @@ func TestRemoveServers_CaseInsensitive(t *testing.T) {
 
 // BenchmarkMemoryCache_Get benchmarks cache get operations.
 func BenchmarkMemoryCache_Get(b *testing.B) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 	servers := []*net.SRV{{Target: "dc1.example.com", Port: 389}}
 	cache.Set("test", servers, 1*time.Hour)
 
@@ -361,7 +361,7 @@ func BenchmarkMemoryCache_Get(b *testing.B) {
 
 // BenchmarkMemoryCache_Set benchmarks cache set operations.
 func BenchmarkMemoryCache_Set(b *testing.B) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 	servers := []*net.SRV{{Target: "dc1.example.com", Port: 389}}
 
 	b.ResetTimer()
@@ -372,7 +372,7 @@ func BenchmarkMemoryCache_Set(b *testing.B) {
 
 // BenchmarkServerTierManager_LookupPlan benchmarks lookup plan generation.
 func BenchmarkServerTierManager_LookupPlan(b *testing.B) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 	tm.SetOSServers([]string{"8.8.8.8"})
 	tm.SetDomainServers("example.com", []string{"192.168.1.10", "192.168.1.11"})
 	tm.SetSiteServers("example.com", "SITE-A", []string{"192.168.1.5"})
@@ -388,7 +388,7 @@ func BenchmarkServerTierManager_LookupPlan(b *testing.B) {
 
 // TestServerTierManager_SiteServers tests site server retrieval.
 func TestServerTierManager_SiteServers(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	domain := "example.com"
 	site := "SITE-A"
@@ -410,7 +410,7 @@ func TestServerTierManager_SiteServers(t *testing.T) {
 
 // TestServerTierManager_LookupPlan_SitePreferenceNonExistent tests lookup plan with non-existent site.
 func TestServerTierManager_LookupPlan_SitePreferenceNonExistent(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	osServers := []string{"8.8.8.8"}
 	domainServers := []string{"192.168.1.10", "192.168.1.11"}
@@ -432,7 +432,7 @@ func TestServerTierManager_LookupPlan_SitePreferenceNonExistent(t *testing.T) {
 
 // TestMemoryHostCache_Clear tests clearing host cache entries.
 func TestMemoryHostCache_Clear(t *testing.T) {
-	cache := NewMemoryHostCache(1 * time.Hour)
+	cache := NewMemoryHostCache(nil, 1*time.Hour)
 
 	addresses := []string{"192.168.1.1", "192.168.1.2"}
 	cache.Set("dc1.example.com", addresses, 1*time.Hour)
@@ -450,7 +450,7 @@ func TestMemoryHostCache_Clear(t *testing.T) {
 
 // TestMemoryHostCache_Remove tests removing specific host cache entries.
 func TestMemoryHostCache_Remove(t *testing.T) {
-	cache := NewMemoryHostCache(1 * time.Hour)
+	cache := NewMemoryHostCache(nil, 1*time.Hour)
 
 	addresses := []string{"192.168.1.1"}
 	cache.Set("dc1.example.com", addresses, 1*time.Hour)
@@ -465,7 +465,7 @@ func TestMemoryHostCache_Remove(t *testing.T) {
 
 // TestServerTierManager_MultiDomain tests handling multiple domains.
 func TestServerTierManager_MultiDomain(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	tm.SetOSServers([]string{"8.8.8.8"})
 	tm.SetDomainServers("example.com", []string{"192.168.1.10"})
@@ -484,9 +484,9 @@ func TestServerTierManager_MultiDomain(t *testing.T) {
 
 // TestResolver_DebugConfiguration tests resolver debug settings.
 func TestResolver_DebugConfiguration(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
-	hostCache := NewMemoryHostCache(1 * time.Hour)
-	tiers := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Hour)
+	hostCache := NewMemoryHostCache(nil, 1*time.Hour)
+	tiers := NewServerTierManager(nil, 20*time.Millisecond)
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Hour,
@@ -505,9 +505,9 @@ func TestResolver_DebugConfiguration(t *testing.T) {
 
 // TestResolver_ConfigWithPrimaryDomain tests resolver configuration with primary domain.
 func TestResolver_ConfigWithPrimaryDomain(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
-	hostCache := NewMemoryHostCache(1 * time.Hour)
-	tiers := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Hour)
+	hostCache := NewMemoryHostCache(nil, 1*time.Hour)
+	tiers := NewServerTierManager(nil, 20*time.Millisecond)
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Hour,
@@ -525,7 +525,7 @@ func TestResolver_ConfigWithPrimaryDomain(t *testing.T) {
 
 // TestMemoryCache_Attributes tests cache attribute handling.
 func TestMemoryCache_Attributes(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 
 	// Test setting and retrieving cache items
 	servers := []*net.SRV{
@@ -566,7 +566,7 @@ func TestServerTierManager_RemoveServers_MultipleMatches(t *testing.T) {
 
 // TestServerTierManager_LookupPlan_EmptyDomainServers tests lookup plan with empty domain servers.
 func TestServerTierManager_LookupPlan_EmptyDomainServers(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	osServers := []string{"8.8.8.8", "8.8.4.4"}
 	tm.SetOSServers(osServers)
@@ -585,7 +585,7 @@ func TestServerTierManager_LookupPlan_EmptyDomainServers(t *testing.T) {
 
 // TestMemoryCache_NegativeExpiry tests negative cache expiration.
 func TestMemoryCache_NegativeExpiry(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
+	cache := NewMemoryCache(nil, 1*time.Hour)
 
 	cache.SetNegative("_invalid._tcp.dc._msdcs.test.com", 50*time.Millisecond)
 
@@ -606,9 +606,9 @@ func TestMemoryCache_NegativeExpiry(t *testing.T) {
 
 // TestResolver_GetServerTierManager tests accessing tier manager from resolver.
 func TestResolver_GetServerTierManager(t *testing.T) {
-	cache := NewMemoryCache(1 * time.Hour)
-	hostCache := NewMemoryHostCache(1 * time.Hour)
-	tiers := NewServerTierManager(20 * time.Millisecond)
+	cache := NewMemoryCache(nil, 1*time.Hour)
+	hostCache := NewMemoryHostCache(nil, 1*time.Hour)
+	tiers := NewServerTierManager(nil, 20*time.Millisecond)
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Hour,
@@ -634,7 +634,7 @@ func TestResolver_GetServerTierManager(t *testing.T) {
 
 // BenchmarkMemoryHostCache_Get benchmarks host cache get operations.
 func BenchmarkMemoryHostCache_Get(b *testing.B) {
-	cache := NewMemoryHostCache(1 * time.Hour)
+	cache := NewMemoryHostCache(nil, 1*time.Hour)
 	addrs := []string{"192.168.1.1", "192.168.1.2"}
 	cache.Set("dc.example.com", addrs, 1*time.Hour)
 
@@ -646,7 +646,7 @@ func BenchmarkMemoryHostCache_Get(b *testing.B) {
 
 // BenchmarkMemoryHostCache_Set benchmarks host cache set operations.
 func BenchmarkMemoryHostCache_Set(b *testing.B) {
-	cache := NewMemoryHostCache(1 * time.Hour)
+	cache := NewMemoryHostCache(nil, 1*time.Hour)
 	addrs := []string{"192.168.1.1", "192.168.1.2"}
 
 	b.ResetTimer()
@@ -657,7 +657,7 @@ func BenchmarkMemoryHostCache_Set(b *testing.B) {
 
 // TestLoadOSDNSServers tests loading OS DNS servers.
 func TestLoadOSDNSServers(t *testing.T) {
-	servers := LoadOSDNSServers()
+	servers := LoadOSDNSServers(nil)
 	// Should have some servers (from /etc/resolv.conf or defaults)
 	if len(servers) == 0 {
 		t.Logf("no OS DNS servers found (may be running in limited environment)")
@@ -683,7 +683,7 @@ func TestResolverOptions_Default(t *testing.T) {
 		FallbackWait: 20 * time.Millisecond,
 	}
 
-	resolver := NewResolverWithOptions(opts)
+	resolver := NewResolverWithOptions(nil, opts)
 	if resolver == nil {
 		t.Fatal("expected resolver to be created")
 	}
@@ -705,7 +705,7 @@ func TestResolverOptions_WithDebug(t *testing.T) {
 		PrimaryDomain: "example.com",
 	}
 
-	resolver := NewResolverWithOptions(opts)
+	resolver := NewResolverWithOptions(nil, opts)
 	if resolver == nil {
 		t.Fatal("expected resolver to be created with debug options")
 	}
@@ -729,7 +729,7 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	trustedDomainDCs := []string{"10.0.0.10", "10.0.0.11", "10.0.0.12"}
 
 	// Create tier manager starting with bootstrap servers
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 	tm.SetOSServers(bootstrapDNS)
 
 	// === STAGE 1: Bootstrap Phase ===
@@ -848,7 +848,7 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 
 // TestDNSLookupPlan_DomainSpecific tests that lookup plans correctly select domain-specific servers.
 func TestDNSLookupPlan_DomainSpecific(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	osServers := []string{"8.8.8.8"}
 	domain1Servers := []string{"192.168.1.10", "192.168.1.11"}
@@ -878,7 +878,7 @@ func TestDNSLookupPlan_DomainSpecific(t *testing.T) {
 
 // TestDNSLookupPlan_Site_DoesNotOverrideDomain tests that default selection remains domain-wide.
 func TestDNSLookupPlan_Site_DoesNotOverrideDomain(t *testing.T) {
-	tm := NewServerTierManager(20 * time.Millisecond)
+	tm := NewServerTierManager(nil, 20*time.Millisecond)
 
 	osServers := []string{"8.8.8.8"}
 	domainServers := []string{"192.168.1.10", "192.168.1.11", "192.168.1.12"}

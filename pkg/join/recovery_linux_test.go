@@ -34,7 +34,7 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 			var entry *ldap.Entry
 			var passwords atomic.Int32
 			var transaction *joinTransaction
-			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 				mu.Lock()
 				defer mu.Unlock()
 				op := packet.Children[1]
@@ -166,7 +166,7 @@ func TestNativeRootJoinOperationFaultsThroughAdministrativeWire(t *testing.T) {
 					return tx, err
 				},
 			}
-			result, err := runJoinOperation(t.Context(), Options{
+			result, err := runJoinOperation(t.Context(), nil, Options{
 				Domain: "example.com", ComputerName: "host1", AdminUser: "admin", AdminPassword: "fixture admin",
 				ComputerPassword: "fixture machine secret", LDAPServer: server.URL, TLSCAPath: ca,
 				KeytabPath: filepath.Join(dir, "machine.keytab"), Krb5ConfPath: filepath.Join(dir, "krb5.conf"),

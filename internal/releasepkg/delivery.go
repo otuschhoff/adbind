@@ -11,6 +11,8 @@ import (
 	"math"
 	"os"
 	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func deliveryTargets() []string {
@@ -167,7 +169,7 @@ func readArchiveEntry(entry *zip.File) ([]byte, error) {
 	return content, nil
 }
 
-func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
+func deliveryChecksums(appLogger *logging.Logger, sourceDir, artifactDir, version string) ([]byte, error) {
 	names, err := DeliveryFiles(version, "")
 	if err != nil {
 		return nil, err
@@ -176,11 +178,11 @@ func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open artifacts for checksumming: %w", err)
 	}
-	body, err := checksumArtifacts(root, names[:len(names)-1], sourceDir, version)
+	body, err := checksumArtifacts(appLogger, root, names[:len(names)-1], sourceDir, version)
 	return body, finishReleaseRoot(root, "artifacts for checksumming", err)
 }
 
-func checksumArtifacts(root *os.Root, names []string, sourceDir, version string) ([]byte, error) {
+func checksumArtifacts(appLogger *logging.Logger, root *os.Root, names []string, sourceDir, version string) ([]byte, error) {
 	if checkErr := checkDeliveryFiles(root, names); checkErr != nil {
 		return nil, checkErr
 	}
@@ -195,7 +197,7 @@ func checksumArtifacts(root *os.Root, names []string, sourceDir, version string)
 	if err != nil {
 		return nil, finishReleaseRoot(source, "delivery validation source", err)
 	}
-	linux, err := linuxOperatorFiles(source)
+	linux, err := linuxOperatorFiles(appLogger, source)
 	if err = finishReleaseRoot(source, "delivery validation source", err); err != nil {
 		return nil, err
 	}
@@ -268,8 +270,8 @@ func verifyModuleInventory(body []byte) error {
 }
 
 // FinalizeDelivery writes checksums only after validating all six payloads.
-func FinalizeDelivery(sourceDir, artifactDir, version string) error {
-	sums, err := deliveryChecksums(sourceDir, artifactDir, version)
+func FinalizeDelivery(appLogger *logging.Logger, sourceDir, artifactDir, version string) error {
+	sums, err := deliveryChecksums(appLogger, sourceDir, artifactDir, version)
 	if err != nil {
 		return err
 	}
@@ -278,7 +280,7 @@ func FinalizeDelivery(sourceDir, artifactDir, version string) error {
 }
 
 // VerifyDelivery revalidates the payload and exact checksum set without writes.
-func VerifyDelivery(sourceDir, artifactDir, version string) error {
+func VerifyDelivery(appLogger *logging.Logger, sourceDir, artifactDir, version string) error {
 	names, err := DeliveryFiles(version, "")
 	if err != nil {
 		return err
@@ -287,14 +289,14 @@ func VerifyDelivery(sourceDir, artifactDir, version string) error {
 	if err != nil {
 		return fmt.Errorf("open artifacts for delivery verification: %w", err)
 	}
-	return finishReleaseRoot(root, "delivery verification artifacts", verifyDelivery(root, names, sourceDir, artifactDir, version))
+	return finishReleaseRoot(root, "delivery verification artifacts", verifyDelivery(appLogger, root, names, sourceDir, artifactDir, version))
 }
 
-func verifyDelivery(root *os.Root, names []string, sourceDir, artifactDir, version string) error {
+func verifyDelivery(appLogger *logging.Logger, root *os.Root, names []string, sourceDir, artifactDir, version string) error {
 	if checkErr := checkDeliveryFiles(root, names); checkErr != nil {
 		return checkErr
 	}
-	want, err := deliveryChecksums(sourceDir, artifactDir, version)
+	want, err := deliveryChecksums(appLogger, sourceDir, artifactDir, version)
 	if err != nil {
 		return err
 	}

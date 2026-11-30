@@ -13,7 +13,7 @@ import (
 
 func newTestDomain(t *testing.T) *Domain {
 	t.Helper()
-	d, err := New(Config{
+	d, err := New(nil, Config{
 		DNSDomain:         "example.local",
 		KerberosKeytab:    "/tmp/test.keytab",
 		KerberosPrincipal: "host/example.local@EXAMPLE.LOCAL",

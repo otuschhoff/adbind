@@ -46,7 +46,7 @@ func TestToAdDC_LocalSiteAndCopy(t *testing.T) {
 }
 
 func TestDomainRouterAccessor(t *testing.T) {
-	d, err := New(Config{
+	d, err := New(nil, Config{
 		DNSDomain:         "example.com",
 		KerberosKeytab:    "/tmp/test.keytab",
 		KerberosPrincipal: "host/example.com@EXAMPLE.COM",

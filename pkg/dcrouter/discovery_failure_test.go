@@ -66,7 +66,7 @@ func TestSetPrimaryLookupDomainUsesOptionalSetter(t *testing.T) {
 	}
 	setPrimaryLookupDomain(&failedDiscoveryResolver{}, "primary.invalid")
 
-	tiers := dns.NewServerTierManager(0)
+	tiers := dns.NewServerTierManager(nil, 0)
 	legacy := legacyDiscoveryResolver{
 		Resolver: dns.NewResolver(nil, nil, tiers, &dns.Config{}),
 	}
@@ -82,7 +82,7 @@ func TestDiscoveryFailuresAndCancellation(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		t.Run(role, func(t *testing.T) {
 			r := &failedDiscoveryResolver{err: cause}
-			routing := NewOwner()
+			routing := NewOwner(nil)
 			lookup := routing.discoverDCWithResolverContext
 			fallback := "ldap://discovery.invalid:389"
 			if role == "kerberos" {
@@ -104,7 +104,7 @@ func TestDiscoveryFailuresAndCancellation(t *testing.T) {
 }
 
 func TestKDCDiscoveryEmptyAndUnavailableResolver(t *testing.T) {
-	routing := NewOwner()
+	routing := NewOwner(nil)
 	if value, err := routing.discoverKDCWithResolverContext(t.Context(), " ", nil); value != "" || err == nil {
 		t.Fatalf("empty domain=%q %v", value, err)
 	}
@@ -140,7 +140,7 @@ func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 			domain := "phase4-" + roleName(role) + "-" + strconv.Itoa(port) + ".invalid"
 			record := &net.SRV{Target: "127.0.0.1.", Port: uint16(port)}
 			resolver := &failedDiscoveryResolver{records: []*net.SRV{nil, record, record, nil}}
-			routing := NewOwner()
+			routing := NewOwner(nil)
 			lookup := routing.discoverDCWithResolverContext
 			if role == DCRoleKRB {
 				lookup = routing.discoverKDCWithResolverContext
@@ -168,7 +168,7 @@ func TestDiscoveryRejectsNilSRVRecords(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		for _, records := range [][]*net.SRV{{nil}, {nil, nil}} {
 			t.Run(role+"/"+strconv.Itoa(len(records)), func(t *testing.T) {
-				routing := NewOwner()
+				routing := NewOwner(nil)
 				lookup := routing.discoverDCWithResolverContext
 				fallback := "ldap://nil-records.invalid:389"
 				if role == "kerberos" {
@@ -186,7 +186,7 @@ func TestDiscoveryRejectsNilSRVRecords(t *testing.T) {
 func TestDiscoveryPreconditions(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		t.Run(role, func(t *testing.T) {
-			routing := NewOwner()
+			routing := NewOwner(nil)
 			lookup := routing.discoverDCWithResolverContext
 			fallback := "ldap://preconditions.invalid:389"
 			if role == "kerberos" {

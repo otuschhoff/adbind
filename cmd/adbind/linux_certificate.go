@@ -14,10 +14,11 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bool) (err error) {
+func manageLinuxLDAPCertificate(appLogger *logging.Logger, cmd *cobra.Command, path, state string, renew bool) (err error) {
 	var incompatible string
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
 		switch flag.Name {
@@ -31,7 +32,7 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 	if incompatible != "" {
 		return fmt.Errorf("--%s cannot be combined with offline LDAP certificate management", incompatible)
 	}
-	settings, err := loadCertificateListenerSettings(path)
+	settings, err := loadCertificateListenerSettings(appLogger, path)
 	if err != nil {
 		return err
 	}
@@ -48,7 +49,7 @@ func manageLinuxLDAPCertificate(cmd *cobra.Command, path, state string, renew bo
 	return publishLDAPCertificate(cmd, state, settings, renew)
 }
 
-func loadCertificateListenerSettings(path string) (*config.LinuxSettings, error) {
+func loadCertificateListenerSettings(appLogger *logging.Logger, path string) (*config.LinuxSettings, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve certificate configuration path: %w", err)
@@ -57,7 +58,7 @@ func loadCertificateListenerSettings(path string) (*config.LinuxSettings, error)
 	if err != nil {
 		return nil, fmt.Errorf("read certificate configuration: %w", err)
 	}
-	cfg, err := config.ParseOfflineConfigPlan(body)
+	cfg, err := config.ParseOfflineConfigPlan(appLogger, body)
 	clear(body)
 	if err != nil {
 		return nil, fmt.Errorf("parse certificate configuration: %w", err)

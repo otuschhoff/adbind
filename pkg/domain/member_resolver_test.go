@@ -152,9 +152,9 @@ func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
 		{Name: "objectClass", Values: []string{"top", "person", "user"}},
 		{Name: "sAMAccountName", Values: []string{"alice_new"}},
 	}
-	(ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveEntry("dc1.testdomain.local", userEntry)
+	(ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveEntry("dc1.testdomain.local", userEntry)
 
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -445,7 +445,7 @@ func TestDNIndexVerificationCancelsInFlightSearch(t *testing.T) {
 	const dn = "CN=stale,DC=example,DC=test"
 	searchSeen := make(chan struct{}, 1)
 	var searches atomic.Int32
-	server := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, host, func(packet *ber.Packet) []byte {
 		tag := packet.Children[1].Tag
 		if tag == goLDAP.ApplicationBindRequest {
 			return ldaptest.Result(packet, goLDAP.ApplicationBindResponse, goLDAP.LDAPResultSuccess)
@@ -458,7 +458,7 @@ func TestDNIndexVerificationCancelsInFlightSearch(t *testing.T) {
 	var cfg ldapclient.Config
 	cfg.Server, cfg.Trust, cfg.Dialer = server.URL, server.Trust, server
 	cfg.Isolated, cfg.AllowAnonymousRootBind = true, true
-	client, err := ldapclient.NewADClientContext(t.Context(), cfg)
+	client, err := ldapclient.NewADClientContext(t.Context(), nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +558,7 @@ func installDNVerificationTestClient(t *testing.T, d *Domain, entries []*goLDAP.
 	t.Helper()
 	const host = "verify.test"
 	var searches atomic.Int32
-	server := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, host, func(packet *ber.Packet) []byte {
 		tag := packet.Children[1].Tag
 		if tag == goLDAP.ApplicationBindRequest {
 			return ldaptest.Result(packet, goLDAP.ApplicationBindResponse, goLDAP.LDAPResultSuccess)
@@ -583,7 +583,7 @@ func installDNVerificationTestClient(t *testing.T, d *Domain, entries []*goLDAP.
 	var cfg ldapclient.Config
 	cfg.Server, cfg.Trust, cfg.Dialer = server.URL, server.Trust, server
 	cfg.Isolated, cfg.AllowAnonymousRootBind = true, true
-	client, err := ldapclient.NewADClientContext(t.Context(), cfg)
+	client, err := ldapclient.NewADClientContext(t.Context(), nil, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +605,7 @@ func TestGetSAMAccountNameByDNIgnoresStaleIndexOnMissingRecord(t *testing.T) {
 	}
 
 	dn := "CN=ghost,DC=testdomain,DC=local"
-	d, err := New(Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := New(nil, Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}

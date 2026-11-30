@@ -44,8 +44,8 @@ func TestLiveADSealedReadOnly(t *testing.T) {
 	}
 	sort.Slice(records, func(a, b int) bool { return records[a].Priority < records[b].Priority })
 	host := strings.TrimSuffix(records[0].Target, ".")
-	owner := NewOwner(testTopologyProvider{servers: map[string][]string{domain: {host}}})
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")})
+	owner := NewOwner(nil, testTopologyProvider{servers: map[string][]string{domain: {host}}})
+	trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{CAFile: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,21 +31,21 @@ type ownedService struct {
 }
 
 // Inspect returns a bounded snapshot of the owned Windows service.
-func Inspect(ctx context.Context, opts ManageOptions) (ServiceView, error) {
-	return manageNative(ctx, opts, "")
+func Inspect(ctx context.Context, appLogger *logging.Logger, opts ManageOptions) (ServiceView, error) {
+	return manageNative(ctx, appLogger, opts, "")
 }
 
 // Disable stops and disables the owned Windows service.
-func Disable(ctx context.Context, opts ManageOptions) (ServiceView, error) {
-	return manageNative(ctx, opts, "disable")
+func Disable(ctx context.Context, appLogger *logging.Logger, opts ManageOptions) (ServiceView, error) {
+	return manageNative(ctx, appLogger, opts, "disable")
 }
 
 // Restart restarts the owned Windows service and verifies its resulting state.
-func Restart(ctx context.Context, opts ManageOptions) (ServiceView, error) {
-	return manageNative(ctx, opts, "restart")
+func Restart(ctx context.Context, appLogger *logging.Logger, opts ManageOptions) (ServiceView, error) {
+	return manageNative(ctx, appLogger, opts, "restart")
 }
 
-func manageNative(ctx context.Context, opts ManageOptions, operation string) (_ ServiceView, err error) {
+func manageNative(ctx context.Context, appLogger *logging.Logger, opts ManageOptions, operation string) (_ ServiceView, err error) {
 	opts, err = normalizeManage(opts)
 	if err != nil {
 		return ServiceView{}, err
@@ -68,7 +68,7 @@ func manageNative(ctx context.Context, opts ManageOptions, operation string) (_ 
 		}
 		defer func() { err = errors.Join(err, release()) }()
 	}
-	service, err := openOwnedService(ctx, opts.Name, mutating)
+	service, err := openOwnedService(ctx, appLogger, opts.Name, mutating)
 	if err != nil {
 		return ServiceView{}, err
 	}
@@ -88,7 +88,7 @@ func manageNative(ctx context.Context, opts ManageOptions, operation string) (_ 
 	return mutateService(ctx, opts, operation, service)
 }
 
-func openOwnedService(ctx context.Context, name string, mutating bool) (_ *ownedService, err error) {
+func openOwnedService(ctx context.Context, appLogger *logging.Logger, name string, mutating bool) (_ *ownedService, err error) {
 	paths, err := instancePaths(name)
 	if err != nil {
 		return nil, err
@@ -113,7 +113,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	if err != nil {
 		return nil, fmt.Errorf("resolve installed service SID: %w", err)
 	}
-	reader := nativeInstall{plan: &Plan{Name: name, Paths: paths}, next: installation{SID: sid}}
+	reader := nativeInstall{logger: appLogger, plan: &Plan{Name: name, Paths: paths}, next: installation{SID: sid}}
 	manifest, err := readOwnedManifest(&reader)
 	if err != nil {
 		return nil, err
@@ -122,7 +122,7 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	if err != nil {
 		return nil, err
 	}
-	if err = inspectOwnedServiceInputs(ctx, &reader, manifest, &view); err != nil {
+	if err = inspectOwnedServiceInputs(ctx, appLogger, &reader, manifest, &view); err != nil {
 		return nil, err
 	}
 	if err = inspectOwnedServiceDirectories(paths, sid, &view); err != nil {
@@ -246,14 +246,14 @@ func readOwnedServiceInputs(ctx context.Context, reader *nativeInstall, manifest
 	return nil
 }
 
-func inspectOwnedServiceInputs(ctx context.Context, reader *nativeInstall, manifest installation, view *ServiceView) error {
+func inspectOwnedServiceInputs(ctx context.Context, appLogger *logging.Logger, reader *nativeInstall, manifest installation, view *ServiceView) error {
 	var inputs ownedServiceInputs
 	defer inputs.clear()
 	if err := readOwnedServiceInputs(ctx, reader, manifest, view, &inputs); err != nil {
 		return err
 	}
 	paths := reader.plan.Paths
-	cfg, err := config.ParseConfigPlan(inputs.config)
+	cfg, err := config.ParseConfigPlan(appLogger, inputs.config)
 	if err != nil {
 		return fmt.Errorf("parse installed service configuration: %w", err)
 	}

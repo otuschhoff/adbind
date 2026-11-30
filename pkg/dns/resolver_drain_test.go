@@ -28,9 +28,9 @@ func TestResolverListenerDrainParity(t *testing.T) {
 		var err error
 		guard := new(netutil.LoopGuard)
 		if transport == "legacy" {
-			service, err = StartResolverServiceWithHandler(address.String(), limits, query)
+			service, err = StartResolverServiceWithHandler(nil, address.String(), limits, query)
 		} else {
-			service, err = StartResolverEndpoint(context.Background(), listeners.Endpoint{
+			service, err = StartResolverEndpoint(context.Background(), nil, listeners.Endpoint{
 				Service: "dns", Transport: transport, Address: address, Enabled: true,
 			}, limits, guard, query)
 		}

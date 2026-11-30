@@ -9,7 +9,7 @@ import (
 )
 
 func TestProductionDatabaseProvidersDistinguishUnconfiguredFromOffline(t *testing.T) {
-	owner, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	owner, err := domain.New(nil, domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -17,7 +17,7 @@ func TestProductionDatabaseProvidersDistinguishUnconfiguredFromOffline(t *testin
 	for _, enabled := range []bool{false, true} {
 		policy := config.QueryDatabaseConfig{Enabled: enabled, Schema: "rfc2307-ad", BaseDN: "OU=DB,DC=example,DC=test"}
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{Services: policy, Hosts: policy, Networks: policy}}
-		service, err := NewDomainIdentityQueries(owner, cfg)
+		service, err := NewDomainIdentityQueries(nil, owner, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

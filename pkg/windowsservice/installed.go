@@ -33,6 +33,7 @@ import (
 
 // InstalledOptions identifies immutable installation inputs used to start the service engine.
 type InstalledOptions struct {
+	StartupLogger                    *logging.Logger
 	Name, StateDirectory, ServiceSID string
 	Generation                       uint64
 	VerifyCredentials                bool
@@ -53,8 +54,8 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 	return engine, nil
 }
 
-func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ *GenerationEngine, err error) {
-	cfg, settings, err := installedProxyConfig(cfg)
+func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, sourceFor func(*logging.Logger) reconfigure.Source) (_ *GenerationEngine, err error) {
+	cfg, settings, err := installedProxyConfig(opts.StartupLogger, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -63,15 +64,9 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if settings.Logging.EventLogEnabled {
 		loggerOptions.EventLog = &logging.EventLogOptions{Source: opts.Name}
 	}
-	logger, err := settings.Logging.NewLogger(loggerOptions)
+	logger, err := settings.Logging.NewLogger(opts.StartupLogger, loggerOptions)
 	if err != nil {
 		return nil, fmt.Errorf("initialize installed proxy logger: %w", err)
-	}
-	restore, err := logging.BindDefault(logger)
-	if err != nil {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
-		return nil, errors.Join(err, logger.CloseContext(cleanup))
 	}
 	defer func() {
 		if err != nil {
@@ -82,15 +77,15 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 				Component: "service.provisioning", Outcome: "failed", ErrorCode: "managed_proxy_prepare_failed",
 				Message: err.Error(),
 			})
-			err = errors.Join(err, noticeErr, restore(), logger.CloseContext(cleanup))
+			err = errors.Join(err, noticeErr, logger.CloseContext(cleanup))
 		}
 	}()
 	dnsLimits, configureCacheErr := dns.NewCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes)
 	if configureCacheErr != nil {
 		return nil, fmt.Errorf("configure installed DNS cache limits: %w", configureCacheErr)
 	}
-	routing := dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
-	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
+	routing := dcrouter.NewOwnerWithLoopGuard(logger, new(netutil.LoopGuard))
+	resolver := dns.NewResolverWithOptions(logger, dns.ResolverOptions{
 		LoopGuard:            routing.LoopGuard(),
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
@@ -105,9 +100,14 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	}
 	initial := reconfigure.Snapshot{Config: cfg.Snapshot(), Fingerprint: sha256.Sum256(body)}
 	clear(body)
-	source := reload
-	if source == nil {
-		source = func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }
+	source := func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }
+	var reload reconfigure.Source
+	if sourceFor != nil {
+		reload = sourceFor(logger)
+		if reload == nil {
+			return nil, errors.New("foreground proxy requires a reload source")
+		}
+		source = reload
 	}
 	manager := newInstalledProxyManager(cfg, opts, logger, routing, resolver)
 	defer func() {
@@ -124,12 +124,12 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if err != nil {
 		return nil, err
 	}
-	engine := newGenerationEngine(proxy, logger, manager, opts, restore)
+	engine := newGenerationEngine(proxy, logger, manager, opts)
 	engine.watch(reload)
 	return engine, nil
 }
 
-func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSettings, error) {
+func installedProxyConfig(appLogger *logging.Logger, cfg *config.Config) (*config.Config, config.WindowsSettings, error) {
 	if err := cfg.RequireCredentialBackend(); err != nil {
 		return nil, config.WindowsSettings{}, fmt.Errorf("check installed credential backend: %w", err)
 	}
@@ -143,7 +143,7 @@ func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSet
 	if cfg.LDAPTrust() != nil {
 		return cfg, settings, nil
 	}
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{
+	trust, err := ldaptransport.NewTrust(appLogger, ldaptransport.Policy{
 		Protection: settings.LDAPProxy.Protection,
 		CAFile:     cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation,
 	})
@@ -155,8 +155,8 @@ func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSet
 
 func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger, routing *dcrouter.Owner, resolver *dns.CachingResolver) *reconfigure.Manager {
 	first := true
-	writer := ldapcache.Writer{State: new(ldapcache.State), Health: new(persist.HealthTracker)}
-	bootstrap := domain.BootstrapOptions{Routing: routing, CacheWriter: writer, Resolver: resolver, ExternalInfrastructure: true}
+	writer := ldapcache.Writer{State: ldapcache.NewState(logger, nil), Health: persist.NewHealthTracker(logger)}
+	bootstrap := domain.BootstrapOptions{Logger: logger, Routing: routing, CacheWriter: writer, Resolver: resolver, ExternalInfrastructure: true}
 	var manager *reconfigure.Manager
 	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 		if first {
@@ -201,7 +201,7 @@ func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir s
 			return metrics
 		},
 	}
-	proxy, err := proxylisteners.Start(ctx, cfg, forwarders, listeners.Options{
+	proxy, err := proxylisteners.Start(ctx, logger, cfg, forwarders, listeners.Options{
 		Event: func(event listeners.Event) {
 			severity := logging.SevWarn
 			if event.Kind == "recovered" {
@@ -234,7 +234,7 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 	}
 	domainConfig.LDAPProxyReads = settings.LDAP.Enabled
 	domainConfig.FollowDiscovery = true
-	current, err := domain.New(domainConfig)
+	current, err := domain.New(bootstrap.Logger, domainConfig)
 	if err != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("initialize proxy generation domain: %w", err)
 	}
@@ -256,7 +256,7 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 			return reconfigure.Candidate{}, errors.New("proxy identity could not complete a protected LDAP machine bind")
 		}
 	}
-	candidate, wireErr := proxygeneration.Wire(cfg, current, stateDirectory, bootstrap.Routing)
+	candidate, wireErr := proxygeneration.Wire(bootstrap.Logger, cfg, current, stateDirectory, bootstrap.Routing)
 	if wireErr != nil {
 		return candidate, fmt.Errorf("wire installed proxy generation: %w", wireErr)
 	}

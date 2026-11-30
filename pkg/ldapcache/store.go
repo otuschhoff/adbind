@@ -43,6 +43,8 @@ type Policy struct {
 // State owns policy, query invalidation, and debug settings shared by one runtime.
 // The zero value uses the default policy.
 type State struct {
+	logger *logging.Logger
+
 	stores   *persist.Owner
 	policy   atomic.Pointer[Policy]
 	revision atomic.Uint64
@@ -50,8 +52,8 @@ type State struct {
 }
 
 // NewState binds LDAP cache operations to the runtime's active store.
-func NewState(stores *persist.Owner) *State {
-	return &State{stores: stores}
+func NewState(appLogger *logging.Logger, stores *persist.Owner) *State {
+	return &State{logger: appLogger, stores: stores}
 }
 
 // ActiveStore returns the store currently in use, or nil without persistence.
@@ -153,7 +155,7 @@ func (s *State) SetDebug(enabled bool) {
 
 func (s *State) debugf(format string, args ...any) {
 	if s != nil && s.debug.Load() {
-		logging.Debugf("[LDAPCACHE] "+format, args...)
+		s.logger.Debugf("[LDAPCACHE] "+format, args...)
 	}
 }
 

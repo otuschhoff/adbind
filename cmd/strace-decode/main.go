@@ -16,6 +16,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -39,15 +40,17 @@ func main() {
 }
 
 func decoderMain() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := newCommand().ExecuteContext(ctx); err != nil {
+	if err := newCommand(logger).ExecuteContext(ctx); err != nil {
 		return 1
 	}
 	return 0
 }
 
-func newCommand() *decoderCommand {
+func newCommand(appLogger *logging.Logger) *decoderCommand {
 	var filePath string
 	var refFilePath string
 	var packetFilter string
@@ -56,7 +59,7 @@ func newCommand() *decoderCommand {
 	var noWaitForWrite bool
 	var enableTextFilter bool
 	var dumpPacketHex bool
-	replay := replayOptions{timeout: defaultReplayTimeout}
+	replay := replayOptions{logger: appLogger, timeout: defaultReplayTimeout}
 
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",

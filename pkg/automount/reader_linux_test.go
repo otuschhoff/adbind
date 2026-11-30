@@ -130,8 +130,8 @@ func TestFixtureSessionRejectsMalformedPaging(t *testing.T) {
 
 func readerConfig(t *testing.T, fields string) *config.Config {
 	t.Helper()
-	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" +
-		"automount_sync: {enabled: true, base_dn: '" + fixtureBase + "', allowed_mount_roots: [/srv]}\n" + fields))
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\n"+
+		"automount_sync: {enabled: true, base_dn: '"+fixtureBase+"', allowed_mount_roots: [/srv]}\n"+fields))
 	if err != nil {
 		t.Fatal(err)
 	}

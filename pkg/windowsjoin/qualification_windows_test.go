@@ -122,7 +122,7 @@ func TestW20ManualLifecycle(t *testing.T) {
 	}
 	run := func(name string, o Options, expected string) Result {
 		t.Helper()
-		result, runNativeErr := runNative(ctx, o, password)
+		result, runNativeErr := runNative(ctx, nil, o, password)
 		report.Cases = append(report.Cases, nativeCase{Name: name, Result: result})
 		if result.Status != expected || expected == "published" && runNativeErr != nil ||
 			expected != "published" && runNativeErr == nil {
@@ -174,7 +174,7 @@ func TestW20ManualLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	remote, err := connectAuthority(ctx, p, "", short, dns, password)
+	remote, err := connectAuthority(ctx, nil, p, "", short, dns, password)
 	if err != nil {
 		t.Fatal(errors.Join(err, store.Close()))
 	}
@@ -235,7 +235,7 @@ func requireUnusedQualificationAccount(ctx context.Context, t *testing.T, opts O
 	if err != nil {
 		t.Fatal(err)
 	}
-	remote, err := connectAuthority(ctx, p, "", short, dns, password)
+	remote, err := connectAuthority(ctx, nil, p, "", short, dns, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func requireUnusedQualificationAccount(ctx context.Context, t *testing.T, opts O
 func TestW20MutationGateDoesNotConsumeCredentials(t *testing.T) {
 	secret := []byte("DO-NOT-CONSUME")
 	defer clear(secret)
-	if _, err := RunWindows(t.Context(), Options{}, secret); !errors.Is(err, ErrUnqualified) ||
+	if _, err := RunWindows(t.Context(), nil, Options{}, secret); !errors.Is(err, ErrUnqualified) ||
 		string(secret) != "DO-NOT-CONSUME" {
 		t.Fatal("unqualified mutation gate is not fail-closed")
 	}
@@ -305,7 +305,7 @@ func TestW20ManualRetainedResume(t *testing.T) {
 	if err != nil || len(password) == 0 {
 		t.Fatal("secure authority input failed")
 	}
-	res, err := runNative(t.Context(), o, password)
+	res, err := runNative(t.Context(), nil, o, password)
 	encoded, encodeErr := json.Marshal(res)
 	if encodeErr != nil {
 		t.Fatal("non-secret result encoding failed", encodeErr)

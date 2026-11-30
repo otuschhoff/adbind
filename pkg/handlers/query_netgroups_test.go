@@ -9,7 +9,7 @@ import (
 )
 
 func TestProductionNetgroupBoundaryDoesNotInventOrCacheAnUnconfiguredProvider(t *testing.T) {
-	owner, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	owner, err := domain.New(nil, domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -18,7 +18,7 @@ func TestProductionNetgroupBoundaryDoesNotInventOrCacheAnUnconfiguredProvider(t 
 		cfg := &config.Config{Domain: config.DomainConfig{DNSDomain: "example.test"}, IdentityQueries: &config.IdentityQueriesConfig{
 			Netgroups: config.QueryNetgroupsConfig{Enabled: enabled, Schema: "rfc2307", BaseDN: "OU=Netgroups,DC=example,DC=test"},
 		}}
-		service, err := NewDomainIdentityQueries(owner, cfg)
+		service, err := NewDomainIdentityQueries(nil, owner, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

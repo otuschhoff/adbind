@@ -9,7 +9,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -30,16 +29,16 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	if h.queries == nil && strings.TrimSpace(groupname) == "" {
-		logging.Infof("GETGRNAM request resolved to empty group name; returning not-found response shape")
+		h.logger.Infof("GETGRNAM request resolved to empty group name; returning not-found response shape")
 		return getGroupNotFoundResponse(), nil
 	}
 
-	logging.Infof("Looking up group: %s", groupname)
+	h.logger.Infof("Looking up group: %s", groupname)
 
 	groupInfo, cacheDur, ldapDur, err = h.getGroupByNameTimed(groupname)
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
-		logging.Infof("Group lookup failed for %s: %v", groupname, err)
+		h.logger.Infof("Group lookup failed for %s: %v", groupname, err)
 		if isNotFoundLookupError(err) {
 			return getGroupNotFoundResponse(), nil
 		}
@@ -63,7 +62,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := groupPointReply(groupInfo, normalizedMembers)
 
-	logging.Infof("Group found: %s (GID: %d, members: %d)%s%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur), h.memberNormalizationSuffix(memberDur))
+	h.logger.Infof("Group found: %s (GID: %d, members: %d)%s%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur), h.memberNormalizationSuffix(memberDur))
 
 	return resp, nil
 }
@@ -80,16 +79,16 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	gid := req.GID
 
 	if gid == 0 {
-		logging.Infof("GETGRGID request resolved to gid=0; returning not-found response shape")
+		h.logger.Infof("GETGRGID request resolved to gid=0; returning not-found response shape")
 		return getGroupNotFoundResponse(), nil
 	}
 
-	logging.Infof("Looking up group by GID: %d", gid)
+	h.logger.Infof("Looking up group by GID: %d", gid)
 
 	groupInfo, cacheDur, ldapDur, err = h.getGroupByGIDTimed(gid)
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
-		logging.Infof("Group lookup by GID failed for %d: %v", gid, err)
+		h.logger.Infof("Group lookup by GID failed for %d: %v", gid, err)
 		if isNotFoundLookupError(err) {
 			return getGroupNotFoundResponse(), nil
 		}
@@ -115,7 +114,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		copy(resp.Data[3992:4000], getGrGidCompatDataTail)
 	}
 
-	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	h.logger.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -168,19 +167,19 @@ func applyGetGrGidTraceCompatOrdering(groupName string, members []string) []stri
 // The list is returned in the ExtraData field of the response.
 func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	start := time.Now()
-	logging.Infof("Listing all groups")
+	h.logger.Infof("Listing all groups")
 	if cachedResp, ok := h.listGroupsCacheGet(); ok {
 		cacheDur := time.Since(start)
 		h.setCurrentCallDurations(req, cacheDur, 0)
 		count := binary.LittleEndian.Uint32(cachedResp.Data[0:4])
-		logging.Infof("Listed %d groups%s [cache-hit]", count, h.durationSuffix(time.Since(start), cacheDur, 0))
+		h.logger.Infof("Listed %d groups%s [cache-hit]", count, h.durationSuffix(time.Since(start), cacheDur, 0))
 		return cachedResp, nil
 	}
 
 	groups, cacheDur, ldapDur, err := h.listGroupsTimed()
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
-		logging.Infof("Failed to list groups: %v", err)
+		h.logger.Infof("Failed to list groups: %v", err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -209,7 +208,7 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 	h.listGroupsCacheSet(resp.ExtraData, count)
 
-	logging.Infof("Listed %d groups%s", len(groups), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	h.logger.Infof("Listed %d groups%s", len(groups), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -233,9 +232,9 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 0}
 		binary.LittleEndian.PutUint32(resp.Data[0:4], 0)
 		if callerTag != "" {
-			logging.Infof("GETGROUPS request contains caller tag %q without username; returning empty group list", callerTag)
+			h.logger.Infof("GETGROUPS request contains caller tag %q without username; returning empty group list", callerTag)
 		} else {
-			logging.Infof("GETGROUPS request contains no username; returning empty group list")
+			h.logger.Infof("GETGROUPS request contains no username; returning empty group list")
 		}
 		return resp, nil
 	}
@@ -247,12 +246,12 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		username = username[:idx]
 	}
 
-	logging.Infof("Getting groups for user: %s", username)
+	h.logger.Infof("Getting groups for user: %s", username)
 
 	gids, cacheDur, ldapDur, err = h.getUserGroupsTimed(username)
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
-		logging.Infof("Failed to get groups for %s: %v", username, err)
+		h.logger.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -263,7 +262,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	if err != nil {
 		return nil, err
 	}
-	logging.Infof("Found %d groups for user %s: %v%s", len(gids), username, gids, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	h.logger.Infof("Found %d groups for user %s: %v%s", len(gids), username, gids, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 	return resp, nil
 }
 
@@ -302,7 +301,7 @@ func packUserGroupIDs(gids []uint32) (*protocol.WinbinddResponse, error) {
 // handleGetGrEnt returns the next group entry for enumeration.
 // This is used by getgrent() to iterate through all groups.
 func (h *Handler) handleGetGrEnt(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	logging.Infof("Group enumeration requested (use LIST_GROUPS instead)")
+	h.logger.Infof("Group enumeration requested (use LIST_GROUPS instead)")
 
 	groups, err := h.enumerateGroups()
 	if err != nil {

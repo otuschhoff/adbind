@@ -154,7 +154,7 @@ func TestDiagnosticSignalChild(t *testing.T) {
 			waitForTestSignal(t)
 		}
 	}
-	command := newDiagnosticCommand(
+	command := newDiagnosticCommand(nil,
 		func(ctx context.Context, _ *diagnosticProgress, _ string, _ bool) (string, error) {
 			run(ctx)
 			return "fixture success\n", diagnosticContextError(ctx)

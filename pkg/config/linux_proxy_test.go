@@ -19,7 +19,7 @@ import (
 
 func linuxPlan(t *testing.T, fields string) *Config {
 	t.Helper()
-	cfg, err := ParseOfflineConfigPlan([]byte("runtime: {profile: linux_winbind}\nwinbind: {enabled: true}\ndomain: {dns_domain: EXAMPLE.TEST.}\n" + fields))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte("runtime: {profile: linux_winbind}\nwinbind: {enabled: true}\ndomain: {dns_domain: EXAMPLE.TEST.}\n"+fields))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestLinuxProxyMachineProtectionPolicy(t *testing.T) {
 		for _, protection := range []string{"tls", "gss_seal"} {
 			fields := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: %t}\nlisteners: {ldap: {enabled: true}}\n"+
 				"ldap: {server: 'ldap://dc.example.test:1389', protection: tls, use_tls: true}\nldap_proxy: {machine_protection: %s}\n", winbind, protection)
-			cfg, err := ParseOfflineConfigPlan([]byte(fields))
+			cfg, err := ParseOfflineConfigPlan(nil, []byte(fields))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,7 +57,7 @@ func TestLinuxProxyMachineProtectionPolicy(t *testing.T) {
 			if name != "disabled" {
 				base += "listeners: {ldap: {enabled: true}}\n"
 			}
-			if _, err := ParseOfflineConfigPlan([]byte(base + fields)); err == nil {
+			if _, err := ParseOfflineConfigPlan(nil, []byte(base+fields)); err == nil {
 				t.Fatal("unsafe machine policy accepted")
 			}
 		})
@@ -108,10 +108,10 @@ func TestLinuxProxyPlanDefaultsAndSharedRuntime(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := LoadConfig(path); cfg == nil || err != nil {
+	if cfg, err := LoadConfig(nil, path); cfg == nil || err != nil {
 		t.Fatal("production loader rejected the shared runtime", err)
 	}
-	if owner, err := settings.Logging.NewLogger(logging.Options{}); owner == nil || err != nil {
+	if owner, err := settings.Logging.NewLogger(nil, logging.Options{}); owner == nil || err != nil {
 		t.Fatal("native Linux logging unavailable", err)
 	} else if err := owner.Close(); err != nil {
 		t.Fatal(err)
@@ -253,13 +253,13 @@ func TestLinuxProxyRejectsUnsupportedAndAmbiguousConfiguration(t *testing.T) {
 			if !strings.HasPrefix(fields, "winbind:") {
 				prefix += "winbind: {enabled: true}\n"
 			}
-			cfg, err := ParseOfflineConfigPlan([]byte(prefix + fields))
+			cfg, err := ParseOfflineConfigPlan(nil, []byte(prefix+fields))
 			if cfg != nil || err == nil || strings.Contains(err.Error(), "never-echo-this") {
 				t.Fatal("invalid configuration accepted or input leaked", err)
 			}
 		})
 	}
-	if _, err := ParseOfflineConfigPlan([]byte("winbind: {enabled: true}\n")); err == nil {
+	if _, err := ParseOfflineConfigPlan(nil, []byte("winbind: {enabled: true}\n")); err == nil {
 		t.Fatal("planning without an explicit domain attempted automatic discovery")
 	}
 }
@@ -269,7 +269,7 @@ func TestLinuxWinbindAndLDAPEnablementCombinations(t *testing.T) {
 		for _, ldap := range []bool{false, true} {
 			fields := fmt.Sprintf("winbind: {enabled: %t}\nlisteners: {ldap: {enabled: %t}}\n", winbind, ldap)
 			t.Run(fields, func(t *testing.T) {
-				cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" + fields))
+				cfg, err := ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\n"+fields))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -290,7 +290,7 @@ func TestLinuxWinbindAndLDAPEnablementCombinations(t *testing.T) {
 		}
 	}
 	for _, fields := range []string{"", "listeners: {}", "listeners: {ldap: {}}", "listeners: {ldap: {enabled: false}}"} {
-		cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" + fields + "\n"))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\n"+fields+"\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -299,7 +299,7 @@ func TestLinuxWinbindAndLDAPEnablementCombinations(t *testing.T) {
 			t.Fatal("default Linux listeners changed", err)
 		}
 	}
-	if _, err := ParseOfflineConfigPlan([]byte("runtime: {profile: linux_proxy}\ndomain: {dns_domain: example.test}\n")); err == nil {
+	if _, err := ParseOfflineConfigPlan(nil, []byte("runtime: {profile: linux_proxy}\ndomain: {dns_domain: example.test}\n")); err == nil {
 		t.Fatal("obsolete Linux proxy-only profile accepted")
 	}
 	if _, err := windowsPlan(t, "").EffectiveLinuxSettings(); err == nil {
@@ -409,7 +409,7 @@ func TestLinuxPlanningRoutingCannotExposeEmbeddedCredentials(t *testing.T) {
 				routing += "\nkerberos: {" + keytabField + "}"
 			}
 			body := "domain: {dns_domain: example.test}\nwinbind: {enabled: true}\n" + routing + "\n"
-			for _, parse := range []func([]byte) (*Config, error){ParseConfigPlan, ParseOfflineConfigPlan} {
+			for _, parse := range []func([]byte) (*Config, error){func(data []byte) (*Config, error) { return ParseConfigPlan(nil, data) }, func(data []byte) (*Config, error) { return ParseOfflineConfigPlan(nil, data) }} {
 				if cfg, err := parse([]byte(body)); cfg != nil || err == nil || strings.Contains(err.Error(), "never-echo-this") {
 					t.Fatal("secret-bearing/invalid routing accepted or leaked", err)
 				}
@@ -425,11 +425,11 @@ func TestLinuxPlanningRoutingCannotExposeEmbeddedCredentials(t *testing.T) {
 
 func TestLinuxLegacyConfigurationAndAuthenticationDefaultsUnchanged(t *testing.T) {
 	body := []byte("domain: {dns_domain: example.test}\nldap: {bind_dn: fixture, bind_password: fixture}\n")
-	implicit, err := ParseConfigPlan(body)
+	implicit, err := ParseConfigPlan(nil, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	explicit, err := ParseConfigPlan(append([]byte("runtime: {profile: linux_winbind}\n"), body...))
+	explicit, err := ParseConfigPlan(nil, append([]byte("runtime: {profile: linux_winbind}\n"), body...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestLinuxLegacyConfigurationAndAuthenticationDefaultsUnchanged(t *testing.T
 		t.Fatal("legacy effective settings changed default listeners", err)
 	}
 	for _, field := range []string{"listeners: {}", "ldap_proxy: {}", "logging: {}"} {
-		planned, err := ParseConfigPlan(append(append([]byte(nil), body...), []byte(field+"\n")...))
+		planned, err := ParseConfigPlan(nil, append(append([]byte(nil), body...), []byte(field+"\n")...))
 		if err != nil || !errors.Is(planned.RequireLegacyRuntime(), ErrLinuxProxyRuntimeUnavailable) {
 			t.Fatal("optional policy silently ignored by legacy runtime", field, err)
 		}

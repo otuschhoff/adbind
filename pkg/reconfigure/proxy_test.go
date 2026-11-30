@@ -25,7 +25,7 @@ import (
 
 func proxyPlan(t *testing.T) *config.Config {
 	t.Helper()
-	cfg, err := config.ParseConfigPlan([]byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: synthetic.keytab, principal: 'MACHINE$@EXAMPLE.TEST'}\n"))
+	cfg, err := config.ParseConfigPlan(nil, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: synthetic.keytab, principal: 'MACHINE$@EXAMPLE.TEST'}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 		if err != nil {
 			return Candidate{}, err
 		}
-		server, err := ldapproxy.Prepare(settings.LDAP, settings.LDAPProxy, filepath.Join(t.TempDir(), "private"), candidate.ServiceLimits)
+		server, err := ldapproxy.Prepare(nil, settings.LDAP, settings.LDAPProxy, filepath.Join(t.TempDir(), "private"), candidate.ServiceLimits)
 		if err != nil {
 			return Candidate{}, err
 		}

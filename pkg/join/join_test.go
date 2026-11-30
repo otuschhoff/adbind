@@ -127,7 +127,7 @@ func TestLoadCustomRootCAs_InvalidPEM(t *testing.T) {
 		t.Fatalf("WriteFile ca.pem: %v", err)
 	}
 
-	if _, err := buildLDAPTLSConfig("dc.example.com", caPath); err == nil {
+	if _, err := buildLDAPTLSConfig(nil, "dc.example.com", caPath); err == nil {
 		t.Fatalf("buildLDAPTLSConfig should fail for invalid pem")
 	}
 }
@@ -139,7 +139,7 @@ func TestLoadCustomRootCAs_ValidPEM(t *testing.T) {
 		t.Fatalf("WriteFile ca.pem: %v", err)
 	}
 
-	config, err := buildLDAPTLSConfig("dc.example.com", caPath)
+	config, err := buildLDAPTLSConfig(nil, "dc.example.com", caPath)
 	if err != nil {
 		t.Fatalf("loadCustomRootCAs valid pem: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestLoadCustomRootCAs_ValidPEM(t *testing.T) {
 }
 
 func TestResolveOptions_ComputerNameTooLong(t *testing.T) {
-	_, err := resolveOptionsContext(t.Context(), Options{
+	_, err := resolveOptionsContext(t.Context(), nil, Options{
 		Domain:        "example.com",
 		AdminUser:     "administrator",
 		AdminPassword: "secret",
@@ -164,7 +164,7 @@ func TestResolveOptions_ComputerNameTooLong(t *testing.T) {
 }
 
 func TestResolveOptions_ComputerNameMaxLengthAllowed(t *testing.T) {
-	resolved, err := resolveOptionsContext(t.Context(), Options{
+	resolved, err := resolveOptionsContext(t.Context(), nil, Options{
 		Domain:        "example.com",
 		AdminUser:     "administrator",
 		AdminPassword: "secret",

@@ -9,7 +9,7 @@ import (
 )
 
 func TestRouterOwnerDebugAndRegistration(t *testing.T) {
-	routing := NewOwner()
+	routing := NewOwner(nil)
 	start := make(chan struct{})
 	var workers sync.WaitGroup
 	for worker := range 2 {
@@ -34,7 +34,7 @@ func TestRouterOwnerDebugAndRegistration(t *testing.T) {
 }
 
 func TestRouterRestoreInheritsOwnerDebug(t *testing.T) {
-	routing := NewOwner()
+	routing := NewOwner(nil)
 	stores := new(persist.Owner)
 	store, err := stores.Open(t.TempDir())
 	if err != nil {

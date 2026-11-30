@@ -179,7 +179,7 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 		t.Fatal(err)
 	}
 
-	upstream := ldaptest.StartMachine(t, kt, handler)
+	upstream := ldaptest.StartMachine(nil, t, kt, handler)
 	caPath := filepath.Join(filepath.Dir(path), "ca.pem")
 	if writeFileErr := root.WriteFile("ca.pem", upstream.CAPEM, 0o600); writeFileErr != nil {
 		t.Fatal(writeFileErr)

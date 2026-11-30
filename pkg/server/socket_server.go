@@ -25,6 +25,8 @@ import (
 
 // Server represents a Unix domain socket server that accepts winbindd protocol connections.
 type Server struct {
+	logger *logging.Logger
+
 	socketPath      string
 	listener        net.Listener
 	handler         RequestHandler
@@ -49,13 +51,14 @@ func (s *Server) Admission() netutil.AdmissionSnapshot { return s.work.Admission
 // NewServer creates a new Unix domain socket server.
 // The socketPath specifies where the Unix socket will be created.
 // The handler processes all incoming winbindd requests.
-func NewServer(socketPath string, handler RequestHandler) (*Server, error) {
-	return NewServerWithLimits(socketPath, handler, netutil.Limits{}, nil)
+func NewServer(appLogger *logging.Logger, socketPath string, handler RequestHandler) (*Server, error) {
+	return NewServerWithLimits(appLogger, socketPath, handler, netutil.Limits{}, nil)
 }
 
 // NewServerWithLimits creates an unbound Unix server with explicit admission limits.
-func NewServerWithLimits(socketPath string, handler RequestHandler, limits netutil.Limits, counters *stats.RequestCounters) (*Server, error) {
+func NewServerWithLimits(appLogger *logging.Logger, socketPath string, handler RequestHandler, limits netutil.Limits, counters *stats.RequestCounters) (*Server, error) {
 	return &Server{
+		logger:          appLogger,
 		socketPath:      socketPath,
 		handler:         handler,
 		work:            netutil.NewWork(limits),
@@ -65,13 +68,14 @@ func NewServerWithLimits(socketPath string, handler RequestHandler, limits netut
 }
 
 // NewServerWithListener creates a server using a pre-bound listener (e.g., systemd socket activation).
-func NewServerWithListener(socketPath string, handler RequestHandler, listener net.Listener) (*Server, error) {
-	return NewServerWithListenerAndLimits(socketPath, handler, listener, netutil.Limits{}, nil)
+func NewServerWithListener(appLogger *logging.Logger, socketPath string, handler RequestHandler, listener net.Listener) (*Server, error) {
+	return NewServerWithListenerAndLimits(appLogger, socketPath, handler, listener, netutil.Limits{}, nil)
 }
 
 // NewServerWithListenerAndLimits creates a Unix server from a pre-bound listener with explicit limits.
-func NewServerWithListenerAndLimits(socketPath string, handler RequestHandler, listener net.Listener, limits netutil.Limits, counters *stats.RequestCounters) (*Server, error) {
+func NewServerWithListenerAndLimits(appLogger *logging.Logger, socketPath string, handler RequestHandler, listener net.Listener, limits netutil.Limits, counters *stats.RequestCounters) (*Server, error) {
 	return &Server{
+		logger:          appLogger,
 		socketPath:      socketPath,
 		listener:        listener,
 		handler:         handler,
@@ -139,7 +143,7 @@ func (s *Server) QueryAdapter() QueryAdapter {
 }
 
 func (s *Server) handleConnection(conn net.Conn) {
-	defer closeSocketConnection(conn)
+	defer closeSocketConnection(s.logger, conn)
 	// Reserve the bounded request, response and decode working set per connection.
 	if !s.work.Acquire(winbindConnectionBytes) {
 		return
@@ -148,29 +152,29 @@ func (s *Server) handleConnection(conn net.Conn) {
 	s.serveConnection(s.work.Context, conn)
 }
 
-func closeSocketConnection(conn net.Conn) {
+func closeSocketConnection(appLogger *logging.Logger, conn net.Conn) {
 	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		logging.Debugf("Error closing socket connection: %v", err)
+		appLogger.Debugf("Error closing socket connection: %v", err)
 	}
 }
 
-func readWinbindFrame(reader *bufio.Reader) []byte {
+func readWinbindFrame(appLogger *logging.Logger, reader *bufio.Reader) []byte {
 	var header [4]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
 		if !errors.Is(err, io.EOF) {
-			logging.Infof("Error reading length: %v", err)
+			appLogger.Infof("Error reading length: %v", err)
 		}
 		return nil
 	}
 	length := binary.LittleEndian.Uint32(header[:])
 	if length < 4 || length > 1<<20 {
-		logging.Infof("Invalid request length: %d", length)
+		appLogger.Infof("Invalid request length: %d", length)
 		return nil
 	}
 	data := make([]byte, length)
 	copy(data, header[:])
 	if _, err := io.ReadFull(reader, data[4:]); err != nil {
-		logging.Infof("Error reading request data: %v", err)
+		appLogger.Infof("Error reading request data: %v", err)
 		return nil
 	}
 	_, extraOffset, native := protocol.NativeRequestLayout(length)
@@ -194,31 +198,31 @@ func readWinbindFrame(reader *bufio.Reader) []byte {
 func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 	reader := bufio.NewReader(conn)
 	recorder := s.startSocketRecording(conn)
-	defer closeSocketRecorder(recorder)
+	defer closeSocketRecorder(s.logger, recorder)
 
 	responseCounter := 0
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
-			logging.Debugf("Error setting winbind request read deadline: %v", err)
+			s.logger.Debugf("Error setting winbind request read deadline: %v", err)
 			return
 		}
 		responseCounter++
 		// Read request length first (4 bytes)
 		if s.debugReq {
-			logging.Infof("[SOCK-REQ] Waiting for next request... (#%d)", responseCounter)
+			s.logger.Infof("[SOCK-REQ] Waiting for next request... (#%d)", responseCounter)
 		}
-		requestData := readWinbindFrame(reader)
+		requestData := readWinbindFrame(s.logger, reader)
 		if requestData == nil {
 			return
 		}
 
-		req, requestOnWire := parseSocketRequest(conn, reader, requestData)
+		req, requestOnWire := parseSocketRequest(s.logger, conn, reader, requestData)
 		if req == nil {
 			return
 		}
 		if err := recorder.RecordRequest(responseCounter, req, requestOnWire); err != nil {
-			logging.Infof("Socket recorder write request failed, disabling recorder: %v", err)
-			closeSocketRecorder(recorder)
+			s.logger.Infof("Socket recorder write request failed, disabling recorder: %v", err)
+			closeSocketRecorder(s.logger, recorder)
 		}
 
 		respData := s.dispatchWinbindRequest(parent, req, recorder, responseCounter)
@@ -228,8 +232,8 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 	}
 }
 
-func appendRequestSideband(conn net.Conn, reader *bufio.Reader, req *protocol.WinbinddRequest, requestOnWire []byte) []byte {
-	sideband := readRequestSideband(conn, reader, req.Cmd)
+func appendRequestSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader, req *protocol.WinbinddRequest, requestOnWire []byte) []byte {
+	sideband := readRequestSideband(appLogger, conn, reader, req.Cmd)
 	size := len(sideband)
 	if size == 0 || size > maxSidebandBytes {
 		return requestOnWire
@@ -239,15 +243,15 @@ func appendRequestSideband(conn net.Conn, reader *bufio.Reader, req *protocol.Wi
 	return append(requestOnWire, sideband...)
 }
 
-func parseSocketRequest(conn net.Conn, reader *bufio.Reader, data []byte) (*protocol.WinbinddRequest, []byte) {
+func parseSocketRequest(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader, data []byte) (*protocol.WinbinddRequest, []byte) {
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
-		logging.Infof("Error parsing request: %v", err)
+		appLogger.Infof("Error parsing request: %v", err)
 		return nil, nil
 	}
 	wire := append([]byte(nil), data...)
 	if req.ExtraLen == 0 {
-		wire = appendRequestSideband(conn, reader, req, wire)
+		wire = appendRequestSideband(appLogger, conn, reader, req, wire)
 	}
 	return req, wire
 }
@@ -258,15 +262,15 @@ func (s *Server) startSocketRecording(conn net.Conn) *socketConversationRecorder
 	}
 	recorder, err := newSocketConversationRecorder(s.recordDir, conn, s.records)
 	if err != nil {
-		logging.Infof("Socket conversation recording disabled for this connection: %v", err)
+		s.logger.Infof("Socket conversation recording disabled for this connection: %v", err)
 		return nil
 	}
 	return recorder
 }
 
-func closeSocketRecorder(recorder *socketConversationRecorder) {
+func closeSocketRecorder(appLogger *logging.Logger, recorder *socketConversationRecorder) {
 	if err := recorder.Close(); err != nil {
-		logging.Infof("Socket recorder close failed: %v", err)
+		appLogger.Infof("Socket recorder close failed: %v", err)
 	}
 }
 
@@ -278,8 +282,8 @@ func (s *Server) dispatchWinbindRequest(
 ) []byte {
 	const maxResponseExtraBytes = 1 << 20
 	if s.debugReq {
-		logging.Infof("[SOCK-REQ] Received command: %d from PID: %d", req.Cmd, req.Pid)
-		logging.Infof("[SOCK-REQ] Request: %s", requestSummaryWithProtocol(req, s.effectiveProtocolVersion()))
+		s.logger.Infof("[SOCK-REQ] Received command: %d from PID: %d", req.Cmd, req.Pid)
+		s.logger.Infof("[SOCK-REQ] Request: %s", requestSummaryWithProtocol(req, s.effectiveProtocolVersion()))
 	}
 
 	// Handle request
@@ -287,7 +291,7 @@ func (s *Server) dispatchWinbindRequest(
 	resp, err := handleRequestContext(ctx, s.handler, req, s.requestCounters)
 	cancel()
 	if err != nil {
-		logging.Infof("Error handling request: %v", err)
+		s.logger.Infof("Error handling request: %v", err)
 		if resp == nil {
 			resp = &protocol.WinbinddResponse{
 				Result:        protocol.WinbindResultError,
@@ -301,26 +305,26 @@ func (s *Server) dispatchWinbindRequest(
 
 	// Send response
 	if s.debugReq {
-		logging.Infof("[SOCK-REQ] Response #%d - Before Serialize(), resp.Result=%d", sequence, resp.Result)
+		s.logger.Infof("[SOCK-REQ] Response #%d - Before Serialize(), resp.Result=%d", sequence, resp.Result)
 	}
 	respData, err := resp.Serialize()
 	if err != nil {
-		logging.Infof("Error serializing response: %v", err)
+		s.logger.Infof("Error serializing response: %v", err)
 		return nil
 	}
 	if err := recorder.RecordResponse(sequence, resp, respData); err != nil {
-		logging.Infof("Socket recorder write response failed, disabling recorder: %v", err)
-		closeSocketRecorder(recorder)
+		s.logger.Infof("Socket recorder write response failed, disabling recorder: %v", err)
+		closeSocketRecorder(s.logger, recorder)
 	}
 	if s.debugReq {
-		logging.Infof("[SOCK-REQ] Response #%d: %s", sequence, responseSummary(resp, respData))
+		s.logger.Infof("[SOCK-REQ] Response #%d: %s", sequence, responseSummary(resp, respData))
 	}
 	return respData
 }
 
 func (s *Server) writeWinbindResponse(conn net.Conn, data []byte) bool {
 	if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
-		logging.Debugf("Error setting winbind response write deadline: %v", err)
+		s.logger.Debugf("Error setting winbind response write deadline: %v", err)
 		return false
 	}
 	for written := 0; written < len(data); {
@@ -329,12 +333,12 @@ func (s *Server) writeWinbindResponse(conn net.Conn, data []byte) bool {
 			err = io.ErrNoProgress
 		}
 		if err != nil {
-			logging.Infof("Error writing response: %v", err)
+			s.logger.Infof("Error writing response: %v", err)
 			return false
 		}
 		written += n
 		if s.debugReq {
-			logging.Infof("[SOCK-REQ] Wrote %d bytes, total %d/%d", n, written, len(data))
+			s.logger.Infof("[SOCK-REQ] Wrote %d bytes, total %d/%d", n, written, len(data))
 		}
 	}
 	return true

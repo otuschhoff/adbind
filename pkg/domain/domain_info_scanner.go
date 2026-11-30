@@ -8,7 +8,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -78,13 +77,13 @@ func (d *Domain) runDomainInfoScanner(opts InfoScannerOptions, refresh func(cont
 	if ctx.Err() != nil {
 		return
 	}
-	logging.Infof("[DOMAIN] Starting domain info scanner (interval=%s)", interval)
-	defer logging.Infof("[DOMAIN] Stopping domain info scanner")
+	d.logger.Infof("[DOMAIN] Starting domain info scanner (interval=%s)", interval)
+	defer d.logger.Infof("[DOMAIN] Stopping domain info scanner")
 	refresh(ctx, interval, opts.EnableCLDAP)
 	if ctx.Err() != nil {
 		return
 	}
-	logging.Infof("[DOMAIN] Initial domain info scan completed (domain=%s)", d.dnsDomain)
+	d.logger.Infof("[DOMAIN] Initial domain info scan completed (domain=%s)", d.dnsDomain)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for d.waitForDomainInfoScan(ctx, ticker.C) {
@@ -289,10 +288,10 @@ func (d *Domain) refreshDomainInfoSites(ctx context.Context, client *ldapclient.
 		siteCtx, cancel := context.WithTimeout(ctx, dns.LookupTimeout)
 		defer cancel()
 		if err := d.cfg.Routing.RefreshSitePreference(siteCtx, target.domain, clientSite, matchedIP, d.cfg.Resolver); err != nil {
-			logging.Debugf("[DOMAIN] Site routing refresh for %s: %v", target.domain, err)
+			d.logger.Debugf("[DOMAIN] Site routing refresh for %s: %v", target.domain, err)
 		}
 		if err := client.OptimizeDNSServersForSiteContext(siteCtx, clientSite); err != nil {
-			logging.Debugf("[DOMAIN] Site DNS optimization for %s: %v", target.domain, err)
+			d.logger.Debugf("[DOMAIN] Site DNS optimization for %s: %v", target.domain, err)
 		}
 		ctx = siteCtx
 	}

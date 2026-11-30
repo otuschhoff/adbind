@@ -18,14 +18,14 @@ func TestMachineReadRejectsUnboundedAndAnonymousSessions(t *testing.T) {
 		}
 	}
 	var searches atomic.Int32
-	server := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 			return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 		}
 		searches.Add(1)
 		return ldaptest.Search(packet)
 	})
-	client, err := NewADClientContext(t.Context(), Config{
+	client, err := NewADClientContext(t.Context(), nil, Config{
 		Server: server.URL, Dialer: server,
 		Trust: server.Trust, Isolated: true, ProxySearch: true, AllowAnonymousRootBind: true,
 	})

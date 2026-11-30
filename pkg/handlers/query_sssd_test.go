@@ -29,7 +29,7 @@ func TestProductionSSSDQueriesUseClosedOriginalProjection(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Domain.DNSDomain = "example.test"
 	cfg.Domain.NetbiosName = "EXAMPLE"
-	service, err := NewDomainIdentityQueries(h.domainObj, cfg)
+	service, err := NewDomainIdentityQueries(nil, h.domainObj, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

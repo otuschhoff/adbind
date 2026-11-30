@@ -16,12 +16,12 @@ func infoPipePlan(policy string) string {
 
 func TestInfoPipeIndependentPolicyAndAdmission(t *testing.T) {
 	for _, policy := range []string{"null", "[]", "{enabled: true}", "{profile: 123}", "{profile: guessed}", "{enabled: 'true'}", "{socket: /tmp/bus}", "{name: org.evil.Name}", "{limits: {max_connections: 1}}"} {
-		if _, err := ParseOfflineConfigPlan([]byte(infoPipePlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(infoPipePlan(policy))); err == nil {
 			t.Fatal("invalid InfoPipe source", policy)
 		}
 	}
 	for _, n := range []int64{netutil.InfoPipeRequestBytes - 1, netutil.InfoPipeRequestBytes} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n) + infoPipePlan("{enabled: true, profile: debian12-amd64}")))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", n)+infoPipePlan("{enabled: true, profile: debian12-amd64}")))
 		if (err == nil) != (n == netutil.InfoPipeRequestBytes) {
 			t.Fatal(n, err)
 		}

@@ -587,7 +587,7 @@ func TestStockSSSDCertificateContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	wire := &certificateWire{}
-	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
+	endpoints, err := server.PrepareQueryEndpoints(nil, []server.QueryEndpoint{{
 		Name: "sss-certificate", Kind: "sssd-nss", Profile: tuple.Profile, Path: "/var/lib/sss/pipes/nss", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			return current.Load().Serve(ctx, &certificateObservedConn{Conn: conn, wire: wire})

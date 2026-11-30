@@ -20,7 +20,7 @@ func TestConfiguredBoundedLoggingOwnerAndSinkBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	logger, err := settings.NewLogger(logging.Options{
+	logger, err := settings.NewLogger(nil, logging.Options{
 		Debug: true, DisableConsole: true,
 		Structured: &logging.DispatcherOptions{Generation: 11, Instance: "qualification"},
 	})
@@ -75,7 +75,7 @@ func TestConfiguredBoundedLoggingOwnerAndSinkBounds(t *testing.T) {
 	} {
 		invalid := settings
 		change(&invalid)
-		owner, ownerErr := invalid.NewLogger(logging.Options{DisableConsole: true})
+		owner, ownerErr := invalid.NewLogger(nil, logging.Options{DisableConsole: true})
 		if owner != nil {
 			if closeErr := owner.Close(); closeErr != nil {
 				t.Error(closeErr)
@@ -118,7 +118,7 @@ func TestConfiguredLoggingLimitBoundaries(t *testing.T) {
 				settings := configuredFileSyslog(t, "tcp", "collector.example.test:514")
 				settings.SyslogEnabled = false
 				field.set(&settings, test.value)
-				owner, err := settings.NewLogger(logging.Options{DisableConsole: true})
+				owner, err := settings.NewLogger(nil, logging.Options{DisableConsole: true})
 				if owner != nil {
 					t.Cleanup(func() {
 						if closeErr := owner.Close(); closeErr != nil {
@@ -226,7 +226,7 @@ func TestConfiguredLoggingOverridePrecedence(t *testing.T) {
 			settings.SyslogEnabled = false
 			opts := logging.Options{DisableConsole: true}
 			test.change(&settings, &opts)
-			owner, err := settings.NewLogger(opts)
+			owner, err := settings.NewLogger(nil, opts)
 			if owner != nil {
 				if closeErr := owner.Close(); closeErr != nil {
 					t.Error(closeErr)
@@ -260,7 +260,7 @@ func TestConfiguredLoggingNativeMirrorOwnership(t *testing.T) {
 				opts.AutoSuffixFile = true
 			}
 			before := policy
-			owner, err := settings.NewLogger(opts)
+			owner, err := settings.NewLogger(nil, opts)
 			if err != nil || owner == nil {
 				t.Fatalf("native mirror compatibility rejected: %v", err)
 			}
@@ -412,7 +412,7 @@ func TestConfiguredSyslogIdentityInputFailures(t *testing.T) {
 
 func checkConfiguredLoggingFailure(t *testing.T, settings EffectiveLogging, opts logging.Options, prefix, missingPath string) {
 	t.Helper()
-	owner, err := settings.NewLogger(opts)
+	owner, err := settings.NewLogger(nil, opts)
 	if owner != nil {
 		if closeErr := owner.Close(); closeErr != nil {
 			t.Error(closeErr)

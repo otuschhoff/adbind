@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -27,6 +28,8 @@ const (
 )
 
 type replayOptions struct {
+	logger *logging.Logger
+
 	socket         string
 	config         string
 	timeout        time.Duration
@@ -43,7 +46,7 @@ func (options replayOptions) target() (string, error) {
 	socket := options.socket
 	if options.config != "" {
 		var err error
-		socket, err = replayConfigSocket(options.config)
+		socket, err = replayConfigSocket(options.logger, options.config)
 		if err != nil {
 			return "", err
 		}
@@ -54,13 +57,13 @@ func (options replayOptions) target() (string, error) {
 	return socket, nil
 }
 
-func replayConfigSocket(path string) (string, error) {
+func replayConfigSocket(appLogger *logging.Logger, path string) (string, error) {
 	snapshot, err := netutil.ReadRegularFile(path, protocol.WinbindMaxExtraData)
 	if err != nil {
 		return "", fmt.Errorf("read replay configuration: %w", err)
 	}
 	defer clear(snapshot)
-	if _, err := config.ParseOfflineConfigPlan(snapshot); err != nil {
+	if _, err := config.ParseOfflineConfigPlan(appLogger, snapshot); err != nil {
 		// Configuration errors may contain supplied values; do not echo them.
 		return "", errors.New("cannot load replay configuration; validate the explicit --config file")
 	}

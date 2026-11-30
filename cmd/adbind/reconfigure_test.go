@@ -14,7 +14,7 @@ func TestRuntimeTopologyReadsOnlyItsOwner(t *testing.T) {
 	t.Parallel()
 
 	const dnsDomain = "example.test"
-	routing, other := dcrouter.NewOwner(), dcrouter.NewOwner()
+	routing, other := dcrouter.NewOwner(nil), dcrouter.NewOwner(nil)
 	snapshot := func() string {
 		t.Helper()
 		wire, err := json.Marshal(runtimeTopology(routing))

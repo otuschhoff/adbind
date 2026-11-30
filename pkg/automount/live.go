@@ -13,6 +13,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 type liveMachineSession struct {
@@ -35,7 +36,7 @@ func (s *liveMachineSession) Search(ctx context.Context, r *ldap.SearchRequest) 
 
 // ReadLiveGeneration uses isolated protected machine authentication, without
 // starting listeners, persistent caches, discovery owners or host integration.
-func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths ...string) (*Generation, error) {
+func ReadLiveGeneration(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, protectedPaths ...string) (*Generation, error) {
 	cfg = cfg.Snapshot()
 	if cfg == nil || !cfg.AutomountSyncEnabled() {
 		return nil, errors.New("live automount plan requires enabled policy")
@@ -60,7 +61,7 @@ func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths 
 	if err != nil {
 		return nil, err
 	}
-	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
+	client, err := ldapclient.NewADClientContext(ctx, appLogger, ldapclient.Config{
 		Server: server, BaseDN: cfg.LDAP.BaseDN, DNSDomain: cfg.Domain.DNSDomain, Domain: cfg.Domain.Name,
 		CredentialBackend: cfg.CredentialBackend(), Isolated: true, ProxySearch: true,
 		Protection: settings.LDAPProxy.Protection, Trust: trust, UseTLS: settings.LDAPProxy.Protection != "gss_seal",

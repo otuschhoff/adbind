@@ -56,7 +56,7 @@ func TestUnknownOrMalformedSchemaCannotCertifyAbsence(t *testing.T) {
 					return result
 				},
 			}
-			if got, err := Read(t.Context(), session, sourceBase, "absent"); got != nil || !errors.Is(err, ErrSchema) {
+			if got, err := Read(t.Context(), nil, session, sourceBase, "absent"); got != nil || !errors.Is(err, ErrSchema) {
 				t.Fatal("unqualified schema became authoritative absence", got, err)
 			}
 			if scans != 0 {

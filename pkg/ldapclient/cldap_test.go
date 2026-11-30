@@ -139,7 +139,7 @@ func TestCLDAPSiteFallbackAndCancellation(t *testing.T) {
 	cancel()
 	client := &ADClient{serverHost: "dc.example.invalid", ctx: ctx}
 	for _, query := range []func() error{
-		func() error { _, err := CLDAPPingContext(ctx, "dc.example.invalid", ""); return err },
+		func() error { _, err := CLDAPPingContext(ctx, nil, "dc.example.invalid", ""); return err },
 		func() error { _, err := client.GetClientSiteViaCLDAP("", ""); return err },
 		func() error { _, err := client.GetClientSiteViaCLDAPContext(ctx, "", ""); return err },
 	} {
@@ -147,7 +147,7 @@ func TestCLDAPSiteFallbackAndCancellation(t *testing.T) {
 			t.Fatalf("compatibility/context entrypoint lost cancellation: %v", err)
 		}
 	}
-	if response, err := CLDAPPing("", ""); err == nil || response != nil {
+	if response, err := CLDAPPing(nil, "", ""); err == nil || response != nil {
 		t.Fatal("compatibility entrypoint accepted empty target")
 	}
 }

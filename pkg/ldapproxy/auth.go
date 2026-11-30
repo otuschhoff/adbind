@@ -31,6 +31,8 @@ type authRate struct {
 }
 
 type authenticator struct {
+	logger *logging.Logger
+
 	policy      config.EffectiveAuth
 	now         func() time.Time
 	mu          sync.Mutex
@@ -81,7 +83,7 @@ func (b *Backend) AuthSnapshot() AuthStats {
 }
 
 func (b *Backend) configureAuth(policy config.EffectiveAuth) (*authenticator, error) {
-	auth, err := newAuthenticator(policy)
+	auth, err := newAuthenticator(b.logger, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +102,7 @@ func (b *Backend) configureAuth(policy config.EffectiveAuth) (*authenticator, er
 	return auth, nil
 }
 
-func newAuthenticator(policy config.EffectiveAuth) (*authenticator, error) {
+func newAuthenticator(appLogger *logging.Logger, policy config.EffectiveAuth) (*authenticator, error) {
 	if policy.Mode == "" {
 		policy.Mode = "single_dc"
 	}
@@ -129,7 +131,7 @@ func newAuthenticator(policy config.EffectiveAuth) (*authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
-	auth := &authenticator{policy: policy, now: time.Now, rates: make(map[[32]byte]authRate)}
+	auth := &authenticator{logger: appLogger, policy: policy, now: time.Now, rates: make(map[[32]byte]authRate)}
 	if policy.PasswordCache.Enabled {
 		auth.credentials, err = newCredentialStore(policy.PasswordCache, func() time.Time { return auth.now() })
 		if err != nil {
@@ -493,7 +495,7 @@ func (a *authenticator) finishBindRace(replies <-chan bindReply, race bindRace, 
 	defer release()
 	timer := time.AfterFunc(time.Second, func() {
 		a.stats.cleanupFailures.Add(1)
-		logging.Warnf("[LDAP-AUTH] loser cleanup exceeded one second; admission remains reserved")
+		a.logger.Warnf("[LDAP-AUTH] loser cleanup exceeded one second; admission remains reserved")
 	})
 	defer timer.Stop()
 	for _, session := range race.discarded {

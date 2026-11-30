@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/adbind/pkg/join"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 type joinCommandDependencies struct {
@@ -27,8 +28,11 @@ type joinCommandDependencies struct {
 	run      func(context.Context, join.Options) (*join.Result, error)
 }
 
-func newJoinCmd() *cobra.Command {
-	return newJoinCommand(joinCommandDependencies{os.Hostname, isJoinTerminal, readJoinInputLine, readJoinPassword, join.Run})
+func newJoinCmd(logger *logging.Logger) *cobra.Command {
+	run := func(ctx context.Context, opts join.Options) (*join.Result, error) {
+		return join.Run(ctx, logger, opts)
+	}
+	return newJoinCommand(joinCommandDependencies{os.Hostname, isJoinTerminal, readJoinInputLine, readJoinPassword, run})
 }
 
 func newJoinCommand(input joinCommandDependencies) *cobra.Command {

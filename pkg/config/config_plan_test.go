@@ -19,9 +19,9 @@ func TestConfigPlanDefaultsAndInputOwnership(t *testing.T) {
 		name  string
 		parse func([]byte) (*Config, error)
 	}{
-		{name: "plan", parse: ParseConfigPlan},
-		{name: "offline", parse: ParseOfflineConfigPlan},
-		{name: "runtime", parse: ParseRuntimeConfigPlan},
+		{name: "plan", parse: func(data []byte) (*Config, error) { return ParseConfigPlan(nil, data) }},
+		{name: "offline", parse: func(data []byte) (*Config, error) { return ParseOfflineConfigPlan(nil, data) }},
+		{name: "runtime", parse: func(data []byte) (*Config, error) { return ParseRuntimeConfigPlan(nil, data) }},
 	} {
 		t.Run(parser.name, func(t *testing.T) {
 			body := []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: EXAMPLE.TEST.}\n")
@@ -62,9 +62,9 @@ func TestConfigPlanExactInputBoundsAndErrors(t *testing.T) {
 		name  string
 		parse func([]byte) (*Config, error)
 	}{
-		{name: "plan", parse: ParseConfigPlan},
-		{name: "offline", parse: ParseOfflineConfigPlan},
-		{name: "runtime", parse: ParseRuntimeConfigPlan},
+		{name: "plan", parse: func(data []byte) (*Config, error) { return ParseConfigPlan(nil, data) }},
+		{name: "offline", parse: func(data []byte) (*Config, error) { return ParseOfflineConfigPlan(nil, data) }},
+		{name: "runtime", parse: func(data []byte) (*Config, error) { return ParseRuntimeConfigPlan(nil, data) }},
 	} {
 		t.Run(parser.name, func(t *testing.T) {
 			for _, test := range []struct {
@@ -208,7 +208,7 @@ func TestConfigValidationStageOrderAndTrustEffects(t *testing.T) {
 				LDAP: LDAPConfig{UseTLS: true, BindDN: "fixture", BindPassword: "fixture"},
 			}
 			if test.cached {
-				trust, err := ldaptransport.NewTrust(ldaptransport.Policy{})
+				trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -292,7 +292,7 @@ func TestConfigValidationFileAndBackendCauses(t *testing.T) {
 		}
 	})
 	t.Run("plan-skips-files-and-trust-match", func(t *testing.T) {
-		trust, err := ldaptransport.NewTrust(ldaptransport.Policy{})
+		trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,9 +339,9 @@ func TestConfigLegacyPlanningAdmissionStages(t *testing.T) {
 		parse     func([]byte) (*Config, error)
 		parseOnly bool
 	}{
-		{name: "plan", parse: ParseConfigPlan, parseOnly: true},
-		{name: "offline", parse: ParseOfflineConfigPlan},
-		{name: "runtime", parse: ParseRuntimeConfigPlan},
+		{name: "plan", parse: func(data []byte) (*Config, error) { return ParseConfigPlan(nil, data) }, parseOnly: true},
+		{name: "offline", parse: func(data []byte) (*Config, error) { return ParseOfflineConfigPlan(nil, data) }},
+		{name: "runtime", parse: func(data []byte) (*Config, error) { return ParseRuntimeConfigPlan(nil, data) }},
 	} {
 		t.Run(parser.name, func(t *testing.T) {
 			for _, test := range []struct {

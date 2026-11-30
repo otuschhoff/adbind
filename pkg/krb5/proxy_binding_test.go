@@ -88,7 +88,7 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 	}()
 	addresses := []string{upstream.LocalAddr().String()}
 	routes := map[string][]string{"EXAMPLE.TEST": addresses}
-	forward, err := SnapshotForwarder(routes)
+	forward, err := SnapshotForwarder(nil, routes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +115,8 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 		t.Fatal(serverErr)
 	}
 	guard := new(netutil.LoopGuard)
-	first := NewOwner(RoutingTopology{Routing: dcrouter.NewOwnerWithLoopGuard(guard)})
-	second := NewOwner(RoutingTopology{Routing: dcrouter.NewOwnerWithLoopGuard(guard)})
+	first := NewOwner(nil, RoutingTopology{Routing: dcrouter.NewOwnerWithLoopGuard(nil, guard)})
+	second := NewOwner(nil, RoutingTopology{Routing: dcrouter.NewOwnerWithLoopGuard(nil, guard)})
 	endpoint := netip.MustParseAddrPort(upstream.LocalAddr().String())
 	release := guard.Register([]netip.AddrPort{endpoint})
 	defer release()
@@ -130,7 +130,7 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 			t.Fatalf("guarded KDC route was not rejected: %v", err)
 		}
 	}
-	if _, err := SnapshotForwarder(map[string][]string{"EXAMPLE.TEST": {"127.0.0.1:88"}}); err == nil {
+	if _, err := SnapshotForwarder(nil, map[string][]string{"EXAMPLE.TEST": {"127.0.0.1:88"}}); err == nil {
 		t.Fatal("recursive proxy route accepted")
 	}
 }

@@ -24,7 +24,7 @@ func TestAutomountCleanupDoesNotResolveCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	cmd := newAutomountCommand(automountCommandDependencies{
+	cmd := newAutomountCommand(nil, automountCommandDependencies{
 		root: func() bool { return true },
 		plan: func(context.Context, *config.Config, string) (automount.LivePlanResult, error) {
 			t.Fatal("cleanup read AD")
@@ -45,12 +45,12 @@ func TestAutomountCleanupDoesNotResolveCredentials(t *testing.T) {
 
 func TestAutomountCommandsEnforceAuthorityArgumentsAndErrors(t *testing.T) {
 	for _, operation := range []string{"plan", "cleanup"} {
-		cmd := newAutomountCommand(automountCommandDependencies{root: func() bool { return false }})
+		cmd := newAutomountCommand(nil, automountCommandDependencies{root: func() bool { return false }})
 		cmd.SetArgs([]string{operation, "--config", "/absent.config"})
 		if err := cmd.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "requires root") {
 			t.Fatal(err)
 		}
-		cmd = newAutomountCommand(automountCommandDependencies{root: func() bool { return true }})
+		cmd = newAutomountCommand(nil, automountCommandDependencies{root: func() bool { return true }})
 		cmd.SetArgs([]string{operation, "unexpected"})
 		if err := cmd.ExecuteContext(t.Context()); err == nil {
 			t.Fatal("extra arguments accepted")
@@ -61,7 +61,7 @@ func TestAutomountCommandsEnforceAuthorityArgumentsAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := errors.New("cleanup failed")
-	cmd := newAutomountCommand(automountCommandDependencies{
+	cmd := newAutomountCommand(nil, automountCommandDependencies{
 		root:    func() bool { return true },
 		cleanup: func(context.Context) (automount.ReconcileResult, error) { return automount.ReconcileResult{}, expected },
 	})

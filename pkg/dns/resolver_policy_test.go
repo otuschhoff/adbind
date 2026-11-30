@@ -13,7 +13,7 @@ import (
 
 func TestResolverClientPolicy(t *testing.T) {
 	nettest.CheckClientPolicy(t, func(t *testing.T, transport string, address netip.AddrPort, allowed []netip.Prefix, handle func([]byte) []byte) nettest.ListenerDrainFixture {
-		service, err := StartResolverEndpoint(context.Background(), listeners.Endpoint{
+		service, err := StartResolverEndpoint(context.Background(), nil, listeners.Endpoint{
 			Service: "dns", Transport: transport, Address: address, Enabled: true, AllowedClients: allowed,
 		}, netutil.Limits{MaxConnections: 1, MaxWorkers: 1, MaxBytes: 32 << 20, ShutdownTimeout: time.Second}, nil,
 			func(_ context.Context, packet []byte) ([]byte, error) { return handle(packet), nil })

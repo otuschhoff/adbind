@@ -14,7 +14,7 @@ func TestLinuxQueryFileSourceFingerprintAndRestartOnlyPolicy(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body+policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	source := LinuxFileSource(path, nil, nil)
+	source := LinuxFileSource(nil, path, nil, nil)
 	first, err := source(t.Context())
 	if err != nil {
 		t.Fatal(err)

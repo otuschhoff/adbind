@@ -16,6 +16,8 @@ import (
 
 // DirectorySearcher implements Searcher interface for basic LDAP operations.
 type DirectorySearcher struct {
+	logger *logging.Logger
+
 	metrics  *stats.Collector
 	conn     ConnProvider
 	pageSize int
@@ -23,12 +25,13 @@ type DirectorySearcher struct {
 }
 
 // NewSearcher creates a new searcher with the given connection provider.
-func NewSearcher(conn ConnProvider, collectors ...*stats.Collector) *DirectorySearcher {
+func NewSearcher(appLogger *logging.Logger, conn ConnProvider, collectors ...*stats.Collector) *DirectorySearcher {
 	var metrics *stats.Collector
 	if len(collectors) != 0 {
 		metrics = collectors[0]
 	}
 	return &DirectorySearcher{
+		logger:   appLogger,
 		metrics:  metrics,
 		conn:     conn,
 		pageSize: conn.GetPageSize(),
@@ -56,13 +59,13 @@ func (s *DirectorySearcher) SearchWithContext(req *ldap.SearchRequest, timeout t
 	sr, err := ldapread.SearchWithTimeout(context.Background(), conn, req, timeout)
 	if err != nil {
 		if s.debug {
-			logging.Infof("[LDAP-SEARCH] Search failed: %v", err)
+			s.logger.Infof("[LDAP-SEARCH] Search failed: %v", err)
 		}
 		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
 	if s.debug {
-		logging.Infof("[LDAP-SEARCH] Search returned %d entries", len(sr.Entries))
+		s.logger.Infof("[LDAP-SEARCH] Search returned %d entries", len(sr.Entries))
 	}
 
 	entries := sr.Entries

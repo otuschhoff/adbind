@@ -17,7 +17,7 @@ func TestSearchWithContextTimeoutLeavesBorrowedConnectionUsable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const budget = 10 * time.Millisecond
 		conn, peer := searchTestConnection(t)
-		client := NewClient(&mockConnProvider{conn: conn})
+		client := NewClient(nil, &mockConnProvider{conn: conn})
 		done := make(chan searchTestResult, 1)
 		go func() {
 			entries, err := client.SearchWithContext(searchTestRequest(), budget)
@@ -72,7 +72,7 @@ func TestSearchWithContextTimeoutLeavesBorrowedConnectionUsable(t *testing.T) {
 func TestSearchDefaultTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn, peer := searchTestConnection(t)
-		search := NewSearcher(&mockConnProvider{conn: conn})
+		search := NewSearcher(nil, &mockConnProvider{conn: conn})
 		done := make(chan searchTestResult, 1)
 		go func() {
 			entries, err := search.Search(searchTestRequest())
@@ -102,7 +102,7 @@ func TestSearchDefaultTimeout(t *testing.T) {
 func TestSearchWithContextPreservesLDAPError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn, peer := searchTestConnection(t)
-		search := NewSearcher(&mockConnProvider{conn: conn})
+		search := NewSearcher(nil, &mockConnProvider{conn: conn})
 		done := make(chan searchTestResult, 1)
 		go func() {
 			entries, err := search.SearchWithContext(searchTestRequest(), time.Second)
@@ -122,7 +122,7 @@ func TestSearchWithContextPreservesLDAPError(t *testing.T) {
 func TestSearchWithContextRejectsExpiredBudgetAndNilRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conn, peer := searchTestConnection(t)
-		search := NewSearcher(&mockConnProvider{conn: conn})
+		search := NewSearcher(nil, &mockConnProvider{conn: conn})
 		for _, timeout := range []time.Duration{0, -time.Nanosecond} {
 			if entries, err := search.SearchWithContext(searchTestRequest(), timeout); entries != nil ||
 				!errors.Is(err, context.DeadlineExceeded) {
@@ -158,7 +158,7 @@ func TestSearchPreservesLegacyResultShapeAndSizePolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				conn, peer := searchTestConnection(t)
-				search := NewSearcher(&mockConnProvider{conn: conn})
+				search := NewSearcher(nil, &mockConnProvider{conn: conn})
 				request := searchTestRequest()
 				request.SizeLimit, request.EnforceSizeLimit = 1, tt.enforce
 				done := make(chan searchTestResult, 1)

@@ -18,13 +18,13 @@ func TestADClientSetupFailurePreservesCauseAndDoesNotRetry(t *testing.T) {
 			return nil, cause
 		}),
 	}
-	client, err := NewADClientContext(t.Context(), config)
+	client, err := NewADClientContext(t.Context(), nil, config)
 	if client != nil || !errors.Is(err, cause) || calls.Load() != 1 {
 		t.Fatalf("setup=%v err=%v attempts=%d", client, err, calls.Load())
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	client, err = NewADClientContext(ctx, config)
+	client, err = NewADClientContext(ctx, nil, config)
 	if client != nil || !errors.Is(err, context.Canceled) || calls.Load() != 1 {
 		t.Fatalf("cancelled setup dialed: %v %v attempts=%d", client, err, calls.Load())
 	}
@@ -44,7 +44,7 @@ func TestADClientPolicyFailureDoesNotDial(t *testing.T) {
 				calls.Add(1)
 				return nil, errors.New("unexpected dial")
 			})
-			client, err := NewADClientContext(t.Context(), config)
+			client, err := NewADClientContext(t.Context(), nil, config)
 			if client != nil || err == nil || calls.Load() != 0 {
 				t.Fatalf("policy failure reached dial: %v %v attempts=%d", client, err, calls.Load())
 			}

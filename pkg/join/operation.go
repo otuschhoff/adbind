@@ -15,11 +15,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const joinOperationBudget = 2 * time.Minute
 
-type joinDirectoryDialer struct{ resolver *dns.CachingResolver }
+type joinDirectoryDialer struct {
+	logger   *logging.Logger
+	resolver *dns.CachingResolver
+}
 
 func (d joinDirectoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
@@ -30,7 +34,7 @@ func (d joinDirectoryDialer) DialContext(ctx context.Context, network, address s
 	if net.ParseIP(host) == nil {
 		resolver := d.resolver
 		if resolver == nil {
-			resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+			resolver = dns.NewResolverWithOptions(d.logger, dns.ResolverOptions{
 				NegativeTTL: 60 * time.Minute, FallbackWait: 20 * time.Millisecond,
 			})
 		}
@@ -159,9 +163,9 @@ func closeDirectoryOnExit(ctx context.Context, conn *ldap.Conn, resultErr *error
 	}
 }
 
-func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, preferredKDC string) (err error) {
+func verifyCandidateTGT(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, candidate, preferredKDC string) (err error) {
 	cfg := krb5.Config{Keytab: candidate, Principal: opts.ComputerPrincipal, DNSDomain: opts.Domain, Resolver: opts.resolver}
-	owner := krb5.NewOwner(krb5.RoutingTopology{Routing: opts.routing})
+	owner := krb5.NewOwner(appLogger, krb5.RoutingTopology{Routing: opts.routing})
 	service, err := owner.NewMachineContextService(ctx, credentialbackend.Keytab, cfg, preferredKDC)
 	if err != nil {
 		return fmt.Errorf("initialize candidate keytab verification: %w", err)

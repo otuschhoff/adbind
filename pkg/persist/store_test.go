@@ -19,7 +19,7 @@ func TestOpenRestrictsNewCacheDirectories(t *testing.T) {
 		t.Skip("Unix permission bits are not meaningful on Windows")
 	}
 	parent := filepath.Join(t.TempDir(), "cache")
-	store, err := Open(filepath.Join(parent, "records.db"))
+	store, err := Open(nil, filepath.Join(parent, "records.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func closeTestStore(t testing.TB, store *Store) {
 }
 
 func TestReadOnlyHitsAndAtomicBoundedWrites(t *testing.T) {
-	store, err := Open(t.TempDir())
+	store, err := Open(nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestReadOnlyHitsAndAtomicBoundedWrites(t *testing.T) {
 func BenchmarkStoreLookup(b *testing.B) {
 	for _, mode := range []string{"warm", "missing", "cold_decode"} {
 		b.Run(mode, func(b *testing.B) {
-			store, err := Open(b.TempDir())
+			store, err := Open(nil, b.TempDir())
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -162,7 +162,7 @@ func BenchmarkStoreLookup(b *testing.B) {
 }
 
 func BenchmarkStoreConcurrent(b *testing.B) {
-	store, err := Open(b.TempDir())
+	store, err := Open(nil, b.TempDir())
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func BenchmarkStoreConcurrent(b *testing.B) {
 }
 
 func BenchmarkStorePagedWrite(b *testing.B) {
-	store, err := Open(b.TempDir())
+	store, err := Open(nil, b.TempDir())
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func BenchmarkStorePagedWrite(b *testing.B) {
 
 func TestPagedIterationRestartAndCorruption(t *testing.T) {
 	dir := t.TempDir()
-	store, err := Open(dir)
+	store, err := Open(nil, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestPagedIterationRestartAndCorruption(t *testing.T) {
 	if closeErr := store.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	store, err = Open(dir)
+	store, err = Open(nil, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

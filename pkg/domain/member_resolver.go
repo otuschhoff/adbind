@@ -13,7 +13,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 )
 
@@ -43,7 +42,7 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 	ctx := d.queryContext()
 	name := d.samAccountNameByDN(ctx, dn)
 	if err := ctx.Err(); err != nil {
-		logging.Debugf("[DOMAIN] DN name resolution cancelled: %v", err)
+		d.logger.Debugf("[DOMAIN] DN name resolution cancelled: %v", err)
 		return ""
 	}
 	return name
@@ -94,7 +93,7 @@ func (d *Domain) samAccountNameByDN(ctx context.Context, dn string) string {
 
 	entry, err := d.searchMatchingDN(ctx, client, req, "distinguishedName")
 	if err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN name lookup failed: %v", err)
+		d.logger.Debugf("[DOMAIN] LDAP DN name lookup failed: %v", err)
 		return ""
 	}
 
@@ -374,8 +373,8 @@ func (d *Domain) verifyCachedDNIndexMappings(ctx context.Context, dn string, ind
 	}
 	fresh := dnIndexHints{
 		sam: strings.ToLower(strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))),
-		uid: recordPOSIXIDHint(rec, "uidNumber"),
-		gid: recordPOSIXIDHint(rec, "gidNumber"),
+		uid: recordPOSIXIDHint(d.logger, rec, "uidNumber"),
+		gid: recordPOSIXIDHint(d.logger, rec, "gidNumber"),
 	}
 	var empty dnIndexHints
 	if fresh == empty {
@@ -409,7 +408,7 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 
 	entry, err := d.searchMatchingDN(ctx, client, req, "distinguishedName")
 	if err != nil {
-		logging.Debugf("[DOMAIN] LDAP DN verification failed: %v", err)
+		d.logger.Debugf("[DOMAIN] LDAP DN verification failed: %v", err)
 		return
 	}
 
@@ -418,8 +417,8 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 	rec.Attributes = entryAttrsToLowerMap(entry)
 	fresh := dnIndexHints{
 		sam: strings.TrimSpace(entry.GetAttributeValue(dnSAMAttribute)),
-		uid: recordPOSIXIDHint(rec, dnVerifyUIDAttribute),
-		gid: recordPOSIXIDHint(rec, dnVerifyGIDAttribute),
+		uid: recordPOSIXIDHint(d.logger, rec, dnVerifyUIDAttribute),
+		gid: recordPOSIXIDHint(d.logger, rec, dnVerifyGIDAttribute),
 	}
 	var empty dnIndexHints
 	d.updateVerifiedDNIndexHints(ctx, dn, fresh, empty)

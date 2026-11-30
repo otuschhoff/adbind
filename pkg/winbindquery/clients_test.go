@@ -263,7 +263,7 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	var current atomic.Pointer[Responder]
 	current.Store(responder)
 	path := prepareNativeWinbindSocket(t)
-	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
+	endpoints, err := server.PrepareQueryEndpoints(nil, []server.QueryEndpoint{{
 		Name: "native", Kind: "winbind", Profile: id, Path: path, Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			serveErr := current.Load().Serve(ctx, conn)

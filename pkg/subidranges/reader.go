@@ -10,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func subIDProfile() directoryquery.Profile {
@@ -31,8 +32,8 @@ func subIDProfile() directoryquery.Profile {
 }
 
 // Read loads and validates the complete subordinate ID inventory beneath base.
-func Read(ctx context.Context, session directoryquery.Session, base string) ([]Record, error) {
-	records, err := directoryquery.Read(ctx, session, base, subIDProfile(), func(entry *ldap.Entry) (Record, error) {
+func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Record, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, base, subIDProfile(), func(entry *ldap.Entry) (Record, error) {
 		return parseRecord(entry, base)
 	})
 	if err != nil {

@@ -65,7 +65,7 @@ func TestSPNDeleteThroughOperationDirectory(t *testing.T) {
 				delete(values, "servicePrincipalName")
 			}
 			var modifies, searches atomic.Int32
-			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 				op := packet.Children[1]
 				switch op.Tag { //nolint:exhaustive // Only LDAP application requests are relevant to this peer.
 				case ldap.ApplicationBindRequest:
@@ -90,7 +90,7 @@ func TestSPNDeleteThroughOperationDirectory(t *testing.T) {
 			if writeErr := os.WriteFile(ca, server.CAPEM, 0o600); writeErr != nil {
 				t.Fatal(writeErr)
 			}
-			conn, err := connectAdminLDAPContext(ctx, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
+			conn, err := connectAdminLDAPContext(ctx, nil, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -157,7 +157,7 @@ func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			tx, _ := recoveryFixture(t)
 			var submissions atomic.Int32
-			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+			server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 				if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				}
@@ -182,7 +182,7 @@ func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 			if err := os.WriteFile(ca, server.CAPEM, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			conn, err := connectAdminLDAPContext(t.Context(), server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
+			conn, err := connectAdminLDAPContext(t.Context(), nil, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -224,7 +224,7 @@ func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
 
 func TestAdminBindCancellationJoinsConnection(t *testing.T) {
 	started := make(chan struct{}, 1)
-	server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 		if packet.Children[1].Tag == ldap.ApplicationBindRequest {
 			started <- struct{}{}
 		}
@@ -243,7 +243,7 @@ func TestAdminBindCancellationJoinsConnection(t *testing.T) {
 	}
 	done := make(chan bindResult, 1)
 	go func() {
-		conn, err := connectAdminLDAPContext(ctx, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
+		conn, err := connectAdminLDAPContext(ctx, nil, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
 		var closeErr error
 		if conn != nil {
 			closeErr = conn.Close()
@@ -270,14 +270,14 @@ func TestAdminBindCancellationJoinsConnection(t *testing.T) {
 }
 
 func TestAdministrativeBindDiagnosticCannotReflectPassword(t *testing.T) {
-	server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+	server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 		return ldaptest.ResultWithDiagnostic(packet, ldap.ApplicationBindResponse, ldap.LDAPResultInvalidCredentials, "fixture admin secret")
 	})
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(ca, server.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := connectAdminLDAPContext(t.Context(), server.URL, "127.0.0.1", "admin@example.com", "fixture admin secret", ca)
+	conn, err := connectAdminLDAPContext(t.Context(), nil, server.URL, "127.0.0.1", "admin@example.com", "fixture admin secret", ca)
 	if conn != nil {
 		if closeErr := conn.Close(); closeErr != nil {
 			t.Error(closeErr)
@@ -334,7 +334,7 @@ func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancel()
 	begin := time.Now()
-	err = verifyCandidateTGT(ctx, &resolvedOptions{Domain: "example.com", ComputerPrincipal: "HOST1$@EXAMPLE.COM", routing: dcrouter.NewOwner()},
+	err = verifyCandidateTGT(ctx, nil, &resolvedOptions{Domain: "example.com", ComputerPrincipal: "HOST1$@EXAMPLE.COM", routing: dcrouter.NewOwner(nil)},
 		filepath.Join(tx.dir, "candidate.keytab"), listener.Addr().String())
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(begin) > time.Second {
 		t.Fatal("candidate TGT ignored command deadline or leaked a retry", err)
@@ -355,10 +355,10 @@ func TestCanceledJoinAndSPNRefuseBeforeInputOrNetwork(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, call := range []func() error{
-		func() error { _, err := Run(ctx, Options{}); return err },
-		func() error { _, err := AddSPN(ctx, AddSPNOptions{}); return err },
-		func() error { _, err := DeleteSPN(ctx, DeleteSPNOptions{}); return err },
-		func() error { _, err := ListSPNs(ctx, ListSPNOptions{}); return err },
+		func() error { _, err := Run(ctx, nil, Options{}); return err },
+		func() error { _, err := AddSPN(ctx, nil, AddSPNOptions{}); return err },
+		func() error { _, err := DeleteSPN(ctx, nil, DeleteSPNOptions{}); return err },
+		func() error { _, err := ListSPNs(ctx, nil, ListSPNOptions{}); return err },
 	} {
 		if err := call(); !errors.Is(err, context.Canceled) {
 			t.Fatal("canceled operation performed configuration/input work", err)

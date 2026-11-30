@@ -85,7 +85,7 @@ func TestSchemaAndCensusRejectMissingOwners(t *testing.T) {
 	if err := VerifySchema(ctx, nil, Profile{}); !errors.Is(err, ErrSchema) {
 		t.Fatal(err)
 	}
-	if records, err := Read[string](t.Context(), nil, "DC=example,DC=test", Profile{}, nil); records != nil || err == nil {
+	if records, err := Read[string](t.Context(), nil, nil, "DC=example,DC=test", Profile{}, nil); records != nil || err == nil {
 		t.Fatal(records, err)
 	}
 }

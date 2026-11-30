@@ -14,6 +14,8 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
@@ -22,14 +24,21 @@ import (
 var version = "v0.8.5+dev"
 
 func main() {
-	cmd := newWindowsCommand()
-	if err := cmd.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
+	os.Exit(windowsMain())
 }
 
-func newWindowsCommand() *cobra.Command {
+func windowsMain() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
+	cmd := newWindowsCommand(logger)
+	if err := cmd.Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func newWindowsCommand(appLogger *logging.Logger) *cobra.Command {
 	var configPath, stateDir, name string
 	var platformCheck, service bool
 	var verifyCredentials bool
@@ -44,10 +53,11 @@ func newWindowsCommand() *cobra.Command {
 			}
 			installed := windowsservice.InstalledOptions{
 				Name: name, StateDirectory: stateDir, Generation: generation, VerifyCredentials: verifyCredentials,
+				StartupLogger:           appLogger,
 				AcknowledgeAuthRaceRisk: acknowledgeRace, AcknowledgePasswordCacheRisk: acknowledgeCache,
 			}
 			if service && !platformCheck {
-				opts, factory, err := managedWindowsServicePlan(configPath, installed)
+				opts, factory, err := managedWindowsServicePlan(appLogger, configPath, installed)
 				if err != nil {
 					return err
 				}
@@ -59,15 +69,15 @@ func newWindowsCommand() *cobra.Command {
 			}
 			configPath = cmp.Or(configPath, paths.Config)
 			stateDir = cmp.Or(stateDir, paths.StateDir)
-			cfg, err := loadWindowsCommandPlan(configPath, paths)
+			cfg, err := loadWindowsCommandPlan(appLogger, configPath, paths)
 			if err != nil {
 				return err
 			}
 			if service {
-				return runQualification(cmd.Context(), stateDir, cfg, cmd.OutOrStdout(), name, true)
+				return runQualification(cmd.Context(), appLogger, stateDir, cfg, cmd.OutOrStdout(), name, true)
 			}
 			installed.StateDirectory = stateDir
-			return runWindowsForegroundCommand(cmd, configPath, paths, cfg, installed, platformCheck)
+			return runWindowsForegroundCommand(appLogger, cmd, configPath, paths, cfg, installed, platformCheck)
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Absolute config path (default: ProgramData known folder/adbind/config.yaml)")
@@ -94,7 +104,7 @@ func requireWindowsSCM(service bool) error {
 }
 
 func runWindowsForegroundCommand(
-	cmd *cobra.Command,
+	appLogger *logging.Logger, cmd *cobra.Command,
 	configPath string,
 	paths windowsplatform.Paths,
 	cfg *config.Config,
@@ -103,18 +113,20 @@ func runWindowsForegroundCommand(
 ) error {
 	return withWindowsForeground(cmd.Context(), installed.Generation, func(ctx context.Context) error {
 		if platformCheck {
-			return runQualification(ctx, installed.StateDirectory, cfg, cmd.OutOrStdout(), installed.Name, false)
+			return runQualification(ctx, appLogger, installed.StateDirectory, cfg, cmd.OutOrStdout(), installed.Name, false)
 		}
-		source := windowsservice.ForegroundSource(configPath, func(candidate *config.Config) {
-			applyWindowsCommandDefaults(candidate, paths)
-		})
+		source := func(logger *logging.Logger) reconfigure.Source {
+			return windowsservice.ForegroundSource(logger, configPath, func(candidate *config.Config) {
+				applyWindowsCommandDefaults(candidate, paths)
+			})
+		}
 		return windowsservice.RunProxyForeground(ctx, source, installed)
 	})
 }
 
-func managedWindowsServicePlan(configPath string, installed windowsservice.InstalledOptions) (windowsservice.Options, windowsservice.Factory, error) {
+func managedWindowsServicePlan(appLogger *logging.Logger, configPath string, installed windowsservice.InstalledOptions) (windowsservice.Options, windowsservice.Factory, error) {
 	cfg, sid, err := windowsinstall.ManagedServiceConfig(
-		installed.Name,
+		appLogger, installed.Name,
 		configPath,
 		installed.StateDirectory,
 		installed.Generation,
@@ -123,13 +135,13 @@ func managedWindowsServicePlan(configPath string, installed windowsservice.Insta
 		return windowsservice.Options{}, nil, fmt.Errorf("load managed service config: %w", err)
 	}
 	opts := windowsservice.Options{
-		Name: installed.Name, StateDirectory: installed.StateDirectory,
+		Name: installed.Name, StateDirectory: installed.StateDirectory, Logger: appLogger,
 		StartTimeout: 30 * time.Second, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout,
 	}
 	factory := func(ctx context.Context) (windowsservice.Engine, error) {
 		engine, err := windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{
 			Name: installed.Name, StateDirectory: installed.StateDirectory, ServiceSID: sid,
-			Generation: installed.Generation, VerifyCredentials: installed.VerifyCredentials,
+			Generation: installed.Generation, VerifyCredentials: installed.VerifyCredentials, StartupLogger: appLogger,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("prepare installed windows proxy: %w", err)
@@ -139,8 +151,8 @@ func managedWindowsServicePlan(configPath string, installed windowsservice.Insta
 	return opts, factory, nil
 }
 
-func loadWindowsCommandPlan(configPath string, paths windowsplatform.Paths) (*config.Config, error) {
-	cfg, err := config.LoadConfigPlan(configPath)
+func loadWindowsCommandPlan(appLogger *logging.Logger, configPath string, paths windowsplatform.Paths) (*config.Config, error) {
+	cfg, err := config.LoadConfigPlan(appLogger, configPath)
 	if err != nil {
 		return nil, fmt.Errorf("load Windows command config: %w", err)
 	}
@@ -178,7 +190,7 @@ func withWindowsForeground(parent context.Context, generation uint64, run func(c
 }
 
 func runPlatformCheck(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer) error {
-	return runQualification(ctx, stateDir, cfg, output, "adbind", false)
+	return runQualification(ctx, nil, stateDir, cfg, output, "adbind", false)
 }
 
 type qualificationEngine struct {
@@ -189,7 +201,7 @@ func (*qualificationEngine) Snapshot() windowsservice.Report { return windowsser
 func (e *qualificationEngine) Done() <-chan error            { return e.done }
 func (*qualificationEngine) Close(context.Context) error     { return nil }
 
-func runQualification(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer, name string, service bool) error {
+func runQualification(ctx context.Context, startup *logging.Logger, stateDir string, cfg *config.Config, output io.Writer, name string, service bool) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("start platform qualification: %w", ctxErr)
 	}
@@ -200,7 +212,7 @@ func runQualification(ctx context.Context, stateDir string, cfg *config.Config, 
 	if err != nil {
 		return fmt.Errorf("resolve qualification settings: %w", err)
 	}
-	opts := windowsservice.Options{Name: name, StateDirectory: stateDir, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout}
+	opts := windowsservice.Options{Name: name, StateDirectory: stateDir, Logger: startup, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout}
 	factory := func(context.Context) (windowsservice.Engine, error) {
 		if !service {
 			if _, fprintfErr := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C or authenticated service stop ends qualification.\n", stateDir, settings.KeytabPath); fprintfErr != nil {

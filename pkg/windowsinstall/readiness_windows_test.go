@@ -23,14 +23,14 @@ func qualifyNativeDegradedReadiness(t *testing.T, original Options) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { nativeCleanup(t, opts.Name) })
-		result, err := enableNative(t.Context(), opts, paths, nil)
+		result, err := enableNative(t.Context(), nil, opts, paths, nil)
 		if err != nil || result.Status == nil || !result.Status.CredentialsVerified ||
 			result.Status.ProcessState != "running" || result.Status.Readiness != "degraded" {
 			t.Fatal("default enable did not return responsive verified degraded state", err)
 		}
 		before := captureNativeInstallation(t, opts.Name, paths)
 		opts.RequireReady, opts.Keytab, opts.Timeout = true, "", 5*time.Second
-		_, err = enableNative(t.Context(), opts, paths, nil)
+		_, err = enableNative(t.Context(), nil, opts, paths, nil)
 		var incomplete *RollbackError
 		if !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &incomplete) {
 			t.Fatal("require-ready did not time out and fully restore prior state", err)

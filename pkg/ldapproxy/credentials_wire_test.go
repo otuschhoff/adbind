@@ -27,7 +27,7 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 	b, a, clock, _ := credentialFixture(t)
 	var submissions, searches atomic.Int32
 	secret := rand.Text()
-	dc := ldaptest.Start(t, "dc.example.test", func(packet *ber.Packet) []byte {
+	dc := ldaptest.Start(nil, t, "dc.example.test", func(packet *ber.Packet) []byte {
 		tag := packet.Children[1].Tag
 		if tag == ldap.ApplicationBindRequest {
 			submissions.Add(1)
@@ -52,7 +52,7 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 	}
 	b.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) {
 		return []bindCandidate{{dc: "dc.example.test", bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
-			session, err := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: dc.URL, Trust: dc.Trust, Dialer: dc}, identity, dn, password)
+			session, err := ldapclient.BindProxyUser(ctx, nil, ldapclient.Config{Server: dc.URL, Trust: dc.Trust, Dialer: dc}, identity, dn, password)
 			if err != nil {
 				return nil, err
 			}
@@ -64,7 +64,7 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 		return nil, errors.New("machine authority forbidden")
 	}
 	directory := filepath.Join(t.TempDir(), "private")
-	server, err := PrepareWithBackend(config.EffectiveListener{Address: "127.0.0.1", Transports: []string{"tcp"}, TrustedLocal: true},
+	server, err := PrepareWithBackend(nil, config.EffectiveListener{Address: "127.0.0.1", Transports: []string{"tcp"}, TrustedLocal: true},
 		config.EffectiveLDAPProxy{SearchBases: []string{"DC=example,DC=test"}, AllowedAttributes: []string{"cn"}, CacheEnabled: true, Auth: a.policy},
 		directory, netutil.Limits{IOTimeout: 2 * time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second}, b)
 	if err != nil {

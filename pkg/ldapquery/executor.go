@@ -51,6 +51,8 @@ func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
 
 // QueryExecutor handles LDAP searches with pagination and result processing.
 type QueryExecutor struct {
+	logger *logging.Logger
+
 	metrics              *stats.Collector
 	searcher             Searcher
 	pageSize             int
@@ -122,12 +124,12 @@ func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) (*ldapattr.Gro
 }
 
 // NewQueryExecutor creates a QueryExecutor with default settings.
-func NewQueryExecutor(searcher Searcher, baseDN string, pageSize int) *QueryExecutor {
-	return NewQueryExecutorWithHomeDirBase(searcher, baseDN, pageSize, "")
+func NewQueryExecutor(appLogger *logging.Logger, searcher Searcher, baseDN string, pageSize int) *QueryExecutor {
+	return NewQueryExecutorWithHomeDirBase(appLogger, searcher, baseDN, pageSize, "")
 }
 
 // NewQueryExecutorWithHomeDirBase creates a QueryExecutor with a configurable fallback home-directory base path.
-func NewQueryExecutorWithHomeDirBase(searcher Searcher, baseDN string, pageSize int, homeDirBasePath string) *QueryExecutor {
+func NewQueryExecutorWithHomeDirBase(appLogger *logging.Logger, searcher Searcher, baseDN string, pageSize int, homeDirBasePath string) *QueryExecutor {
 	dcName := ""
 	if provider, ok := searcher.(dcNameProvider); ok {
 		dcName = provider.DCName()
@@ -137,6 +139,7 @@ func NewQueryExecutorWithHomeDirBase(searcher Searcher, baseDN string, pageSize 
 		metrics = provider.Metrics()
 	}
 	return &QueryExecutor{
+		logger:    appLogger,
 		metrics:   metrics,
 		searcher:  searcher,
 		baseDN:    baseDN,
@@ -373,7 +376,7 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 		_, gidErr := ldapattr.POSIXID(entry, "gidNumber")
 		switch {
 		case errors.Is(gidErr, ldapattr.ErrMissingMapping):
-			logging.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", gidErr)
+			qe.logger.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", gidErr)
 			continue
 		case gidErr != nil:
 			return nil, fmt.Errorf("read enumerated user GID: %w", gidErr)

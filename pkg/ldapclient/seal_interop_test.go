@@ -17,7 +17,7 @@ func TestLiveADSealedClientReadOnly(t *testing.T) {
 	config := liveADConfiguration(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	client, err := NewADClientContext(ctx, config)
+	client, err := NewADClientContext(ctx, nil, config)
 	if err != nil {
 		t.Fatal("production sealed AD constructor", err)
 	}
@@ -97,7 +97,7 @@ func TestLiveADProxyBoundedReadOnly(t *testing.T) {
 			config.Protection = protection
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			client, err := NewADClientContext(ctx, config)
+			client, err := NewADClientContext(ctx, nil, config)
 			if err != nil {
 				t.Fatal("protected proxy constructor", err)
 			}

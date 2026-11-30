@@ -41,7 +41,7 @@ func TestCompleteInventoryDoesNotInvalidateItselfOrPersistPartialCoverage(t *tes
 		}
 	})
 	client := contractReadClient(t, func(packet *ber.Packet) []byte { return contractReadResponse(t, packet) })
-	client.cacheWriter = ldapcache.Writer{State: ldapcache.NewState(stores)}
+	client.cacheWriter = ldapcache.Writer{State: ldapcache.NewState(nil, stores)}
 	revision, query := stores.Active().Revision(), client.LDAPCacheState().QueryRevision()
 	for range 2 {
 		users, err := client.WithContext(t.Context()).CompletePOSIXUsers(4096, 512<<10)

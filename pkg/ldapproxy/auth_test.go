@@ -20,7 +20,7 @@ func (a *authenticator) race(ctx context.Context, password []byte, candidates []
 
 func authFixture(t *testing.T, mode string) *authenticator {
 	t.Helper()
-	a, err := newAuthenticator(config.EffectiveAuth{Mode: mode})
+	a, err := newAuthenticator(nil, config.EffectiveAuth{Mode: mode})
 	if err != nil {
 		t.Fatal(err)
 	}

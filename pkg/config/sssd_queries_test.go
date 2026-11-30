@@ -15,7 +15,7 @@ func TestSSSDQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
 	for _, profile := range protocol.SSSDProfiles() {
 		body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nldap: {home_dir_base_path: /sss-home}\n"+
 			"identity_queries:\n  endpoints:\n    - {name: sss, enabled: true, kind: sssd-nss, path: /run/adbind/sss, profile: %s}\n", profile.ID())
-		cfg, err := ParseOfflineConfigPlan([]byte(body))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -15,7 +15,7 @@ func TestNSLCDExactProfileAndCombinedSourceReservation(t *testing.T) {
 	for _, profile := range protocol.NSLCDProfiles() {
 		body := strings.Replace(netgroupPlan("{}"), "kind: sssd-nss", "kind: nslcd", 1)
 		body = strings.Replace(body, "profile: debian12-amd64", "profile: "+profile.ID(), 1)
-		cfg, err := ParseOfflineConfigPlan([]byte(body))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +36,7 @@ func TestNSLCDExactProfileAndCombinedSourceReservation(t *testing.T) {
 		"  networks: {enabled: true, schema: rfc2307-ad, base_dn: 'OU=DB,DC=example,DC=test'}\n  endpoints:", 1)
 	reservation := netutil.FramedQueryEnumerationConnectionBytes + netutil.FramedQueryNetgroupWorkingBytes + 3*netutil.FramedQueryDatabaseWorkingBytes
 	for _, budget := range []int64{reservation - 1, reservation} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget) + body))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget)+body))
 		if (err == nil) != (budget == reservation) {
 			t.Fatal("combined nslcd policy reservation mismatch", budget, err)
 		}
@@ -49,7 +49,7 @@ func TestNSLCDExactProfileAndCombinedSourceReservation(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"nscd", "nslcd-pam", "nslcd-shadow"} {
-		if _, err := ParseOfflineConfigPlan([]byte(strings.Replace(body, "kind: nslcd", "kind: "+kind, 1))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(strings.Replace(body, "kind: nslcd", "kind: "+kind, 1))); err == nil {
 			t.Fatal("deferred/private kind accepted", kind)
 		}
 	}

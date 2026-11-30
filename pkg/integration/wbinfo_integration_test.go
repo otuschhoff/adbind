@@ -155,8 +155,8 @@ func startServerWithListener(t *testing.T, socketPath string) *server.Server {
 		t.Fatalf("failed to chmod socket: %v", err)
 	}
 
-	handler := handlers.NewHandler(nil, "TEST", "test.local", protocol.WINBINDD_INTERFACE_VERSION)
-	srv, err := server.NewServerWithListener(socketPath, handler, listener)
+	handler := handlers.NewHandler(nil, nil, "TEST", "test.local", protocol.WINBINDD_INTERFACE_VERSION)
+	srv, err := server.NewServerWithListener(nil, socketPath, handler, listener)
 	if err != nil {
 		listener.Close()
 		t.Fatalf("failed to create server: %v", err)

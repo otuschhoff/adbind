@@ -6,8 +6,6 @@ import (
 	"net"
 	"net/netip"
 	"time"
-
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const userSessionCredit = MaxFrame + 65536
@@ -100,7 +98,7 @@ func (c *connection) finishPasswordBind(ctx context.Context, id int32, op *opera
 	// subsequent idle reads return to the listener's ordinary deadline.
 	if err := c.conn.SetReadDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
 		if closeErr := c.raw.Close(); closeErr != nil {
-			logging.Warnf("Failed to close LDAP connection after deadline failure")
+			c.logger.Warnf("Failed to close LDAP connection after deadline failure")
 		}
 	}
 }

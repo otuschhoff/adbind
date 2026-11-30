@@ -47,6 +47,8 @@ func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), b
 // Owner holds the live DC routes, site preferences and persistence binding for
 // one application runtime. Use NewOwner to create an independent instance.
 type Owner struct {
+	logger *logging.Logger
+
 	guard         *netutil.LoopGuard
 	mu            sync.RWMutex
 	debugUpdateMu sync.Mutex // Serialize propagation after releasing mu.
@@ -58,13 +60,14 @@ type Owner struct {
 }
 
 // NewOwner creates empty routing state.
-func NewOwner() *Owner {
-	return NewOwnerWithLoopGuard(nil)
+func NewOwner(appLogger *logging.Logger) *Owner {
+	return NewOwnerWithLoopGuard(appLogger, nil)
 }
 
 // NewOwnerWithLoopGuard uses guard for DC role probes in this runtime.
-func NewOwnerWithLoopGuard(guard *netutil.LoopGuard) *Owner {
+func NewOwnerWithLoopGuard(appLogger *logging.Logger, guard *netutil.LoopGuard) *Owner {
 	return &Owner{
+		logger:  appLogger,
 		guard:   guard,
 		routers: make(map[string]*Router),
 		sites: siteState{
@@ -163,7 +166,7 @@ func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 		enableDebug := o.debugEnabled
 		o.mu.RUnlock()
 
-		router := NewRouter()
+		router := NewRouter(o.logger)
 		if enableDebug {
 			router.SetDebug(true)
 		}
@@ -176,12 +179,12 @@ func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 		return router
 	}
 	enableDebug := o.debugEnabled
-	router := newRouter(key, enableDebug, o)
+	router := newRouter(o.logger, key, enableDebug, o)
 	o.routers[key] = router
 	o.mu.Unlock()
 
 	if enableDebug {
-		logging.Infof("%s Debug logging enabled for router", router.LogPrefix())
+		o.logger.Infof("%s Debug logging enabled for router", router.LogPrefix())
 	}
 	return router
 }
@@ -204,7 +207,7 @@ func (o *Owner) SetDCRouterDebug(enabled bool) {
 	}
 
 	if enabled {
-		logging.Infof("[DCROUTER] Debug enabled (further routers in this runtime will have debug enabled)")
+		o.logger.Infof("[DCROUTER] Debug enabled (further routers in this runtime will have debug enabled)")
 	}
 }
 
@@ -227,7 +230,7 @@ func (o *Owner) GetKRBServersForDomain(dnsDomain string) []string {
 
 	dcs := router.GetAllDCsWithRole(DCRoleKRB)
 	if len(dcs) == 0 {
-		logging.Warnf("%s GetKRBServersForDomain: no KRB-marked DCs for %s, falling back to LDAP-marked DCs", o.domainLogPrefix(normalizedDomain), normalizedDomain)
+		o.logger.Warnf("%s GetKRBServersForDomain: no KRB-marked DCs for %s, falling back to LDAP-marked DCs", o.domainLogPrefix(normalizedDomain), normalizedDomain)
 		dcs = router.GetAllDCsWithRole(DCRoleLDAP)
 	}
 	servers := make([]string, 0, len(dcs))

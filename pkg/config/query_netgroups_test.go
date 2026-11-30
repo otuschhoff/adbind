@@ -17,7 +17,7 @@ func netgroupPlan(policy string) string {
 
 func TestNetgroupPolicyIsExplicitAndSeparateFromIdentityEnumeration(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
-		cfg, err := ParseOfflineConfigPlan([]byte(netgroupPlan(fmt.Sprintf("{enabled: %t, schema: rfc2307, base_dn: 'OU=Netgroups,DC=example,DC=test'}", enabled))))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(netgroupPlan(fmt.Sprintf("{enabled: %t, schema: rfc2307, base_dn: 'OU=Netgroups,DC=example,DC=test'}", enabled))))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,14 +46,14 @@ func TestNetgroupPolicyRejectsUnspecifiedUnsafeOrUnboundedSource(t *testing.T) {
 		"{base_dn: broken}", "{base_dn: ''}", "{schema: rfc2307, attribute: memberOf}",
 		"{enabled: true, schema: rfc2307, base_dn: 'OU=Netgroups,DC=child,DC=example,DC=test'}",
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(netgroupPlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(netgroupPlan(policy))); err == nil {
 			t.Fatal("unsafe netgroup source accepted", policy)
 		}
 	}
 	policy := "{enabled: true, schema: rfc2307, base_dn: 'OU=Netgroups,DC=example,DC=test'}"
 	for _, budget := range []int64{netutil.FramedQueryEnumerationConnectionBytes - 1, netutil.FramedQueryEnumerationConnectionBytes} {
 		body := strings.Replace(netgroupPlan(policy), "domain:", fmt.Sprintf("service_limits: {max_bytes: %d}\ndomain:", budget), 1)
-		if _, err := ParseOfflineConfigPlan([]byte(body)); (err == nil) != (budget == netutil.FramedQueryEnumerationConnectionBytes) {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(body)); (err == nil) != (budget == netutil.FramedQueryEnumerationConnectionBytes) {
 			t.Fatal("netgroup planning reservation disagrees with adapter", budget, err)
 		}
 	}
@@ -61,13 +61,13 @@ func TestNetgroupPolicyRejectsUnspecifiedUnsafeOrUnboundedSource(t *testing.T) {
 	for _, budget := range []int64{combined - 1, combined} {
 		body := strings.Replace(netgroupPlan(policy), "  netgroups:", "  enumeration: {enabled: true}\n  netgroups:", 1)
 		body = strings.Replace(body, "domain:", fmt.Sprintf("service_limits: {max_bytes: %d}\ndomain:", budget), 1)
-		if _, err := ParseOfflineConfigPlan([]byte(body)); (err == nil) != (budget == combined) {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(body)); (err == nil) != (budget == combined) {
 			t.Fatal("live identity cursors and netgroup working sets were not reserved independently", budget, err)
 		}
 	}
 	body := strings.Replace(netgroupPlan(policy), "kind: sssd-nss", "kind: winbind", 1)
 	body = strings.Replace(body, "domain:", "service_limits: {max_bytes: 2097152}\ndomain:", 1)
-	cfg, err := ParseOfflineConfigPlan([]byte(body))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(body))
 	if err != nil {
 		t.Fatal("native identity listener incorrectly reserved SSSD-only netgroups", err)
 	}

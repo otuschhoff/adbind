@@ -17,7 +17,7 @@ func TestLinuxAutomountFileSourceRotationAndRestartPolicy(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body+policy), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	source := LinuxFileSource(path, nil, nil)
+	source := LinuxFileSource(nil, path, nil, nil)
 	first, err := source(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func linuxSourceFixture(t *testing.T) (string, string, string) {
 
 func TestLinuxFileSourceValidatesPrivateIdentityAndRotation(t *testing.T) {
 	path, key, body := linuxSourceFixture(t)
-	source := LinuxFileSource(path, nil, nil)
+	source := LinuxFileSource(nil, path, nil, nil)
 	first, err := source(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestLinuxSourceTracksEnabledTLSAndRejectsRedirectedInputs(t *testing.T) {
 	if writeErr := os.WriteFile(path, []byte(body), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	source := LinuxFileSource(path, nil, nil)
+	source := LinuxFileSource(nil, path, nil, nil)
 	first, err := source(t.Context())
 	if err != nil {
 		t.Fatal(err)

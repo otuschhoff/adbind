@@ -22,12 +22,12 @@ func TestSSHExplicitIndependentSourceAndExactAdmission(t *testing.T) {
 		"{users: {schema: guessed}}", "{users: {schema: 123}}", "{users: {base_dn: 123}}", "{users: {enabled: 'true'}}",
 		"{users: {base_dn: 'OU=SSH,DC=child,DC=example,DC=test'}}", "{users: {private_attribute: secret}}", "{arbitrary: true}",
 	} {
-		if _, err := ParseOfflineConfigPlan([]byte(sshPlan(policy))); err == nil {
+		if _, err := ParseOfflineConfigPlan(nil, []byte(sshPlan(policy))); err == nil {
 			t.Fatal("invalid SSH policy accepted", policy)
 		}
 	}
 	for _, budget := range []int64{netutil.FramedQuerySSHConnectionBytes - 1, netutil.FramedQuerySSHConnectionBytes} {
-		cfg, err := ParseOfflineConfigPlan([]byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget) + sshPlan(sshPolicy)))
+		cfg, err := ParseOfflineConfigPlan(nil, []byte(fmt.Sprintf("service_limits: {max_bytes: %d}\n", budget)+sshPlan(sshPolicy)))
 		if (err == nil) != (budget == netutil.FramedQuerySSHConnectionBytes) {
 			t.Fatal(budget, err)
 		}
@@ -50,7 +50,7 @@ func TestSSHExplicitIndependentSourceAndExactAdmission(t *testing.T) {
 			t.Fatal("disabled SSH activated directory reads")
 		}
 	}
-	cfg, err := ParseOfflineConfigPlan([]byte(strings.Replace(sshPlan(sshPolicy), "kind: sssd-ssh", "kind: sssd-nss", 1)))
+	cfg, err := ParseOfflineConfigPlan(nil, []byte(strings.Replace(sshPlan(sshPolicy), "kind: sssd-ssh", "kind: sssd-nss", 1)))
 	if err != nil || cfg.QueryDirectoryReadsEnabled() {
 		t.Fatal("source implicitly enabled another endpoint", err)
 	}

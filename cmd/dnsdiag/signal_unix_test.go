@@ -23,7 +23,7 @@ func TestDNSDiagnosticSignalHelper(t *testing.T) {
 	if os.Getenv("DNSDIAG_SIGNAL_HELPER") != "1" {
 		return
 	}
-	cmd := newDiagnosticCommand(func() []string { return nil })
+	cmd := newDiagnosticCommand(nil, func() []string { return nil })
 	for i, arg := range os.Args {
 		if arg == "--" {
 			cmd.SetArgs(os.Args[i+1:])

@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/servicelog"
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
 	"github.com/otuschhoff/adbind/pkg/windowsjoin"
@@ -25,12 +26,15 @@ func unsupportedCommand(name, reason string) *cobra.Command {
 	}
 }
 
-func newJoinCmd() *cobra.Command {
-	return newWindowsJoinCommand(windowsjoin.ValidateWindowsOptions)
+func newJoinCmd(logger *logging.Logger) *cobra.Command {
+	return newWindowsJoinCommand(logger, windowsjoin.ValidateWindowsOptions)
 }
 
-func newWindowsJoinCommand(validate func(windowsjoin.Options) (windowsjoin.Plan, error)) *cobra.Command {
-	cmd := newWindowsJoinResolvedCommand(validate, windowsjoin.RequireQualifiedWindows, windowsjoin.RunWindows,
+func newWindowsJoinCommand(logger *logging.Logger, validate func(windowsjoin.Options) (windowsjoin.Plan, error)) *cobra.Command {
+	cmd := newWindowsJoinResolvedCommand(validate, windowsjoin.RequireQualifiedWindows,
+		func(ctx context.Context, opts windowsjoin.Options, password []byte) (windowsjoin.Result, error) {
+			return windowsjoin.RunWindows(ctx, logger, opts, password)
+		},
 		func(out io.Writer) ([]byte, error) { return windowsjoin.ReadAuthorityPassword(os.Stdin, out) },
 		func(ctx context.Context, o windowsjoin.Options, out io.Writer) (windowsjoin.Options, error) {
 			return windowsjoin.ResolveWindowsOptions(ctx, o, func(label string) (string, error) {
@@ -192,7 +196,7 @@ func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.Statu
 	return cmd
 }
 
-func newSPNCmd() *cobra.Command {
+func newSPNCmd(*logging.Logger) *cobra.Command {
 	cmd := unsupportedCommand("spn", "Windows host SPN management is not implemented")
 	for _, name := range []string{"add", "list", "del"} {
 		cmd.AddCommand(unsupportedCommand(name, "Windows host SPN management is not implemented"))
@@ -200,17 +204,25 @@ func newSPNCmd() *cobra.Command {
 	return cmd
 }
 
-func newServiceCmd() *cobra.Command {
+func newServiceCmd(logger *logging.Logger) *cobra.Command {
 	cmd := &cobra.Command{Use: "service", Short: "Manage the Windows proxy service"}
-	cmd.AddCommand(newEnableCmd())
-	cmd.AddCommand(newManageCommand("disable", windowsinstall.Disable), newManageCommand("show", windowsinstall.Inspect),
-		newManageCommand("restart", windowsinstall.Restart), newManageCommand("status", windowsinstall.Inspect),
-		newLogCommand(windowsinstall.Inspect, servicelog.Query))
+	cmd.AddCommand(newEnableCmd(logger))
+	bind := func(op func(context.Context, *logging.Logger, windowsinstall.ManageOptions) (windowsinstall.ServiceView, error)) serviceOperation {
+		return func(ctx context.Context, opts windowsinstall.ManageOptions) (windowsinstall.ServiceView, error) {
+			return op(ctx, logger, opts)
+		}
+	}
+	inspect := bind(windowsinstall.Inspect)
+	cmd.AddCommand(newManageCommand("disable", bind(windowsinstall.Disable)), newManageCommand("show", inspect),
+		newManageCommand("restart", bind(windowsinstall.Restart)), newManageCommand("status", inspect),
+		newLogCommand(inspect, servicelog.Query))
 	return cmd
 }
 
-func newEnableCmd() *cobra.Command {
-	return newEnableCommand(windowsinstall.Enable)
+func newEnableCmd(logger *logging.Logger) *cobra.Command {
+	return newEnableCommand(func(ctx context.Context, opts windowsinstall.Options) (windowsinstall.Result, error) {
+		return windowsinstall.Enable(ctx, logger, opts)
+	})
 }
 
 func newEnableCommand(enable func(context.Context, windowsinstall.Options) (windowsinstall.Result, error)) *cobra.Command {

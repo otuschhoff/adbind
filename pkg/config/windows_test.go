@@ -40,7 +40,7 @@ func windowsPlan(t *testing.T, fields string) *Config {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfigPlan(path)
+	cfg, err := LoadConfigPlan(nil, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestWindowsPlanDefaultsAndRuntimeGate(t *testing.T) {
 	if err := os.WriteFile(path, []byte("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if loaded, err := LoadConfig(path); runtime.GOOS == "windows" && (loaded == nil || err != nil) ||
+	if loaded, err := LoadConfig(nil, path); runtime.GOOS == "windows" && (loaded == nil || err != nil) ||
 		runtime.GOOS != "windows" && (loaded != nil || !errors.Is(err, ErrRuntimeUnsupported)) {
 		t.Fatal("incorrect production loader runtime gate", loaded, err)
 	}
@@ -359,7 +359,7 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 			if err := os.WriteFile(path, []byte(base+fields), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := LoadConfigPlan(path); err == nil {
+			if _, err := LoadConfigPlan(nil, path); err == nil {
 				t.Fatal("invalid or ambiguous YAML accepted")
 			} else if strings.Contains(err.Error(), "leaked-value") {
 				t.Fatal("YAML error exposed input value")
@@ -374,7 +374,7 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadConfigPlan(path); err == nil {
+		if _, err := LoadConfigPlan(nil, path); err == nil {
 			t.Fatal("invalid profile or Linux opt-in accepted", body)
 		}
 	}

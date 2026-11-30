@@ -15,6 +15,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -22,6 +23,8 @@ import (
 var ErrConditionalCleanupUnavailable = errors.New("AD does not provide proven atomic identity/version conditional deletion; administrator cleanup required")
 
 type ldapRemote struct {
+	logger *logging.Logger
+
 	conn        *ldap.Conn
 	raw         net.Conn
 	hostShort   string
@@ -323,7 +326,7 @@ func (r *ldapRemote) SetPassword(ctx context.Context, p Plan, i Identity, passwo
 }
 
 func (r *ldapRemote) DeriveKeytab(ctx context.Context, p Plan, i Identity, password []byte) ([]byte, error) {
-	data, err := krb5.DeriveProvisioningKeytab(ctx, p.Account, p.Realm, p.Server, i.KVNO, password)
+	data, err := krb5.DeriveProvisioningKeytab(ctx, r.logger, p.Account, p.Realm, p.Server, i.KVNO, password)
 	if err != nil {
 		return data, fmt.Errorf("derive provisioning keytab: %w", err)
 	}
@@ -332,7 +335,7 @@ func (r *ldapRemote) DeriveKeytab(ctx context.Context, p Plan, i Identity, passw
 
 func (r *ldapRemote) Validate(ctx context.Context, p Plan, i Identity, candidate []byte) (Identity, error) {
 	var proven Identity
-	err := krb5.ValidateProvisioningLDAP(ctx, p.Account, p.Realm, p.Server, candidate, func(conn *ldap.Conn) error {
+	err := krb5.ValidateProvisioningLDAP(ctx, r.logger, p.Account, p.Realm, p.Server, candidate, func(conn *ldap.Conn) error {
 		if err := confirmRoot(conn, p); err != nil {
 			return err
 		}

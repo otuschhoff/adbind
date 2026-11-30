@@ -18,6 +18,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/compat/testkdc"
 	"github.com/otuschhoff/adbind/internal/nettest"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
 	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
 	"github.com/otuschhoff/gokrb5/v8/iana/msgtype"
@@ -44,9 +45,9 @@ type Machine struct {
 
 // StartMachine starts the machine fixture with 127.0.0.1 as its LDAP URL
 // and certificate host. See [StartMachineHost] for the keytab and handler contracts.
-func StartMachine(t testing.TB, kt *keytab.Keytab, handler func(*ber.Packet, string) []byte) *Machine {
+func StartMachine(appLogger *logging.Logger, t testing.TB, kt *keytab.Keytab, handler func(*ber.Packet, string) []byte) *Machine {
 	t.Helper()
-	return StartMachineHost(t, kt, "127.0.0.1", handler)
+	return StartMachineHost(appLogger, t, kt, "127.0.0.1", handler)
 }
 
 // StartMachineHost starts loopback KDC and LDAP fixtures and registers test
@@ -55,7 +56,7 @@ func StartMachine(t testing.TB, kt *keytab.Keytab, handler func(*ber.Packet, str
 // setup failures fail the test. The handler receives the connection's current
 // identity (empty before bind) and may return nil to send no reply. It may be
 // called concurrently for different connections.
-func StartMachineHost(t testing.TB, kt *keytab.Keytab, host string, handler func(*ber.Packet, string) []byte) *Machine {
+func StartMachineHost(appLogger *logging.Logger, t testing.TB, kt *keytab.Keytab, host string, handler func(*ber.Packet, string) []byte) *Machine {
 	t.Helper()
 	m := &Machine{serviceKey: types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)}}
 	clientKey, _, err := kt.GetEncryptionKey(types.PrincipalName{NameType: 1, NameString: []string{"MACHINE$"}}, "EXAMPLE.TEST", 1, 18)
@@ -70,7 +71,7 @@ func StartMachineHost(t testing.TB, kt *keytab.Keytab, host string, handler func
 			m.TGSRequests.Add(1)
 		}
 	})
-	m.Server = startMachineServer(t, m, host, handler)
+	m.Server = startMachineServer(appLogger, t, m, host, handler)
 	return m
 }
 

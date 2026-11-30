@@ -8,7 +8,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -32,16 +31,16 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	if h.queries == nil && strings.TrimSpace(username) == "" {
-		logging.Infof("GETPWNAM request resolved to empty username; returning not-found response shape")
+		h.logger.Infof("GETPWNAM request resolved to empty username; returning not-found response shape")
 		return getPasswdNotFoundResponse(), nil
 	}
 
-	logging.Infof("Looking up user: %s", username)
+	h.logger.Infof("Looking up user: %s", username)
 
 	userInfo, cacheDur, ldapDur, err = h.getUserByNameTimed(username)
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
-		logging.Infof("User lookup failed for %s: %v", username, err)
+		h.logger.Infof("User lookup failed for %s: %v", username, err)
 		if isNotFoundLookupError(err) {
 			return getPasswdNotFoundResponse(), nil
 		}
@@ -57,12 +56,12 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	serialized := encodePasswdRecord(userInfo, 'x')
-	logging.Infof("DEBUG: Serialized passwd is %d bytes", len(serialized))
-	logging.Infof("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", userInfo.UID, serialized[512:516])
-	logging.Infof("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", userInfo.GID, serialized[516:520])
+	h.logger.Infof("DEBUG: Serialized passwd is %d bytes", len(serialized))
+	h.logger.Infof("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", userInfo.UID, serialized[512:516])
+	h.logger.Infof("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", userInfo.GID, serialized[516:520])
 	copy(resp.Data[:], serialized[:])
 
-	logging.Infof("User found: %s (UID: %d, GID: %d)%s", userInfo.Username, userInfo.UID, userInfo.GID, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	h.logger.Infof("User found: %s (UID: %d, GID: %d)%s", userInfo.Username, userInfo.UID, userInfo.GID, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -86,12 +85,12 @@ func (h *Handler) handleGetPwUID(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	uid := req.UID
 
-	logging.Infof("Looking up user by UID: %d", uid)
+	h.logger.Infof("Looking up user by UID: %d", uid)
 
 	userInfo, cacheDur, ldapDur, err = h.getUserByUIDTimed(uid)
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
-		logging.Infof("User lookup by UID failed for %d: %v", uid, err)
+		h.logger.Infof("User lookup by UID failed for %d: %v", uid, err)
 		if isNotFoundLookupError(err) {
 			return getPasswdNotFoundResponse(), nil
 		}
@@ -109,7 +108,7 @@ func (h *Handler) handleGetPwUID(req *protocol.WinbinddRequest) (*protocol.Winbi
 	record := encodePasswdRecord(userInfo, 'x')
 	copy(resp.Data[:], record[:])
 
-	logging.Infof("User found by UID: %s (UID: %d)%s", userInfo.Username, uid, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	h.logger.Infof("User found by UID: %s (UID: %d)%s", userInfo.Username, uid, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -118,19 +117,19 @@ func (h *Handler) handleGetPwUID(req *protocol.WinbinddRequest) (*protocol.Winbi
 // The list is returned in the ExtraData field of the response.
 func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	start := time.Now()
-	logging.Infof("Listing all users")
+	h.logger.Infof("Listing all users")
 	if cachedResp, ok := h.listUsersCacheGet(); ok {
 		cacheDur := time.Since(start)
 		h.setCurrentCallDurations(req, cacheDur, 0)
 		count := binary.LittleEndian.Uint32(cachedResp.Data[0:4])
-		logging.Infof("Listed %d users%s [cache-hit]", count, h.durationSuffix(time.Since(start), cacheDur, 0))
+		h.logger.Infof("Listed %d users%s [cache-hit]", count, h.durationSuffix(time.Since(start), cacheDur, 0))
 		return cachedResp, nil
 	}
 
 	users, cacheDur, ldapDur, err := h.listUsersTimed()
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
-		logging.Infof("Failed to list users: %v", err)
+		h.logger.Infof("Failed to list users: %v", err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: 2,
@@ -159,7 +158,7 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 	h.listUsersCacheSet(resp.ExtraData, count)
 
-	logging.Infof("Listed %d users%s", len(users), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	h.logger.Infof("Listed %d users%s", len(users), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -167,7 +166,7 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 // handleGetPwEnt returns the next passwd entry for enumeration.
 // This is used by getpwent() to iterate through all users.
 func (h *Handler) handleGetPwEnt(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	logging.Infof("User enumeration requested (use LIST_USERS instead)")
+	h.logger.Infof("User enumeration requested (use LIST_USERS instead)")
 
 	users, err := h.enumerateUsers()
 	if err != nil {
@@ -245,11 +244,11 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		return getPasswdNotFoundResponse(), nil
 	}
 
-	logging.Infof("Looking up user by SID: %s", sid)
+	h.logger.Infof("Looking up user by SID: %s", sid)
 
 	userInfo, err := h.getUserBySID(sid)
 	if err != nil {
-		logging.Infof("User lookup by SID failed for %s: %v", sid, err)
+		h.logger.Infof("User lookup by SID failed for %s: %v", sid, err)
 		if isNotFoundLookupError(err) {
 			return getPasswdNotFoundResponse(), nil
 		}
@@ -267,7 +266,7 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	record := encodePasswdRecord(userInfo, '*')
 	copy(resp.Data[:], record[:])
 
-	logging.Infof("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
+	h.logger.Infof("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
 }

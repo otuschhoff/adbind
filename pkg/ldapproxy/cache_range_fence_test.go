@@ -52,7 +52,7 @@ func TestCacheRangedReadRejectsConcurrentLegacyMetadataObservation(t *testing.T)
 		}}, nil
 	}}
 	backend, _, options := cachingBackend(t, session)
-	backend.cacheState = ldapcache.NewState(stores)
+	backend.cacheState = ldapcache.NewState(nil, stores)
 	backend.cacheGeneration = func() string { return "unchanged-pool" }
 	q := backendQuery()
 	q.Attributes = []string{"member"}

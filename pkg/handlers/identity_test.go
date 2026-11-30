@@ -155,15 +155,15 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 				"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {raw},
 				"gidNumber": {"1002"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 			})
-			if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+			if err := (ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 				t.Fatal(err)
 			}
-			d, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			d, err := domain.New(nil, domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, version := range []int{31, 32, 33} {
-				h := NewHandler(nil, "EXAMPLE", "example.test", version, nil)
+				h := NewHandler(nil, nil, "EXAMPLE", "example.test", version, nil)
 				h.SetDomainObject(d)
 				size := uint32(2136)
 				if version == 31 {
@@ -188,7 +188,7 @@ func TestInvalidIdentityCannotBecomeWireSuccess(t *testing.T) {
 					t.Fatalf("v%d invalid identity serialized as success: %+v %v", version, resp, requestErr)
 				}
 			}
-			h := NewHandler(nil, "EXAMPLE", "example.test", 32, nil)
+			h := NewHandler(nil, nil, "EXAMPLE", "example.test", 32, nil)
 			h.SetDomainObject(d)
 			request := &protocol.WinbinddRequest{}
 			protocol.SetString(request.Data[:], "S-1-5-21-5-7-6-1001")
@@ -218,14 +218,14 @@ func TestWireConversionRetainsFull32BitID(t *testing.T) {
 		"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"4294967294"},
 		"gidNumber": {"65536"}, "objectSid": {"S-1-5-21-5-7-6-1001"},
 	})
-	if err := (ldapcache.Writer{State: ldapcache.NewState(stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+	if err := (ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := domain.New(domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	d, err := domain.New(nil, domain.Config{CacheWriter: ldapcache.Writer{State: ldapcache.NewState(nil, stores)}, DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(nil, "EXAMPLE", "example.test", 32, nil)
+	h := NewHandler(nil, nil, "EXAMPLE", "example.test", 32, nil)
 	h.SetDomainObject(d)
 	req := &protocol.WinbinddRequest{}
 	protocol.SetString(req.Data[:], "S-1-5-21-5-7-6-1001")

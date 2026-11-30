@@ -14,6 +14,7 @@ import (
 
 	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	keytabcompat "github.com/otuschhoff/adbind/ad/compat/keytab"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/client"
@@ -29,6 +30,8 @@ type ServiceOptions struct {
 
 // Service owns Kerberos configuration, client caching, and ticket operations.
 type Service struct {
+	logger *logging.Logger
+
 	topology                                     topology
 	mu                                           sync.Mutex
 	cache                                        ClientCache
@@ -51,9 +54,10 @@ type Service struct {
 	closed                                       bool
 }
 
-func newService(routes topology, stores *persist.Owner) *Service {
+func newService(appLogger *logging.Logger, routes topology, stores *persist.Owner) *Service {
 	return &Service{
-		topology: routes, cache: NewMemoryClientCache(), config: NewConfigBuilder(),
+		logger:   appLogger,
+		topology: routes, cache: NewMemoryClientCache(), config: NewConfigBuilder(appLogger),
 		ticketCache: &TicketMetadataCache{stores: stores}, cacheKeys: make(map[string]string),
 	}
 }
@@ -82,7 +86,7 @@ func (s *Service) Configure(opts ServiceOptions) {
 
 // NewAuthenticator creates an authenticator bound to this service.
 func (s *Service) NewAuthenticator() *GSSAPIAuthenticator {
-	auth := NewAuthenticator(s.cache, s.config, s.ticketCache)
+	auth := NewAuthenticator(s.logger, s.cache, s.config, s.ticketCache)
 	auth.setService(s)
 	s.mu.Lock()
 	auth.SetDebug(s.debugKrb5, s.debugGSSAPI, s.debugSPN)

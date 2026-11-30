@@ -33,7 +33,7 @@ func TestResolverEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			guard := new(netutil.LoopGuard)
-			service, err := StartResolverEndpoint(context.Background(), listeners.Endpoint{Service: "dns", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, guard, func(context.Context, []byte) ([]byte, error) { return nil, nil })
+			service, err := StartResolverEndpoint(context.Background(), nil, listeners.Endpoint{Service: "dns", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, guard, func(context.Context, []byte) ([]byte, error) { return nil, nil })
 			if err != nil {
 				t.Fatal(err)
 			}

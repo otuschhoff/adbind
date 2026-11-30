@@ -14,7 +14,7 @@ func TestSyncLocalResolvConfForResolverTracksItsOwnService(t *testing.T) {
 	start := func() *ResolverService {
 		t.Helper()
 		s, err := StartResolverServiceWithHandler(
-			"127.0.0.1:0",
+			nil, "127.0.0.1:0",
 			netutil.Limits{},
 			func(context.Context, []byte) ([]byte, error) { return nil, nil },
 		)

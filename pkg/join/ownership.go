@@ -14,6 +14,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -230,9 +231,9 @@ func sameSPNOwner(entry, own *ldap.Entry) bool {
 		strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue("objectGUID")), hex.EncodeToString(own.GetRawAttributeValue("objectGUID")))
 }
 
-func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {
-	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
-		Dialer: joinDirectoryDialer{resolver: opts.resolver}, Resolver: opts.resolver, Routing: opts.routing,
+func verifyProtectedComputerIdentity(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {
+	client, err := ldapclient.NewADClientContext(ctx, appLogger, ldapclient.Config{
+		Dialer: joinDirectoryDialer{logger: appLogger, resolver: opts.resolver}, Resolver: opts.resolver, Routing: opts.routing,
 		LoopGuard: opts.resolver.LoopGuard(),
 		Server:    ldapURL, DNSDomain: opts.Domain, BaseDN: baseDN, UseTLS: true,
 		TLSCAFile: opts.TLSCAPath, Protection: "tls", ProxySearch: true, Isolated: true,

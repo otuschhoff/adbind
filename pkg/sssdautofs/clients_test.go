@@ -433,7 +433,7 @@ func TestStockSSSDAutofsContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
+	endpoints, err := server.PrepareQueryEndpoints(nil, []server.QueryEndpoint{{
 		Name: "sss-autofs", Kind: "sssd-autofs", Profile: id, Path: "/var/lib/sss/pipes/autofs", Mode: 0o666,
 		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
 			if status := wireStatus.Load(); status != 0 {

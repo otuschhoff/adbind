@@ -29,7 +29,7 @@ func TestNativeExplicitStateRuntimeRejectsAccountChangeWithoutOptionalBlocks(t *
 		}
 	}()
 	path, _, _ := linuxSourceFixture(t)
-	snapshot, err := LinuxFileSource(path, nil, nil)(t.Context())
+	snapshot, err := LinuxFileSource(nil, path, nil, nil)(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

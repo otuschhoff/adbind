@@ -11,6 +11,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/discovery/netlogon"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // NetlogonResponse describes the MS-ADTS NETLOGON_SAM_LOGON_RESPONSE_EX profile.
@@ -25,21 +26,23 @@ var (
 )
 
 // CLDAPPing is the bounded compatibility wrapper for CLDAPPingContext.
-func CLDAPPing(dcAddr, clientAddr string) (*NetlogonResponse, error) {
-	return CLDAPPingContext(context.Background(), dcAddr, clientAddr)
+func CLDAPPing(logger *logging.Logger, dcAddr, clientAddr string) (*NetlogonResponse, error) {
+	return CLDAPPingContext(context.Background(), logger, dcAddr, clientAddr)
 }
 
 // CLDAPPingContext queries UDP/389 using the EX profile without optional IP or
 // closest-site extensions. clientAddr, when nonempty, must be a local literal IP:
 // site selection uses the UDP source address, not an asserted filter value.
 // This unauthenticated discovery response is not an identity or trust proof.
-func CLDAPPingContext(ctx context.Context, dcAddr, clientAddr string) (*NetlogonResponse, error) {
-	return CLDAPPingWithResolver(ctx, dcAddr, clientAddr, nil)
+func CLDAPPingContext(ctx context.Context, logger *logging.Logger, dcAddr, clientAddr string) (*NetlogonResponse, error) {
+	return CLDAPPingWithResolver(ctx, logger, dcAddr, clientAddr, nil)
 }
 
 // CLDAPPingWithResolver uses the caller's resolver, or standalone OS DNS if nil.
-func CLDAPPingWithResolver(ctx context.Context, dcAddr, clientAddr string, resolver *dns.CachingResolver) (*NetlogonResponse, error) {
-	lookup := dns.LookupHostCachedContext
+func CLDAPPingWithResolver(ctx context.Context, logger *logging.Logger, dcAddr, clientAddr string, resolver *dns.CachingResolver) (*NetlogonResponse, error) {
+	lookup := func(ctx context.Context, host string) ([]string, error) {
+		return dns.LookupHostCachedContext(ctx, logger, host)
+	}
 	if resolver != nil {
 		lookup = func(parent context.Context, host string) ([]string, error) {
 			lookupCtx, cancel := context.WithTimeout(parent, dns.LookupTimeout)
@@ -93,7 +96,7 @@ func (c *ADClient) GetClientSiteViaCLDAPContext(ctx context.Context, dcAddr, cli
 	if dcAddr == "" {
 		return "", errors.New("no DC address available for CLDAP query")
 	}
-	response, err := CLDAPPingWithResolver(ctx, dcAddr, clientAddr, c.resolver)
+	response, err := CLDAPPingWithResolver(ctx, c.logger, dcAddr, clientAddr, c.resolver)
 	if err != nil {
 		return "", err
 	}

@@ -14,7 +14,7 @@ func TestServerCleanupDrainsOpenConnections(t *testing.T) {
 	var server *Server
 	var peer net.Conn
 	t.Run("open connection", func(t *testing.T) {
-		server = Start(t, "127.0.0.1", func(*ber.Packet) []byte {
+		server = Start(nil, t, "127.0.0.1", func(*ber.Packet) []byte {
 			t.Error("idle peer unexpectedly produced an LDAP request")
 			return nil
 		})

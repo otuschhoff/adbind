@@ -117,9 +117,16 @@ type HealthSnapshot struct {
 // HealthTracker owns cumulative persistence diagnostics independently of the
 // lifetime of a store. Its zero value is ready to use.
 type HealthTracker struct {
+	logger *logging.Logger
+
 	failures [areaCount][operationCount][failureCategoryCount]atomic.Uint64
 	mu       sync.Mutex
 	warnings [areaCount][operationCount]time.Time
+}
+
+// NewHealthTracker constructs a tracker that borrows logger.
+func NewHealthTracker(logger *logging.Logger) *HealthTracker {
+	return &HealthTracker{logger: logger}
 }
 
 // ReportFailure never attaches keys, payloads, or raw errors to diagnostics.
@@ -131,8 +138,8 @@ func (tracker *HealthTracker) ReportFailure(area Area, operation Operation, err 
 		return
 	}
 	if event, emit := tracker.record(area, operation, err, time.Now()); emit {
-		if err := logging.Emit(event); err != nil {
-			logging.Error("[PERSIST] Failed to emit bounded persistence diagnostic")
+		if err := tracker.logger.Emit(event); err != nil {
+			tracker.logger.Error("[PERSIST] Failed to emit bounded persistence diagnostic")
 		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
@@ -63,7 +64,7 @@ func benchmarkWorkerCount(config settings) (uint64, error) {
 	return uint64(workerCount), nil
 }
 
-func run(ctx context.Context, config settings, encoder *json.Encoder) (err error) {
+func run(ctx context.Context, appLogger *logging.Logger, config settings, encoder *json.Encoder) (err error) {
 	workerCount, err := benchmarkWorkerCount(config)
 	if err != nil {
 		return err
@@ -77,7 +78,7 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) (err error
 			err = errors.Join(err, fmt.Errorf("remove benchmark storage: %w", cleanupErr))
 		}
 	}()
-	store, err := persist.Open(directory)
+	store, err := persist.Open(appLogger, directory)
 	if err != nil {
 		return fmt.Errorf("open benchmark store: %w", err)
 	}
@@ -283,6 +284,8 @@ func main() {
 }
 
 func benchmarkMain() int {
+	logger := logging.NewStartupLogger(false)
+	defer logger.DrainStartup()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(os.Args) > 1 && os.Args[1] == "analyze" {
@@ -297,7 +300,7 @@ func benchmarkMain() int {
 	workers := flag.Int("workers", 4, "Bounded concurrency (1-64)")
 	entries := flag.Int("entries", 10000, "Fixed synthetic records (1-100000)")
 	flag.Parse()
-	if err := run(ctx, settings{Duration: *duration, Warmup: *warmup, Workers: *workers, Entries: *entries}, json.NewEncoder(os.Stdout)); err != nil {
+	if err := run(ctx, logger, settings{Duration: *duration, Warmup: *warmup, Workers: *workers, Entries: *entries}, json.NewEncoder(os.Stdout)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

@@ -9,8 +9,8 @@ import (
 )
 
 func TestCertificateMachineReadsRequireBothProviderAndNSSEndpoint(t *testing.T) {
-	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nidentity_queries:\n" +
-		"  certificates: {enabled: true, schema: ad-usercertificate-exact, base_dn: 'OU=CertificateUsers,DC=example,DC=test'}\n" +
+	cfg, err := config.ParseOfflineConfigPlan(nil, []byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nidentity_queries:\n"+
+		"  certificates: {enabled: true, schema: ad-usercertificate-exact, base_dn: 'OU=CertificateUsers,DC=example,DC=test'}\n"+
 		"  endpoints:\n    - {name: nss, enabled: true, kind: sssd-nss, profile: debian12-amd64, path: /run/adbind/nss}\n"))
 	if err != nil {
 		t.Fatal(err)

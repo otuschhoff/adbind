@@ -46,11 +46,11 @@ func TestLoadDiagnosticKerberosAdmission(t *testing.T) {
 	path := t.TempDir() + "/missing"
 	logger := log.New(io.Discard, "", 0)
 	const realm = "TEST"
-	cl, err := loadDiagnosticKerberos(ctx, "user", realm, path, path, logger)
+	cl, err := loadDiagnosticKerberos(ctx, nil, "user", realm, path, path, logger)
 	if cl != nil || !errors.Is(err, cause) || !errors.Is(err, context.Canceled) || errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("canceled load = %v, %v", cl, err)
 	}
-	cl, err = loadDiagnosticKerberos(t.Context(), "user", realm, path, path, logger)
+	cl, err = loadDiagnosticKerberos(t.Context(), nil, "user", realm, path, path, logger)
 	if cl != nil || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("admitted missing keytab = %v, %v", cl, err)
 	}
@@ -72,7 +72,7 @@ func TestLoadDiagnosticKerberosConfiguration(t *testing.T) {
 		t.Fatal(writeErr)
 	}
 	logger := log.New(io.Discard, "", 0)
-	cl, err := loadDiagnosticKerberos(t.Context(), fixtureUser, fixtureRealm, keytabPath, configPath, logger)
+	cl, err := loadDiagnosticKerberos(t.Context(), nil, fixtureUser, fixtureRealm, keytabPath, configPath, logger)
 	if cl != nil || err == nil || !strings.HasPrefix(err.Error(), "load krb5.conf:") {
 		t.Fatalf("missing krb5.conf = %v, %v", cl, err)
 	}
@@ -80,7 +80,7 @@ func TestLoadDiagnosticKerberosConfiguration(t *testing.T) {
 	if writeErr := os.WriteFile(configPath, []byte(cfg), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	cl, err = loadDiagnosticKerberos(t.Context(), fixtureUser, fixtureRealm, keytabPath, configPath, logger)
+	cl, err = loadDiagnosticKerberos(t.Context(), nil, fixtureUser, fixtureRealm, keytabPath, configPath, logger)
 	if err != nil || cl == nil {
 		t.Fatalf("valid local setup = %v, %v", cl, err)
 	}

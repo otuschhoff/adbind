@@ -54,7 +54,7 @@ func waitQuery(t *testing.T, condition func() bool) {
 
 func runQueryFixture(t *testing.T, endpoints []QueryEndpoint, limits netutil.Limits) *QueryEndpoints {
 	t.Helper()
-	set, err := PrepareQueryEndpoints(endpoints, limits, nil)
+	set, err := PrepareQueryEndpoints(nil, endpoints, limits, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
 			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("inspect fixture endpoint before preflight:", err)
 			}
-			if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
+			if set, err := PrepareQueryEndpoints(nil, endpoints, netutil.Limits{}, nil); err == nil {
 				if stopErr := set.Stop(); stopErr != nil {
 					t.Error(stopErr)
 				}
@@ -249,7 +249,7 @@ func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if set, prepareQueryEndpointsErr := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); prepareQueryEndpointsErr == nil || !errors.Is(prepareQueryEndpointsErr, os.ErrPermission) {
+	if set, prepareQueryEndpointsErr := PrepareQueryEndpoints(nil, endpoints, netutil.Limits{}, nil); prepareQueryEndpointsErr == nil || !errors.Is(prepareQueryEndpointsErr, os.ErrPermission) {
 		if set != nil {
 			if stopErr := set.Stop(); stopErr != nil {
 				t.Error(stopErr)
@@ -270,7 +270,7 @@ func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
 
 func TestQueryEndpointCleanupPreservesReplacement(t *testing.T) {
 	endpoints := queryFixture(t, 1, func(context.Context, net.Conn) error { return nil })
-	set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil)
+	set, err := PrepareQueryEndpoints(nil, endpoints, netutil.Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
 				activated["second"] = listener
 				endpoints = append(endpoints, second)
 			}
-			set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, activated)
+			set, err := PrepareQueryEndpoints(nil, endpoints, netutil.Limits{}, activated)
 			switch {
 			case variant == "valid":
 				if err != nil {

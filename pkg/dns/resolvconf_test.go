@@ -105,7 +105,7 @@ func TestResolverConfigFallbackSelection(t *testing.T) {
 			load := func() []string {
 				return loadResolverConfig(func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(test.body)), nil }, func(error) { reports++ })
 			}
-			resolver := newResolverWithOSLoader(opts, load)
+			resolver := newResolverWithOSLoader(nil, opts, load)
 			got := resolver.GetServerTierManager().OSServers()
 			if !slices.Equal(got, test.wantOS) || reports != test.reports {
 				t.Fatalf("fallback selection: %v reports=%d", got, reports)

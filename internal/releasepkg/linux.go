@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func linuxArtifacts() []string {
@@ -49,11 +50,11 @@ external release checksum/provenance before executing anything.
 Clean packaging and cross-builds are not live AD/native service certification.
 `
 
-func safeLinuxExample(body []byte) error {
+func safeLinuxExample(appLogger *logging.Logger, body []byte) error {
 	if err := safeExampleWithKeytab(body, "/var/lib/adbind-credentials/machine.keytab"); err != nil {
 		return err
 	}
-	cfg, err := config.ParseOfflineConfigPlan(body)
+	cfg, err := config.ParseOfflineConfigPlan(appLogger, body)
 	if err != nil {
 		return fmt.Errorf("parse packaged Linux example: %w", err)
 	}
@@ -151,7 +152,7 @@ func verifyELFVersionString(sections []*elf.Section, address uint64, version str
 	return errors.New("linked main.version does not match requested release version")
 }
 
-func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
+func linuxOperatorFiles(appLogger *logging.Logger, source *os.Root) (map[string][]byte, error) {
 	files := map[string][]byte{"README.txt": []byte(linuxPackageReadme)}
 	for _, name := range linuxDocuments() {
 		body, err := read(source, name, maxOperatorBytes)
@@ -160,7 +161,7 @@ func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 		}
 		switch name {
 		case "linux-proxy.yaml.example":
-			err = safeLinuxExample(body)
+			err = safeLinuxExample(appLogger, body)
 		case QuerySupportFile:
 			err = validateQuerySupport(body)
 		default:
@@ -187,7 +188,7 @@ func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 }
 
 // CollectLinux validates and gathers Linux executables, SBOMs, and operator documents.
-func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]byte, error) {
+func CollectLinux(appLogger *logging.Logger, sourceDir, artifactDir, version, target string) (map[string][]byte, error) {
 	if err := ValidateVersion(version); err != nil {
 		return nil, err
 	}
@@ -207,7 +208,7 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 	if supportErr := VerifyQuerySupport(sourceDir); supportErr != nil {
 		return nil, finishReleaseRoot(source, "Linux release source", supportErr)
 	}
-	operator, err := linuxOperatorFiles(source)
+	operator, err := linuxOperatorFiles(appLogger, source)
 	if err = finishReleaseRoot(source, "Linux release source", err); err != nil {
 		return nil, err
 	}
@@ -225,8 +226,8 @@ func archiveLinux(files map[string][]byte, version, target string) ([]byte, erro
 }
 
 // BuildLinux collects, manifests, and writes a reproducible Linux release archive.
-func BuildLinux(sourceDir, artifactDir, outputDir, version, target string) (string, error) {
-	files, err := CollectLinux(sourceDir, artifactDir, version, target)
+func BuildLinux(appLogger *logging.Logger, sourceDir, artifactDir, outputDir, version, target string) (string, error) {
+	files, err := CollectLinux(appLogger, sourceDir, artifactDir, version, target)
 	if err != nil {
 		return "", err
 	}

@@ -14,14 +14,15 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-func addPlatformCommands(root *cobra.Command) {
-	root.AddCommand(newAutomountCommand(automountCommandDependencies{
+func addPlatformCommands(appLogger *logging.Logger, root *cobra.Command) {
+	root.AddCommand(newAutomountCommand(appLogger, automountCommandDependencies{
 		root: func() bool { return os.Geteuid() == 0 },
 		plan: func(ctx context.Context, cfg *config.Config, path string) (automount.LivePlanResult, error) {
-			g, err := automount.ReadLiveGeneration(ctx, cfg, path)
+			g, err := automount.ReadLiveGeneration(ctx, appLogger, cfg, path)
 			if err != nil {
 				return automount.LivePlanResult{}, fmt.Errorf("read automount generation: %w", err)
 			}
@@ -37,16 +38,16 @@ type automountCommandDependencies struct {
 	cleanup func(context.Context) (automount.ReconcileResult, error)
 }
 
-func newAutomountCommand(deps automountCommandDependencies) *cobra.Command {
+func newAutomountCommand(appLogger *logging.Logger, deps automountCommandDependencies) *cobra.Command {
 	parent := &cobra.Command{Use: "automount", Short: "Plan or remove adbind-owned systemd automount units"}
 	parent.AddCommand(
-		newAutomountSubcommand(deps, "plan", "Read live AD and inspect local state without modifying units or the manager"),
-		newAutomountSubcommand(deps, "cleanup", "Remove only manifest-owned inactive units; stop the daemon first"),
+		newAutomountSubcommand(appLogger, deps, "plan", "Read live AD and inspect local state without modifying units or the manager"),
+		newAutomountSubcommand(appLogger, deps, "cleanup", "Remove only manifest-owned inactive units; stop the daemon first"),
 	)
 	return parent
 }
 
-func newAutomountSubcommand(deps automountCommandDependencies, operation, description string) *cobra.Command {
+func newAutomountSubcommand(appLogger *logging.Logger, deps automountCommandDependencies, operation, description string) *cobra.Command {
 	var path string
 	cmd := &cobra.Command{
 		Use: operation, Short: description, Args: cobra.NoArgs,
@@ -64,13 +65,13 @@ func newAutomountSubcommand(deps automountCommandDependencies, operation, descri
 			}
 			defer clear(body)
 			if operation == "cleanup" {
-				result, cleanupErr := runAutomountCleanup(cmd.Context(), deps, body)
+				result, cleanupErr := runAutomountCleanup(cmd.Context(), appLogger, deps, body)
 				if cleanupErr != nil {
 					return cleanupErr
 				}
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
 			}
-			result, planErr := runAutomountPlan(cmd.Context(), deps, absolute, body)
+			result, planErr := runAutomountPlan(cmd.Context(), appLogger, deps, absolute, body)
 			if planErr != nil {
 				return planErr
 			}
@@ -88,8 +89,8 @@ type automountCleanupOutput struct {
 	Reloads uint64 `json:"reloads"`
 }
 
-func runAutomountCleanup(ctx context.Context, deps automountCommandDependencies, body []byte) (automountCleanupOutput, error) {
-	cfg, err := config.ParseOfflineConfigPlan(body)
+func runAutomountCleanup(ctx context.Context, appLogger *logging.Logger, deps automountCommandDependencies, body []byte) (automountCleanupOutput, error) {
+	cfg, err := config.ParseOfflineConfigPlan(appLogger, body)
 	if err != nil {
 		return automountCleanupOutput{}, fmt.Errorf("parse offline automount configuration: %w", err)
 	}
@@ -103,8 +104,8 @@ func runAutomountCleanup(ctx context.Context, deps automountCommandDependencies,
 	return automountCleanupOutput{State: result.State, Removed: result.ChangedUnits, Reloads: result.Reloads}, nil
 }
 
-func runAutomountPlan(ctx context.Context, deps automountCommandDependencies, path string, body []byte) (automount.LivePlanResult, error) {
-	cfg, err := config.ParseRuntimeConfigPlan(body)
+func runAutomountPlan(ctx context.Context, appLogger *logging.Logger, deps automountCommandDependencies, path string, body []byte) (automount.LivePlanResult, error) {
+	cfg, err := config.ParseRuntimeConfigPlan(appLogger, body)
 	if err != nil {
 		return automount.LivePlanResult{}, fmt.Errorf("parse automount runtime configuration: %w", err)
 	}

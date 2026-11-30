@@ -8,13 +8,14 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
 func loadDiagnosticKerberos(
 	ctx context.Context,
-	user, realm, keytabPath, configPath string,
+	appLogger *logging.Logger, user, realm, keytabPath, configPath string,
 	logger *log.Logger,
 ) (*diagnosticKerberos, error) {
 	if err := diagnosticContextError(ctx); err != nil {
@@ -34,7 +35,7 @@ func loadDiagnosticKerberos(
 	if contextErr := diagnosticContextError(ctx); contextErr != nil {
 		return nil, errors.Join(contextErr)
 	}
-	cl, err := newDiagnosticKerberos(user, realm, kt, cfg, logger)
+	cl, err := newDiagnosticKerberos(appLogger, user, realm, kt, cfg, logger)
 	if cancelErr := diagnosticContextError(ctx); cancelErr != nil {
 		if cl != nil {
 			cl.Destroy()

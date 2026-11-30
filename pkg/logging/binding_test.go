@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func TestConsoleDisabledDefaultLogger(t *testing.T) {
+func TestConsoleDisabledLogger(t *testing.T) {
 	logger, err := NewLoggerWithOptions(Options{DisableConsole: true})
 	if err != nil {
 		t.Fatal(err)
@@ -26,51 +26,5 @@ func TestConsoleDisabledDefaultLogger(t *testing.T) {
 				t.Fatal("explicit dispatcher policy was bypassed")
 			}
 		}
-	}
-}
-
-func TestDefaultBindingRestoresOwnersExactlyOnce(t *testing.T) {
-	if _, err := BindDefault(nil); err == nil {
-		t.Fatal("nil logger bound")
-	}
-	first, err := NewLoggerWithOptions(Options{DisableConsole: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeLoggingFixture(t, first)
-	second, err := NewLoggerWithOptions(Options{DisableConsole: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeLoggingFixture(t, second)
-	restoreFirst, err := BindDefault(first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if restoreErr := restoreFirst(); restoreErr != nil {
-			t.Error(restoreErr)
-		}
-	}()
-	restoreSecond, err := BindDefault(second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if restoreErr := restoreSecond(); restoreErr != nil {
-			t.Error(restoreErr)
-		}
-	}()
-	if Default() != second {
-		t.Fatal("legacy diagnostics did not reach the bound logger")
-	}
-	if err := restoreSecond(); err != nil || Default() != first {
-		t.Fatal("previous logger not restored", err)
-	}
-	if err := restoreSecond(); err != nil || Default() != first {
-		t.Fatal("duplicate restoration changed the logger", err)
-	}
-	if err := restoreFirst(); err != nil {
-		t.Fatal(err)
 	}
 }

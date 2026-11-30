@@ -28,7 +28,7 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 		entry := recordToEntry(rec)
 		id, err := ldapattr.POSIXID(entry, attribute)
 		if errors.Is(err, ldapattr.ErrMissingMapping) {
-			logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
+			d.logger.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
 			return nil
 		}
 		if err != nil {
@@ -41,7 +41,7 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 		if sidErr := rememberPOSIXEntrySID(entry, seenSIDs); sidErr != nil {
 			return sidErr
 		}
-		eligible, err := eligibleCachedPOSIXEntry(class, rec, entry)
+		eligible, err := eligibleCachedPOSIXEntry(d.logger, class, rec, entry)
 		if err != nil || !eligible {
 			return err
 		}
@@ -79,7 +79,7 @@ func rememberPOSIXEntrySID(entry *ldap.Entry, seen map[string]struct{}) error {
 	return nil
 }
 
-func eligibleCachedPOSIXEntry(class string, rec ldapcache.ObjectRecord, entry *ldap.Entry) (bool, error) {
+func eligibleCachedPOSIXEntry(appLogger *logging.Logger, class string, rec ldapcache.ObjectRecord, entry *ldap.Entry) (bool, error) {
 	if class != "user" {
 		return true, nil
 	}
@@ -88,7 +88,7 @@ func eligibleCachedPOSIXEntry(class string, rec ldapcache.ObjectRecord, entry *l
 	}
 	_, err := ldapattr.POSIXID(entry, "gidNumber")
 	if errors.Is(err, ldapattr.ErrMissingMapping) {
-		logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
+		appLogger.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
 		return false, nil
 	}
 	if err != nil {
