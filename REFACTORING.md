@@ -1080,6 +1080,21 @@ The standalone root Winbind test helper still does not build on
 Windows. No native Windows tests or live AD operations ran, and the
 nested SDK was unchanged.
 
+**Configured lint cleanup, batch 55:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+9 to 8 on Linux amd64 and from 25 to 24 on Windows amd64. No new
+findings or suppressions.
+
+Application runtimes now share an explicit proxy loop guard across
+listener and upstream dial paths, including overlapping reload
+generations. Listener registrations remain active until listeners
+and detached workers drain. Tests cover guard isolation, wildcard
+matching, overlapping registrations, and drain behavior.
+
+Targeted offline race tests, Linux vet, and Windows amd64
+cross-compilation passed. Native Windows tests and live AD operations
+were not run, and the nested SDK was unchanged.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

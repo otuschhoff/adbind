@@ -6,12 +6,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // CachingResolver keeps application cache, topology and persistence policy above the
 // shared DNS mechanics. Every constructor initializes its wire-cache owner.
 type CachingResolver struct {
+	guard     *netutil.LoopGuard
 	topology  TopologyDNSProvider
 	primary   string
 	metrics   *stats.Collector
@@ -27,6 +29,7 @@ type CachingResolver struct {
 // NewResolver creates a new DNS resolver with caching and fallback timing.
 func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg *Config) *CachingResolver {
 	return &CachingResolver{
+		guard:     cfg.LoopGuard,
 		topology:  cfg.Topology,
 		primary:   normalizeDomainKey(cfg.PrimaryDomain),
 		metrics:   cfg.Metrics,
@@ -38,6 +41,14 @@ func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg
 		negTTL:    cfg.NegativeTTL,
 		hasIPv6:   sync.OnceValue(detectHasIPv6Interfaces),
 	}
+}
+
+// LoopGuard returns the resolver's runtime guard, if configured.
+func (r *CachingResolver) LoopGuard() *netutil.LoopGuard {
+	if r == nil {
+		return nil
+	}
+	return r.guard
 }
 
 // PrimaryDomain returns the resolver's configured DNS suffix.

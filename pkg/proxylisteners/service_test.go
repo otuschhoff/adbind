@@ -240,7 +240,9 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 			dnsAddr, krbAddr := "127.0.0.1:1053", "127.0.0.1:1088"
 			first, second := reserve(t, conflict, dnsAddr), reserve(t, conflict, krbAddr)
 			c := clock()
-			s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), forwarders(), listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
+			fwd := forwarders()
+			fwd.LoopGuard = new(netutil.LoopGuard)
+			s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), fwd, listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -299,7 +301,7 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 					t.Fatal("retry timer leaked")
 				}
 			}
-			if err := netutil.GuardLocalProxyDial("tcp4", dnsAddr, nil); err != nil {
+			if err := fwd.LoopGuard.Control("tcp4", dnsAddr, nil); err != nil {
 				t.Fatalf("exclusion retained after drain: %v", err)
 			}
 		})
@@ -392,7 +394,9 @@ func TestRejectInvalidConfigurationBeforeBinding(t *testing.T) {
 }
 
 func TestConfiguredCustomPortRecursionIsRejected(t *testing.T) {
-	s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), forwarders(), listeners.Options{})
+	fwd := forwarders()
+	fwd.LoopGuard = new(netutil.LoopGuard)
+	s, err := Start(context.Background(), plan(t, "127.0.0.1", 1053, 1088), fwd, listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +408,7 @@ func TestConfiguredCustomPortRecursionIsRejected(t *testing.T) {
 	})
 	waitHealth(t, s, "ready")
 	for _, address := range []string{"127.0.0.1:1053", "127.0.0.1:1088", "localhost:1053"} {
-		dialer := net.Dialer{Timeout: time.Second, Control: netutil.GuardLocalProxyDial}
+		dialer := net.Dialer{Timeout: time.Second, Control: fwd.LoopGuard.Control}
 		conn, err := dialer.DialContext(context.Background(), "tcp4", address)
 		if conn != nil {
 			closeSocket(t, conn)

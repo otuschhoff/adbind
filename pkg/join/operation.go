@@ -15,7 +15,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
-	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 const joinOperationBudget = 2 * time.Minute
@@ -48,7 +47,7 @@ func (d joinDirectoryDialer) DialContext(ctx context.Context, network, address s
 		if net.ParseIP(host) == nil {
 			return nil, errors.New("join LDAP resolver returned a non-numeric address")
 		}
-		dialer := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
+		dialer := net.Dialer{Timeout: 2 * time.Second, Control: d.resolver.LoopGuard().Control}
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
 		if err == nil {
 			return conn, nil

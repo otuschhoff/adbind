@@ -27,13 +27,13 @@ type Endpoint struct {
 }
 
 // StartEndpoint starts an LDAP endpoint using the server's connection handler.
-func (s *Server) StartEndpoint(ctx context.Context, endpoint listeners.Endpoint) (*Endpoint, error) {
-	return s.StartEndpointWithHandler(ctx, endpoint, s.ServeConnection)
+func (s *Server) StartEndpoint(ctx context.Context, endpoint listeners.Endpoint, guard *netutil.LoopGuard) (*Endpoint, error) {
+	return s.StartEndpointWithHandler(ctx, endpoint, guard, s.ServeConnection)
 }
 
 // StartEndpointWithHandler keeps socket/admission ownership stable while the
 // handler borrows a validated LDAP generation for each connection.
-func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listeners.Endpoint, serve func(net.Conn, *netutil.Work)) (*Endpoint, error) {
+func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listeners.Endpoint, guard *netutil.LoopGuard, serve func(net.Conn, *netutil.Work)) (*Endpoint, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
 		return nil, fmt.Errorf("validate ldap proxy listener: %w", err)
 	}
@@ -47,7 +47,7 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 	}
 	e := &Endpoint{
 		listener: listener, work: netutil.NewWork(s.limits), failed: make(chan error, 1),
-		unregister: netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address}),
+		unregister: guard.Register([]netip.AddrPort{endpoint.Address}),
 	}
 	e.wg.Add(1)
 	go func() {

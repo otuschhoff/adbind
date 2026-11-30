@@ -644,7 +644,8 @@ func connectAdminLDAPWithResolver(ctx context.Context, ldapURL string, serverHos
 	if err != nil {
 		return nil, err
 	}
-	conn, _, err := ldaptransport.DialAdministrative(ctx, ldapURL, tlsConfig, joinDirectoryDialer{resolver: resolver})
+	transport := ldaptransport.Transport{LoopGuard: resolver.LoopGuard()}
+	conn, _, err := transport.DialAdministrative(ctx, ldapURL, tlsConfig, joinDirectoryDialer{resolver: resolver})
 	if err != nil {
 		return nil, fmt.Errorf("connect protected LDAP %s: %w", ldapURL, err)
 	}

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
-	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 const (
@@ -106,7 +105,7 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 	router := o.GetDomainRouter(dnsDomain)
 	resolve := func(host string) ([]string, error) { return resolver.LookupHost(ctx, host) }
 	UpdateDomainSRV(router, addrs, resolve, resolver)
-	if err := markLDAPCandidates(ctx, router, addrs); err != nil {
+	if err := o.markLDAPCandidates(ctx, router, addrs); err != nil {
 		return "", err
 	}
 	if err := o.updateLDAPDiscoverySite(ctx, dnsDomain, resolver, router); err != nil {
@@ -154,7 +153,7 @@ func setPrimaryLookupDomain(resolver DiscoveryResolver, domain string) {
 	}
 }
 
-func markLDAPCandidates(ctx context.Context, router *Router, addrs []*net.SRV) error {
+func (o *Owner) markLDAPCandidates(ctx context.Context, router *Router, addrs []*net.SRV) error {
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
@@ -169,7 +168,9 @@ func markLDAPCandidates(ctx context.Context, router *Router, addrs []*net.SRV) e
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("finish LDAP controller candidate resolution: %w", err)
 		}
-		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
+		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool {
+			return o.canDialTCPContext(ctx, host, port)
+		})
 	}
 	return nil
 }
@@ -246,7 +247,9 @@ func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("finish KDC candidate resolution: %w", ctx.Err())
 		}
-		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
+		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, func(host string, port uint16) bool {
+			return o.canDialTCPContext(ctx, host, port)
+		})
 		router.SetPreference(host, DCRoleKRB, addr.Priority, addr.Weight)
 	}
 
@@ -263,8 +266,8 @@ func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain
 	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
 }
 
-func canDialTCPContext(ctx context.Context, host string, port uint16) bool {
-	dialer := net.Dialer{Timeout: roleCheckTimeout, Control: netutil.GuardLocalProxyDial}
+func (o *Owner) canDialTCPContext(ctx context.Context, host string, port uint16) bool {
+	dialer := net.Dialer{Timeout: roleCheckTimeout, Control: o.LoopGuard().Control}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
 		return false

@@ -89,6 +89,7 @@ type ADClient struct {
 	serverHost      string // Track server hostname for Kerberos SPN
 	serverURL       string
 	dialer          ContextDialer
+	loopGuard       *netutil.LoopGuard
 	pageSize        int
 	useTLS          bool
 	tlsConfig       *tls.Config
@@ -163,6 +164,7 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
+	LoopGuard *netutil.LoopGuard
 	// Routing shares discovery and endpoint health with the application runtime.
 	// A standalone client owns its routing state when this is nil.
 	Routing     *dcrouter.Owner
@@ -386,9 +388,10 @@ func (target adTarget) dial(ctx context.Context, config Config) (*ldap.Conn, net
 	if target.sealed {
 		conn, raw, err = dialSealedAD(ctx, target.server, target.tls, config, target.host, wrap)
 	} else {
-		dial := ldaptransport.Dial
+		transport := ldaptransport.Transport{LoopGuard: config.LoopGuard}
+		dial := transport.Dial
 		if config.ProxySearch {
-			dial = ldaptransport.DialProxy
+			dial = transport.DialProxy
 		}
 		conn, raw, err = dial(ctx, target.server, target.tls, config.Dialer, wrap)
 		config.Metrics.ObserveDCTCPHandshake(target.host, "ldap_dial", time.Since(tcpStart), err)
@@ -465,6 +468,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		serverHost:                target.host,
 		serverURL:                 target.server,
 		dialer:                    config.Dialer,
+		loopGuard:                 config.LoopGuard,
 		pageSize:                  pageSize,
 		useTLS:                    true,
 		tlsConfig:                 target.tls,
@@ -965,7 +969,7 @@ func (c *ADClient) openAuthBindConnContext(ctx context.Context) (*authBindConn, 
 	if server == "" {
 		server = "ldap://" + net.JoinHostPort(host, "389")
 	}
-	return dialAuthBindConnContext(ctx, server, trust, c.dialer)
+	return dialAuthBindConnContext(ctx, server, trust, c.dialer, c.loopGuard)
 }
 
 func ldapTLSConfig(host string) *tls.Config {
@@ -985,10 +989,10 @@ func loadLDAPTLSConfig(host, path string) (*tls.Config, error) {
 }
 
 func dialAuthBindConn(server string, config *tls.Config) (*authBindConn, error) {
-	return dialAuthBindConnContext(context.Background(), server, config, nil)
+	return dialAuthBindConnContext(context.Background(), server, config, nil, nil)
 }
 
-func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Config, dialer ContextDialer) (*authBindConn, error) {
+func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Config, dialer ContextDialer, guard *netutil.LoopGuard) (*authBindConn, error) {
 	if config == nil || config.InsecureSkipVerify || config.ServerName == "" {
 		return nil, fmt.Errorf("password authentication requires TLS certificate and hostname verification")
 	}
@@ -996,7 +1000,7 @@ func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Con
 	if config.MinVersion < tls.VersionTLS12 {
 		config.MinVersion = tls.VersionTLS12
 	}
-	conn, raw, err := ldaptransport.Dial(ctx, server, config, dialer, nil)
+	conn, raw, err := (ldaptransport.Transport{LoopGuard: guard}).Dial(ctx, server, config, dialer, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open LDAP password bind connection: %w", err)
 	}

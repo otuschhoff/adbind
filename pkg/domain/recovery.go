@@ -272,11 +272,14 @@ func (d *Domain) retireRemovedLDAPClientsLocked(desired map[string]string) []*ld
 }
 
 // DirectoryDialer connects to the directory endpoints of a selected controller.
-type DirectoryDialer struct{ dc AdDC }
+type DirectoryDialer struct {
+	dc    AdDC
+	guard *netutil.LoopGuard
+}
 
 // DialContext connects to the controller using the port in address.
 func (dialer DirectoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	dial := net.Dialer{Timeout: ldapAttemptTimeout, Control: netutil.GuardLocalProxyDial}
+	dial := net.Dialer{Timeout: ldapAttemptTimeout, Control: dialer.guard.Control}
 	if len(dialer.dc.IPs) == 0 {
 		conn, err := dial.DialContext(ctx, network, address)
 		if err != nil {

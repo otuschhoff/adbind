@@ -33,7 +33,7 @@ func (c *ADClient) BindProxyUser(ctx context.Context, identity, dn string, passw
 	if !c.ProxyReadReady() {
 		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("protected machine generation unavailable")}
 	}
-	return BindProxyUser(ctx, Config{Server: c.serverURL, Trust: c.trust, Dialer: c.dialer}, identity, dn, password)
+	return BindProxyUser(ctx, Config{Server: c.serverURL, Trust: c.trust, Dialer: c.dialer, LoopGuard: c.loopGuard}, identity, dn, password)
 }
 
 // DC returns the host of the controller used for the user bind.
@@ -113,7 +113,7 @@ func BindProxyUser(ctx context.Context, cfg Config, identity, dn string, passwor
 	if err != nil {
 		return nil, fmt.Errorf("configure LDAP proxy bind TLS: %w", err)
 	}
-	conn, raw, err := ldaptransport.DialProxy(ctx, cfg.Server, tlsConfig, cfg.Dialer, nil)
+	conn, raw, err := (ldaptransport.Transport{LoopGuard: cfg.LoopGuard}).DialProxy(ctx, cfg.Server, tlsConfig, cfg.Dialer, nil)
 	if err != nil {
 		if status := ctx.Err(); status != nil && errors.Is(err, status) {
 			return nil, withCancellationCause(ctx, err)

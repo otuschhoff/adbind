@@ -32,7 +32,8 @@ func TestProxyEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 			if err := udp.Close(); err != nil {
 				t.Fatal(err)
 			}
-			service, err := StartProxyEndpoint(context.Background(), listeners.Endpoint{Service: "kerberos", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil })
+			guard := new(netutil.LoopGuard)
+			service, err := StartProxyEndpoint(context.Background(), listeners.Endpoint{Service: "kerberos", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, guard, func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -41,7 +42,7 @@ func TestProxyEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 					t.Error(closeErr)
 				}
 			})
-			if netutil.GuardLocalProxyDial(transport, address.String(), nil) == nil {
+			if guard.Control(transport, address.String(), nil) == nil {
 				t.Fatal("standalone Kerberos ownership did not exclude recursive upstreams")
 			}
 			switch {
@@ -80,7 +81,7 @@ func TestProxyEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 			if err := service.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if err := netutil.GuardLocalProxyDial(transport, address.String(), nil); err != nil {
+			if err := guard.Control(transport, address.String(), nil); err != nil {
 				t.Fatal("drained Kerberos endpoint retained exclusion", err)
 			}
 			if admission := service.work.Admission(); !admission.Stopped || admission.Workers != 0 || admission.Connections != 0 ||

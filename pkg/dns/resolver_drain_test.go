@@ -26,12 +26,13 @@ func TestResolverListenerDrainParity(t *testing.T) {
 		}
 		var service *ResolverService
 		var err error
+		guard := new(netutil.LoopGuard)
 		if transport == "legacy" {
 			service, err = StartResolverServiceWithHandler(address.String(), limits, query)
 		} else {
 			service, err = StartResolverEndpoint(context.Background(), listeners.Endpoint{
 				Service: "dns", Transport: transport, Address: address, Enabled: true,
-			}, limits, query)
+			}, limits, guard, query)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -43,6 +44,7 @@ func TestResolverListenerDrainParity(t *testing.T) {
 			bound = service.udpConn.LocalAddr().String()
 		}
 		return nettest.ListenerDrainFixture{
+			Guard:   guard,
 			Address: bound, Close: service.Close, Done: service.Done(),
 			Work: service.work, FrameBytes: 2, RequestBytes: 4*65535 + 4096,
 		}

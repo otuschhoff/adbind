@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 // TopologyProvider exposes domain/DC topology needed by krb5.
@@ -15,6 +16,7 @@ type TopologyProvider interface {
 }
 
 type topology struct {
+	guard    *netutil.LoopGuard
 	provider TopologyProvider
 	resolver srvResolver
 }
@@ -27,6 +29,9 @@ type srvResolver interface {
 type RoutingTopology struct {
 	Routing *dcrouter.Owner
 }
+
+// LoopGuard returns the guard shared with discovery and local listeners.
+func (p RoutingTopology) LoopGuard() *netutil.LoopGuard { return p.Routing.LoopGuard() }
 
 // BeginKRBAttempt records a Kerberos endpoint attempt for routing health.
 func (p RoutingTopology) BeginKRBAttempt(domain, endpoint string) (func(error), bool) {

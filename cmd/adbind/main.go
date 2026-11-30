@@ -31,6 +31,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
@@ -453,13 +454,14 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		return err
 	}
 	records := new(logging.RecordRegistry)
-	routing := dcrouter.NewOwner()
+	routing := dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
 	routing.SetDCRouterDebug(opts.debugDCRouter)
 	defer routing.BindPersistence(writer.State.Persistence())()
 	kerberos := krb5.NewOwnerWithPersistence(writer.State.Persistence(), nil, krb5.RoutingTopology{Routing: routing})
 	defer shutdownLegacyKerberos(kerberos)
 	ldapConfig := ldapclient.Config{
 		Routing:                  routing,
+		LoopGuard:                routing.LoopGuard(),
 		Metrics:                  metrics,
 		CacheWriter:              writer,
 		KerberosOwner:            kerberos,

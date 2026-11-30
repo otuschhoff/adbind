@@ -24,6 +24,7 @@ import (
 
 // Forwarders supplies generation-aware DNS, Kerberos, and LDAP proxy behavior.
 type Forwarders struct {
+	LoopGuard          *netutil.LoopGuard
 	DNS                func(context.Context, []byte) ([]byte, error)
 	Kerberos           func(context.Context, []byte, string) ([]byte, string, string, error)
 	LDAPStateDirectory string
@@ -109,7 +110,7 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	if validationErr := listeners.Validate(endpoints); validationErr != nil {
 		return nil, fmt.Errorf("validate proxy listener endpoints: %w", validationErr)
 	}
-	unregister := netutil.RegisterLocalEndpoints(excluded)
+	unregister := forwarders.LoopGuard.Register(excluded)
 	if opts.Event == nil {
 		opts.Event = logListenerEvent
 	}
@@ -204,13 +205,13 @@ func proxyBinder(limits netutil.Limits, forwarders Forwarders, ldapServer *ldapp
 	return func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
 		switch endpoint.Service {
 		case "dns":
-			bound, startErr := dns.StartResolverEndpoint(ctx, endpoint, limits, forwarders.DNS)
+			bound, startErr := dns.StartResolverEndpoint(ctx, endpoint, limits, forwarders.LoopGuard, forwarders.DNS)
 			if startErr != nil {
 				return nil, fmt.Errorf("bind DNS proxy endpoint: %w", startErr)
 			}
 			return bound, nil
 		case "kerberos":
-			bound, startErr := krb5.StartProxyEndpoint(ctx, endpoint, limits, forwarders.Kerberos)
+			bound, startErr := krb5.StartProxyEndpoint(ctx, endpoint, limits, forwarders.LoopGuard, forwarders.Kerberos)
 			if startErr != nil {
 				return nil, fmt.Errorf("bind Kerberos proxy endpoint: %w", startErr)
 			}
@@ -220,7 +221,7 @@ func proxyBinder(limits netutil.Limits, forwarders Forwarders, ldapServer *ldapp
 			if serve == nil {
 				serve = ldapServer.ServeConnection
 			}
-			bound, startErr := ldapServer.StartEndpointWithHandler(ctx, endpoint, serve)
+			bound, startErr := ldapServer.StartEndpointWithHandler(ctx, endpoint, forwarders.LoopGuard, serve)
 			if startErr != nil {
 				return nil, fmt.Errorf("bind LDAP proxy endpoint: %w", startErr)
 			}

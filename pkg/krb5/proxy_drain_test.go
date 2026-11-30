@@ -26,12 +26,13 @@ func TestProxyListenerDrainParity(t *testing.T) {
 		}
 		var service *ProxyService
 		var err error
+		guard := new(netutil.LoopGuard)
 		if transport == "legacy" {
 			service, err = StartProxyServiceWithForwarder(address.String(), limits, forward)
 		} else {
 			service, err = StartProxyEndpoint(context.Background(), listeners.Endpoint{
 				Service: "kerberos", Transport: transport, Address: address, Enabled: true,
-			}, limits, forward)
+			}, limits, guard, forward)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -43,6 +44,7 @@ func TestProxyListenerDrainParity(t *testing.T) {
 			bound = service.udpConn.LocalAddr().String()
 		}
 		return nettest.ListenerDrainFixture{
+			Guard:   guard,
 			Address: bound, Close: service.Close, Done: service.Done(),
 			Work: service.work, FrameBytes: 4, RequestBytes: 12 * maxKRBFrame,
 		}

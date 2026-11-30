@@ -8,7 +8,7 @@ import (
 
 // ListenerDrain owns shutdown of UDP/TCP listeners sharing one Work budget.
 // Its zero value is ready for use. All calls must use the same resources;
-// unregister must be idempotent, as with RegisterLocalEndpoints.
+// unregister must be idempotent, as with LoopGuard.Register.
 type ListenerDrain struct {
 	once     sync.Once
 	closeErr error

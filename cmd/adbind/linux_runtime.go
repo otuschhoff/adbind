@@ -149,7 +149,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	health := new(persist.HealthTracker)
 	stores := new(persist.Owner)
 	if opts.Routing == nil {
-		opts.Routing = dcrouter.NewOwner()
+		opts.Routing = dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
 	}
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
@@ -294,6 +294,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		return fmt.Errorf("configure Linux DNS cache limits: %w", limitsErr)
 	}
 	engine.resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+		LoopGuard:            engine.routing.LoopGuard(),
 		Metrics:              engine.metrics,
 		Persistence:          engine.stores,
 		CacheLimits:          dnsLimits,
@@ -351,7 +352,8 @@ func (engine *linuxEngine) publishPendingGeneration(cfg *config.Config, opts lin
 		return err
 	}
 	forwarders := proxylisteners.Forwarders{
-		DNS: engine.manager.ForwardDNS, Kerberos: engine.manager.ForwardKRB,
+		LoopGuard: engine.routing.LoopGuard(),
+		DNS:       engine.manager.ForwardDNS, Kerberos: engine.manager.ForwardKRB,
 		LDAPStateDirectory: filepath.Join(engine.state, "ldap"), ServeLDAP: engine.manager.ServeLDAP,
 	}
 	var err error

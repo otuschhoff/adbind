@@ -26,6 +26,7 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string, rou
 		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy settings: %w", err)
 	}
 	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
+		LoopGuard:            routing.LoopGuard(),
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,

@@ -867,9 +867,10 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 	}
 	client, err := factory(ctx, ldapclient.Config{
 		Routing:                   cfg.Routing,
+		LoopGuard:                 cfg.Routing.LoopGuard(),
 		Metrics:                   cfg.Metrics,
 		CacheWriter:               cfg.CacheWriter,
-		Dialer:                    DirectoryDialer{dc: dc},
+		Dialer:                    DirectoryDialer{dc: dc, guard: cfg.Routing.LoopGuard()},
 		MachineService:            d.machineService,
 		KerberosOwner:             cfg.KerberosOwner,
 		Resolver:                  d.cfg.Resolver,

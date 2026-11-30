@@ -44,7 +44,7 @@ type ProxyService struct {
 }
 
 // StartProxyEndpoint owns one transport; legacy all-or-nothing callers are unchanged.
-func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
+func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, guard *netutil.LoopGuard, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
 		return nil, fmt.Errorf("validate Kerberos proxy endpoint: %w", err)
 	}
@@ -56,7 +56,7 @@ func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits
 	}
 	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
 	s := &ProxyService{forward: forward, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
-	s.unregister = netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address})
+	s.unregister = guard.Register([]netip.AddrPort{endpoint.Address})
 	fail := func(err error) (*ProxyService, error) {
 		s.work.Stop()
 		s.unregister()
@@ -434,7 +434,7 @@ func (t topology) raceForward(ctx context.Context, payload []byte, candidates []
 }
 
 func (t topology) transportOptions() kdc.Options {
-	dialer := net.Dialer{Timeout: kdcDialTimeout, Control: netutil.GuardLocalProxyDial}
+	dialer := net.Dialer{Timeout: kdcDialTimeout, Control: t.guard.Control}
 	return kdc.Options{
 		DialContext:  dialer.DialContext,
 		BeginAttempt: t.beginKRBAttempt,

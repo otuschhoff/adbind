@@ -34,6 +34,7 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 	cfg := plan(t, "127.0.0.1", 1053, 1088)
 	enableLDAP(cfg, socketPort(t, occupied.Addr()))
 	fwd := forwarders()
+	fwd.LoopGuard = new(netutil.LoopGuard)
 	fwd.LDAPStateDirectory = filepath.Join(t.TempDir(), "private")
 	c := clock()
 	service, err := Start(context.Background(), cfg, fwd, listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
@@ -99,7 +100,7 @@ func TestLDAPConflictRecoveryKeepsDNSAndKerberosReady(t *testing.T) {
 	if err := reserve(t, "tcp", address).Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := netutil.GuardLocalProxyDial("tcp4", address, nil); err != nil {
+	if err := fwd.LoopGuard.Control("tcp4", address, nil); err != nil {
 		t.Fatal("LDAP recursion exclusion survived successful drain", err)
 	}
 	if !timer.stopped.Load() {

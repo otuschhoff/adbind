@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -21,16 +22,24 @@ type Owner struct {
 
 // NewOwnerWithPersistence uses the runtime cache for display-only ticket metadata.
 func NewOwnerWithPersistence(stores *persist.Owner, resolver *dns.CachingResolver, provider TopologyProvider) *Owner {
-	o := &Owner{stores: stores, topology: topology{provider: provider}}
+	o := NewOwner(provider)
+	o.stores = stores
 	if resolver != nil {
 		o.topology.resolver = resolver
+		if o.topology.guard == nil {
+			o.topology.guard = resolver.LoopGuard()
+		}
 	}
 	return o
 }
 
 // NewOwner uses provider for KDC routing.
 func NewOwner(provider TopologyProvider) *Owner {
-	return &Owner{topology: topology{provider: provider}}
+	o := &Owner{topology: topology{provider: provider}}
+	if routing, ok := provider.(interface{ LoopGuard() *netutil.LoopGuard }); ok {
+		o.topology.guard = routing.LoopGuard()
+	}
+	return o
 }
 
 // Service returns this owner's reusable Kerberos service. The owner of that
