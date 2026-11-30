@@ -128,6 +128,10 @@ func TestRootDSEUnpagedProtectedSearch(t *testing.T) {
 	if _, err := RootDSE(t.Context(), client); err != nil {
 		t.Fatal("reused RootDSE session failed", err)
 	}
+	metadata, err := ReadRootDSE(t.Context(), client)
+	if err != nil || metadata.DefaultNamingContext != "DC=example,DC=test" {
+		t.Fatal("typed RootDSE on existing protected session failed", metadata, err)
+	}
 	connects, searches := 0, 0
 	for _, event := range exchanges {
 		if event.Outcome != observe.Success || event.Server != "dc.example.test:636" || event.Address == "" {
@@ -140,7 +144,7 @@ func TestRootDSEUnpagedProtectedSearch(t *testing.T) {
 			searches++
 		}
 	}
-	if connects != 1 || searches != 5 || calls.Load() != 5 || len(operations) != 4 {
+	if connects != 1 || searches != 6 || calls.Load() != 6 || len(operations) != 5 {
 		t.Fatal("paging or protected session reuse lost", connects, searches, calls.Load(), operations)
 	}
 	for _, event := range operations {

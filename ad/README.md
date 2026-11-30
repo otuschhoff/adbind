@@ -25,7 +25,7 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [addns](addns) | AD-aware DNS client: qualified AD servers and cache-free all-name queries; no LDAP/Kerberos |
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
 | [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust, bounded reads and opt-in mutations; no Kerberos/discovery dependency |
-| [directory](directory) | Validated SAM/principal selectors, schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
+| [directory](directory) | Validated SAM/principal selectors, schema-neutral unique reads, typed RootDSE and Users/Groups metadata, and canonical mail; no POSIX mapping |
 | [schema](schema) | Exact RootDSE attribute names for callers that build or interpret their own LDAP searches; no read policy |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
@@ -895,6 +895,24 @@ numeric endpoints.
   discovery answers/dependency leases without I/O, not DNS topology refresh.
   Resolver-compatible results cannot carry DNS query metadata; inspect the
   borrowed facade and configure its observation hooks for that evidence.
+
+### Typed RootDSE metadata
+
+Use `directory.ReadRootDSE(ctx, searcher)` for one unpaged base search through
+an existing SDK search owner. For an adapter that already has a complete
+empty-DN entry from its own search, use `directory.DecodeRootDSE(&entry)` to
+decode it without I/O or changing the request policy.
+
+`directory.RootDSEMetadata` requires `DefaultNamingContext`. The configuration
+and forest-root naming contexts, `DNSHostName`, and `SupportedControls` are
+optional. Projected attributes are matched case-insensitively; duplicate
+blocks, ambiguous scalars, and ranged or optioned forms are rejected. DNs
+and host text retain their spelling, and the supported control OIDs retain
+their response order. An error yields no partial metadata; use `errors.Is`
+with the directory attribute sentinels, or `errors.As` for LDAP result errors.
+The advertised host and naming contexts do not authenticate the DC or prove
+domain authority. Keep endpoint pinning and identity checks with the caller.
+The raw `directory.RootDSE` helper keeps its existing behavior.
 
 ### Validated user-principal selectors (v0.8.1)
 
