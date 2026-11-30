@@ -37,8 +37,8 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory verification returned no root DSE")}
 	}
 	base := domaininfo.DomainToBaseDN(owner.options.Domain)
-	if err := confirmRootDSE(root, base, owner.options.DC); err != nil {
-		return err
+	if confirmErr := confirmRootDSE(root, base, owner.options.DC); confirmErr != nil {
+		return confirmErr
 	}
 	result, err := searchDirectory(bounded, conn, owner.options.DC, machineAccountSearch(base, owner.identity.Computer))
 	if err != nil {

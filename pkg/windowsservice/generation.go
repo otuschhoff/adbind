@@ -46,10 +46,10 @@ func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger
 		service: service, logger: logger, manager: manager, opts: opts,
 		done: make(chan error, 1), watching: make(chan struct{}), shutdown: shutdown.New(),
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	engine.cancel = cancel
 	// This context belongs to the process, not a reload preparation deadline.
-	engine.monitor = ctx
+	monitor, cancel := context.WithCancel(context.Background())
+	engine.monitor = monitor
+	engine.cancel = func() { cancel() }
 	go func() { engine.done <- service.Wait() }()
 	return engine
 }
