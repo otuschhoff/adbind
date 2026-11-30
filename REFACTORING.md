@@ -961,6 +961,15 @@ Windows amd64 compile-only tests passed. These are checkout fixtures, not
 published-module retrieval, native Windows SSPI execution, or live AD
 qualification. No production code or dependency pin changed.
 
+### Compatibility bridge retirement
+
+The daemon's keytab principal matching, parsing, and selection use
+[`ad/kerberos/keytab`](ad/kerberos/keytab) from the existing SDK pin. The
+daemon wrappers retain their types and error context. The public SDK
+inspects keytabs by path; it does not replace metadata extraction from
+an already loaded keytab, raw-key ownership, or private file access.
+Those callers still use the keytab bridge.
+
 ### F6 / P1: Offline checks do not close release qualification
 
 External qualification (R9/Phase 20) remains independent. Track exact source,
