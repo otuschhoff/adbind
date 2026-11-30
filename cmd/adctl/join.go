@@ -16,7 +16,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/join"
 )
 
@@ -134,7 +133,6 @@ func reportJoinVerbosity(output io.Writer, verbose bool) error {
 	if !verbose {
 		return nil
 	}
-	dcrouter.SetDCRouterDebug(true)
 	if _, err := fmt.Fprintln(output, "Verbose mode enabled."); err != nil {
 		return fmt.Errorf("write verbose notice: %w", err)
 	}

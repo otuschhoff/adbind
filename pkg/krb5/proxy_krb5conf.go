@@ -29,13 +29,6 @@ func RestoreLocalKrb5ConfAfterProxy(_ string) error {
 	return fmt.Errorf("unowned Kerberos restore disabled; use the host ownership journal")
 }
 
-// BuildDirectKrb5ConfFromTopology renders a direct /etc/krb5.conf style
-// configuration using the discovered KDC topology for the primary domain and
-// any discovered trusted domains.
-func BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
-	return new(Owner).BuildDirectKrb5ConfFromTopology(primaryDomain)
-}
-
 // BuildDirectKrb5ConfFromTopology renders a direct configuration using this owner's topology.
 func (o *Owner) BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
 	primary := normalizeDomainForConf(primaryDomain)

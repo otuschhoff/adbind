@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -289,7 +288,7 @@ func (d *Domain) refreshDomainInfoSites(ctx context.Context, client *ldapclient.
 	if target.joined && clientSite != "" {
 		siteCtx, cancel := context.WithTimeout(ctx, dns.LookupTimeout)
 		defer cancel()
-		if err := dcrouter.RefreshSitePreference(siteCtx, target.domain, clientSite, matchedIP, d.cfg.Resolver); err != nil {
+		if err := d.cfg.Routing.RefreshSitePreference(siteCtx, target.domain, clientSite, matchedIP, d.cfg.Resolver); err != nil {
 			logging.Debugf("[DOMAIN] Site routing refresh for %s: %v", target.domain, err)
 		}
 		if err := client.OptimizeDNSServersForSiteContext(siteCtx, clientSite); err != nil {

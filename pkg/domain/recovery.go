@@ -37,7 +37,7 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 	started := d.stateDCRouter
 	d.stateMu.RUnlock()
 	if started && d.cfg.Resolver != nil {
-		_ = dcrouter.DiscoverDomainContext(ctx, d.dnsDomain, d.cfg.Resolver)
+		_ = d.cfg.Routing.DiscoverDomainContext(ctx, d.dnsDomain, d.cfg.Resolver)
 	}
 	count := 0
 	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {

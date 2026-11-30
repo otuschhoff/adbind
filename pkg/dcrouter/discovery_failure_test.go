@@ -82,10 +82,11 @@ func TestDiscoveryFailuresAndCancellation(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		t.Run(role, func(t *testing.T) {
 			r := &failedDiscoveryResolver{err: cause}
-			lookup := discoverDCWithResolverContext
+			routing := NewOwner()
+			lookup := routing.discoverDCWithResolverContext
 			fallback := "ldap://discovery.invalid:389"
 			if role == "kerberos" {
-				lookup = discoverKDCWithResolverContext
+				lookup = routing.discoverKDCWithResolverContext
 				fallback = "discovery.invalid:88"
 			}
 			result, err := lookup(t.Context(), "discovery.invalid", r)
@@ -103,13 +104,14 @@ func TestDiscoveryFailuresAndCancellation(t *testing.T) {
 }
 
 func TestKDCDiscoveryEmptyAndUnavailableResolver(t *testing.T) {
-	if value, err := discoverKDCWithResolverContext(t.Context(), " ", nil); value != "" || err == nil {
+	routing := NewOwner()
+	if value, err := routing.discoverKDCWithResolverContext(t.Context(), " ", nil); value != "" || err == nil {
 		t.Fatalf("empty domain=%q %v", value, err)
 	}
-	if value, err := discoverKDCWithResolverContext(t.Context(), "discovery.invalid.", nil); value != "discovery.invalid:88" || err != nil {
+	if value, err := routing.discoverKDCWithResolverContext(t.Context(), "discovery.invalid.", nil); value != "discovery.invalid:88" || err != nil {
 		t.Fatalf("resolver unavailable fallback=%q %v", value, err)
 	}
-	if value, err := discoverKDCWithResolverContext(t.Context(), "discovery.invalid", &failedDiscoveryResolver{}); value != "" || err == nil {
+	if value, err := routing.discoverKDCWithResolverContext(t.Context(), "discovery.invalid", &failedDiscoveryResolver{}); value != "" || err == nil {
 		t.Fatalf("empty successful SRV became a KDC: %q %v", value, err)
 	}
 }
@@ -138,14 +140,15 @@ func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 			domain := "phase4-" + roleName(role) + "-" + strconv.Itoa(port) + ".invalid"
 			record := &net.SRV{Target: "127.0.0.1.", Port: uint16(port)}
 			resolver := &failedDiscoveryResolver{records: []*net.SRV{nil, record, record, nil}}
-			lookup := discoverDCWithResolverContext
+			routing := NewOwner()
+			lookup := routing.discoverDCWithResolverContext
 			if role == DCRoleKRB {
-				lookup = discoverKDCWithResolverContext
+				lookup = routing.discoverKDCWithResolverContext
 			}
 			if value, err := lookup(t.Context(), domain, resolver); value == "" || err != nil {
 				t.Fatalf("reachable discovery=%q %v", value, err)
 			}
-			router := GetDomainRouter(domain)
+			router := routing.GetDomainRouter(domain)
 			dc, found := router.GetDCWithRole(role)
 			if !found || dc.FQDN != "127.0.0.1" || !dc.HasRole(role) {
 				t.Fatalf("discovered service not routed: %+v found=%t", dc, found)
@@ -165,10 +168,11 @@ func TestDiscoveryRejectsNilSRVRecords(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		for _, records := range [][]*net.SRV{{nil}, {nil, nil}} {
 			t.Run(role+"/"+strconv.Itoa(len(records)), func(t *testing.T) {
-				lookup := discoverDCWithResolverContext
+				routing := NewOwner()
+				lookup := routing.discoverDCWithResolverContext
 				fallback := "ldap://nil-records.invalid:389"
 				if role == "kerberos" {
-					lookup, fallback = discoverKDCWithResolverContext, ""
+					lookup, fallback = routing.discoverKDCWithResolverContext, ""
 				}
 				value, err := lookup(t.Context(), "nil-records.invalid", &failedDiscoveryResolver{records: records})
 				if value != fallback || err == nil {
@@ -182,10 +186,11 @@ func TestDiscoveryRejectsNilSRVRecords(t *testing.T) {
 func TestDiscoveryPreconditions(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		t.Run(role, func(t *testing.T) {
-			lookup := discoverDCWithResolverContext
+			routing := NewOwner()
+			lookup := routing.discoverDCWithResolverContext
 			fallback := "ldap://preconditions.invalid:389"
 			if role == "kerberos" {
-				lookup, fallback = discoverKDCWithResolverContext, "preconditions.invalid:88"
+				lookup, fallback = routing.discoverKDCWithResolverContext, "preconditions.invalid:88"
 			}
 			if value, err := lookup(t.Context(), "  ", nil); value != "" || err == nil {
 				t.Fatalf("empty domain accepted: %q %v", value, err)

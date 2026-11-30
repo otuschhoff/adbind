@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 )
 
@@ -32,11 +33,12 @@ func TestLiveJoinedHostOwnershipReadOnly(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	resolver := newJoinResolver(domain)
-	if discoveryErr := discovery.EnsureDomainDiscovered(domain, resolver); discoveryErr != nil {
+	opts.routing = dcrouter.NewOwner()
+	opts.resolver = newJoinResolver(opts.routing, domain)
+	if discoveryErr := discovery.EnsureDomainDiscovered(opts.routing, domain, opts.resolver); discoveryErr != nil {
 		t.Fatal(discoveryErr)
 	}
-	url, ldapHost, err := chooseLDAPServer(domain, os.Getenv("ADBIND_LIVE_LDAP_SERVER"))
+	url, ldapHost, err := chooseLDAPServer(opts.routing, domain, os.Getenv("ADBIND_LIVE_LDAP_SERVER"))
 	if err != nil {
 		t.Fatal(err)
 	}

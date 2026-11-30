@@ -31,7 +31,9 @@ func (d joinDirectoryDialer) DialContext(ctx context.Context, network, address s
 	if net.ParseIP(host) == nil {
 		resolver := d.resolver
 		if resolver == nil {
-			resolver = newJoinResolver("")
+			resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+				NegativeTTL: 60 * time.Minute, FallbackWait: 20 * time.Millisecond,
+			})
 		}
 		addresses, err = resolver.LookupHost(ctx, host)
 		if err != nil {
@@ -160,7 +162,8 @@ func closeDirectoryOnExit(ctx context.Context, conn *ldap.Conn, resultErr *error
 
 func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, preferredKDC string) (err error) {
 	cfg := krb5.Config{Keytab: candidate, Principal: opts.ComputerPrincipal, DNSDomain: opts.Domain, Resolver: opts.resolver}
-	service, err := krb5.NewMachineContextService(ctx, credentialbackend.Keytab, cfg, preferredKDC)
+	owner := krb5.NewOwner(krb5.RoutingTopology{Routing: opts.routing})
+	service, err := owner.NewMachineContextService(ctx, credentialbackend.Keytab, cfg, preferredKDC)
 	if err != nil {
 		return fmt.Errorf("initialize candidate keytab verification: %w", err)
 	}

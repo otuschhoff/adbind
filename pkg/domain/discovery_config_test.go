@@ -13,10 +13,12 @@ func TestExternalInfrastructureDiscoveryIsExplicit(t *testing.T) {
 		if follow {
 			dnsDomain = "live-generation-w14.test"
 		}
-		global := dcrouter.GetDomainRouter(dnsDomain)
-		global.UpdateDomainSRV([]*net.SRV{{Target: "dc.old.test.", Port: 389}},
+		routing := dcrouter.NewOwner()
+		live := routing.GetDomainRouter(dnsDomain)
+		live.UpdateDomainSRV([]*net.SRV{{Target: "dc.old.test.", Port: 389}},
 			func(string) ([]string, error) { return []string{"192.0.2.1"}, nil })
 		d, err := New(Config{
+			Routing:   routing,
 			DNSDomain: dnsDomain, KerberosKeytab: "fixture.keytab",
 			KerberosPrincipal: "HOST$@EXAMPLE.TEST", ExternalInfrastructure: true, FollowDiscovery: follow,
 		})
@@ -28,7 +30,7 @@ func TestExternalInfrastructureDiscoveryIsExplicit(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		global.UpdateDomainSRV([]*net.SRV{{Target: "dc.new.test.", Port: 389}},
+		live.UpdateDomainSRV([]*net.SRV{{Target: "dc.new.test.", Port: 389}},
 			func(string) ([]string, error) { return []string{"192.0.2.2"}, nil })
 		want := "dc.old.test"
 		if follow {
@@ -38,7 +40,7 @@ func TestExternalInfrastructureDiscoveryIsExplicit(t *testing.T) {
 		if len(actual) != 1 || actual[0].FQDN != want {
 			t.Fatalf("follow=%v adopted wrong topology: %v", follow, actual)
 		}
-		if (d.Router() == global) != follow {
+		if (d.Router() == live) != follow {
 			t.Fatalf("follow=%v did not preserve router ownership", follow)
 		}
 	}

@@ -126,10 +126,12 @@ func TestTrustedSessionMetadataOwnership(t *testing.T) {
 func TestTrustedSessionRoutingCancellationAndTransport(t *testing.T) {
 	contractHostTrust(t)
 	domain := "phase9-trusted.invalid"
-	dcrouter.GetDomainRouter(domain).SeedProtectedLDAP(dcrouter.DC{FQDN: "dc.phase9-trusted.invalid"})
+	routing := dcrouter.NewOwner()
+	routing.GetDomainRouter(domain).SeedProtectedLDAP(dcrouter.DC{FQDN: "dc.phase9-trusted.invalid"})
 	cause := errors.New("trusted transport unavailable")
 	var dials atomic.Int32
 	client := &ADClient{
+		routing:   routing,
 		dnsDomain: "joined.invalid", kerberosKeytab: "unused", kerberosPrincipal: "MACHINE$@JOINED.INVALID",
 		dialer: dialFunc(func(_ context.Context, network, address string) (net.Conn, error) {
 			dials.Add(1)
@@ -170,7 +172,7 @@ func TestTrustedSessionRoutingCancellationAndTransport(t *testing.T) {
 func TestTrustedSessionMissingRouteDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
-	client := &ADClient{ctx: ctx}
+	client := &ADClient{ctx: ctx, routing: dcrouter.NewOwner()}
 	dc, err := client.waitForTrustedLDAPDC("phase9-no-route.invalid")
 	if dc.FQDN != "" || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("trusted wait lost deadline or invented a DC: %+v %v", dc, err)

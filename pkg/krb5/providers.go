@@ -9,7 +9,6 @@ import (
 )
 
 // TopologyProvider exposes domain/DC topology needed by krb5.
-// Default implementation is backed by dcrouter.
 type TopologyProvider interface {
 	KRBServersForDomain(domain string) []string
 	KnownDomains() []string
@@ -24,11 +23,14 @@ type srvResolver interface {
 	LookupSRV(context.Context, string) (string, []*net.SRV, error)
 }
 
-type defaultTopologyProvider struct{}
+// RoutingTopology exposes the runtime's live topology to Kerberos.
+type RoutingTopology struct {
+	Routing *dcrouter.Owner
+}
 
 // BeginKRBAttempt records a Kerberos endpoint attempt for routing health.
-func (defaultTopologyProvider) BeginKRBAttempt(domain, endpoint string) (func(error), bool) {
-	router := dcrouter.GetDomainRouter(domain)
+func (p RoutingTopology) BeginKRBAttempt(domain, endpoint string) (func(error), bool) {
+	router := p.Routing.GetDomainRouter(domain)
 	host := endpoint
 	if address, port, err := net.SplitHostPort(endpoint); err == nil && port == "88" {
 		host = address
@@ -38,9 +40,6 @@ func (defaultTopologyProvider) BeginKRBAttempt(domain, endpoint string) (func(er
 }
 
 func (t topology) beginKRBAttempt(domain, endpoint string) (func(error), bool) {
-	if t.provider == nil {
-		return (defaultTopologyProvider{}).BeginKRBAttempt(domain, endpoint)
-	}
 	if health, ok := t.provider.(interface {
 		BeginKRBAttempt(string, string) (func(error), bool)
 	}); ok {
@@ -50,25 +49,25 @@ func (t topology) beginKRBAttempt(domain, endpoint string) (func(error), bool) {
 }
 
 // KRBServersForDomain returns discovered Kerberos endpoints for domain.
-func (defaultTopologyProvider) KRBServersForDomain(domain string) []string {
-	return dcrouter.GetKRBServersForDomain(domain)
+func (p RoutingTopology) KRBServersForDomain(domain string) []string {
+	return p.Routing.GetKRBServersForDomain(domain)
 }
 
 // KnownDomains returns domains represented in the discovered topology.
-func (defaultTopologyProvider) KnownDomains() []string {
-	return dcrouter.GetKnownDomains()
+func (p RoutingTopology) KnownDomains() []string {
+	return p.Routing.GetKnownDomains()
 }
 
 func (t topology) servers(domain string) []string {
 	if t.provider == nil {
-		return (defaultTopologyProvider{}).KRBServersForDomain(domain)
+		return nil
 	}
 	return t.provider.KRBServersForDomain(domain)
 }
 
 func (t topology) domains() []string {
 	if t.provider == nil {
-		return (defaultTopologyProvider{}).KnownDomains()
+		return nil
 	}
 	return t.provider.KnownDomains()
 }

@@ -8,46 +8,33 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
-func isolateRouterRegistry(t *testing.T) {
-	t.Helper()
-	registry.mu.Lock()
-	savedRouters, savedDebug := registry.routers, registry.debugEnabled
-	registry.routers, registry.debugEnabled = make(map[string]*Router), false
-	registry.mu.Unlock()
-	t.Cleanup(func() {
-		registry.mu.Lock()
-		registry.routers, registry.debugEnabled = savedRouters, savedDebug
-		registry.mu.Unlock()
-	})
-}
-
-func TestRouterGlobalDebugAndRegistration(t *testing.T) {
-	isolateRouterRegistry(t)
+func TestRouterOwnerDebugAndRegistration(t *testing.T) {
+	routing := NewOwner()
 	start := make(chan struct{})
 	var workers sync.WaitGroup
 	for worker := range 2 {
 		workers.Go(func() {
 			<-start
 			for index := range 32 {
-				GetDomainRouter(fmt.Sprintf("debug-%d-%d.invalid", worker, index))
-				SetDCRouterDebug(index%2 == 0)
+				routing.GetDomainRouter(fmt.Sprintf("debug-%d-%d.invalid", worker, index))
+				routing.SetDCRouterDebug(index%2 == 0)
 			}
 		})
 	}
 	close(start)
 	workers.Wait()
-	SetDCRouterDebug(false)
-	for _, domain := range GetKnownDomains() {
-		r := GetDomainRouter(domain)
+	routing.SetDCRouterDebug(false)
+	for _, domain := range routing.GetKnownDomains() {
+		r := routing.GetDomainRouter(domain)
 		enabled := r.DebugEnabled()
 		if enabled {
-			t.Fatalf("router %q missed the final global debug setting", domain)
+			t.Fatalf("router %q missed the final owner debug setting", domain)
 		}
 	}
 }
 
-func TestRouterRestoreInheritsGlobalDebug(t *testing.T) {
-	isolateRouterRegistry(t)
+func TestRouterRestoreInheritsOwnerDebug(t *testing.T) {
+	routing := NewOwner()
 	stores := new(persist.Owner)
 	store, err := stores.Open(t.TempDir())
 	if err != nil {
@@ -61,14 +48,13 @@ func TestRouterRestoreInheritsGlobalDebug(t *testing.T) {
 	if err := store.SetJSON(dcrouterRoutersKey, []persistedRouter{{Domain: "restore.invalid"}}); err != nil {
 		t.Fatal(err)
 	}
-	SetDCRouterDebug(true)
-	if err := RestoreStateFromPersist(stores, nil); err != nil {
+	routing.SetDCRouterDebug(true)
+	if err := routing.RestoreStateFromPersist(stores, nil); err != nil {
 		t.Fatal(err)
 	}
-	r := GetDomainRouter("restore.invalid")
+	r := routing.GetDomainRouter("restore.invalid")
 	enabled := r.DebugEnabled()
 	if !enabled {
-		t.Fatal("restored router missed the global debug policy")
+		t.Fatal("restored router missed the owner debug policy")
 	}
-	SetDCRouterDebug(false)
 }

@@ -34,8 +34,7 @@ func (s siteLookupStub) LookupHost(ctx context.Context, name string) ([]string, 
 func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 	for _, mode := range []string{"caller cancellation", "total deadline"} {
 		t.Run(mode, func(t *testing.T) {
-			resetDCRouterTestState()
-			t.Cleanup(resetDCRouterTestState)
+			routing := NewOwner()
 			synctest.Test(t, func(t *testing.T) {
 				const domain = "site-cancel.invalid"
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -66,14 +65,14 @@ func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 						return []string{"192.0.2.19"}, nil // Late success must be discarded.
 					},
 				}
-				sites := &registry.sites
+				sites := &routing.sites
 				sites.mu.Lock()
 				sites.storePreference(domain, "Old", "192.0.2.5")
 				sites.servers[domain] = []string{"192.0.2.6"}
 				sites.mu.Unlock()
 				done := make(chan error, 1)
 				go func() {
-					done <- RefreshSitePreference(ctx, domain, "New", "192.0.2.9", resolver)
+					done <- routing.RefreshSitePreference(ctx, domain, "New", "192.0.2.9", resolver)
 				}()
 				time.Sleep(400 * time.Millisecond)
 				synctest.Wait()
@@ -98,11 +97,11 @@ func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 				if err := <-done; !errors.Is(err, want) || started.Load() != 8 || finished.Load() != 8 {
 					t.Fatalf("refresh = %v, started=%d finished=%d, want %v and 8/8", err, started.Load(), finished.Load(), want)
 				}
-				if GetDomainSite(domain) != "Old" || GetDomainSiteMatchedIP(domain) != "192.0.2.5" ||
-					!slices.Equal(GetSiteDNSServers(domain), []string{"192.0.2.6"}) {
+				if routing.GetDomainSite(domain) != "Old" || routing.GetDomainSiteMatchedIP(domain) != "192.0.2.5" ||
+					!slices.Equal(routing.GetSiteDNSServers(domain), []string{"192.0.2.6"}) {
 					t.Fatal("canceled refresh overwrote prior preference or addresses")
 				}
-				if router, _ := registry.lookup(domain); router != nil {
+				if router, _ := routing.lookup(domain); router != nil {
 					t.Fatal("canceled refresh published router state")
 				}
 			})
@@ -111,13 +110,10 @@ func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 }
 
 func TestSiteRefreshDeduplicatesAndPreservesAnswerOrder(t *testing.T) {
-	resetDCRouterTestState()
-	t.Cleanup(resetDCRouterTestState)
+	routing := NewOwner()
 	const domain = "example.invalid"
 	router := routeadapter.NewRouter(routeadapter.Options{Domain: domain})
-	registry.mu.Lock()
-	registry.routers[domain] = router
-	registry.mu.Unlock()
+	routing.routers[domain] = router
 	var calls atomic.Int32
 	resolver := siteLookupStub{
 		srv: func(context.Context, string) (string, []*net.SRV, error) {
@@ -137,53 +133,36 @@ func TestSiteRefreshDeduplicatesAndPreservesAnswerOrder(t *testing.T) {
 			return []string{"192.0.2.1"}, nil
 		},
 	}
-	err := RefreshSitePreference(t.Context(), domain, "Site", "192.0.2.3", resolver)
-	addresses := GetSiteDNSServers(domain)
+	err := routing.RefreshSitePreference(t.Context(), domain, "Site", "192.0.2.3", resolver)
+	addresses := routing.GetSiteDNSServers(domain)
 	if err != nil || calls.Load() != 2 || !slices.Equal(addresses, []string{"192.0.2.2", "192.0.2.1"}) {
 		t.Fatalf("refresh = %v, %v, with %d target calls", addresses, err, calls.Load())
 	}
 	state := router.State()
-	if GetDomainSite(domain) != "Site" || GetDomainSiteMatchedIP(domain) != "192.0.2.3" ||
+	if routing.GetDomainSite(domain) != "Site" || routing.GetDomainSiteMatchedIP(domain) != "192.0.2.3" ||
 		!strings.EqualFold(state.Site, "Site") || len(state.DCs) != 2 {
 		t.Fatalf("refresh did not publish preference and resolved router targets: %+v", state)
 	}
 }
 
-func resetDCRouterTestState() {
-	registry.mu.Lock()
-	registry.routers = make(map[string]*Router)
-	registry.primaryDomain = ""
-	registry.mu.Unlock()
-
-	sites := &registry.sites
-	sites.mu.Lock()
-	clear(sites.names)
-	clear(sites.ips)
-	clear(sites.servers)
-	sites.mu.Unlock()
-}
-
 func TestSitePreferencePersistenceAndRestore(t *testing.T) {
-	resetDCRouterTestState()
+	routing := NewOwner()
 
 	storeDir := t.TempDir()
-	t.Cleanup(func() {
-		resetDCRouterTestState()
-	})
 	stores := new(persist.Owner)
 	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("stores.Open() error = %v", err)
 	}
 
-	SetDomainSitePreferenceWithMatchedIP("EXAMPLE.COM", "Site-A", "192.0.2.55", nil)
-	if got := GetDomainSite("example.com"); got != "Site-A" {
+	routing.SetDomainSitePreferenceWithMatchedIP("EXAMPLE.COM", "Site-A", "192.0.2.55", nil)
+	if got := routing.GetDomainSite("example.com"); got != "Site-A" {
 		t.Fatalf("GetDomainSite() = %q, want %q", got, "Site-A")
 	}
-	if got := GetDomainSiteMatchedIP("example.com"); got != "192.0.2.55" {
+	if got := routing.GetDomainSiteMatchedIP("example.com"); got != "192.0.2.55" {
 		t.Fatalf("GetDomainSiteMatchedIP() = %q, want %q", got, "192.0.2.55")
 	}
 
-	router := GetDomainRouter("example.com")
+	router := routing.GetDomainRouter("example.com")
 	router.Restore(routeadapter.State{Domain: "example.com", Site: "site-a", Order: []string{"dc1.example.com"}, DCs: []routeadapter.SavedDC{{
 		DC: DC{
 			FQDN:  "dc1.example.com",
@@ -193,11 +172,11 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 		LocalSite: true,
 	}}})
 
-	release := BindPersistence(stores)
+	release := routing.BindPersistence(stores)
 	defer release()
-	PersistStateToPersistStore()
+	routing.PersistStateToPersistStore()
 
-	resetDCRouterTestState()
+	restoredRouting := NewOwner()
 	_ = stores.Close()
 	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("stores.Open() restore error = %v", err)
@@ -209,28 +188,28 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 			if query != "_ldap._tcp.Site-A._sites.dc._msdcs.example.com" {
 				t.Errorf("restore queried %q", query)
 			}
-			dc, ok := GetDomainRouter("example.com").GetDCWithRole(DCRoleLDAP)
+			dc, ok := restoredRouting.GetDomainRouter("example.com").GetDCWithRole(DCRoleLDAP)
 			if !ok || dc.FQDN != "dc1.example.com" {
 				t.Errorf("site refresh ran before restoring LDAP routes: %v, %v", dc, ok)
 			}
 			return "", nil, nil
 		},
 	}
-	if err := RestoreStateFromPersist(stores, resolver); err != nil {
+	if err := restoredRouting.RestoreStateFromPersist(stores, resolver); err != nil {
 		t.Fatalf("RestoreStateFromPersist(stores) error = %v", err)
 	}
 	if refreshes != 1 {
 		t.Errorf("restored site refreshes = %d, want 1", refreshes)
 	}
 
-	if got := GetDomainSite("example.com"); got != "Site-A" {
+	if got := restoredRouting.GetDomainSite("example.com"); got != "Site-A" {
 		t.Fatalf("restored GetDomainSite() = %q, want %q", got, "Site-A")
 	}
-	if got := GetDomainSiteMatchedIP("example.com"); got != "192.0.2.55" {
+	if got := restoredRouting.GetDomainSiteMatchedIP("example.com"); got != "192.0.2.55" {
 		t.Fatalf("restored GetDomainSiteMatchedIP() = %q, want %q", got, "192.0.2.55")
 	}
 
-	restored := GetDomainRouter("example.com")
+	restored := restoredRouting.GetDomainRouter("example.com")
 	state := restored.State()
 
 	if got := state.Site; got != "site-a" {

@@ -239,7 +239,7 @@ func (d *Domain) updateDCRouters(oldCache, newCache map[string][]CachedDC, domai
 			continue
 		}
 
-		router := dcrouter.GetDomainRouter(domain)
+		router := d.cfg.Routing.GetDomainRouter(domain)
 		srvAddrs := make([]*net.SRV, 0, len(newDCs))
 		for _, dc := range newDCs {
 			srvAddrs = append(srvAddrs, &net.SRV{Target: dc.Name + ".", Port: 389})

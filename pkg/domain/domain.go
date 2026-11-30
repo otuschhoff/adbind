@@ -35,6 +35,9 @@ const defaultDiscoveryInterval = time.Minute
 // Config supplies a domain generation's machine credentials, directory settings,
 // and discovery and refresh options.
 type Config struct {
+	// Routing is the runtime's live topology, even when this generation pins
+	// its own controller set. A standalone domain owns it when nil.
+	Routing           *dcrouter.Owner
 	Metrics           *stats.Collector
 	CacheWriter       ldapcache.Writer
 	MachineService    *krb5.Service
@@ -239,7 +242,7 @@ func New(cfg Config) (*Domain, error) {
 		dnsDomain:          dnsDomain,
 		baseDN:             baseDN,
 		cfg:                cfg,
-		router:             dcrouter.GetDomainRouter(dnsDomain),
+		router:             cfg.Routing.GetDomainRouter(dnsDomain),
 		dcClients:          make(map[string]*ldapclient.ADClient),
 		lastUSN:            make(map[string]uint64),
 		watchedDN:          make(map[string]struct{}),
@@ -418,7 +421,7 @@ func (d *Domain) startDiscovery() error {
 		return nil
 	}
 	// Ensure domain discovery has run at least once.
-	if err := discovery.EnsureDomainDiscovered(d.dnsDomain, d.cfg.Resolver); err != nil {
+	if err := discovery.EnsureDomainDiscovered(d.cfg.Routing, d.dnsDomain, d.cfg.Resolver); err != nil {
 		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
 	}
 	d.setState(StateDiscovered)
@@ -863,6 +866,7 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 		factory = ldapclient.NewADClientContext
 	}
 	client, err := factory(ctx, ldapclient.Config{
+		Routing:                   cfg.Routing,
 		Metrics:                   cfg.Metrics,
 		CacheWriter:               cfg.CacheWriter,
 		Dialer:                    DirectoryDialer{dc: dc},

@@ -36,13 +36,13 @@ import (
 )
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
-func SetDomainSitePreference(domain string, site string, resolver dcrouter.DiscoveryResolver) {
-	dcrouter.SetDomainSitePreference(domain, site, resolver)
+func (c *ADClient) SetDomainSitePreference(domain string, site string, resolver dcrouter.DiscoveryResolver) {
+	c.routing.SetDomainSitePreference(domain, site, resolver)
 }
 
 // SetDomainSitePreferenceWithMatchedIP records the client site name and matched local IP.
-func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string, resolver dcrouter.DiscoveryResolver) {
-	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP, resolver)
+func (c *ADClient) SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string, resolver dcrouter.DiscoveryResolver) {
+	c.routing.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP, resolver)
 }
 
 const (
@@ -78,6 +78,7 @@ func toKrb5Config(config Config) krb5.Config {
 
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
+	routing         *dcrouter.Owner
 	metrics         *stats.Collector
 	cacheWriter     ldapcache.Writer
 	resolver        *dns.CachingResolver
@@ -162,6 +163,9 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
+	// Routing shares discovery and endpoint health with the application runtime.
+	// A standalone client owns its routing state when this is nil.
+	Routing     *dcrouter.Owner
 	Metrics     *stats.Collector
 	CacheWriter ldapcache.Writer
 	Resolver    *dns.CachingResolver
@@ -248,6 +252,9 @@ func NewADClient(config Config) (*ADClient, error) {
 // from the configured domain when omitted, and initializes directory queries.
 // The context bounds setup; use WithContext to scope subsequent queries.
 func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
+	if config.Routing == nil {
+		config.Routing = dcrouter.NewOwner()
+	}
 	if config.CacheWriter.State == nil {
 		config.CacheWriter.State = new(ldapcache.State)
 	}
@@ -260,7 +267,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		return nil, fmt.Errorf("start LDAP client setup: %w", err)
 	}
 	if config.DNSDomain != "" {
-		dcrouter.SetPrimaryDomain(config.DNSDomain)
+		config.Routing.SetPrimaryDomain(config.DNSDomain)
 	}
 
 	target, err := resolveADTarget(config)
@@ -308,7 +315,7 @@ func selectADServer(config Config) (string, error) {
 	if config.DNSDomain == "" {
 		return "", fmt.Errorf("either server or dns_domain must be specified")
 	}
-	router := dcrouter.GetDomainRouter(config.DNSDomain)
+	router := config.Routing.GetDomainRouter(config.DNSDomain)
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
 		server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
 		logging.Infof("Auto-discovered domain controller: %s", server)
@@ -436,7 +443,7 @@ func (target adTarget) finishSetup(ctx context.Context, config Config, conn *lda
 
 	// Initialize the DC router for this domain (ensures immediate setup for DC tracking)
 	if config.DNSDomain != "" {
-		_ = dcrouter.GetDomainRouter(config.DNSDomain)
+		_ = config.Routing.GetDomainRouter(config.DNSDomain)
 	}
 	return client, nil
 }
@@ -447,6 +454,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		pageSize = defaultLDAPPageSize
 	}
 	return &ADClient{
+		routing:                   config.Routing,
 		metrics:                   config.Metrics,
 		cacheWriter:               config.CacheWriter,
 		resolver:                  config.Resolver,

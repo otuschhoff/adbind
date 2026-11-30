@@ -30,7 +30,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
-func runtimeTopology() any {
+func runtimeTopology(routing *dcrouter.Owner) any {
 	type topology struct {
 		Domain    string
 		Site      string
@@ -38,16 +38,17 @@ func runtimeTopology() any {
 		DCs       []dcrouter.DC
 		Routing   any
 	}
-	domains := dcrouter.GetKnownDomains()
+	domains := routing.GetKnownDomains()
 	sort.Strings(domains)
 	var snapshots []topology
 	for _, name := range domains {
-		dcs := dcrouter.GetDomainRouter(name).GetAllDCs()
+		router := routing.GetDomainRouter(name)
+		dcs := router.GetAllDCs()
 		sort.Slice(dcs, func(left, right int) bool { return dcs[left].FQDN < dcs[right].FQDN })
 		for index := range dcs {
 			sort.Slice(dcs[index].IPs, func(left, right int) bool { return dcs[index].IPs[left].Less(dcs[index].IPs[right]) })
 		}
-		snapshots = append(snapshots, topology{Domain: name, Site: dcrouter.GetDomainSite(name), MatchedIP: dcrouter.GetDomainSiteMatchedIP(name), DCs: dcs, Routing: dcrouter.GetDomainRouter(name).RoutingIdentity()})
+		snapshots = append(snapshots, topology{Domain: name, Site: routing.GetDomainSite(name), MatchedIP: routing.GetDomainSiteMatchedIP(name), DCs: dcs, Routing: router.RoutingIdentity()})
 	}
 	addresses, _ := net.InterfaceAddrs()
 	var local []string
@@ -61,11 +62,13 @@ func runtimeTopology() any {
 	}{snapshots, local}
 }
 
-func renderHostPlan(owner *hostconfig.Manager, cfg *config.Config, infrastructure *domain.Infrastructure) ([]hostconfig.Change, error) {
-	return renderHostPlanWithReadiness(owner, cfg, infrastructure != nil && infrastructure.DNS != nil, infrastructure != nil && infrastructure.Kerberos != nil && len(dcrouter.GetDomainRouter(cfg.Domain.DNSDomain).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0)
+func (g reloadGeneration) renderHostPlan(cfg *config.Config) ([]hostconfig.Change, error) {
+	infrastructure := g.infrastructure
+	return g.renderHostPlanWithReadiness(cfg, infrastructure != nil && infrastructure.DNS != nil, infrastructure != nil && infrastructure.Kerberos != nil && len(g.options.Routing.GetDomainRouter(cfg.Domain.DNSDomain).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0)
 }
 
-func renderHostPlanWithReadiness(owner *hostconfig.Manager, cfg *config.Config, dnsReady, kerberosReady bool) ([]hostconfig.Change, error) {
+func (g reloadGeneration) renderHostPlanWithReadiness(cfg *config.Config, dnsReady, kerberosReady bool) ([]hostconfig.Change, error) {
+	owner := g.owner
 	policy := cfg.HostIntegration.WithDefaults()
 	if !policy.Enabled() {
 		return nil, nil
@@ -85,8 +88,8 @@ func renderHostPlanWithReadiness(owner *hostconfig.Manager, cfg *config.Config, 
 		}
 	}
 	var trusted []string
-	for _, name := range dcrouter.GetKnownDomains() {
-		if len(dcrouter.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0 {
+	for _, name := range g.options.Routing.GetKnownDomains() {
+		if len(g.options.Routing.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0 {
 			trusted = append(trusted, name)
 		}
 	}
@@ -155,9 +158,13 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 }
 
 func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool), enumeration *identityquery.EnumerationAccounting) reconfigure.Prepare {
-	if options.KerberosOwner == nil {
-		options.KerberosOwner = krb5.NewOwnerWithPersistence(options.CacheWriter.State.Persistence(), options.Resolver)
+	if options.Routing == nil {
+		options.Routing = dcrouter.NewOwner()
 	}
+	if options.KerberosOwner == nil {
+		options.KerberosOwner = krb5.NewOwnerWithPersistence(options.CacheWriter.State.Persistence(), options.Resolver, krb5.RoutingTopology{Routing: options.Routing})
+	}
+	template.Routing = options.Routing
 	template.KerberosOwner = options.KerberosOwner
 	setup := reloadGeneration{
 		template: template, options: options, infrastructure: infrastructure, owner: owner,
@@ -279,7 +286,7 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 	if err != nil {
 		return reconfigure.Candidate{}, err
 	}
-	router := dcrouter.GetDomainRouter(cfg.Domain.DNSDomain)
+	router := g.options.Routing.GetDomainRouter(cfg.Domain.DNSDomain)
 	selected, err := routeReloadLDAP(ctx, &ldapConfig, router, cfg.Domain.DNSDomain)
 	if err != nil {
 		return reconfigure.Candidate{}, err
@@ -341,18 +348,18 @@ func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Co
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 		BootstrapFallbackDNS: g.options.DNSBootstrapFallback,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
-		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
+		Topology:             g.options.Routing.DNSProvider(cfg.Domain.DNSDomain),
 		DebugCache:           g.template.DebugDNSCache,
 		DebugLookups:         g.template.DebugDNSLookups,
 		DebugManager:         g.options.DebugDNSMgr,
 	})
 	routes := make(map[string][]string)
-	for _, name := range dcrouter.GetKnownDomains() {
-		if err := configureReloadDNSSite(privateDNS, name); err != nil {
+	for _, name := range g.options.Routing.GetKnownDomains() {
+		if err := configureReloadDNSSite(g.options.Routing, privateDNS, name); err != nil {
 			return nil, nil, err
 		}
 		var candidates []string
-		for _, dc := range dcrouter.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB) {
+		for _, dc := range g.options.Routing.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB) {
 			for _, address := range dc.IPs {
 				if len(candidates) < 64 {
 					candidates = append(candidates, net.JoinHostPort(address.String(), "88"))
@@ -373,12 +380,12 @@ func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Co
 	return forwardDNS, forwardKRB, nil
 }
 
-func configureReloadDNSSite(resolver dns.Resolver, name string) error {
-	site := dcrouter.GetDomainSite(name)
+func configureReloadDNSSite(routing *dcrouter.Owner, resolver dns.Resolver, name string) error {
+	site := routing.GetDomainSite(name)
 	if site == "" {
 		return nil
 	}
-	servers := dcrouter.GetSiteDNSServers(name)
+	servers := routing.GetSiteDNSServers(name)
 	if len(servers) == 0 {
 		return nil
 	}
@@ -486,9 +493,9 @@ func (g reloadGeneration) commit(cfg *config.Config, handler *handlers.Handler) 
 		var err error
 		if g.hostReady != nil {
 			dnsReady, kerberosReady := g.hostReady()
-			plan, err = renderHostPlanWithReadiness(g.owner, cfg, dnsReady, kerberosReady)
+			plan, err = g.renderHostPlanWithReadiness(cfg, dnsReady, kerberosReady)
 		} else {
-			plan, err = renderHostPlan(g.owner, cfg, g.infrastructure)
+			plan, err = g.renderHostPlan(cfg)
 		}
 		if err != nil {
 			return err
@@ -531,7 +538,7 @@ func (s *reloadProxySetup) wire(ctx context.Context, current *domain.Domain) (re
 			return reconfigure.Candidate{}, errors.Join(err, current.Close())
 		}
 	}
-	candidate, err := proxygeneration.Wire(s.config, proxy, s.state)
+	candidate, err := proxygeneration.Wire(s.config, proxy, s.state, s.options.Routing)
 	if err != nil {
 		return reconfigure.Candidate{}, errors.Join(err, proxy.Close(), current.Close())
 	}
