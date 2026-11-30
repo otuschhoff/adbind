@@ -418,7 +418,7 @@ func (d *Domain) RuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapshot {
 }
 
 // ProxyRuntimeHealth observes only the immutable generation's actual routes,
-// even when process discovery has already moved to another controller.
+// even when runtime discovery has already moved to another controller.
 func (d *Domain) ProxyRuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapshot {
 	if d.State() == StateStopped {
 		return d.RuntimeHealth(role)
@@ -427,12 +427,12 @@ func (d *Domain) ProxyRuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapsho
 		return d.RuntimeHealth(role)
 	}
 	result := dcrouter.HealthSnapshot{Role: role, Status: dcrouter.HealthUnavailable}
-	global := dcrouter.GetDomainRouter(d.dnsDomain)
+	live := d.cfg.Routing.GetDomainRouter(d.dnsDomain)
 	healthy, failed := false, false
 	for _, controller := range d.getDCsForRole(role) {
-		state := global.Health(controller.FQDN, role)
+		state := live.Health(controller.FQDN, role)
 		for _, address := range controller.IPs {
-			alias := global.Health(address.String(), role)
+			alias := live.Health(address.String(), role)
 			if alias.Revision > state.Revision {
 				state = alias
 			}

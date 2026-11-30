@@ -1062,6 +1062,24 @@ cross-compilation passed. Broader tests encountered checkout permissions
 and configuration assertion failures. The nested SDK was unchanged and
 no live AD operations ran.
 
+**Configured lint cleanup, batch 54:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+10 to 9 on Linux amd64 and from 26 to 25 on Windows amd64. No new
+findings or suppressions.
+
+Linux and Windows runtimes, the legacy service, and join operations
+now pass a DC-routing owner to their discovery consumers. The owner
+holds per-domain routers, site state, and the persistence binding.
+Tests cover owner isolation, persisted state restoration, and reload
+fingerprints.
+
+Focused offline and race tests, Linux vet, and Windows amd64 test
+cross-compilation and vet for maintained packages passed. Broader
+Linux tests hit trusted-directory and Unix socket path constraints.
+The standalone root Winbind test helper still does not build on
+Windows. No native Windows tests or live AD operations ran, and the
+nested SDK was unchanged.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

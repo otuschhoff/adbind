@@ -20,7 +20,7 @@ import (
 
 // Wire transfers a started, protected domain to generation-owned forwarding,
 // cache and authentication resources. On error the caller still owns the domain.
-func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string) (reconfigure.Candidate, error) {
+func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string, routing *dcrouter.Owner) (reconfigure.Candidate, error) {
 	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy settings: %w", err)
@@ -33,7 +33,7 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string) (re
 	})
 	candidate := reconfigure.Candidate{
 		ForwardDNS: dnsForwarder(cfg, current, resolver),
-		ForwardKRB: kerberosForwarder(cfg, current),
+		ForwardKRB: kerberosForwarder(cfg, current, krb5.NewOwner(krb5.RoutingTopology{Routing: routing})),
 	}
 	var backend *ldapproxy.Backend
 	if settings.LDAP.Enabled {
@@ -92,7 +92,7 @@ func dnsForwarder(
 }
 
 func kerberosForwarder(
-	cfg *config.Config, current *domain.Domain,
+	cfg *config.Config, current *domain.Domain, kerberos *krb5.Owner,
 ) func(context.Context, []byte, string) ([]byte, string, string, error) {
 	return func(ctx context.Context, body []byte, transport string) ([]byte, string, string, error) {
 		controllers, err := current.GetKrbDCs()
@@ -105,7 +105,7 @@ func kerberosForwarder(
 				addresses = append(addresses, net.JoinHostPort(address.String(), "88"))
 			}
 		}
-		forward, err := krb5.SnapshotForwarder(map[string][]string{strings.ToUpper(cfg.Domain.DNSDomain): addresses})
+		forward, err := kerberos.SnapshotForwarder(map[string][]string{strings.ToUpper(cfg.Domain.DNSDomain): addresses})
 		if err != nil {
 			return nil, "", "", fmt.Errorf("snapshot Kerberos forwarding routes: %w", err)
 		}

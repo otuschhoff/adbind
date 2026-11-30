@@ -20,6 +20,8 @@ import (
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
+	// Routing is shared by infrastructure and every generation of the runtime.
+	Routing     *dcrouter.Owner
 	Metrics     *stats.Collector
 	CacheWriter ldapcache.Writer
 	Resolver    *dns.CachingResolver
@@ -61,6 +63,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 	}
 
 	return Config{
+		Routing:                   opts.Routing,
 		Metrics:                   opts.Metrics,
 		Resolver:                  opts.Resolver,
 		CacheWriter:               opts.CacheWriter,
@@ -136,8 +139,11 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		return nil, nil
 	}
 
+	if domainCfg.Routing == nil {
+		domainCfg.Routing = dcrouter.NewOwner()
+	}
 	if opts.DebugDCRouter {
-		dcrouter.SetDCRouterDebug(true)
+		domainCfg.Routing.SetDCRouterDebug(true)
 	}
 	// Restore may refresh site SRV records, so build the resolver first.
 	if domainCfg.Resolver == nil {
@@ -151,12 +157,12 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 			DebugLookups:         domainCfg.DebugDNSLookups,
 			DebugManager:         domainCfg.DebugDNSMgr,
 			PrimaryDomain:        domainCfg.DNSDomain,
-			Topology:             dcrouter.DNSProvider(domainCfg.DNSDomain),
+			Topology:             domainCfg.Routing.DNSProvider(domainCfg.DNSDomain),
 			BootstrapFallbackDNS: domainCfg.DNSBootstrapFallback,
 		})
 	}
 
-	restoreDNSRouting(opts.CacheWriter.State.Persistence(), domainCfg.Resolver)
+	restoreDNSRouting(domainCfg.Routing, opts.CacheWriter.State.Persistence(), domainCfg.Resolver)
 
 	d, err := New(domainCfg)
 	if err != nil {
@@ -198,6 +204,9 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if cfg.Profile() == config.WindowsProxyProfile {
 		return nil, config.ErrRuntimeUnsupported
 	}
+	if opts.Routing == nil {
+		opts.Routing = dcrouter.NewOwner()
+	}
 	if err := cfg.RequireLegacyRuntime(); err != nil {
 		return nil, fmt.Errorf("start domain infrastructure: %w", err)
 	}
@@ -227,11 +236,14 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 			DebugLookups:         opts.DebugDNSLookups,
 			DebugManager:         opts.DebugDNSMgr,
 			PrimaryDomain:        cfg.Domain.DNSDomain,
-			Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
+			Topology:             opts.Routing.DNSProvider(cfg.Domain.DNSDomain),
 			BootstrapFallbackDNS: opts.DNSBootstrapFallback,
 		})
 	}
-	restoreDNSRouting(opts.CacheWriter.State.Persistence(), resolver)
+	restoreDNSRouting(opts.Routing, opts.CacheWriter.State.Persistence(), resolver)
+	if opts.KerberosOwner == nil {
+		opts.KerberosOwner = krb5.NewOwnerWithPersistence(opts.CacheWriter.State.Persistence(), resolver, krb5.RoutingTopology{Routing: opts.Routing})
+	}
 	infrastructure := &Infrastructure{Resolver: resolver}
 	if forwarders.DNS == nil {
 		infrastructure.DNS, err = dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits, resolver)
@@ -248,34 +260,34 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	return infrastructure, nil
 }
 
-func restoreDNSRouting(stores *persist.Owner, resolver *dns.CachingResolver) {
+func restoreDNSRouting(routing *dcrouter.Owner, stores *persist.Owner, resolver *dns.CachingResolver) {
 	if stores.Active() == nil {
 		return
 	}
-	if err := dcrouter.RestoreStateFromPersist(stores, resolver); err != nil {
+	if err := routing.RestoreStateFromPersist(stores, resolver); err != nil {
 		logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", err)
 	}
 	resolver.RefreshDomainServersFromTopology()
 }
 
 func configureDomainResolvers(cfg *Config, dnsDomain string) {
+	if cfg.Routing == nil {
+		cfg.Routing = dcrouter.NewOwner()
+	}
 	if cfg.Resolver == nil {
 		cfg.Resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
 			Metrics: cfg.Metrics, NegativeTTL: cfg.NegativeDNSCacheTTL, FallbackWait: cfg.DNSFallbackWait,
 			DebugCache: cfg.DebugDNSCache, DebugLookups: cfg.DebugDNSLookups, DebugManager: cfg.DebugDNSMgr,
-			PrimaryDomain: dnsDomain, Topology: dcrouter.DNSProvider(dnsDomain),
+			PrimaryDomain: dnsDomain, Topology: cfg.Routing.DNSProvider(dnsDomain),
 			BootstrapFallbackDNS: cfg.DNSBootstrapFallback,
 		})
 	}
 	if cfg.KerberosOwner == nil {
-		cfg.KerberosOwner = krb5.NewOwnerWithPersistence(cfg.CacheWriter.State.Persistence(), cfg.Resolver)
+		cfg.KerberosOwner = krb5.NewOwnerWithPersistence(cfg.CacheWriter.State.Persistence(), cfg.Resolver, krb5.RoutingTopology{Routing: cfg.Routing})
 	}
 }
 
 func startInfrastructureKerberos(cfg *config.Config, owner *krb5.Owner, forwarders InfrastructureForwarders) (*krb5.ProxyService, error) {
-	if owner == nil {
-		owner = new(krb5.Owner)
-	}
 	if forwarders.Kerberos != nil {
 		proxy, err := owner.StartProxyServiceWithForwarder("127.0.0.1:88", cfg.ServiceLimits, forwarders.Kerberos)
 		if err != nil {
@@ -323,6 +335,7 @@ func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts Bootst
 
 // StartProtectedGeneration adopts a positively probed client in an isolated
 // routing snapshot. The optional controller supplies pinned endpoint metadata.
+// The runtime should use the same routing owner for opts and the LDAP client.
 func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient, controller dcrouter.DC) (*Domain, error) {
 	if cfg == nil {
 		return nil, errors.New("protected generation requires configuration")

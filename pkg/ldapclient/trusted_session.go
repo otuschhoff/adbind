@@ -47,7 +47,7 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	if err := ctx.Err(); err != nil {
 		return dcrouter.DC{}, fmt.Errorf("start trusted LDAP discovery: %w", err)
 	}
-	router := dcrouter.GetDomainRouter(domain)
+	router := c.routing.GetDomainRouter(domain)
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
 		return dc, nil
 	}
@@ -119,6 +119,7 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSes
 	}
 	baseDN := domaininfo.DomainToBaseDN(domain)
 	client, err := NewADClientContext(ctx, Config{
+		Routing: c.routing,
 		Metrics: c.metrics,
 		Server:  "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN,
 		DNSDomain: domain, Domain: c.domain, UseTLS: true, Trust: c.trust, Dialer: c.dialer,

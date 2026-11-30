@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
@@ -23,7 +24,9 @@ func TestWireOwnership(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
+			routing := dcrouter.NewOwner()
 			current, err := domain.New(domain.Config{
+				Routing:   routing,
 				DNSDomain: "proxy-wiring.test", KerberosPrincipal: "machine$@PROXY-WIRING.TEST",
 				KerberosKeytab: filepath.Join(dir, "unused.keytab"),
 			})
@@ -47,7 +50,7 @@ func TestWireOwnership(t *testing.T) {
 				cfg.CacheLimits.LDAPMaxEntries = -1
 			}
 
-			candidate, err := Wire(cfg, current, dir)
+			candidate, err := Wire(cfg, current, dir, routing)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
 					t.Fatalf("Wire error = %v, want %q", err, tc.wantError)

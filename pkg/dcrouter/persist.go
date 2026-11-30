@@ -43,25 +43,25 @@ type persistenceBinding struct {
 	stores *persist.Owner
 }
 
-// BindPersistence connects the shared topology registry's background writes to
+// BindPersistence connects this owner's background topology writes to
 // the runtime that owns the store. Release detaches only this binding.
-func BindPersistence(stores *persist.Owner) func() {
+func (o *Owner) BindPersistence(stores *persist.Owner) func() {
 	binding := &persistenceBinding{stores: stores}
-	registry.mu.Lock()
-	registry.persistence = binding
-	registry.mu.Unlock()
+	o.mu.Lock()
+	o.persistence = binding
+	o.mu.Unlock()
 	return func() {
-		registry.mu.Lock()
-		if registry.persistence == binding {
-			registry.persistence = nil
+		o.mu.Lock()
+		if o.persistence == binding {
+			o.persistence = nil
 		}
-		registry.mu.Unlock()
+		o.mu.Unlock()
 	}
 }
 
 // RestoreStateFromPersist hydrates dcrouter internal state from the persistent store.
 // Best-effort: it never returns an error for missing data.
-func RestoreStateFromPersist(stores *persist.Owner, resolver DiscoveryResolver) error {
+func (o *Owner) RestoreStateFromPersist(stores *persist.Owner, resolver DiscoveryResolver) error {
 	store := stores.Active()
 	if store == nil {
 		return nil
@@ -73,7 +73,7 @@ func RestoreStateFromPersist(stores *persist.Owner, resolver DiscoveryResolver) 
 		return fmt.Errorf("read persisted domain site state: %w", err)
 	}
 	if found {
-		restorePersistedRouters(routersSnapshot)
+		o.restorePersistedRouters(routersSnapshot)
 	}
 
 	var siteSnap persistedSiteState
@@ -82,14 +82,14 @@ func RestoreStateFromPersist(stores *persist.Owner, resolver DiscoveryResolver) 
 		return fmt.Errorf("read persisted controller router state: %w", err)
 	}
 	if siteFound {
-		restorePersistedSite(siteSnap, resolver)
+		o.restorePersistedSite(siteSnap, resolver)
 	}
 
 	return nil
 }
 
-func restorePersistedSite(siteSnap persistedSiteState, resolver DiscoveryResolver) {
-	sites := &registry.sites
+func (o *Owner) restorePersistedSite(siteSnap persistedSiteState, resolver DiscoveryResolver) {
+	sites := &o.sites
 	sites.mu.Lock()
 	sites.names = make(map[string]string, len(siteSnap.DomainSiteName))
 	for k, v := range siteSnap.DomainSiteName {
@@ -123,30 +123,30 @@ func restorePersistedSite(siteSnap persistedSiteState, resolver DiscoveryResolve
 	sites.mu.Unlock()
 
 	for _, domain := range domains {
-		UpdateRouterSite(domain, GetDomainRouter(domain), resolver)
+		o.UpdateRouterSite(domain, o.GetDomainRouter(domain), resolver)
 	}
 
 	logging.Infof("[DCROUTER] Restored site state from persistent cache")
 }
 
-func restorePersistedRouters(snapshots []persistedRouter) {
+func (o *Owner) restorePersistedRouters(snapshots []persistedRouter) {
 	restored := make(map[string]*Router, len(snapshots))
 	for _, snap := range snapshots {
 		domain := normalizeDomain(snap.Domain)
 		if domain == "" {
 			continue
 		}
-		r := newRouter(domain, false)
+		r := newRouter(domain, false, o)
 		r.Restore(persistedRouteState(domain, snap))
 		restored[domain] = r
 	}
 
-	registry.mu.Lock()
+	o.mu.Lock()
 	for domain, r := range restored {
-		r.InitializeDebug(registry.debugEnabled)
-		registry.routers[domain] = r
+		r.InitializeDebug(o.debugEnabled)
+		o.routers[domain] = r
 	}
-	registry.mu.Unlock()
+	o.mu.Unlock()
 
 	logging.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
 }
@@ -205,10 +205,10 @@ func persistedHostOrder(savedOrder []string, entries map[string]routeadapter.Sav
 
 // PersistStateToPersistStore stores the current dcrouter state into the persistent store.
 // Best-effort: no-op if persistence is disabled.
-func PersistStateToPersistStore() {
-	registry.mu.RLock()
-	binding := registry.persistence
-	registry.mu.RUnlock()
+func (o *Owner) PersistStateToPersistStore() {
+	o.mu.RLock()
+	binding := o.persistence
+	o.mu.RUnlock()
 	if binding == nil {
 		return
 	}
@@ -217,12 +217,12 @@ func PersistStateToPersistStore() {
 		return
 	}
 
-	registry.mu.RLock()
-	routes := make(map[string]*Router, len(registry.routers))
-	for k, v := range registry.routers {
+	o.mu.RLock()
+	routes := make(map[string]*Router, len(o.routers))
+	for k, v := range o.routers {
 		routes[k] = v
 	}
-	registry.mu.RUnlock()
+	o.mu.RUnlock()
 
 	snaps := make([]persistedRouter, 0, len(routes))
 	for domain, r := range routes {
@@ -244,7 +244,7 @@ func PersistStateToPersistStore() {
 	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Domain < snaps[j].Domain })
 	_ = store.SetJSON(dcrouterRoutersKey, snaps)
 
-	sites := &registry.sites
+	sites := &o.sites
 	sites.mu.RLock()
 	siteSnap := persistedSiteState{
 		DomainSiteName: make(map[string]string, len(sites.names)),

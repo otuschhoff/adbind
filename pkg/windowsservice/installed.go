@@ -88,10 +88,11 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if configureCacheErr != nil {
 		return nil, fmt.Errorf("configure installed DNS cache limits: %w", configureCacheErr)
 	}
+	routing := dcrouter.NewOwner()
 	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
-		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
+		Topology:             routing.DNSProvider(cfg.Domain.DNSDomain),
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
@@ -106,7 +107,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if source == nil {
 		source = func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }
 	}
-	manager := newInstalledProxyManager(cfg, opts, logger, resolver)
+	manager := newInstalledProxyManager(cfg, opts, logger, routing, resolver)
 	defer func() {
 		if err != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -150,9 +151,10 @@ func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSet
 	return cfg.WithLDAPTrust(trust), settings, nil
 }
 
-func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger, resolver *dns.CachingResolver) *reconfigure.Manager {
+func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger, routing *dcrouter.Owner, resolver *dns.CachingResolver) *reconfigure.Manager {
 	first := true
 	writer := ldapcache.Writer{State: new(ldapcache.State), Health: new(persist.HealthTracker)}
+	bootstrap := domain.BootstrapOptions{Routing: routing, CacheWriter: writer, Resolver: resolver, ExternalInfrastructure: true}
 	var manager *reconfigure.Manager
 	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 		if first {
@@ -161,7 +163,7 @@ func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger 
 			}
 		}
 		verify := opts.VerifyCredentials || !first
-		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify, writer, resolver)
+		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify, bootstrap)
 		if prepareGenerationErr != nil {
 			return prepared, prepareGenerationErr
 		}
@@ -214,7 +216,7 @@ func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir s
 	return proxy, nil
 }
 
-func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool, writer ldapcache.Writer, resolver *dns.CachingResolver) (_ reconfigure.Candidate, err error) {
+func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool, bootstrap domain.BootstrapOptions) (_ reconfigure.Candidate, err error) {
 	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("check generation credential backend: %w", credentialBackendErr)
 	}
@@ -222,9 +224,8 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 	if err != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy generation settings: %w", err)
 	}
-	domainConfig, enabled := domain.BuildConfigFromApp(cfg, domain.BootstrapOptions{
-		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback, CacheWriter: writer, Resolver: resolver,
-	})
+	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
+	domainConfig, enabled := domain.BuildConfigFromApp(cfg, bootstrap)
 	if !enabled {
 		return reconfigure.Candidate{}, errors.New("proxy requires a resolved machine principal and keytab")
 	}
@@ -252,7 +253,7 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 			return reconfigure.Candidate{}, errors.New("proxy identity could not complete a protected LDAP machine bind")
 		}
 	}
-	candidate, wireErr := proxygeneration.Wire(cfg, current, stateDirectory)
+	candidate, wireErr := proxygeneration.Wire(cfg, current, stateDirectory, bootstrap.Routing)
 	if wireErr != nil {
 		return candidate, fmt.Errorf("wire installed proxy generation: %w", wireErr)
 	}

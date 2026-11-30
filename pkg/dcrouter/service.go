@@ -10,8 +10,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-// RouterDNSProvider exposes DNS topology and endpoint health from the router registry.
+// RouterDNSProvider exposes an owner's DNS topology and endpoint health.
 type RouterDNSProvider struct {
+	owner         *Owner
 	primaryDomain string
 }
 
@@ -20,12 +21,12 @@ func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), b
 	domain := p.primaryDomain
 	matchedLength := 0
 	query = normalizeDomain(query)
-	for _, candidate := range GetKnownDomains() {
+	for _, candidate := range p.owner.GetKnownDomains() {
 		if (query == candidate || strings.HasSuffix(query, "."+candidate)) && len(candidate) > matchedLength {
 			domain, matchedLength = candidate, len(candidate)
 		}
 	}
-	router := GetDomainRouter(domain)
+	router := p.owner.GetDomainRouter(domain)
 	host := server
 	address := server
 	if parsed, _, err := net.SplitHostPort(server); err == nil {
@@ -42,7 +43,9 @@ func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), b
 	return func(err error) { router.FinishAttempt(attempt, err) }, ok
 }
 
-type routerRegistry struct {
+// Owner holds the live DC routes, site preferences and persistence binding for
+// one application runtime. Use NewOwner to create an independent instance.
+type Owner struct {
 	mu            sync.RWMutex
 	debugUpdateMu sync.Mutex // Serialize propagation after releasing mu.
 	routers       map[string]*Router
@@ -52,28 +55,31 @@ type routerRegistry struct {
 	persistence   *persistenceBinding
 }
 
-var registry = routerRegistry{
-	routers: make(map[string]*Router),
-	sites: siteState{
-		servers: make(map[string][]string),
-		names:   make(map[string]string),
-		ips:     make(map[string]string),
-	},
+// NewOwner creates empty routing state.
+func NewOwner() *Owner {
+	return &Owner{
+		routers: make(map[string]*Router),
+		sites: siteState{
+			servers: make(map[string][]string),
+			names:   make(map[string]string),
+			ips:     make(map[string]string),
+		},
+	}
 }
 
 func normalizeDomain(d string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
 }
 
-func domainLogPrefix(domain string) string {
+func (o *Owner) domainLogPrefix(domain string) string {
 	normalized := normalizeDomain(domain)
 	if normalized == "" {
 		return "[DCROUTER]"
 	}
 
-	registry.mu.RLock()
-	primary := registry.primaryDomain
-	registry.mu.RUnlock()
+	o.mu.RLock()
+	primary := o.primaryDomain
+	o.mu.RUnlock()
 
 	if primary == "" || normalized == primary {
 		return "[DCROUTER]"
@@ -83,36 +89,36 @@ func domainLogPrefix(domain string) string {
 
 // SetPrimaryDomain configures the primary AD DNS domain used for log-prefix differentiation.
 // Routers for non-primary domains (trusted domains) use [DCROUTER:<domain>] log prefix.
-func SetPrimaryDomain(dnsDomain string) {
+func (o *Owner) SetPrimaryDomain(dnsDomain string) {
 	normalized := normalizeDomain(dnsDomain)
 	if normalized == "" {
 		return
 	}
-	registry.mu.Lock()
-	defer registry.mu.Unlock()
-	if registry.primaryDomain == "" {
-		registry.primaryDomain = normalized
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.primaryDomain == "" {
+		o.primaryDomain = normalized
 	}
 }
 
 // DNSProvider returns the router-backed DNS topology provider.
-func DNSProvider(primaryDomain string) RouterDNSProvider {
-	return RouterDNSProvider{primaryDomain: normalizeDomain(primaryDomain)}
+func (o *Owner) DNSProvider(primaryDomain string) RouterDNSProvider {
+	return RouterDNSProvider{owner: o, primaryDomain: normalizeDomain(primaryDomain)}
 }
 
 // Domains returns the normalized domains with registered routers.
-func (RouterDNSProvider) Domains() []string {
-	return GetKnownDomains()
+func (p RouterDNSProvider) Domains() []string {
+	return p.owner.GetKnownDomains()
 }
 
 // DNSServers returns the DNS-capable controller addresses for domain.
-func (RouterDNSProvider) DNSServers(domain string) []string {
+func (p RouterDNSProvider) DNSServers(domain string) []string {
 	normalizedDomain := strings.TrimSuffix(strings.ToLower(domain), ".")
 	if normalizedDomain == "" {
 		return nil
 	}
 
-	router, ok := registry.lookup(normalizedDomain)
+	router, ok := p.owner.lookup(normalizedDomain)
 	if !ok || router == nil {
 		return nil
 	}
@@ -135,11 +141,11 @@ func (RouterDNSProvider) DNSServers(domain string) []string {
 
 // GetDomainRouter returns the DC router for a domain, creating one if needed.
 // Router manages domain controller selection and preference ordering per domain.
-func GetDomainRouter(dnsDomain string) *Router {
+func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 	if dnsDomain == "" {
-		registry.mu.RLock()
-		enableDebug := registry.debugEnabled
-		registry.mu.RUnlock()
+		o.mu.RLock()
+		enableDebug := o.debugEnabled
+		o.mu.RUnlock()
 
 		router := NewRouter()
 		if enableDebug {
@@ -148,15 +154,15 @@ func GetDomainRouter(dnsDomain string) *Router {
 		return router
 	}
 	key := normalizeDomain(dnsDomain)
-	registry.mu.Lock()
-	if router, ok := registry.routers[key]; ok {
-		registry.mu.Unlock()
+	o.mu.Lock()
+	if router, ok := o.routers[key]; ok {
+		o.mu.Unlock()
 		return router
 	}
-	enableDebug := registry.debugEnabled
-	router := newRouter(key, enableDebug)
-	registry.routers[key] = router
-	registry.mu.Unlock()
+	enableDebug := o.debugEnabled
+	router := newRouter(key, enableDebug, o)
+	o.routers[key] = router
+	o.mu.Unlock()
 
 	if enableDebug {
 		logging.Infof("%s Debug logging enabled for router", router.LogPrefix())
@@ -165,16 +171,16 @@ func GetDomainRouter(dnsDomain string) *Router {
 }
 
 // SetDCRouterDebug enables or disables debug logging for all DC routers.
-func SetDCRouterDebug(enabled bool) {
-	registry.debugUpdateMu.Lock()
-	defer registry.debugUpdateMu.Unlock()
-	registry.mu.Lock()
-	registry.debugEnabled = enabled
-	routes := make([]*Router, 0, len(registry.routers))
-	for _, router := range registry.routers {
+func (o *Owner) SetDCRouterDebug(enabled bool) {
+	o.debugUpdateMu.Lock()
+	defer o.debugUpdateMu.Unlock()
+	o.mu.Lock()
+	o.debugEnabled = enabled
+	routes := make([]*Router, 0, len(o.routers))
+	for _, router := range o.routers {
 		routes = append(routes, router)
 	}
-	registry.mu.Unlock()
+	o.mu.Unlock()
 
 	// Enable debug on any existing routers
 	for _, router := range routes {
@@ -182,7 +188,7 @@ func SetDCRouterDebug(enabled bool) {
 	}
 
 	if enabled {
-		logging.Infof("[DCROUTER] Global debug enabled (further routers created will have debug enabled)")
+		logging.Infof("[DCROUTER] Debug enabled (further routers in this runtime will have debug enabled)")
 	}
 }
 
@@ -192,20 +198,20 @@ func SetDCRouterDebug(enabled bool) {
 // currently marked (for example due to transient role-probing limits), this
 // falls back to LDAP-enabled DCs so krb5 configuration generation can still use
 // discovered domain controllers.
-func GetKRBServersForDomain(dnsDomain string) []string {
+func (o *Owner) GetKRBServersForDomain(dnsDomain string) []string {
 	normalizedDomain := strings.TrimSuffix(strings.ToLower(dnsDomain), ".")
 	if normalizedDomain == "" {
 		return nil
 	}
 
-	router, ok := registry.lookup(normalizedDomain)
+	router, ok := o.lookup(normalizedDomain)
 	if !ok || router == nil {
 		return nil
 	}
 
 	dcs := router.GetAllDCsWithRole(DCRoleKRB)
 	if len(dcs) == 0 {
-		logging.Warnf("%s GetKRBServersForDomain: no KRB-marked DCs for %s, falling back to LDAP-marked DCs", domainLogPrefix(normalizedDomain), normalizedDomain)
+		logging.Warnf("%s GetKRBServersForDomain: no KRB-marked DCs for %s, falling back to LDAP-marked DCs", o.domainLogPrefix(normalizedDomain), normalizedDomain)
 		dcs = router.GetAllDCsWithRole(DCRoleLDAP)
 	}
 	servers := make([]string, 0, len(dcs))
@@ -226,21 +232,21 @@ func GetKRBServersForDomain(dnsDomain string) []string {
 }
 
 // GetKnownDomains returns discovered domains currently tracked by dcrouter.
-func GetKnownDomains() []string {
-	registry.mu.RLock()
-	defer registry.mu.RUnlock()
+func (o *Owner) GetKnownDomains() []string {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
 
-	domains := make([]string, 0, len(registry.routers))
-	for domain := range registry.routers {
+	domains := make([]string, 0, len(o.routers))
+	for domain := range o.routers {
 		domains = append(domains, domain)
 	}
 	sort.Strings(domains)
 	return domains
 }
 
-func (r *routerRegistry) lookup(domain string) (*Router, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	router, ok := r.routers[domain]
+func (o *Owner) lookup(domain string) (*Router, bool) {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	router, ok := o.routers[domain]
 	return router, ok
 }

@@ -16,8 +16,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
-	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
@@ -49,7 +49,13 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	}
 	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	opts.Source = checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(path, override, runtimeTopology), checkRisk)
+	opts.Routing = dcrouter.NewOwner()
+	if bootstrap.DebugDCRouter {
+		opts.Routing.SetDCRouterDebug(true)
+	}
+	opts.Source = checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(path, override, func() any {
+		return runtimeTopology(opts.Routing)
+	}), checkRisk)
 	initial, err := opts.Source(runCtx)
 	if err != nil {
 		return fmt.Errorf("validate Linux runtime input: %w", err)
@@ -62,7 +68,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	bootstrap.ExternalInfrastructure = true
 	opts.Factory = func(engine *linuxEngine) reconfigure.Prepare {
 		bootstrap.Resolver = engine.resolver
-		bootstrap.KerberosOwner = krb5.NewOwnerWithPersistence(engine.stores, engine.resolver)
+		bootstrap.Routing = engine.routing
 		template.Metrics = engine.metrics
 		bootstrap.Metrics = engine.metrics
 		template.CacheWriter.Health = engine.persistenceHealth

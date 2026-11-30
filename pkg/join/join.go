@@ -42,6 +42,8 @@ const (
 
 // Options contains administrator and target-file inputs for a host join.
 type Options struct {
+	// Routing is optional; a standalone join owns its discovery state.
+	Routing          *dcrouter.Owner
 	Domain           string
 	AdminUser        string
 	AdminPassword    string
@@ -85,8 +87,13 @@ type joinOperationDependencies struct {
 
 // Run joins a host using the supplied administrative credentials and publishes owned machine artifacts.
 func Run(ctx context.Context, opts Options) (*Result, error) {
+	if opts.Routing == nil {
+		opts.Routing = dcrouter.NewOwner()
+	}
+	opts.Routing.SetDCRouterDebug(opts.Verbose)
+	kerberos := krb5.NewOwner(krb5.RoutingTopology{Routing: opts.Routing})
 	return runJoinOperation(ctx, opts, joinOperationDependencies{
-		nil, krb5.BuildDirectKrb5ConfFromTopology,
+		nil, kerberos.BuildDirectKrb5ConfFromTopology,
 		verifyCandidateTGT, verifyProtectedComputerIdentity, beginJoinTransaction,
 	})
 }
@@ -233,20 +240,20 @@ func prepareJoinOptions(ctx context.Context, opts Options) (*resolvedOptions, st
 }
 
 func discoverJoinServer(ctx context.Context, resolved *resolvedOptions, dependencies joinOperationDependencies) (string, string, error) {
-	dcrouter.SetPrimaryDomain(resolved.Domain)
+	resolved.routing.SetPrimaryDomain(resolved.Domain)
 	if resolved.resolver == nil {
-		resolved.resolver = newJoinResolver(resolved.Domain)
+		resolved.resolver = newJoinResolver(resolved.routing, resolved.Domain)
 	}
 	discover := dependencies.discover
 	if discover == nil {
 		discover = func(ctx context.Context, domain string) error {
-			return dcrouter.DiscoverDomainContext(ctx, domain, resolved.resolver)
+			return resolved.routing.DiscoverDomainContext(ctx, domain, resolved.resolver)
 		}
 	}
 	if discoverErr := discover(ctx, resolved.Domain); discoverErr != nil {
 		return "", "", fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
 	}
-	return chooseLDAPServer(resolved.Domain, resolved.LDAPServer)
+	return chooseLDAPServer(resolved.routing, resolved.Domain, resolved.LDAPServer)
 }
 
 func lookupJoinAccount(directory operationDirectory, resolved *resolvedOptions, binding *keytabutil.JoinIdentity, verbose bool) (string, string, *ldap.Entry, error) {
@@ -419,6 +426,7 @@ func publishJoinArtifacts(ctx context.Context, tx *joinTransaction, resolved *re
 }
 
 type resolvedOptions struct {
+	routing           *dcrouter.Owner
 	Domain            string
 	Realm             string
 	AdminPassword     string
@@ -495,7 +503,11 @@ func resolveOptionsContext(ctx context.Context, opts Options, readHostname func(
 		return nil, err
 	}
 
-	domain, resolver, err := resolveJoinDomain(ctx, hostname, domain)
+	routing := opts.Routing
+	if routing == nil {
+		routing = dcrouter.NewOwner()
+	}
+	domain, resolver, err := resolveJoinDomain(ctx, routing, hostname, domain)
 	if err != nil {
 		return nil, err
 	}
@@ -553,16 +565,17 @@ func resolveOptionsContext(ctx context.Context, opts Options, readHostname func(
 		KeytabPrincipals:  buildKeytabPrincipals(computerShort, fqdn),
 		Verbose:           opts.Verbose,
 		resolver:          resolver,
+		routing:           routing,
 	}, nil
 }
 
-func resolveJoinDomain(ctx context.Context, hostname, domain string) (string, *dns.CachingResolver, error) {
+func resolveJoinDomain(ctx context.Context, routing *dcrouter.Owner, hostname, domain string) (string, *dns.CachingResolver, error) {
 	var resolver *dns.CachingResolver
 	if domain == "" {
 		domain = detectDomainFromHostname(hostname)
 	}
 	if domain == "" {
-		resolver = newJoinResolver("")
+		resolver = newJoinResolver(routing, "")
 		domain = detectDomainFromReverseDNSContext(ctx, resolver)
 	}
 	if err := ctx.Err(); err != nil {
@@ -577,11 +590,11 @@ func resolveJoinDomain(ctx context.Context, hostname, domain string) (string, *d
 	return domain, resolver, nil
 }
 
-func chooseLDAPServer(domain string, configured string) (string, string, error) {
+func chooseLDAPServer(routing *dcrouter.Owner, domain, configured string) (string, string, error) {
 	if strings.TrimSpace(configured) != "" {
 		return normalizeLDAPURL(configured)
 	}
-	router := dcrouter.GetDomainRouter(domain)
+	router := routing.GetDomainRouter(domain)
 	dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
 	if !ok || strings.TrimSpace(dc.FQDN) == "" {
 		return "", "", fmt.Errorf("no LDAP domain controller discovered for %s", domain)
@@ -1232,11 +1245,11 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) (retErr err
 	return syncJoinDirectory(dir)
 }
 
-func newJoinResolver(primaryDomain string) *dns.CachingResolver {
+func newJoinResolver(routing *dcrouter.Owner, primaryDomain string) *dns.CachingResolver {
 	return dns.NewResolverWithOptions(dns.ResolverOptions{
 		NegativeTTL:   60 * time.Minute,
 		FallbackWait:  20 * time.Millisecond,
 		PrimaryDomain: primaryDomain,
-		Topology:      dcrouter.DNSProvider(primaryDomain),
+		Topology:      routing.DNSProvider(primaryDomain),
 	})
 }

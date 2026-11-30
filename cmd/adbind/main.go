@@ -374,7 +374,6 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	writer := ldapcache.Writer{State: cacheState, Health: health}
 	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache, writer) {
 		defer closeLegacyCache(logger, stores)
-		defer dcrouter.BindPersistence(stores)()
 	}
 
 	statsStop := make(chan struct{})
@@ -454,9 +453,13 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		return err
 	}
 	records := new(logging.RecordRegistry)
-	kerberos := krb5.NewOwnerWithPersistence(writer.State.Persistence(), nil)
+	routing := dcrouter.NewOwner()
+	routing.SetDCRouterDebug(opts.debugDCRouter)
+	defer routing.BindPersistence(writer.State.Persistence())()
+	kerberos := krb5.NewOwnerWithPersistence(writer.State.Persistence(), nil, krb5.RoutingTopology{Routing: routing})
 	defer shutdownLegacyKerberos(kerberos)
 	ldapConfig := ldapclient.Config{
+		Routing:                  routing,
 		Metrics:                  metrics,
 		CacheWriter:              writer,
 		KerberosOwner:            kerberos,
@@ -486,6 +489,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		AllowAnonymousRootBind:   opts.anonymousRootBind,
 	}
 	bootstrapOptions := domain.BootstrapOptions{
+		Routing:                routing,
 		Metrics:                metrics,
 		CacheWriter:            writer,
 		KerberosOwner:          kerberos,
@@ -588,7 +592,7 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 		if next.Kerberos != nil && opts.gssapiSPN != "" {
 			next.Kerberos.ServiceSPN = opts.gssapiSPN
 		}
-	}, runtimeTopology)
+	}, func() any { return runtimeTopology(ldapConfig.Routing) })
 	deferredHandler.SetHandler(manager)
 	if opts.observeAddr != "" {
 		stop, statsStartObserverErr := startLegacyObserver(runCtx, opts.observeAddr, manager, srv, requests, ldapConfig.Metrics)
@@ -597,7 +601,7 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 		}
 		defer stopLegacyObserver(logger, stop)
 	}
-	return runLegacyReconciliation(runCtx, cfg, logger, hostOwner, manager, source, stopSocket, errCh, ldapConfig.Resolver)
+	return runLegacyReconciliation(runCtx, cfg, logger, hostOwner, manager, source, stopSocket, errCh, ldapConfig)
 }
 
 func (opts *linuxCommandOptions) logLegacyCacheDebugging(logger *logging.Logger) {
@@ -631,7 +635,7 @@ func stopLegacyObserver(logger *logging.Logger, stop func() error) {
 	}
 }
 
-func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, source reconfigure.Source, stopSocket func(), errCh <-chan error, resolver *dns.CachingResolver) error {
+func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, source reconfigure.Source, stopSocket func(), errCh <-chan error, ldapConfig *ldapclient.Config) error {
 	reloadCtx, cancelReload := context.WithCancel(runCtx)
 	var reloadDone chan struct{}
 	defer func() {
@@ -647,7 +651,7 @@ func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger 
 		}
 		restoreLegacyHostConfiguration(ctx, hostOwner, logger, cfg.HostIntegration.SSH)
 	}()
-	if err := loadLegacyGeneration(runCtx, cfg, logger, manager, source, resolver); err != nil {
+	if err := loadLegacyGeneration(runCtx, cfg, logger, manager, source, ldapConfig); err != nil {
 		return err
 	}
 	hup := make(chan os.Signal, 1)
@@ -699,9 +703,9 @@ func relayLegacyReloads(ctx context.Context, hup <-chan os.Signal, reload chan<-
 	}
 }
 
-func loadLegacyGeneration(runCtx context.Context, cfg *config.Config, logger *logging.Logger, manager *reconfigure.Manager, source reconfigure.Source, resolver *dns.CachingResolver) error {
+func loadLegacyGeneration(runCtx context.Context, cfg *config.Config, logger *logging.Logger, manager *reconfigure.Manager, source reconfigure.Source, ldapConfig *ldapclient.Config) error {
 	discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
-	if dcrouterDiscoverDomainContextErr := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain, resolver); dcrouterDiscoverDomainContextErr != nil {
+	if dcrouterDiscoverDomainContextErr := ldapConfig.Routing.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain, ldapConfig.Resolver); dcrouterDiscoverDomainContextErr != nil {
 		logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", dcrouterDiscoverDomainContextErr)
 	}
 	cancelDiscovery()

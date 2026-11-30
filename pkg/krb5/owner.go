@@ -10,7 +10,7 @@ import (
 
 // Owner scopes Kerberos topology, the reusable service, and legacy proxy
 // listener state to one application or standalone consumer. Its zero value
-// uses the standard DC router.
+// has no discovered routes.
 type Owner struct {
 	stores      *persist.Owner
 	topology    topology
@@ -20,15 +20,15 @@ type Owner struct {
 }
 
 // NewOwnerWithPersistence uses the runtime cache for display-only ticket metadata.
-func NewOwnerWithPersistence(stores *persist.Owner, resolver *dns.CachingResolver) *Owner {
-	o := &Owner{stores: stores}
+func NewOwnerWithPersistence(stores *persist.Owner, resolver *dns.CachingResolver, provider TopologyProvider) *Owner {
+	o := &Owner{stores: stores, topology: topology{provider: provider}}
 	if resolver != nil {
 		o.topology.resolver = resolver
 	}
 	return o
 }
 
-// NewOwner uses provider for KDC routing, or the standard DC router if nil.
+// NewOwner uses provider for KDC routing.
 func NewOwner(provider TopologyProvider) *Owner {
 	return &Owner{topology: topology{provider: provider}}
 }

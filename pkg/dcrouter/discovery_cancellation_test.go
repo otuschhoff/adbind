@@ -9,14 +9,15 @@ import (
 )
 
 func TestDiscoveryCompatibilityFallbackRetainsExistingPolicy(t *testing.T) {
+	routing := NewOwner()
 	cause := errors.New("fixture SRV lookup failure")
 	for _, test := range []struct {
 		name   string
 		lookup func(string, DiscoveryResolver) (string, error)
 		want   string
 	}{
-		{"ldap", DiscoverDCWithResolver, "ldap://compatibility.invalid:389"},
-		{"kerberos", DiscoverKDCWithResolver, "compatibility.invalid:88"},
+		{"ldap", routing.DiscoverDCWithResolver, "ldap://compatibility.invalid:389"},
+		{"kerberos", routing.DiscoverKDCWithResolver, "compatibility.invalid:88"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			value, err := test.lookup("compatibility.invalid", &failedDiscoveryResolver{err: cause})
@@ -29,7 +30,7 @@ func TestDiscoveryCompatibilityFallbackRetainsExistingPolicy(t *testing.T) {
 			}
 		})
 	}
-	value, err := discoverDCWithResolverContext(t.Context(), "compatibility.invalid", &failedDiscoveryResolver{})
+	value, err := routing.discoverDCWithResolverContext(t.Context(), "compatibility.invalid", &failedDiscoveryResolver{})
 	if value != "ldap://compatibility.invalid:389" || err != nil {
 		t.Fatalf("empty successful LDAP answer changed its direct-domain fallback: %q %v", value, err)
 	}
@@ -39,21 +40,22 @@ func TestDiscoveryCancellationAfterResolverReturn(t *testing.T) {
 	for _, role := range []string{"ldap", "kerberos"} {
 		for _, lookupError := range []error{nil, errors.New("resolver failure after cancellation")} {
 			t.Run(role+"/"+roleErrorLabel(lookupError), func(t *testing.T) {
+				routing := NewOwner()
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				resolver := &failedDiscoveryResolver{
 					records: []*net.SRV{{Target: "dc.cancelled-discovery.invalid.", Port: 389}},
 					err:     lookupError, afterLookup: cancel,
 				}
-				lookup := discoverDCWithResolverContext
+				lookup := routing.discoverDCWithResolverContext
 				if role == "kerberos" {
-					lookup = discoverKDCWithResolverContext
+					lookup = routing.discoverKDCWithResolverContext
 				}
 				value, err := lookup(ctx, "cancelled-discovery.invalid", resolver)
 				if value != "" || !errors.Is(err, context.Canceled) || resolver.calls != 1 {
 					t.Fatalf("cancelled resolver result adopted: value=%q err=%v calls=%d", value, err, resolver.calls)
 				}
-				if dcs := GetDomainRouter("cancelled-discovery.invalid").GetAllDCs(); len(dcs) != 0 {
+				if dcs := routing.GetDomainRouter("cancelled-discovery.invalid").GetAllDCs(); len(dcs) != 0 {
 					t.Fatalf("cancelled discovery published topology: %+v", dcs)
 				}
 			})

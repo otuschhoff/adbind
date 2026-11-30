@@ -57,6 +57,7 @@ const (
 )
 
 type linuxRuntimeOptions struct {
+	Routing                                               *dcrouter.Owner
 	StateDirectory, ObserveAddress, RecordSocketDirectory string
 	Source                                                reconfigure.Source
 	Factory                                               func(*linuxEngine) reconfigure.Prepare
@@ -108,6 +109,7 @@ type linuxEngine struct {
 	logger            *logging.Logger
 	restore           func() error
 	stores            *persist.Owner
+	routing           *dcrouter.Owner
 	releaseTopology   func()
 	resolver          *dns.CachingResolver
 	persistenceHealth *persist.HealthTracker
@@ -146,10 +148,14 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	health := new(persist.HealthTracker)
 	stores := new(persist.Owner)
+	if opts.Routing == nil {
+		opts.Routing = dcrouter.NewOwner()
+	}
 	engine := &linuxEngine{
 		cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
 		persistenceHealth: health,
 		stores:            stores,
+		routing:           opts.Routing,
 		ldapCache:         ldapcache.NewState(stores),
 		metrics:           stats.NewCollector(health, stores.Active),
 		watchDone:         make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1),
@@ -292,12 +298,12 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		Persistence:          engine.stores,
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
-		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
+		Topology:             engine.routing.DNSProvider(cfg.Domain.DNSDomain),
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 	})
-	engine.releaseTopology = dcrouter.BindPersistence(engine.stores)
-	if dcrouterRestoreStateFromPersistErr := dcrouter.RestoreStateFromPersist(engine.stores, engine.resolver); dcrouterRestoreStateFromPersistErr != nil {
+	engine.releaseTopology = engine.routing.BindPersistence(engine.stores)
+	if dcrouterRestoreStateFromPersistErr := engine.routing.RestoreStateFromPersist(engine.stores, engine.resolver); dcrouterRestoreStateFromPersistErr != nil {
 		return fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)
 	}
 	if opts.FlushLDAP {
@@ -671,7 +677,7 @@ func (engine *linuxEngine) watchGenerations(cfg *config.Config, opts linuxRuntim
 	go func() {
 		defer close(engine.watchDone)
 		discovery, cancel := context.WithTimeout(engine.ctx, cfg.ServiceLimits.WithDefaults().RequestTimeout)
-		if err := dcrouter.DiscoverDomainContext(discovery, cfg.Domain.DNSDomain, engine.resolver); err != nil && engine.ctx.Err() == nil {
+		if err := engine.routing.DiscoverDomainContext(discovery, cfg.Domain.DNSDomain, engine.resolver); err != nil && engine.ctx.Err() == nil {
 			engine.logger.Warn("Domain discovery unavailable; local listeners remain running with degraded readiness")
 		}
 		cancel()
@@ -805,7 +811,7 @@ func (engine *linuxEngine) infrastructureReadiness() (bool, bool) {
 			kerberosReady = false
 		}
 	}
-	return dnsReady, kerberosReady && dcrouter.GetDomainRouter(engine.cfg.Domain.DNSDomain).RouteHealth(dcrouter.DCRoleKRB).Status == dcrouter.HealthHealthy
+	return dnsReady, kerberosReady && engine.routing.GetDomainRouter(engine.cfg.Domain.DNSDomain).RouteHealth(dcrouter.DCRoleKRB).Status == dcrouter.HealthHealthy
 }
 
 func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {

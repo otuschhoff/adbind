@@ -28,7 +28,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 		return
 	}
 
-	router := dcrouter.GetDomainRouter(targetDomain)
+	router := c.routing.GetDomainRouter(targetDomain)
 	var fireOnce sync.Once
 
 	tryPrefetchTrustedLdap := func(trigger string) {
@@ -65,7 +65,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 
 	go func() {
 		defer wg.Done()
-		if err := discovery.EnsureDomainDiscovered(targetDomain, c.resolver); err != nil {
+		if err := discovery.EnsureDomainDiscovered(c.routing, targetDomain, c.resolver); err != nil {
 			logging.Infof("[TRUST-WARMUP] DiscoverDomain failed for %s: %v", targetDomain, err)
 		}
 		tryPrefetchTrustedLdap("DiscoverDomain completion")

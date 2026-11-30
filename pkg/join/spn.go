@@ -279,9 +279,10 @@ func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joi
 	}
 	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
 
-	dcrouter.SetPrimaryDomain(resolved.Domain)
-	resolver := newJoinResolver(resolved.Domain)
-	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain, resolver); err != nil {
+	routing := dcrouter.NewOwner()
+	routing.SetPrimaryDomain(resolved.Domain)
+	resolver := newJoinResolver(routing, resolved.Domain)
+	if err := routing.DiscoverDomainContext(ctx, resolved.Domain, resolver); err != nil {
 		return nil, "", fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
 
@@ -289,7 +290,7 @@ func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joi
 	if ldapCandidate == "" {
 		ldapCandidate = strings.TrimSpace(resolved.ConfigLDAPServer)
 	}
-	ldapURL, ldapHost, err := chooseLDAPServer(resolved.Domain, ldapCandidate)
+	ldapURL, ldapHost, err := chooseLDAPServer(routing, resolved.Domain, ldapCandidate)
 	if err != nil {
 		return nil, "", err
 	}

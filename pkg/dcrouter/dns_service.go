@@ -46,30 +46,30 @@ func ResolveDCIPs(host string) ([]string, error) {
 // DiscoverDC attempts to discover a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
-func DiscoverDC(dnsDomain string, resolver DiscoveryResolver) (string, error) {
-	return DiscoverDCWithResolver(dnsDomain, resolver)
+func (o *Owner) DiscoverDC(dnsDomain string, resolver DiscoveryResolver) (string, error) {
+	return o.DiscoverDCWithResolver(dnsDomain, resolver)
 }
 
 // GetDC is a convenience function that discovers a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // This is equivalent to DiscoverDC and is the recommended API for new code.
-func GetDC(dnsDomain string, resolver DiscoveryResolver) (string, error) {
-	return DiscoverDCWithResolver(dnsDomain, resolver)
+func (o *Owner) GetDC(dnsDomain string, resolver DiscoveryResolver) (string, error) {
+	return o.DiscoverDCWithResolver(dnsDomain, resolver)
 }
 
 // DiscoverDCWithResolver attempts to discover a domain controller using the provided resolver.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // After successful SRV discovery for the resolver's PrimaryDomain, discovery
 // updates its default lookup domain if it exposes a setter or a tier manager.
-func DiscoverDCWithResolver(dnsDomain string, resolver DiscoveryResolver) (string, error) {
-	server, err := discoverDCWithResolverContext(context.Background(), dnsDomain, resolver)
+func (o *Owner) DiscoverDCWithResolver(dnsDomain string, resolver DiscoveryResolver) (string, error) {
+	server, err := o.discoverDCWithResolverContext(context.Background(), dnsDomain, resolver)
 	if server != "" && err != nil {
 		return server, nil //nolint:nilerr // Preserve the legacy best-effort fallback; context-aware discovery retains the cause.
 	}
 	return server, err
 }
 
-func discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
+func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
 		return "", fmt.Errorf("domain name required for LDAP discovery")
@@ -103,13 +103,13 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 
 	setPrimaryLookupDomain(resolver, dnsDomain)
 
-	router := GetDomainRouter(dnsDomain)
+	router := o.GetDomainRouter(dnsDomain)
 	resolve := func(host string) ([]string, error) { return resolver.LookupHost(ctx, host) }
 	UpdateDomainSRV(router, addrs, resolve, resolver)
 	if err := markLDAPCandidates(ctx, router, addrs); err != nil {
 		return "", err
 	}
-	if err := updateLDAPDiscoverySite(ctx, dnsDomain, resolver, router); err != nil {
+	if err := o.updateLDAPDiscoverySite(ctx, dnsDomain, resolver, router); err != nil {
 		return "", err
 	}
 
@@ -123,8 +123,8 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
 }
 
-func updateLDAPDiscoverySite(ctx context.Context, domain string, resolver DiscoveryResolver, router *Router) error {
-	site := GetDomainSite(domain)
+func (o *Owner) updateLDAPDiscoverySite(ctx context.Context, domain string, resolver DiscoveryResolver, router *Router) error {
+	site := o.GetDomainSite(domain)
 	if site == "" {
 		return nil
 	}
@@ -177,21 +177,21 @@ func markLDAPCandidates(ctx context.Context, router *Router, addrs []*net.SRV) e
 // DiscoverKDC attempts to discover a Kerberos KDC via DNS SRV records.
 // It queries for _kerberos._tcp.dc._msdcs.DOMAIN SRV records and returns the first available KDC.
 // KEPT IN DCROUTER: Domain-context specific KDC discovery for the target domain.
-func DiscoverKDC(dnsDomain string, resolver DiscoveryResolver) (string, error) {
-	return DiscoverKDCWithResolver(dnsDomain, resolver)
+func (o *Owner) DiscoverKDC(dnsDomain string, resolver DiscoveryResolver) (string, error) {
+	return o.DiscoverKDCWithResolver(dnsDomain, resolver)
 }
 
 // DiscoverKDCWithResolver performs KDC discovery using the provided DNS resolver.
 // KEPT IN DCROUTER: Domain-context specific KDC discovery for the target domain.
-func DiscoverKDCWithResolver(dnsDomain string, resolver DiscoveryResolver) (string, error) {
-	server, err := discoverKDCWithResolverContext(context.Background(), dnsDomain, resolver)
+func (o *Owner) DiscoverKDCWithResolver(dnsDomain string, resolver DiscoveryResolver) (string, error) {
+	server, err := o.discoverKDCWithResolverContext(context.Background(), dnsDomain, resolver)
 	if server != "" && err != nil {
 		return server, nil //nolint:nilerr // Preserve the legacy best-effort fallback; context-aware discovery retains the cause.
 	}
 	return server, err
 }
 
-func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
+func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
 		return "", fmt.Errorf("domain name required for KDC discovery")
@@ -231,7 +231,7 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 	}
 
 	// Mark all discovered KDCs as KRB-capable
-	router := GetDomainRouter(dnsDomain)
+	router := o.GetDomainRouter(dnsDomain)
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
@@ -303,39 +303,40 @@ func uniqueSRVRecords(records []*net.SRV) []*net.SRV {
 // This combines DiscoverDC (for LDAP) and DiscoverKDC (for Kerberos) to build
 // a complete picture of domain infrastructure capabilities.
 // Both discoveries run in parallel to optimize performance.
-func DiscoverDomain(dnsDomain string, resolver *dns.CachingResolver) error {
-	return DiscoverDomainContext(context.Background(), dnsDomain, resolver)
+func (o *Owner) DiscoverDomain(dnsDomain string, resolver *dns.CachingResolver) error {
+	return o.DiscoverDomainContext(context.Background(), dnsDomain, resolver)
 }
 
 // DiscoverDomainContext refreshes the LDAP and Kerberos topology for a domain.
-func DiscoverDomainContext(ctx context.Context, domain string, resolver *dns.CachingResolver) error {
+func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolver *dns.CachingResolver) error {
 	domain = normalizeDomain(domain)
 	if domain == "" {
 		return fmt.Errorf("domain name required for discovery")
 	}
 	if resolver == nil {
-		resolver = dns.NewResolverWithOptions(dns.ResolverOptions{PrimaryDomain: domain, Topology: DNSProvider(domain)})
+		resolver = dns.NewResolverWithOptions(dns.ResolverOptions{PrimaryDomain: domain, Topology: o.DNSProvider(domain)})
 	}
-	err := GetDomainRouter(domain).Discover(ctx, func(ctx context.Context) error {
+	router := o.GetDomainRouter(domain)
+	err := router.Discover(ctx, func(ctx context.Context) error {
 		queries := []string{"_ldap._tcp.dc._msdcs." + domain, "_kerberos._tcp.dc._msdcs." + domain, "_kerberos._tcp." + domain}
-		if site := GetDomainSite(domain); site != "" {
+		if site := o.GetDomainSite(domain); site != "" {
 			queries = append(queries, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, domain))
 		}
 		hosts := make([]string, 0)
-		for _, dc := range GetDomainRouter(domain).GetAllDCs() {
+		for _, dc := range router.GetAllDCs() {
 			hosts = append(hosts, dc.FQDN)
 		}
 		resolver.InvalidateDiscoveryRecords(queries, hosts)
 		var ldapErr, krbErr error
 		var workers sync.WaitGroup
 		workers.Add(2)
-		go func() { defer workers.Done(); _, ldapErr = discoverDCWithResolverContext(ctx, domain, resolver) }()
-		go func() { defer workers.Done(); _, krbErr = discoverKDCWithResolverContext(ctx, domain, resolver) }()
+		go func() { defer workers.Done(); _, ldapErr = o.discoverDCWithResolverContext(ctx, domain, resolver) }()
+		go func() { defer workers.Done(); _, krbErr = o.discoverKDCWithResolverContext(ctx, domain, resolver) }()
 		workers.Wait()
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		PersistStateToPersistStore()
+		o.PersistStateToPersistStore()
 		return errors.Join(ldapErr, krbErr)
 	})
 	if err != nil {

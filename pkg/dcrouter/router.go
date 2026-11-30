@@ -86,13 +86,12 @@ const (
 )
 
 // NewRouter creates an empty domain-controller router.
-func NewRouter() *Router { return newRouter("", false) }
+func NewRouter() *Router { return newRouter("", false, nil) }
 
-func newRouter(domain string, enabled bool) *Router {
-	return router.NewRouter(router.Options{
+func newRouter(domain string, enabled bool, owner *Owner) *Router {
+	opts := router.Options{
 		Domain: domain, Debug: enabled, Classify: ClassifyError,
-		Resolve: ResolveDCIPs, Persist: PersistStateToPersistStore,
-		LogPrefix: domainLogPrefix, Log: func(level, format string, args ...any) {
+		Resolve: ResolveDCIPs, Log: func(level, format string, args ...any) {
 			switch level {
 			case "debug":
 				logging.Debugf(format, args...)
@@ -102,7 +101,12 @@ func newRouter(domain string, enabled bool) *Router {
 				logging.Infof(format, args...)
 			}
 		},
-	})
+	}
+	if owner != nil {
+		opts.Persist = owner.PersistStateToPersistStore
+		opts.LogPrefix = owner.domainLogPrefix
+	}
+	return router.NewRouter(opts)
 }
 
 func roleName(role DCRole) string {

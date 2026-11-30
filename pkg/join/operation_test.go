@@ -20,6 +20,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 )
 
 func TestSPNDeleteThroughOperationDirectory(t *testing.T) {
@@ -333,7 +334,7 @@ func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 	defer cancel()
 	begin := time.Now()
-	err = verifyCandidateTGT(ctx, &resolvedOptions{Domain: "example.com", ComputerPrincipal: "HOST1$@EXAMPLE.COM"},
+	err = verifyCandidateTGT(ctx, &resolvedOptions{Domain: "example.com", ComputerPrincipal: "HOST1$@EXAMPLE.COM", routing: dcrouter.NewOwner()},
 		filepath.Join(tx.dir, "candidate.keytab"), listener.Addr().String())
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(begin) > time.Second {
 		t.Fatal("candidate TGT ignored command deadline or leaked a retry", err)

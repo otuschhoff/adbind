@@ -38,11 +38,11 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 	}
 
 	go func() {
-		if err := discovery.EnsureDomainDiscovered(joinedDomain, c.resolver); err != nil {
+		if err := discovery.EnsureDomainDiscovered(c.routing, joinedDomain, c.resolver); err != nil {
 			logging.Infof("[JOIN-WARMUP] DiscoverDomain failed for %s: %v", joinedDomain, err)
 		}
 
-		router := dcrouter.GetDomainRouter(joinedDomain)
+		router := c.routing.GetDomainRouter(joinedDomain)
 		ldapDCs := router.GetAllDCsWithRole(dcrouter.DCRoleLDAP)
 		if len(ldapDCs) == 0 {
 			return
