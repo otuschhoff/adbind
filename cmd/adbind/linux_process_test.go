@@ -52,6 +52,7 @@ func TestLinuxActivationExecHelper(t *testing.T) {
 		env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, "ADBIND_L02_") })
 	}
 	syscall.CloseOnExec(fd)
+	// #nosec G204 -- exec the fixture's inherited executable without changing its PID
 	if err := syscall.Exec("/proc/self/fd/"+strconv.Itoa(fd), args, env); err != nil {
 		t.Fatal(err)
 	}

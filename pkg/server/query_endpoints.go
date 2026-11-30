@@ -266,7 +266,10 @@ func (item *queryListener) prepare(activated map[string]net.Listener) error {
 		return item.adopt(activated)
 	}
 	if endpoint.Legacy {
-		if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0o755); err != nil {
+		// Clients outside the owner/group need to traverse the parent to reach
+		// the legacy socket. Mode 0755 permits listing and traversal, not writes
+		// by those clients. Preflight validates the parent chain; recheck it here.
+		if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0o755); err != nil { // #nosec G301 -- preserve legacy socket access
 			return fmt.Errorf("create legacy query endpoint directory: %w", err)
 		}
 		if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {

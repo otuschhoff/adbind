@@ -1124,6 +1124,37 @@ Focused credential tests, race tests, vet, and Windows amd64 test
 cross-compilation passed. The nested SDK was unchanged and no live AD
 operations ran.
 
+**Configured lint cleanup, batch 58: accepted compatibility exception.**
+The direct-bind legacy Winbind endpoint keeps automatic parent creation
+with mode `0755` (subject to umask). This permits clients outside the
+directory owner/group to list and traverse the parent, but not write to it.
+The parent chain is checked before and after creation. The socket itself
+keeps its separate `0666` mode; that mode does not bypass directory traversal
+checks. Explicit endpoints still require operator-provisioned parents
+when not socket-activated.
+
+The rule-specific `G301` annotation applies only to the legacy directory
+creation call in `pkg/server/query_endpoints.go`, not to the socket file or
+other permission checks. Revisit the exception if legacy auto-creation is
+retired or the supported client access policy changes.
+
+Uncapped lint, excluding variable `gomoddirectives` reports, went from
+6 to 5 on Linux amd64 and stayed at 22 on Windows amd64. Only the
+acknowledged report was removed. Focused query endpoint and planning
+link tests passed.
+
+**Configured lint cleanup, batch 59: accepted test-only exceptions.**
+The Linux process fixture uses `exec` on the inherited executable
+descriptor to preserve the PID for socket activation and signal tests
+(`G204`). The syslog fixture deliberately supplies `InsecureSkipVerify`
+to verify that the constructor rejects it (`G402`). Each annotation
+applies only to its test site. Test coverage and production behavior
+are unchanged.
+
+Uncapped lint, excluding variable `gomoddirectives` reports, went from
+5 to 3 on Linux amd64 and from 22 to 21 on Windows amd64. No new
+reports appeared. Focused handoff, syslog, and planning link tests passed.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified
