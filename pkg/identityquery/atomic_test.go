@@ -18,11 +18,15 @@ func TestAtomicProjectionSharesFenceAndRetriesWholeRead(t *testing.T) {
 			backend.revision.Add(1)
 		}
 	}
-	opens, attempts := 0, 0
+	opens, fences, attempts := 0, 0, 0
 	open := service.scopes[0].Open
 	service.scopes[0].Open = func(ctx context.Context) (Backend, func() error) {
 		opens++
-		return open(ctx)
+		backend, fence := open(ctx)
+		return backend, func() error {
+			fences++
+			return fence()
+		}
 	}
 	var escaped context.Context
 	err := service.Atomic(t.Context(), func(ctx context.Context) error {
@@ -31,14 +35,17 @@ func TestAtomicProjectionSharesFenceAndRetriesWholeRead(t *testing.T) {
 		if _, err := service.UserByName(ctx, "alice"); err != nil {
 			return err
 		}
-		if _, err := service.GroupByGID(ctx, 2002); err != nil {
+		return service.Atomic(ctx, func(ctx context.Context) error {
+			if _, err := service.GroupByGID(ctx, 2002); err != nil {
+				return err
+			}
+			_, err := service.NetbiosName(ctx, "")
 			return err
-		}
-		_, err := service.NetbiosName(ctx, "")
-		return err
+		})
 	})
-	if err != nil || attempts != 2 || opens != 2 {
-		t.Fatalf("atomic projection did not retry once with one view per attempt: attempts=%d opens=%d err=%v", attempts, opens, err)
+	if err != nil || attempts != 2 || opens != 2 || fences != 2 {
+		t.Fatalf("atomic projection: attempts=%d opens=%d fences=%d err=%v; want two attempts and one fence per attempt",
+			attempts, opens, fences, err)
 	}
 	if _, err := service.UserByName(escaped, "alice"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("escaped atomic context remained usable: %v", err)

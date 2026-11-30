@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -478,6 +479,9 @@ func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
 func (h *Handler) getUserByNameTimed(username string) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
 	var dur domain.CallDurations
 	user, err := h.lookupUserByName(username, &dur)
+	if user == nil && err == nil {
+		err = errors.New("user lookup returned no record")
+	}
 	return user, dur.Cache, dur.LDAP, err
 }
 
@@ -566,6 +570,9 @@ func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error
 func (h *Handler) getGroupByNameTimed(groupname string) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
 	var dur domain.CallDurations
 	group, err := h.lookupGroupByName(groupname, &dur)
+	if group == nil && err == nil {
+		err = errors.New("group lookup returned no record")
+	}
 	return group, dur.Cache, dur.LDAP, err
 }
 

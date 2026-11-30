@@ -17,6 +17,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
@@ -59,6 +60,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	cfg = initial.Config
 	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
 	bootstrap.ExternalInfrastructure = true
+	bootstrap.KerberosOwner = new(krb5.Owner)
 	opts.Factory = func(engine *linuxEngine) reconfigure.Prepare {
 		template.Metrics = engine.metrics
 		bootstrap.Metrics = engine.metrics

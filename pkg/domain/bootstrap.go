@@ -26,6 +26,7 @@ type BootstrapOptions struct {
 	// MachineService is borrowed from the composition root across all domains
 	// and protected LDAP variants within the same application generation.
 	MachineService         *krb5.Service
+	KerberosOwner          *krb5.Owner
 	DebugLDAP              bool
 	Records                *logging.RecordRegistry
 	DebugKrb5              bool
@@ -62,6 +63,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		Metrics:                   opts.Metrics,
 		CacheWriter:               opts.CacheWriter,
 		MachineService:            opts.MachineService,
+		KerberosOwner:             opts.KerberosOwner,
 		CredentialBackend:         cfg.CredentialBackend(),
 		ServiceLimits:             cfg.ServiceLimits,
 		WatchedDNLimit:            cfg.CacheLimits.WatchedDNLimit,
@@ -236,15 +238,29 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if err != nil {
 		logging.Warnf("[DOMAIN] DNS proxy unavailable: %v", err)
 	}
-	if forwarders.Kerberos == nil {
-		infrastructure.Kerberos, err = krb5.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
-	} else {
-		infrastructure.Kerberos, err = krb5.StartProxyServiceWithForwarder("127.0.0.1:88", cfg.ServiceLimits, forwarders.Kerberos)
-	}
+	infrastructure.Kerberos, err = startInfrastructureKerberos(cfg, opts.KerberosOwner, forwarders)
 	if err != nil {
 		logging.Warnf("[DOMAIN] Kerberos proxy unavailable: %v", err)
 	}
 	return infrastructure, nil
+}
+
+func startInfrastructureKerberos(cfg *config.Config, owner *krb5.Owner, forwarders InfrastructureForwarders) (*krb5.ProxyService, error) {
+	if owner == nil {
+		owner = new(krb5.Owner)
+	}
+	if forwarders.Kerberos != nil {
+		proxy, err := owner.StartProxyServiceWithForwarder("127.0.0.1:88", cfg.ServiceLimits, forwarders.Kerberos)
+		if err != nil {
+			return nil, fmt.Errorf("start Kerberos proxy with forwarder: %w", err)
+		}
+		return proxy, nil
+	}
+	proxy, err := owner.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
+	if err != nil {
+		return nil, fmt.Errorf("start Kerberos proxy: %w", err)
+	}
+	return proxy, nil
 }
 
 // Close stops each non-nil service and joins any shutdown errors.

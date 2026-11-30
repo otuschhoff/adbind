@@ -27,16 +27,18 @@ func restrictContextKDCs(config *krbconfig.Config) {
 
 // NewContextService creates a bounded operation-owned Kerberos service.
 func NewContextService(ctx context.Context, cfg Config, kdcOverride string) *Service {
-	ctx, cancel := context.WithTimeout(ctx, kdcRequestTimeout)
-	return newOwnedService(ctx, cancel, cfg, kdcOverride)
+	return new(Owner).NewContextService(ctx, cfg, kdcOverride)
 }
 
-func newOwnedService(ctx context.Context, cancel context.CancelFunc, cfg Config, kdcOverride string) *Service {
-	service := &Service{
-		cache: NewMemoryClientCache(), config: NewConfigBuilder(), ticketCache: NewTicketCache(),
-		cacheKeys:    make(map[string]string),
-		operationCtx: ctx, operationCancel: cancel, kdcOverride: kdcOverride,
-	}
+// NewContextService creates a bounded operation-owned service using this owner's topology.
+func (o *Owner) NewContextService(ctx context.Context, cfg Config, kdcOverride string) *Service {
+	ctx, cancel := context.WithTimeout(ctx, kdcRequestTimeout)
+	return o.newOwnedService(ctx, cancel, cfg, kdcOverride)
+}
+
+func (o *Owner) newOwnedService(ctx context.Context, cancel context.CancelFunc, cfg Config, kdcOverride string) *Service {
+	service := newService(o.topology)
+	service.operationCtx, service.operationCancel, service.kdcOverride = ctx, cancel, kdcOverride
 	service.Prepare(cfg)
 	return service
 }
@@ -79,6 +81,7 @@ type contextKDCTransport struct {
 	ctx       context.Context
 	override  string
 	homeRealm string
+	topology  topology
 }
 
 type leasedKDCTransport struct {
@@ -86,6 +89,7 @@ type leasedKDCTransport struct {
 	ctx       context.Context
 	override  string
 	homeRealm string
+	topology  topology
 }
 
 func (transport *leasedKDCTransport) setContext(ctx context.Context) {
@@ -115,7 +119,7 @@ func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Res
 		closeErr := request.Body.Close()
 		return nil, errors.Join(fmt.Errorf("kerberos client operation requires a lease"), closeErr)
 	}
-	return (contextKDCTransport{ctx: ctx, override: transport.override, homeRealm: transport.homeRealm}).RoundTrip(request)
+	return (contextKDCTransport{ctx: ctx, override: transport.override, homeRealm: transport.homeRealm, topology: transport.topology}).RoundTrip(request)
 }
 
 // RoundTrip forwards a Kerberos request through the operation KDC context.
@@ -125,15 +129,15 @@ func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Res
 		if transport.homeRealm != "" && !strings.EqualFold(realm, transport.homeRealm) {
 			override = ""
 		}
-		return kdcCandidatesContext(ctx, realm, override)
-	}, kdcTransportOptions())
+		return transport.topology.kdcCandidates(ctx, realm, override)
+	}, transport.topology.transportOptions())
 	if err != nil {
 		return response, fmt.Errorf("forward Kerberos proxy request: %w", err)
 	}
 	return response, nil
 }
 
-func kdcCandidatesContext(ctx context.Context, realm, override string) ([]string, error) {
+func (t topology) kdcCandidates(ctx context.Context, realm, override string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("discover Kerberos KDC candidates: %w", err)
 	}
@@ -141,7 +145,7 @@ func kdcCandidatesContext(ctx context.Context, realm, override string) ([]string
 		return []string{normalizeKDCAddress(override)}, nil
 	}
 	domain := strings.ToLower(strings.TrimSuffix(realm, "."))
-	controllers := krbServersForDomain(domain)
+	controllers := t.servers(domain)
 	candidates := make([]string, 0, len(controllers))
 	for _, controller := range controllers {
 		candidates = append(candidates, normalizeKDCAddress(controller))

@@ -41,9 +41,11 @@ func (s *Service) SubIDRanges(ctx context.Context, name string) (subidranges.Rec
 			return empty, failure(Unsupported, errors.New("subordinate ID provider/checkpoint not configured for every selected domain"))
 		}
 	}
-	result, err := execute(ctx, s, func(view session) (subidranges.Record, error) {
+	var out queryResult[subidranges.Record]
+	err = out.execute(ctx, s, func(view session) (subidranges.Record, error) {
 		return s.lookupSubIDs(ctx, view, name)
 	})
+	result := out.value
 	if err != nil && CodeOf(err) != NotFound {
 		return empty, err
 	}

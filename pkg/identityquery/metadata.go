@@ -31,7 +31,8 @@ type DomainInfo struct {
 // ComputerName returns the selected scope's configured NetBIOS computer name.
 // It returns Unsupported if the scope does not supply one.
 func (s *Service) ComputerName(ctx context.Context, selector string) (string, error) {
-	return execute(ctx, s, func(session) (string, error) {
+	var out queryResult[string]
+	err := out.execute(ctx, s, func(session) (string, error) {
 		index, err := s.selectDomain(selector)
 		if err != nil {
 			return "", err
@@ -48,18 +49,21 @@ func (s *Service) ComputerName(ctx context.Context, selector string) (string, er
 		}
 		return name, nil
 	})
+	return out.value, err
 }
 
 // DomainInfo returns metadata for a configured DNS name or alias, matched
 // without regard to case. The selector may be empty for a single-scope service.
 func (s *Service) DomainInfo(ctx context.Context, selector string) (DomainInfo, error) {
-	return execute(ctx, s, func(view session) (DomainInfo, error) {
+	var out queryResult[DomainInfo]
+	err := out.execute(ctx, s, func(view session) (DomainInfo, error) {
 		index, err := s.selectDomain(selector)
 		if err != nil {
 			return DomainInfo{}, err
 		}
 		return s.domainInfo(view, index)
 	})
+	return out.value, err
 }
 
 func (s *Service) domainInfo(view session, index int) (DomainInfo, error) {
@@ -88,7 +92,8 @@ func (s *Service) DomainBySID(ctx context.Context, sid string) (DomainInfo, erro
 	if err != nil {
 		return DomainInfo{}, failure(InvalidRequest, err)
 	}
-	return execute(ctx, s, func(view session) (DomainInfo, error) {
+	var out queryResult[DomainInfo]
+	queryErr := out.execute(ctx, s, func(view session) (DomainInfo, error) {
 		match, err := one(s.all(), func(index int) (DomainInfo, error) {
 			info, err := s.domainInfo(view, index)
 			if err == nil && info.SID != canonical {
@@ -98,6 +103,7 @@ func (s *Service) DomainBySID(ctx context.Context, sid string) (DomainInfo, erro
 		})
 		return match.value, err
 	})
+	return out.value, queryErr
 }
 
 func validNetbiosName(name string) error {
@@ -108,7 +114,8 @@ func validNetbiosName(name string) error {
 }
 
 func (s *Service) metadata(ctx context.Context, selector string, sid bool, query func(Backend) (string, error)) (string, error) {
-	return execute(ctx, s, func(view session) (string, error) {
+	var out queryResult[string]
+	err := out.execute(ctx, s, func(view session) (string, error) {
 		index, err := s.selectDomain(selector)
 		if err != nil {
 			return "", err
@@ -125,6 +132,7 @@ func (s *Service) metadata(ctx context.Context, selector string, sid bool, query
 		}
 		return value, nil
 	})
+	return out.value, err
 }
 
 // NetbiosName returns the validated NetBIOS name reported by the selected

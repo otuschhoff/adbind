@@ -8,8 +8,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/kerberos"
 )
 
-func TestSDKCredentialsCannotReconfigureDefaultService(t *testing.T) {
-	defaultOwner := DefaultService()
+func TestSDKCredentialsCannotReconfigureAppService(t *testing.T) {
+	app := new(Owner)
+	defaultOwner := app.Service()
+	cleanupGenerationService(t, defaultOwner)
 	before, configured := defaultOwner.getClientConfig()
 	active := defaultOwner.getActiveClient()
 	owner, err := kerberos.New(kerberos.Options{
@@ -29,7 +31,7 @@ func TestSDKCredentialsCannotReconfigureDefaultService(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, stillConfigured := defaultOwner.getClientConfig()
-	if DefaultService() != defaultOwner || before != after || configured != stillConfigured || active != defaultOwner.getActiveClient() {
+	if app.Service() != defaultOwner || before != after || configured != stillConfigured || active != defaultOwner.getActiveClient() {
 		t.Fatal("SDK construction/use/shutdown changed the daemon default service")
 	}
 }

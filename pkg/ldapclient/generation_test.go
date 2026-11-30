@@ -106,7 +106,28 @@ func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 	if service, _, err := machineServiceForBind(t.Context(), Config{}); service != nil || err == nil {
 		t.Fatal("incomplete standalone identity accepted")
 	}
-	if (&ADClient{}).credentialService() != krb5.DefaultService() {
-		t.Fatal("legacy default credential adapter changed")
+}
+
+func TestWarmupServiceOwnership(t *testing.T) {
+	cfg := Config{KerberosKeytab: "machine.keytab", KerberosPrincipal: "MACHINE$@EXAMPLE.TEST"}
+	var standalone, other, borrowed, isolated ADClient
+	standalone.prepareWarmupService(cfg)
+	t.Cleanup(standalone.Close)
+	other.prepareWarmupService(cfg)
+	t.Cleanup(other.Close)
+	if standalone.credentialService() == nil || standalone.credentialService() == other.credentialService() {
+		t.Fatal("standalone clients did not get independent credential services")
+	}
+	cfg.KerberosOwner = new(krb5.Owner)
+	t.Cleanup(cfg.KerberosOwner.Service().Close)
+	borrowed.prepareWarmupService(cfg)
+	t.Cleanup(borrowed.Close)
+	if borrowed.credentialService() != cfg.KerberosOwner.Service() || borrowed.ownsWarmupService {
+		t.Fatal("application client did not borrow its owner's service")
+	}
+	cfg.Isolated = true
+	isolated.prepareWarmupService(cfg)
+	if isolated.credentialService() != nil {
+		t.Fatal("isolated client borrowed the reusable application service")
 	}
 }

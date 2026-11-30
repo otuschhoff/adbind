@@ -107,6 +107,9 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, erro
 	targetRealm := strings.ToUpper(targetDomain)
 
 	krb5Service := c.credentialService()
+	if krb5Service == nil {
+		return "", fmt.Errorf("LDAP Kerberos warmup requires a credential service")
+	}
 
 	crossRealmSPN := fmt.Sprintf("krbtgt/%s", targetRealm)
 	crossRealmTGT := fmt.Sprintf("%s@%s", crossRealmSPN, joinedRealm)

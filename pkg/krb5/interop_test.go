@@ -88,15 +88,14 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 		t.Fatal("designated realm KDC discovery failed")
 	}
 	provider := testTopologyProvider{servers: map[string][]string{domain: hosts}}
-	SetTopologyProvider(provider)
-	t.Cleanup(func() { SetTopologyProvider(nil) })
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
 	cacheAPI, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{MaxClients: 2, TTL: time.Minute, Now: func() time.Time { return time.Unix(0, clock.Load()) }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{cache: cacheAPI, config: NewConfigBuilder(), ticketCache: NewTicketCache()}
+	service := NewOwner(provider).Service()
+	service.cache = cacheAPI
 	cfg := Config{Principal: principal, Keytab: path, DNSDomain: domain}
 	service.Prepare(cfg)
 	t.Cleanup(func() {

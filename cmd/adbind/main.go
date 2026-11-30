@@ -324,7 +324,6 @@ func (opts *linuxCommandOptions) runSharedRuntime(cmd *cobra.Command, cfg *confi
 }
 
 func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
-	defer shutdownLegacyKerberos()
 	if opts.flushCache {
 		opts.flushLDAPCache = true
 		opts.flushDNSCache = true
@@ -386,10 +385,10 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback, metrics, ldapcache.Writer{Health: health})
 }
 
-func shutdownLegacyKerberos() {
+func shutdownLegacyKerberos(owner *krb5.Owner) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := krb5.DefaultService().Shutdown(ctx); err != nil {
+	if err := owner.Service().Shutdown(ctx); err != nil {
 		log.Printf("Kerberos resource drain failed: %v", err)
 	}
 }
@@ -451,9 +450,12 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		return err
 	}
 	records := new(logging.RecordRegistry)
+	kerberos := new(krb5.Owner)
+	defer shutdownLegacyKerberos(kerberos)
 	ldapConfig := ldapclient.Config{
 		Metrics:                  metrics,
 		CacheWriter:              writer,
+		KerberosOwner:            kerberos,
 		Server:                   cfg.LDAP.Server,
 		BindDN:                   cfg.LDAP.BindDN,
 		BindPassword:             cfg.LDAP.BindPassword,
@@ -482,6 +484,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 	bootstrapOptions := domain.BootstrapOptions{
 		Metrics:                metrics,
 		CacheWriter:            writer,
+		KerberosOwner:          kerberos,
 		DebugLDAP:              opts.debugLDAP,
 		Records:                records,
 		DebugKrb5:              opts.debugKrb5,

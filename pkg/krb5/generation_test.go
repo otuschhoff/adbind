@@ -45,9 +45,11 @@ func cleanupGenerationService(t *testing.T, owner *Service) {
 
 func TestGenerationMachineServiceSharesOneCredentialCacheAndClosesIndependently(t *testing.T) {
 	cfg, peer := generationFixture(t)
-	defaultOwner := DefaultService()
+	kerberos := NewOwner(testTopologyProvider{servers: map[string][]string{"example.test": {peer.KDC}}})
+	defaultOwner := kerberos.Service()
+	cleanupGenerationService(t, defaultOwner)
 	before, configured := defaultOwner.getClientConfig()
-	owner, err := NewMachineService(credentialbackend.Keytab, cfg, peer.KDC)
+	owner, err := kerberos.NewMachineService(credentialbackend.Keytab, cfg, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +111,7 @@ func TestGenerationMachineServiceSharesOneCredentialCacheAndClosesIndependently(
 	}
 	second.Release()
 	after, stillConfigured := defaultOwner.getClientConfig()
-	if before != after || configured != stillConfigured || DefaultService() != defaultOwner || peer.ASRequests.Load() != 2 {
+	if before != after || configured != stillConfigured || kerberos.Service() != defaultOwner || peer.ASRequests.Load() != 2 {
 		t.Fatal("generation adoption reconfigured default owner or repeated AS", peer.ASRequests.Load())
 	}
 }

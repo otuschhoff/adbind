@@ -39,6 +39,7 @@ type Config struct {
 	Metrics           *stats.Collector
 	CacheWriter       ldapcache.Writer
 	MachineService    *krb5.Service
+	KerberosOwner     *krb5.Owner
 	CredentialBackend credentialbackend.Kind
 	ServiceLimits     netutil.Limits
 	DNSDomain         string
@@ -230,6 +231,9 @@ func New(cfg Config) (*Domain, error) {
 		return nil, fmt.Errorf("failed to derive base DN for %s", dnsDomain)
 	}
 
+	if cfg.KerberosOwner == nil {
+		cfg.KerberosOwner = new(krb5.Owner)
+	}
 	d := &Domain{domainState: &domainState{
 		dnsDomain:          dnsDomain,
 		baseDN:             baseDN,
@@ -254,7 +258,7 @@ func New(cfg Config) (*Domain, error) {
 	d.machineService = cfg.MachineService
 	d.idx.metrics = cfg.Metrics
 	if d.machineService == nil {
-		service, err := krb5.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
+		service, err := cfg.KerberosOwner.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
 		if err != nil {
 			return nil, fmt.Errorf("initialize machine credential service: %w", err)
 		}
@@ -537,7 +541,7 @@ func (d *Domain) startKRBInfrastructureLocked(cfg Config) error {
 		return nil
 	}
 
-	svc, err := krb5.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
+	svc, err := cfg.KerberosOwner.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
 	if err != nil {
 		logging.Infof("[DOMAIN] KRB5 proxy service disabled: %v", err)
 		return nil
@@ -871,6 +875,7 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 		CacheWriter:               cfg.CacheWriter,
 		Dialer:                    DirectoryDialer{dc: dc},
 		MachineService:            d.machineService,
+		KerberosOwner:             cfg.KerberosOwner,
 		Server:                    server,
 		ProxySearch:               cfg.LDAPProxyReads,
 		BaseDN:                    d.baseDN,

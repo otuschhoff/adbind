@@ -418,6 +418,60 @@ func TestRevisionFencesRetryOnlyOnceAndCheckAbsence(t *testing.T) {
 	}
 }
 
+func TestQueryResultPublishesOnlyAcceptedAttempt(t *testing.T) {
+	t.Parallel()
+
+	backend := fixtureBackend()
+	service := serviceFor(t, backend)
+	type projection struct{ attempt int }
+	var out queryResult[projection]
+	attempts, fences := 0, 0
+	service.scopes[0].Open = func(context.Context) (Backend, func() error) {
+		return backend, func() error {
+			fences++
+			if out.value != (projection{}) {
+				t.Fatalf("result published before fence %d: %+v", fences, out.value)
+			}
+			if fences == 1 {
+				return ldapattr.ErrIdentityChanged
+			}
+			return nil
+		}
+	}
+	err := out.execute(t.Context(), service, func(session) (projection, error) {
+		attempts++
+		return projection{attempt: attempts}, nil
+	})
+	if err != nil || out.value.attempt != 2 || attempts != 2 || fences != 2 {
+		t.Fatalf("result = %+v, attempts = %d, fences = %d, err = %v; want second attempt", out.value, attempts, fences, err)
+	}
+}
+
+func TestQueryResultRetryDoesNotPublishOnNotFound(t *testing.T) {
+	t.Parallel()
+
+	backend := fixtureBackend()
+	service := serviceFor(t, backend)
+	attempts, fences := 0, 0
+	service.scopes[0].Open = func(context.Context) (Backend, func() error) {
+		return backend, func() error {
+			fences++
+			return nil
+		}
+	}
+	var out queryResult[[]string]
+	err := out.execute(t.Context(), service, func(session) ([]string, error) {
+		attempts++
+		if attempts == 1 {
+			return []string{"stale"}, ldapattr.ErrIdentityChanged
+		}
+		return []string{"partial"}, ldapattr.ErrIdentityNotFound
+	})
+	if out.value != nil || attempts != 2 || fences != 1 || !errors.Is(err, ldapattr.ErrIdentityNotFound) {
+		t.Fatalf("result = %v, attempts = %d, fences = %d, err = %v; want fenced absence", out.value, attempts, fences, err)
+	}
+}
+
 func TestMetadataDoesNotRequirePOSIX(t *testing.T) {
 	b := fixtureBackend()
 	s := serviceFor(t, b)
@@ -592,7 +646,7 @@ func TestFinalFenceCancellationAndConcurrentReadOwnership(t *testing.T) {
 	owner.Open = func(ctx context.Context) (Backend, func() error) {
 		scoped := *b
 		scoped.ctx = ctx
-		return &scoped, func() error { cancel(); return nil }
+		return &scoped, func() error { cancel(); return ldapattr.ErrIdentityChanged }
 	}
 	fenced, err := New([]Scope{owner})
 	if err != nil {

@@ -44,8 +44,7 @@ func TestLiveADSealedReadOnly(t *testing.T) {
 	}
 	sort.Slice(records, func(a, b int) bool { return records[a].Priority < records[b].Priority })
 	host := strings.TrimSuffix(records[0].Target, ".")
-	SetTopologyProvider(testTopologyProvider{servers: map[string][]string{domain: {host}}})
-	t.Cleanup(func() { SetTopologyProvider(nil) })
+	owner := NewOwner(testTopologyProvider{servers: map[string][]string{domain: {host}}})
 	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")})
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +55,7 @@ func TestLiveADSealedReadOnly(t *testing.T) {
 	}
 	for _, useTLS := range []bool{false, true} {
 		t.Run(map[bool]string{false: "gss_seal", true: "tls_gss_seal"}[useTLS], func(t *testing.T) {
-			service := NewContextService(ctx, Config{Principal: principal, Keytab: path, DNSDomain: domain}, host)
+			service := owner.NewContextService(ctx, Config{Principal: principal, Keytab: path, DNSDomain: domain}, host)
 			defer service.Close()
 			spn := "ldap/" + host + "@" + strings.ToUpper(domain)
 			adapter, err := service.GetGSSAPIClient(spn)

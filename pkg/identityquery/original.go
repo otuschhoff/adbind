@@ -63,13 +63,15 @@ func (s *Service) originalRecord(ctx context.Context, qualified string, kind Kin
 		}
 		return user.DN, user.SID, nil
 	}
-	group, err := execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+	var out queryResult[*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		group, _, err := s.groupName(view, qualified)
 		return group, err
 	})
 	if err != nil {
 		return "", "", err
 	}
+	group := out.value
 	return group.DN, group.SID, nil
 }
 

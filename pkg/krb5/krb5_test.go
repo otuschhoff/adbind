@@ -474,14 +474,10 @@ func (p testTopologyProvider) KnownDomains() []string {
 }
 
 func TestServiceKDCCandidatesUseTopologyProvider(t *testing.T) {
-	SetTopologyProvider(testTopologyProvider{servers: map[string][]string{
+	s := NewOwner(testTopologyProvider{servers: map[string][]string{
 		"example.com": {"dc2.example.com", "dc1.example.com"},
-	}})
-	t.Cleanup(func() {
-		SetTopologyProvider(nil)
-	})
-
-	s := &Service{}
+	}}).Service()
+	t.Cleanup(s.Close)
 	candidates := s.kdcCandidatesForRealm("EXAMPLE.COM", "")
 	want := []string{"dc2.example.com:88", "dc1.example.com:88"}
 	if !reflect.DeepEqual(candidates, want) {

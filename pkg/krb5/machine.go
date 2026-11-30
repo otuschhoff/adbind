@@ -19,6 +19,11 @@ type MachineSecurityContext interface {
 // NewMachineService owns one application generation's shared SDK credential
 // cache. Operations supply their own contexts; Shutdown owns the final drain.
 func NewMachineService(backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
+	return new(Owner).NewMachineService(backend, cfg, kdcOverride)
+}
+
+// NewMachineService creates a generation-owned service using this owner's topology.
+func (o *Owner) NewMachineService(backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
 	if err := credentialbackend.RequireAvailable(backend); err != nil {
 		return nil, fmt.Errorf("create machine credential service: %w", err)
 	}
@@ -26,7 +31,7 @@ func NewMachineService(backend credentialbackend.Kind, cfg Config, kdcOverride s
 		return nil, errors.New("keytab machine credentials require a keytab and principal")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return newOwnedService(ctx, cancel, cfg, kdcOverride), nil
+	return o.newOwnedService(ctx, cancel, cfg, kdcOverride), nil
 }
 
 // ValidateMachineConfig prevents a borrowed owner from silently authenticating
@@ -45,13 +50,18 @@ func (s *Service) ValidateMachineConfig(cfg Config, kdcOverride string) error {
 // NewMachineContextService creates an operation-owned credential service.
 // Unsupported backends are rejected before any credentials are acquired.
 func NewMachineContextService(ctx context.Context, backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
+	return new(Owner).NewMachineContextService(ctx, backend, cfg, kdcOverride)
+}
+
+// NewMachineContextService creates a bounded machine service using this owner's topology.
+func (o *Owner) NewMachineContextService(ctx context.Context, backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
 	if err := credentialbackend.RequireAvailable(backend); err != nil {
 		return nil, fmt.Errorf("create operation-scoped machine credential service: %w", err)
 	}
 	if cfg.Keytab == "" || cfg.Principal == "" {
 		return nil, errors.New("keytab machine credentials require a keytab and principal")
 	}
-	return NewContextService(ctx, cfg, kdcOverride), nil
+	return o.NewContextService(ctx, cfg, kdcOverride), nil
 }
 
 // MachineSecurityContext creates a machine LDAP security context for spn.

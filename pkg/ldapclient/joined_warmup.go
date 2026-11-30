@@ -33,6 +33,9 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 	}
 
 	krb5Service := c.credentialService()
+	if krb5Service == nil {
+		return
+	}
 
 	go func() {
 		if err := discovery.EnsureDomainDiscovered(joinedDomain); err != nil {

@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	credential "github.com/otuschhoff/adbind/ad/compat/credential"
@@ -29,6 +28,7 @@ type ServiceOptions struct {
 
 // Service owns Kerberos configuration, client caching, and ticket operations.
 type Service struct {
+	topology                                     topology
 	mu                                           sync.Mutex
 	cache                                        ClientCache
 	config                                       ConfigBuilder
@@ -50,34 +50,11 @@ type Service struct {
 	closed                                       bool
 }
 
-var processDefaults = struct {
-	serviceOnce  sync.Once
-	service      Service
-	providers    providerRegistry
-	proxyRunning atomic.Bool
-}{
-	providers: providerRegistry{
-		topology:  defaultTopologyProvider{},
-		discovery: defaultDiscoveryProvider{},
-	},
-}
-
-// DefaultService returns the process-wide Kerberos service.
-func DefaultService() *Service {
-	processDefaults.serviceOnce.Do(func() {
-		processDefaults.service.cache = NewMemoryClientCache()
-		processDefaults.service.config = NewConfigBuilder()
-		processDefaults.service.ticketCache = NewTicketCache()
-		processDefaults.service.cacheKeys = make(map[string]string)
-	})
-	return &processDefaults.service
-}
-
-// PrepareDefaultService configures and returns the process-wide service.
-func PrepareDefaultService(cfg Config) *Service {
-	value := DefaultService()
-	value.Prepare(cfg)
-	return value
+func newService(routes topology) *Service {
+	return &Service{
+		topology: routes, cache: NewMemoryClientCache(), config: NewConfigBuilder(),
+		ticketCache: NewTicketCache(), cacheKeys: make(map[string]string),
+	}
 }
 
 // Prepare applies client identity and diagnostic configuration to the service.
@@ -266,7 +243,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 		return nil, false, err
 	}
 	lease, cached, err := cache.acquireEpoch(ctx, cacheKey, epoch, func(work context.Context) (*client.Client, *clientControl, error) {
-		return authenticateCachedClient(work, cfg.Keytab, username, realm, override, digest, krbconf)
+		return s.topology.authenticateCachedClient(work, cfg.Keytab, username, realm, override, digest, krbconf)
 	})
 	if err != nil {
 		return lease, cached, err
@@ -296,7 +273,7 @@ func clientKeytabDigest(path string) ([32]byte, error) {
 	return digest, nil
 }
 
-func authenticateCachedClient(ctx context.Context, path, username, realm, override string, digest [32]byte, krbconf *krbconfig.Config) (*client.Client, *clientControl, error) {
+func (t topology) authenticateCachedClient(ctx context.Context, path, username, realm, override string, digest [32]byte, krbconf *krbconfig.Config) (*client.Client, *clientControl, error) {
 	ownedKeytab, err := keytabcompat.Load(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to load owned keytab: %w", err)
@@ -311,7 +288,7 @@ func authenticateCachedClient(ctx context.Context, path, username, realm, overri
 	if actual != digest {
 		return nil, nil, fmt.Errorf("keytab replaced during client creation: %w", context.Canceled)
 	}
-	transport := &leasedKDCTransport{ctx: ctx, override: override, homeRealm: realm}
+	transport := &leasedKDCTransport{ctx: ctx, override: override, homeRealm: realm, topology: t}
 	value, control, authErr := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
 	if authErr != nil {
 		authErr = fmt.Errorf("authenticate managed Kerberos client: %w", authErr)
@@ -514,7 +491,7 @@ func (s *Service) kdcCandidatesForRealm(realm, kdcAddr string) []string {
 	}
 	add(kdcAddr)
 	if domain := strings.ToLower(strings.TrimSuffix(realm, ".")); domain != "" {
-		for _, host := range krbServersForDomain(domain) {
+		for _, host := range s.topology.servers(domain) {
 			add(host)
 		}
 	}

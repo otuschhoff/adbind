@@ -151,6 +151,10 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 }
 
 func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool), enumeration *identityquery.EnumerationAccounting) reconfigure.Prepare {
+	if options.KerberosOwner == nil {
+		options.KerberosOwner = new(krb5.Owner)
+	}
+	template.KerberosOwner = options.KerberosOwner
 	setup := reloadGeneration{
 		template: template, options: options, infrastructure: infrastructure, owner: owner,
 		logDuration: logDuration, logStats: logStats, statsInterval: statsInterval,
@@ -244,7 +248,7 @@ func findReloadLDAPController(router *dcrouter.Router, host string) (dcrouter.DC
 func prepareReloadMachine(cfg *config.Config, ldapConfig *ldapclient.Config, generationOptions *domain.BootstrapOptions) (func() error, error) {
 	closeMachine := func() error { return nil }
 	if !ldapConfig.AllowAnonymousRootBind {
-		service, err := krb5.NewMachineService(ldapConfig.CredentialBackend, krb5.Config{
+		service, err := ldapConfig.KerberosOwner.NewMachineService(ldapConfig.CredentialBackend, krb5.Config{
 			Metrics: ldapConfig.Metrics,
 			Keytab:  ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
 			ServiceSPN: ldapConfig.KerberosServiceSPN, DNSDomain: ldapConfig.DNSDomain, Domain: ldapConfig.Domain,
@@ -342,7 +346,7 @@ func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Co
 			routes[strings.ToUpper(name)] = candidates
 		}
 	}
-	forwardKRB, err := krb5.SnapshotForwarder(routes)
+	forwardKRB, err := g.options.KerberosOwner.SnapshotForwarder(routes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("prepare reload Kerberos forwarder: %w", err)
 	}
