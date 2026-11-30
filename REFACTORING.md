@@ -937,6 +937,30 @@ a separate decision. Any later SSPI adoption must preserve the existing
 socket, wire request, generation and proof checks; migrating Windows join
 requires a separate contract and phase.
 
+**SSPI offline parity baseline (pre-adoption).** The existing TLS and GSS
+seal pipe fixtures pin the same-socket directory proof, including exact
+search bounds and projection, the critical valueless domain-scope control,
+and one physical dial. The machine reply now exercises a mixed-case SAM
+and an optioned GUID sibling, with literal expectations for raw-order GUID
+hex and the canonical SID. Direct proof fixtures distinguish workstation
+and server trust from disabled and normal-user flags and verify that
+changing the recorded SID retires authority with a pinned-host protection
+error, in addition to the existing GUID replacement check.
+
+An optioned-only required attribute cannot supply SSPI proof. A valid exact
+attribute with an optioned sibling can, but the SDK decoder rejects the
+unprojected row as incomplete. A later decoder-only adoption must validate
+the whole SSPI row before passing an exact-name projection to the SDK, and
+retain the SSPI trust, SAM, base and recorded-ID checks. A successful decode
+is not authorization, and `ReadMachineAccount` is not a replacement for
+the existing SSPI request.
+
+The SSPI and Windows join normal suites, eight shuffled SSPI race runs,
+vet, configured SSPI lint (zero issues), the SDK directory suite, and SSPI
+Windows amd64 compile-only tests passed. These are checkout fixtures, not
+published-module retrieval, native Windows SSPI execution, or live AD
+qualification. No production code or dependency pin changed.
+
 ### F6 / P1: Offline checks do not close release qualification
 
 External qualification (R9/Phase 20) remains independent. Track exact source,

@@ -181,9 +181,12 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		}
 		reply := searchDone(id)
 		if query < 2 {
-			entry := fakeAccount()
+			entry := fixtureMachineAccount()
 			if query == 0 {
 				entry = fixtureRootDSE(failure)
+			} else if failure == "" {
+				replaceAttribute(entry, "objectGUID;binary", []string{"ignored"})
+				replaceAttribute(entry, "sAMAccountName", []string{"hOsT$"})
 			}
 			if failure == "wrong-account" && query == 1 {
 				entry = ldap.NewEntry("CN=OTHER,DC=example,DC=test", map[string][]string{"sAMAccountName": {"OTHER$"}})
@@ -368,8 +371,9 @@ func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {
 				if dialer.calls.Load() != 1 {
 					t.Fatal("expected exactly one physical dial")
 				}
-				if _, identityErr := owner.Identity(); identityErr != nil {
-					t.Fatal("successful machine bind did not confirm identity", identityErr)
+				identity, identityErr := owner.Identity()
+				if identityErr != nil || identity.ObjectGUID != fixtureMachineGUID || identity.ObjectSID != fixtureMachineSID {
+					t.Fatalf("protected machine proof returned GUID=%q SID=%q: %v", identity.ObjectGUID, identity.ObjectSID, identityErr)
 				}
 				result, err := conn.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 1,
 					false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
