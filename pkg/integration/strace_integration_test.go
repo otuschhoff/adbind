@@ -44,7 +44,7 @@ func TestStraceSequences(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	adbindCmd := exec.CommandContext(ctx, "go", "run", "./cmd/adbind/main.go", "-config", configPath)
+	adbindCmd := exec.CommandContext(ctx, "go", "run", "./cmd/adbind", "-config", configPath)
 	adbindCmd.Dir = rootDir
 	adbindOut := &bytes.Buffer{}
 	adbindCmd.Stdout = adbindOut

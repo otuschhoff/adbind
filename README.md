@@ -2089,7 +2089,7 @@ Build the adbind binary without CGO.
 ```bash
 mkdir -p bin
 VERSION="v0.8.5+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
-CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/adbind cmd/adbind/main.go
+CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/adbind ./cmd/adbind
 ```
 
 ## build-strace-decode

@@ -421,7 +421,7 @@ Currently implemented:
 
 ### Initialization
 
-The logger is initialized in `cmd/adbind/main.go`:
+The non-Windows entry point initializes the logger in `cmd/adbind/main_nonwindows.go`:
 
 ```go
 logger, err := logging.NewLoggerWithOptions(logging.Options{Debug: debugEnabled})
