@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -310,7 +311,10 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 		return reconfigure.Candidate{}, errors.Join(err, closeMachine())
 	}
 	closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return closeMachine() }}
-	if _, withContextSearchErr := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); withContextSearchErr != nil {
+	if _, withContextSearchErr := client.WithContext(ctx).Search(ldap.NewSearchRequest(
+		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)",
+		[]string{"highestCommittedUSN", schema.RootDSEDefaultNamingContext}, nil,
+	)); withContextSearchErr != nil {
 		return closeClient, fmt.Errorf("probe reload LDAP root DSE: %w", withContextSearchErr)
 	}
 	generationOptions.ExternalInfrastructure = true
@@ -586,7 +590,7 @@ func (s *reloadProxySetup) startMachineDomain(ctx context.Context) (*domain.Doma
 		return nil, fmt.Errorf("open reload proxy client: %w", err)
 	}
 	probe := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
-		"(objectClass=*)", []string{"defaultNamingContext"}, nil)
+		"(objectClass=*)", []string{schema.RootDSEDefaultNamingContext}, nil)
 	if _, probeErr := client.ProxyReadContext(ctx, probe); probeErr != nil {
 		client.Close()
 		return nil, fmt.Errorf("probe reload proxy LDAP root DSE: %w", probeErr)

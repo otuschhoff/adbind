@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -99,7 +100,6 @@ func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.
 }
 
 const (
-	refreshNamingContext = "defaultNamingContext"
 	refreshHighestUSN    = "highestCommittedUSN"
 	refreshServiceName   = "dsServiceName"
 	refreshInvocationID  = "invocationId"
@@ -112,7 +112,7 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 	}
 	request := ldap.NewSearchRequest(
 		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, refreshIdentityLimit, false, "(objectClass=*)",
-		[]string{refreshHighestUSN, refreshNamingContext, refreshServiceName, refreshInvocationID}, nil,
+		[]string{refreshHighestUSN, schema.RootDSEDefaultNamingContext, refreshServiceName, refreshInvocationID}, nil,
 	)
 	result, err := search(ctx, request)
 	if err != nil {
@@ -125,7 +125,7 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 	if err != nil {
 		return "", 0, fmt.Errorf("refresh root DSE: %w", err)
 	}
-	namingContext, err := refreshIdentityScalar(root, refreshNamingContext)
+	namingContext, err := refreshIdentityScalar(root, schema.RootDSEDefaultNamingContext)
 	if err != nil {
 		return "", 0, fmt.Errorf("refresh root DSE: %w", err)
 	}

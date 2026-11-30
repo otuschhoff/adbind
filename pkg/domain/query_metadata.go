@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -36,13 +37,13 @@ func queryMetadataEntry(client *ldapclient.ADClient, base string, attributes []s
 
 func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, *ldap.Entry, identityquery.DomainProperties, error) {
 	root, err := queryMetadataEntry(client, "", []string{
-		"defaultNamingContext", "rootDomainNamingContext",
-		"supportedCapabilities", "dnsHostName", "serverName",
+		schema.RootDSEDefaultNamingContext, schema.RootDSERootDomainNamingContext,
+		"supportedCapabilities", schema.RootDSEDNSHostName, "serverName",
 	})
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, err
 	}
-	base, err := ldapattr.SingleAttribute(root, "defaultNamingContext")
+	base, err := ldapattr.SingleAttribute(root, schema.RootDSEDefaultNamingContext)
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, fmt.Errorf("read default naming context: %w", err)
 	}
@@ -92,11 +93,11 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 		if err != nil {
 			return identityquery.ControllerInfo{}, err
 		}
-		host, err := ldapattr.SingleAttribute(root, "dnsHostName")
+		host, err := ldapattr.SingleAttribute(root, schema.RootDSEDNSHostName)
 		if err != nil {
 			return identityquery.ControllerInfo{}, fmt.Errorf("read controller hostname: %w", err)
 		}
-		forestDN, err := ldapattr.SingleAttribute(root, "rootDomainNamingContext")
+		forestDN, err := ldapattr.SingleAttribute(root, schema.RootDSERootDomainNamingContext)
 		if err != nil {
 			return identityquery.ControllerInfo{}, fmt.Errorf("read controller forest root: %w", err)
 		}

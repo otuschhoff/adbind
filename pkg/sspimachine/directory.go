@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -25,7 +26,7 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	stop := netutil.CloseOnCancel(bounded, raw)
 	defer stop()
 	root, err := searchDirectory(bounded, conn, owner.options.DC, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
-		"(objectClass=*)", []string{"defaultNamingContext", "dnsHostName"}, nil))
+		"(objectClass=*)", []string{schema.RootDSEDefaultNamingContext, schema.RootDSEDNSHostName}, nil))
 	if err != nil {
 		return err
 	}
@@ -37,8 +38,8 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	if err != nil {
 		return fmt.Errorf("parse expected SSPI directory naming context: %w", err)
 	}
-	namingContexts := root.GetEqualFoldAttributeValues("defaultNamingContext")
-	hosts := root.GetEqualFoldAttributeValues("dnsHostName")
+	namingContexts := root.GetEqualFoldAttributeValues(schema.RootDSEDefaultNamingContext)
+	hosts := root.GetEqualFoldAttributeValues(schema.RootDSEDNSHostName)
 	if root.DN != "" || len(namingContexts) != 1 || len(hosts) != 1 || len(namingContexts[0]) > 2048 || !strings.EqualFold(hosts[0], owner.options.DC) {
 		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI root DSE did not confirm the pinned DC and domain")}
 	}

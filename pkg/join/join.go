@@ -21,6 +21,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -689,11 +690,13 @@ func discoverDomainMetadata(conn interface {
 }, fallbackDomain string,
 ) (string, string, error) {
 	info := domaininfo.NewDomainInfo(exactMetadataSearcher{Searcher: conn}, "")
-	rootDSE, err := info.GetRootDSE([]string{"defaultNamingContext", "configurationNamingContext", "dsServiceName"})
+	rootDSE, err := info.GetRootDSE([]string{
+		schema.RootDSEDefaultNamingContext, schema.RootDSEConfigurationNamingContext, "dsServiceName",
+	})
 	if err != nil {
 		return "", "", fmt.Errorf("query rootDSE: %w", err)
 	}
-	baseDN := strings.TrimSpace(rootDSE.GetAttributeValue("defaultNamingContext"))
+	baseDN := strings.TrimSpace(rootDSE.GetAttributeValue(schema.RootDSEDefaultNamingContext))
 	base, parseErr := ldap.ParseDN(baseDN)
 	expected, expectedErr := ldap.ParseDN(domaininfo.DomainToBaseDN(fallbackDomain))
 	if parseErr != nil || expectedErr != nil || !base.EqualFold(expected) {

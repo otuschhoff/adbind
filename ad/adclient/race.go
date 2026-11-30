@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/readrace"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
 
 // Errors reported when race options, capacity, or topology prevent a read.
@@ -308,7 +309,7 @@ func (racer *RaceClient) findUniqueWithProvenance(ctx context.Context, selector 
 			if err != nil {
 				return raceRead{err: err}
 			}
-			base, err = directory.SingleValue(metadata, "defaultNamingContext")
+			base, err = directory.SingleValue(metadata, schema.RootDSEDefaultNamingContext)
 			if err != nil {
 				return raceRead{err: err}
 			}

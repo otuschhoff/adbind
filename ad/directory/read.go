@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
 
 var (
@@ -169,7 +170,13 @@ func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {
 		return nil, fmt.Errorf("directory metadata inputs required")
 	}
 	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=*)",
-		[]string{"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext", "dnsHostName", "supportedControl"}, nil)
+		[]string{
+			schema.RootDSEDefaultNamingContext,
+			schema.RootDSEConfigurationNamingContext,
+			schema.RootDSERootDomainNamingContext,
+			schema.RootDSEDNSHostName,
+			schema.RootDSESupportedControl,
+		}, nil)
 	entries, err := searcher.Search(ctx, request)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the searcher's result code and error identity.

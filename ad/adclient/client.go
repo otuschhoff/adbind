@@ -28,6 +28,7 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/ldap/gssapi"
 	"github.com/otuschhoff/adbind/ad/observe"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
 
 // ErrClosed indicates that the client no longer accepts operations.
@@ -561,7 +562,7 @@ func readDefaultBase(ctx context.Context, search *searcher) (string, error) {
 	if err != nil {
 		return "", err //nolint:wrapcheck // Preserve the directory read error unchanged.
 	}
-	base, err := directory.SingleValue(metadata, "defaultNamingContext")
+	base, err := directory.SingleValue(metadata, schema.RootDSEDefaultNamingContext)
 	if err != nil {
 		return "", err //nolint:wrapcheck // Preserve the directory metadata error unchanged.
 	}
