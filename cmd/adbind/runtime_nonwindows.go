@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/proxywiring"
 	"github.com/otuschhoff/adbind/internal/shutdown"
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -344,11 +345,7 @@ func (engine *linuxEngine) publishPendingGeneration(cfg *config.Config, opts lin
 	if err := engine.startAutomount(cfg, opts); err != nil {
 		return err
 	}
-	forwarders := proxylisteners.Forwarders{
-		LoopGuard: engine.routing.LoopGuard(),
-		DNS:       engine.manager.ForwardDNS, Kerberos: engine.manager.ForwardKRB,
-		LDAPStateDirectory: filepath.Join(engine.state, "ldap"), ServeLDAP: engine.manager.ServeLDAP,
-	}
+	forwarders := proxywiring.Forwarders(engine.manager, engine.routing.LoopGuard(), engine.state)
 	var err error
 	engine.proxy, err = proxylisteners.Start(engine.ctx, engine.logger, cfg, forwarders, opts.Listeners)
 	if err != nil {
@@ -769,7 +766,7 @@ func (engine *linuxEngine) pendingGeneration(cfg *config.Config) (reconfigure.Ca
 	if engine.settings.Proxy.LDAP.Enabled {
 		var err error
 		candidate.LDAP, err = ldapproxy.Prepare(engine.logger, engine.settings.Proxy.LDAP, engine.settings.Proxy.LDAPProxy,
-			filepath.Join(engine.state, "ldap"), cfg.ServiceLimits)
+			proxywiring.LDAPStateDirectory(engine.state), cfg.ServiceLimits)
 		if err != nil {
 			return reconfigure.Candidate{}, fmt.Errorf("prepare pending linux ldap proxy: %w", err)
 		}

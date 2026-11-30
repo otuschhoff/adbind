@@ -261,6 +261,11 @@ tracks before advancing.
 
 ### RP0: Characterize the selected track
 
+- **Proxy listeners:** both daemon entry paths use `internal/proxywiring`
+  to bind generation-aware DNS, Kerberos, and LDAP callbacks, then start
+  the shared `pkg/proxylisteners` service. Profile-specific listener defaults
+  are resolved in `pkg/config/proxy.go`. Service and host-integration lifecycle
+  remain platform-owned.
 - **Lifecycle:** start at `cmd/adbind/run_nonwindows.go`, `runtime_nonwindows.go` and
   `pkg/windowsservice/{runtime,generation}.go`. Record a transition matrix:
   publication/readiness, startup failure, supported reload failure, stop during
