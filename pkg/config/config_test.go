@@ -208,6 +208,7 @@ func TestValidateKeytabErrorCause(t *testing.T) {
 		Domain:          DomainConfig{DNSDomain: "example.test"},
 		Kerberos:        &KerberosConfig{Keytab: path, Principal: "host/server@EXAMPLE.TEST"},
 	}
+
 	if err := cfg.ValidatePlan(); err != nil {
 		t.Fatalf("offline planning unexpectedly requires a keytab: %v", err)
 	}
@@ -219,7 +220,7 @@ func TestValidateKeytabErrorCause(t *testing.T) {
 	if !ok || pathError == nil {
 		t.Fatalf("keytab error lost its filesystem cause: %v", err)
 	}
-	if pathError.Path != path || pathError.Op != "stat" {
+	if pathError.Path != path || !isConfigStatOperation(pathError.Op) {
 		t.Fatalf("wrong keytab provenance: %+v", pathError)
 	}
 	if want := "keytab file not found: " + pathError.Error(); err.Error() != want {

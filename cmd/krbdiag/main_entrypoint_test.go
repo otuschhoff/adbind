@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -16,13 +17,26 @@ import (
 const (
 	fixtureDomain = "example.test"
 	fixtureSPN    = "ldap/dc.example.test"
-	fixtureConfig = "domain:\n  dns_domain: " + fixtureDomain + "\n"
 )
+
+func diagnosticFixtureConfig() string {
+	const domain = "domain:\n  dns_domain: " + fixtureDomain + "\n"
+	if runtime.GOOS == "windows" {
+		return "runtime: {profile: windows_proxy}\n" + domain
+	}
+	return domain
+}
 
 func TestDiagnosticEntrypointAdmission(t *testing.T) {
 	t.Parallel()
 
 	const malformedMarker = "PRIVATE_MALFORMED_FIXTURE"
+	missingIdentity := diagnosticFixtureConfig()
+	if runtime.GOOS != "windows" {
+		// On Linux, simple-bind credentials suppress the default Kerberos identity.
+		// The Windows proxy profile has no such default and forbids simple-bind credentials.
+		missingIdentity += "ldap:\n  bind_dn: cn=fixture\n  bind_password: synthetic-unused\n"
+	}
 	for _, mode := range []string{legacyMode, tgsMode} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -34,7 +48,7 @@ func TestDiagnosticEntrypointAdmission(t *testing.T) {
 				{name: "malformed configuration", body: "domain: [" + malformedMarker, want: "invalid YAML or unknown fields"},
 				{
 					name: "missing Kerberos identity",
-					body: fixtureConfig + "ldap:\n  bind_dn: cn=fixture\n  bind_password: synthetic-unused\n",
+					body: missingIdentity,
 					want: "keytab and principal are required",
 				},
 				{name: "pre-canceled", want: "diagnostic canceled before configuration", canceled: true},
@@ -170,7 +184,7 @@ func entrypointKeytabConfig(t *testing.T) string {
 	keytab := filepath.Join(dir, "invalid.keytab")
 	writeEntrypointFixture(t, keytab, "not a keytab")
 	path := filepath.Join(dir, "config.yaml")
-	body := fmt.Sprintf("%skerberos:\n  principal: fixture@EXAMPLE.TEST\n  keytab: %q\n", fixtureConfig, keytab)
+	body := fmt.Sprintf("%skerberos:\n  principal: fixture@EXAMPLE.TEST\n  keytab: %q\n", diagnosticFixtureConfig(), keytab)
 	writeEntrypointFixture(t, path, body)
 	return path
 }

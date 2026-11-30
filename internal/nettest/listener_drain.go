@@ -100,7 +100,7 @@ func checkListenerDrain(
 	checkConcurrentDrain(t, fixture, cooperative)
 	checkDrainTermination(t, fixture, transport, network, cooperative)
 	if network == "tcp" {
-		if _, err := conn.Read(make([]byte, 1)); !clientPolicyClosed(err) {
+		if _, err := conn.Read(make([]byte, 1)); !IsPeerClosed(err) {
 			t.Fatal("shutdown retained the client socket", err)
 		}
 	}

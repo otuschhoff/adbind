@@ -221,7 +221,7 @@ func signalForegroundCtrlC(t *testing.T, pid int) {
 		t.Fatal("attach dedicated child console", err)
 	}
 	t.Cleanup(func() {
-		if _, _, err := free.Call(); err != nil {
+		if ok, _, err := free.Call(); ok == 0 {
 			t.Errorf("free console control handler: %v", err)
 		}
 	})
@@ -229,7 +229,7 @@ func signalForegroundCtrlC(t *testing.T, pid int) {
 		t.Fatal("protect test harness from Ctrl+C", err)
 	}
 	t.Cleanup(func() {
-		if _, _, err := control.Call(0, 0); err != nil {
+		if ok, _, err := control.Call(0, 0); ok == 0 {
 			t.Errorf("reset console control handler: %v", err)
 		}
 	})

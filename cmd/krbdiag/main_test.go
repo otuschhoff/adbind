@@ -192,7 +192,8 @@ func TestLoadDiagnosticConfiguration(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	keytabPath := filepath.Join(t.TempDir(), "fixture.keytab")
-	body := fmt.Sprintf("domain:\n  dns_domain: example.test\nkerberos:\n  keytab: %q\n  principal: fixture@EXAMPLE.TEST\n", keytabPath)
+	body := diagnosticFixtureConfig() +
+		fmt.Sprintf("kerberos:\n  keytab: %q\n  principal: fixture@EXAMPLE.TEST\n", keytabPath)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

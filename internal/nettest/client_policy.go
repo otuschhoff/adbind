@@ -246,7 +246,7 @@ func checkDeniedClientPolicyReply(t *testing.T, conn net.Conn, wireLength int, t
 	}
 	n, err := conn.Read(reply)
 	if tcp {
-		if n != 0 || !clientPolicyClosed(err) {
+		if n != 0 || !IsPeerClosed(err) {
 			t.Error("denied TCP client was not closed before dispatch", n, err)
 		}
 	} else {
@@ -261,7 +261,7 @@ func writeClientPolicyPacket(t *testing.T, conn net.Conn, wire []byte, deniedTCP
 	t.Helper()
 	n, err := conn.Write(wire)
 	if deniedTCP {
-		if err != nil && !clientPolicyClosed(err) {
+		if err != nil && !IsPeerClosed(err) {
 			t.Fatal("unexpected denied TCP write error", err)
 		}
 		return
@@ -307,7 +307,8 @@ func releaseClientPolicyAddress(t *testing.T, address net.Addr, closer io.Closer
 	return target
 }
 
-func clientPolicyClosed(err error) bool {
+// IsPeerClosed reports the terminal errors produced by socket teardown.
+func IsPeerClosed(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, connectionReset) || errors.Is(err, connectionAborted) || errors.Is(err, syscall.EPIPE)
 }

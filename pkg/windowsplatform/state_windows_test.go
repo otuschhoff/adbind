@@ -167,6 +167,21 @@ func TestLocalPathsRejectDevicesStreamsReparseAndNonregularInputs(t *testing.T) 
 	}
 }
 
+func TestOpenRegularFilePreservesMissingPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.conf")
+	file, err := windowsplatform.OpenRegularFile(path)
+	if file != nil {
+		t.Fatalf("opened missing file: %v", file.Close())
+	}
+	pathErr, ok := errors.AsType[*os.PathError](err)
+	if !ok || pathErr.Op != "open" || pathErr.Path != path {
+		t.Fatalf("expected open PathError for %q, got %T: %v", path, err, err)
+	}
+	if !errors.Is(err, os.ErrNotExist) || !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		t.Fatalf("missing file error lost its Windows cause: %v", err)
+	}
+}
+
 func createFixtureJunction(link, target string) (err error) {
 	substitute, err := windows.UTF16FromString(`\??\` + target)
 	if err != nil {

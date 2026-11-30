@@ -10,6 +10,7 @@ import (
 func TestOwnerIsolatesAndRetiresStores(t *testing.T) {
 	t.Parallel()
 	var first, second Owner
+	firstDir, secondDir, replacementDir := t.TempDir(), t.TempDir(), t.TempDir()
 	for _, owner := range []*Owner{&first, &second} {
 		t.Cleanup(func() {
 			if err := owner.Close(); err != nil {
@@ -17,15 +18,15 @@ func TestOwnerIsolatesAndRetiresStores(t *testing.T) {
 			}
 		})
 	}
-	old, err := first.Open(t.TempDir())
+	old, err := first.Open(firstDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := second.Open(t.TempDir())
+	other, err := second.Open(secondDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, reopenErr := first.Open(t.TempDir()); reopenErr != nil || got != old {
+	if got, reopenErr := first.Open(replacementDir); reopenErr != nil || got != old {
 		t.Fatalf("repeated Open() = %p, %v; want %p", got, reopenErr, old)
 	}
 	if closeErr := first.Close(); closeErr != nil {
@@ -34,7 +35,7 @@ func TestOwnerIsolatesAndRetiresStores(t *testing.T) {
 	if first.Active() != nil || second.Active() != other {
 		t.Fatal("retiring one owner changed another")
 	}
-	next, err := first.Open(t.TempDir())
+	next, err := first.Open(replacementDir)
 	if err != nil || next == old {
 		t.Fatalf("replacement Open() = %p, %v", next, err)
 	}
