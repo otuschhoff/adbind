@@ -251,7 +251,11 @@ func TestSyslogInvalidOptionsFailClosed(t *testing.T) {
 		{Address: "example.test:0"},
 		{Address: userinfo.String()},
 		{Address: "example.test:514", TLS: &tls.Config{}},
-		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{InsecureSkipVerify: true}},
+		{
+			Address:   "example.test:6514",
+			Transport: "tls",
+			TLS:       &tls.Config{InsecureSkipVerify: true}, // #nosec G402 -- verify the constructor rejects this option
+		},
 		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{ServerName: "other.test"}},
 	} {
 		if _, err := NewSyslogSink(options); err == nil {
