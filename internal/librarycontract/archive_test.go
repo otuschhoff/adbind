@@ -80,19 +80,29 @@ func checkArchiveModules(t *testing.T, proxy archiveProxy, directory string, app
 }
 
 func TestSDKRootDSEArchiveConsumer(t *testing.T) {
+	testDirectoryArchiveConsumer(t, "rootdse")
+}
+
+func TestSDKMachineAccountArchiveConsumer(t *testing.T) {
+	testDirectoryArchiveConsumer(t, "machine")
+}
+
+func testDirectoryArchiveConsumer(t *testing.T, feature string) {
+	t.Helper()
 	if os.Getenv("ADBIND_LIBRARY_ARCHIVES") != "1" {
 		t.Skip("explicit offline archive gate; prepare upstream module archives first")
 	}
 	proxy := prepareArchiveProxy(t)
 	proxy.cache = filepath.Join(t.TempDir(), "empty-module-cache")
 	consumer := t.TempDir()
-	fixtures, err := os.ReadFile(filepath.Join(proxy.root, "ad", "directory", "rootdse_test.go"))
+	filename := feature + "_test.go"
+	fixtures, err := os.ReadFile(filepath.Join(proxy.root, "ad", "directory", filename))
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeArchiveFile(t, filepath.Join(consumer, "rootdse_test.go"), fixtures)
+	writeArchiveFile(t, filepath.Join(consumer, filename), fixtures)
 	writeArchiveFile(t, filepath.Join(consumer, "go.mod"), []byte(
-		"module example.test/rootdse-consumer\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
+		"module example.test/"+feature+"-consumer\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
 	env := proxy.environment(runtime.GOOS)
 	archiveCommand(t, consumer, env, "mod", "tidy")
 	checkArchiveModules(t, proxy, consumer, false)

@@ -252,7 +252,7 @@ allocation tuning in the same PR.
 | RP7 | RP0 reproduction per finding | One confirmed diagnostics, SDK, coverage, lint or availability issue per PR (R4/R7/R8/R11/R12/R13). |
 | RP8 | Accepted phases included in the candidate | Qualify exact artifacts; report offline and external/native status separately (R9/F6). |
 | RP9 | RP2 schema ownership; RP0 schema inventory | SDK-only prerequisite: centralize four account attribute names and preserve existing reads. |
-| RP10 | RP9 and RP0 directory characterization | Planned SDK-only typed machine-account read; no daemon adoption or publication. |
+| RP10 | RP9 and RP0 directory characterization | Offline-qualified SDK typed machine-account read; no daemon adoption or publication. |
 
 Start with `RP0 lifecycle` and `RP0 schema`. `RP0 identity` can run
 independently, but don't collect timing data concurrently with other heavy
@@ -867,10 +867,10 @@ Typed machine-account reads, enrollment and mutations are outside RP9.
 
 ### RP10: Typed machine-account read
 
-**Status: planned; implementation and public API require approval.** Add a
-read-only projection in [the SDK directory package](./ad/directory). Keep
-the bound search owner explicit. Do not add a facade method, open a
-connection, acquire credentials, or change any existing read path.
+**Status: implemented and qualified offline with Go 1.26.11.** The
+[SDK directory package](./ad/directory) provides the read-only projection.
+The search owner remains explicit; there is no new facade method, connection
+or credential acquisition, or change to existing read behavior.
 
 The [SSPI adapter](./pkg/sspimachine/directory.go) searches for a computer by
 SAM after checking RootDSE on the same protected socket. It uses a critical
@@ -887,7 +887,7 @@ Execute in this order, starting at an exact green RP9 baseline:
    adapter fixtures. Record the ordered projections, controls, result
    handling and exact ID bytes with independent fixture literals. Use
    a non-symmetric GUID and a SID with nontrivial little-endian subauthorities.
-2. **Add the typed projection.** Proposed surface: `directory.MachineAccount`,
+2. **Add the typed projection.** Public surface: `directory.MachineAccount`,
    `DecodeMachineAccount(entry)`, and `ReadMachineAccount(ctx, searcher, base, sam)`.
    Return a concrete value with DN, SAM, raw GUID `[16]byte`, raw domain SID
    `[28]byte`, and `uint32` UAC. Require a valid non-root DN, `computer` in
@@ -923,6 +923,13 @@ Execute in this order, starting at an exact green RP9 baseline:
    Run `make sdk-check sdk-archive-check` and record Windows cross-build
    evidence separately from native execution. Re-evaluate the exact diff:
    no daemon, enrollment, mutation, dependency or RootDSE changes.
+
+| Qualification gate | Result |
+|---|---|
+| Focused Linux tests | SDK directory, SSPI and Windows join fixture baselines passed. The directory suite passed eight shuffled race repetitions, including synthetic TLS verification of the exact control, filter, projection and one wire search per outcome. Partial rows were refused for a size limit, a referral, and critical-control denial. |
+| Full SDK | `make sdk-check` passed build, normal tests, vet, blocking lint with zero issues, and fixed and random race runs. The separate analyzer report is advisory, not a zero-findings gate. |
+| Consumer contracts | `make sdk-archive-check` passed the machine-account public API tests from a fresh replacement-free module cache and the existing archive matrix. The root library contracts and unchanged adapter fixture suites also passed. |
+| Windows amd64 | SDK directory, facade, SSPI and Windows join tests cross-compiled. No native Windows or live AD qualification was performed. |
 
 Rollback before release: revert the additive SDK commit; no persisted data
 or configuration changes. After offline qualification, publication remains

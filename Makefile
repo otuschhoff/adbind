@@ -140,7 +140,7 @@ sdk-archive-prerequisites:
 
 sdk-archive-check:
 	GOWORK=off GOPROXY=off $(GO) test ./internal/librarycontract -run '^TestDNSQualification(ReceiptRejectionControls|OutputGuard)$$' -count=1 -timeout=120s
-	ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off $(GO) test ./internal/librarycontract -run '^TestSDK(ReplacementFreeCandidateArchives|RootDSEArchiveConsumer)$$' -count=1 -timeout=300s -v
+	ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off $(GO) test ./internal/librarycontract -run '^TestSDK(ReplacementFreeCandidateArchives|RootDSEArchiveConsumer|MachineAccountArchiveConsumer)$$' -count=1 -timeout=300s -v
 
 sdk-dns-consumer-check: sdk-quality
 	@files="$$(find integration/library-consumers/ad-dns -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
