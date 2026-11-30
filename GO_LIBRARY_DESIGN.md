@@ -752,8 +752,7 @@ not just changing the daemon's imports.
 
 | Owner / trigger | Current effect and required extraction boundary |
 |---|---|
-| DNS `servers.go:init` | Reads OS DNS configuration at import time; does not start a listener. SDK must defer that read to explicit construction/input |
-| DNS resolver construction/global initialization | Reads resolver configuration, topology provider and global persistence; global publication is first-initialization-owned |
+| Application DNS resolver | Construction reads OS DNS configuration and takes its topology/health provider, primary suffix, and persistence owner explicitly. Resolver tiers and discovery invalidation are instance-scoped. Legacy callers still reach the selected instance through process-global publication |
 | Router discovery/site/health APIs | Global domain/site registries, role-check sharing, DNS/TCP probes, callback workers and optional persistence; callbacks may outlive registration changes |
 | Kerberos owner/provider/cache constructors | Each application owner selects its topology provider and lazily creates its reusable service. The default provider reads the standard DC router. A memory cache starts its pruning worker and creation flights; `ClientCache.Close(ctx)` owns joining. |
 | Kerberos operation service | Five-second operation-owned context, explicit keytab reads, KDC traffic and serialized leases; not a new long-lived SDK constructor |

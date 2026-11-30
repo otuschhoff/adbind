@@ -172,7 +172,7 @@ func (r *CachingResolver) dnsCore() *core.Resolver {
 			preferred, fallback, _ := r.tiers.LookupPlanWithReason(normalizeDomainKey(name))
 			return filterDialableDNSServersWithProbe(preferred, r.hasIPv6), filterDialableDNSServersWithProbe(fallback, r.hasIPv6)
 		},
-		Begin: beginDNSAttempt,
+		Begin: r.beginDNSAttempt,
 		Metric: func(event string) {
 			switch event {
 			case "request":

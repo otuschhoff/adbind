@@ -166,7 +166,10 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 
 type stubResolver struct {
 	lastLookupHost string
+	primary        string
 }
+
+func (s *stubResolver) PrimaryDomain() string { return s.primary }
 
 type blockingResolver struct {
 	stubResolver
@@ -233,14 +236,14 @@ func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeDNSFixture(t, service)
-	prior := snapshotTopology().provider
 	outcomes := make(chan error, 4)
-	SetTopologyDNSProvider(outcomeDNSProvider{outcomes})
-	defer SetTopologyDNSProvider(prior)
 	tiers := NewServerTierManager(0)
 	tiers.SetOSServers([]string{service.udpConn.LocalAddr().String()})
 	hostCache := NewMemoryHostCache(time.Minute)
-	resolver := NewResolver(NewMemoryCache(time.Minute), hostCache, tiers, &Config{NegativeTTL: time.Minute})
+	resolver := NewResolver(NewMemoryCache(time.Minute), hostCache, tiers, &Config{
+		NegativeTTL: time.Minute,
+		Topology:    outcomeDNSProvider{outcomes: outcomes},
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_, err = resolver.LookupHost(ctx, "dc.example.test.")
@@ -282,7 +285,7 @@ func TestDiscoveryInvalidationDoesNotClearUnrelatedRecords(t *testing.T) {
 	hostCache.Set("dc.example.test.", []string{"127.0.0.1"}, time.Hour)
 	hostCache.Set("unrelated.example.test.", []string{"127.0.0.2"}, time.Hour)
 	resolver := &CachingResolver{cache: cache, hostCache: hostCache}
-	resolver.invalidateDiscoveryRecords([]string{"_ldap._tcp.example.test"}, []string{"dc.example.test"})
+	resolver.InvalidateDiscoveryRecords([]string{"_ldap._tcp.example.test"}, []string{"dc.example.test"})
 	if records, negative, _ := cache.Get("_ldap._tcp.example.test."); records != nil || negative {
 		t.Fatal("SRV cache survived fresh discovery")
 	}
@@ -683,17 +686,7 @@ func TestHandleDNSQuery_A(t *testing.T) {
 }
 
 func TestHandleDNSQuery_A_ShortNameUsesPrimaryDomain(t *testing.T) {
-	oldPrimary := GetPrimaryDNSDomain()
-	oldDefault := GetDefaultLookupDomain()
-	defer func() {
-		SetPrimaryDNSDomain(oldPrimary)
-		SetDefaultLookupDomain(oldDefault)
-	}()
-
-	SetPrimaryDNSDomain("example.com")
-	SetDefaultLookupDomain("")
-
-	stub := &stubResolver{}
+	stub := &stubResolver{primary: "example.com"}
 	svc := &ResolverService{resolver: stub}
 	query := makeAQuery(t, "host.")
 

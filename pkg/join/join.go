@@ -1218,10 +1218,10 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) (retErr err
 }
 
 func ensureGlobalDNSResolver(primaryDomain string) {
-	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		NegativeTTL:   60 * time.Minute,
 		FallbackWait:  20 * time.Millisecond,
 		PrimaryDomain: primaryDomain,
+		Topology:      dcrouter.DNSProvider(primaryDomain),
 	})
 }

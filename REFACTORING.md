@@ -1034,6 +1034,20 @@ and test cross-compilation passed. Checkout permissions and Unix socket
 path limits blocked some Linux startup rollback tests. Native Windows
 tests and live AD operations were not run. The nested SDK was unchanged.
 
+**Configured lint cleanup, batch 52:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+12 to 11 on Linux amd64 and from 28 to 27 on Windows amd64. No new
+findings or suppressions.
+
+Resolvers now use their own DNS suffix, server tiers, and discovery
+caches instead of the package-wide DNS server state. Startup, reload,
+join, and Windows callers supply topology explicitly. The compatibility
+resolver and DC-router registry remain.
+
+Focused offline and race tests, the DNS API contract, Linux and Windows
+amd64 builds, and Staticcheck passed. The full offline suite did not pass.
+No live AD operations ran, and the nested SDK was unchanged.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

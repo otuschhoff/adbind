@@ -3,18 +3,15 @@ package dns
 import (
 	"context"
 	"fmt"
-	"net"
 	"time"
 )
 
-// LookupHostCached performs a host lookup with DNS caching.
-// A/AAAA answers retain their wire TTLs through the shared resolver.
+// LookupHostCached performs a host lookup using the compatibility resolver.
 func LookupHostCached(hostname string) ([]string, error) {
 	return LookupHostCachedContext(context.Background(), hostname)
 }
 
-// LookupHostCachedContext retains compatibility resolver/cache policy while
-// allowing callers to bound and cancel the entire operation.
+// LookupHostCachedContext allows callers to cancel the entire host lookup.
 func LookupHostCachedContext(parent context.Context, hostname string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(parent, LookupTimeout)
 	defer cancel()
@@ -28,8 +25,7 @@ func LookupHostCachedContext(parent context.Context, hostname string) ([]string,
 	return addrs, nil
 }
 
-// LookupAddrCached performs a reverse DNS lookup with caching.
-// PTR answers retain their wire TTLs through the shared resolver.
+// LookupAddrCached performs a reverse lookup using the compatibility resolver.
 func LookupAddrCached(ipAddr string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 	defer cancel()
@@ -45,118 +41,7 @@ func compatibilityResolver() *CachingResolver {
 		return current
 	}
 	tiers := NewServerTierManager(0)
-	tiers.SetOSServers(DefaultDNSServers())
-	for domain, servers := range GetAllDomainDNSServers() {
-		tiers.SetDomainServers(domain, servers)
-	}
-	tiers.SetDefaultLookupDomain(GetDefaultLookupDomain())
+	tiers.SetOSServers(LoadOSDNSServers())
 	const ttl = time.Hour
 	return NewResolver(NewMemoryCache(ttl), NewMemoryHostCache(ttl), tiers, &Config{NegativeTTL: ttl})
-}
-
-// GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name lookup.
-// This selects servers based on configured domain-specific servers, falling back to system DNS.
-// Note: Site-specific routing is handled at the dcrouter level.
-func GetDNSLookupPlanForName(name string) ([]string, []string) {
-	topology := snapshotTopology()
-	nameLower := normalizeDomainKey(name)
-	matchDomain := bestMatchDomain(nameLower, topology.allDomainServers())
-	if matchDomain == "" {
-		matchDomain = topology.lookupDomain
-	}
-	if servers := topology.lookupDomainServers(matchDomain); len(servers) > 0 {
-		return servers, nil
-	}
-	return DefaultDNSServers(), nil
-}
-
-// GetDNSLookupPlanForAddr returns preferred/fallback DNS servers for a reverse lookup.
-// This selects servers based on the primary DNS domain configured for reverse lookups.
-// Note: Site-specific routing is handled at the dcrouter level.
-func GetDNSLookupPlanForAddr() ([]string, []string) {
-	topology := snapshotTopology()
-	if servers := topology.lookupDomainServers(topology.primaryDomain); len(servers) > 0 {
-		return servers, nil
-	}
-	if fallbackDomain := topology.lookupDomain; fallbackDomain != "" {
-		if servers := topology.lookupDomainServers(fallbackDomain); len(servers) > 0 {
-			return servers, nil
-		}
-	}
-	return DefaultDNSServers(), nil
-}
-
-// GetDNSServersForName returns the best DNS server list for a given name.
-// It looks up domain-specific servers and falls back to system DNS servers.
-func GetDNSServersForName(name string) []string {
-	preferred, _ := GetDNSLookupPlanForName(name)
-	if len(preferred) > 0 {
-		return preferred
-	}
-	return DefaultDNSServers()
-}
-
-// GetDNSServersForAddr returns the best DNS server list for a reverse lookup.
-// It looks up servers for the primary DNS domain or falls back to system DNS.
-func GetDNSServersForAddr() []string {
-	preferred, _ := GetDNSLookupPlanForAddr()
-	if len(preferred) > 0 {
-		return preferred
-	}
-	return DefaultDNSServers()
-}
-
-// UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
-// It queries hostnames from SRV records and extracts their IPs as DNS servers for the domain.
-func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
-	// Deprecated: DNS server tracking is managed by DCRouter.
-	// This function is retained as a compatibility no-op.
-	_, _ = dnsDomain, addrs
-}
-
-func (s topologySnapshot) lookupDomainServers(domain string) []string {
-	normalizedDomain := normalizeDomainKey(domain)
-	if normalizedDomain == "" {
-		return nil
-	}
-
-	primaryDomain := normalizeDomainKey(s.primaryDomain)
-	if primaryDomain == "" || normalizedDomain == primaryDomain {
-		return uniqueServers(s.domainServers(normalizedDomain))
-	}
-
-	primaryServers := s.domainServers(primaryDomain)
-	trustedServers := s.domainServers(normalizedDomain)
-	combined := append([]string{}, primaryServers...)
-	combined = append(combined, trustedServers...)
-	return uniqueServers(combined)
-}
-
-func uniqueServers(servers []string) []string {
-	if len(servers) == 0 {
-		return nil
-	}
-	result := make([]string, 0, len(servers))
-	seen := make(map[string]struct{}, len(servers))
-	for _, server := range servers {
-		if server == "" {
-			continue
-		}
-		if _, ok := seen[server]; ok {
-			continue
-		}
-		seen[server] = struct{}{}
-		result = append(result, server)
-	}
-	return result
-}
-
-func bestMatchDomain(name string, domainServersMap map[string][]string) string {
-	best := ""
-	for domain := range domainServersMap {
-		if isDomainMatch(name, domain) && len(domain) > len(best) {
-			best = domain
-		}
-	}
-	return best
 }

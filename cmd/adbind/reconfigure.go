@@ -335,6 +335,7 @@ func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Co
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 		BootstrapFallbackDNS: g.options.DNSBootstrapFallback,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
+		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
 		DebugCache:           g.template.DebugDNSCache,
 		DebugLookups:         g.template.DebugDNSLookups,
 		DebugManager:         g.options.DebugDNSMgr,

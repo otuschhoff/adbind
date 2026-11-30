@@ -24,7 +24,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 	tierManager.SetDebug(opts.DebugManager)
 
 	// Seed domain DNS servers from persisted topology first.
-	domainServerCount := seedTierManagerFromTopology(tierManager)
+	domainServerCount := seedTierManagerFromTopology(tierManager, opts.Topology)
 
 	// Load usable OS DNS servers.
 	osServers := sanitizeBootstrapDNSServers(load())
@@ -39,6 +39,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 	cfg := &Config{
 		Metrics:        opts.Metrics,
 		Persistence:    opts.Persistence,
+		Topology:       opts.Topology,
 		CacheLimits:    opts.CacheLimits,
 		NegativeTTL:    opts.NegativeTTL,
 		FallbackWaitMs: int(opts.FallbackWait.Milliseconds()),
@@ -70,17 +71,16 @@ func RefreshGlobalResolverDomainServersFromTopology() {
 	if current == nil {
 		return
 	}
-	seedTierManagerFromTopology(current.GetServerTierManager())
+	current.RefreshDomainServersFromTopology()
 }
 
-// InvalidateDiscoveryRecords removes cached service and host records associated with discovery attempts.
-func InvalidateDiscoveryRecords(queries, hosts []string) {
-	if current := initializedResolver(); current != nil {
-		current.invalidateDiscoveryRecords(queries, hosts)
-	}
+// RefreshDomainServersFromTopology reloads domain tiers from this resolver's provider.
+func (r *CachingResolver) RefreshDomainServersFromTopology() {
+	seedTierManagerFromTopology(r.tiers, r.topology)
 }
 
-func (r *CachingResolver) invalidateDiscoveryRecords(queries, hosts []string) {
+// InvalidateDiscoveryRecords removes cached service and host records from this resolver.
+func (r *CachingResolver) InvalidateDiscoveryRecords(queries, hosts []string) {
 	if r.wire != nil {
 		for _, name := range append(append([]string(nil), queries...), hosts...) {
 			r.wire.removeName(name)
@@ -108,10 +108,6 @@ var sharedResolver struct {
 // Subsequent calls are safe (no-op) but only the first call's config is used.
 func InitializeGlobalResolver(opts ResolverOptions) {
 	sharedResolver.init.Do(func() {
-		if opts.PrimaryDomain != "" {
-			SetPrimaryDNSDomain(opts.PrimaryDomain)
-			SetDefaultLookupDomain(opts.PrimaryDomain)
-		}
 		current := newResolverWithOSLoader(opts, loadOSDNSServers)
 		sharedResolver.mu.Lock()
 		sharedResolver.current = current
@@ -122,10 +118,6 @@ func InitializeGlobalResolver(opts ResolverOptions) {
 // BindGlobalResolver selects the resolver for a managed runtime until it drains.
 // The compatibility singleton remains available to callers outside that runtime.
 func BindGlobalResolver(opts ResolverOptions) func() {
-	if opts.PrimaryDomain != "" {
-		SetPrimaryDNSDomain(opts.PrimaryDomain)
-		SetDefaultLookupDomain(opts.PrimaryDomain)
-	}
 	current := newResolverWithOSLoader(opts, loadOSDNSServers)
 	sharedResolver.mu.Lock()
 	sharedResolver.bound = current
@@ -169,11 +161,10 @@ func (r *CachingResolver) GetServerTierManager() *ServerTierManager {
 	return r.tiers
 }
 
-func seedTierManagerFromTopology(tm *ServerTierManager) int {
+func seedTierManagerFromTopology(tm *ServerTierManager, provider TopologyDNSProvider) int {
 	if tm == nil {
 		return 0
 	}
-	provider := snapshotTopology().provider
 	if provider == nil {
 		return 0
 	}

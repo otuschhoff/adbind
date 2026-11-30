@@ -292,10 +292,10 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		Persistence:          engine.stores,
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
+		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 	})
-	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	engine.releaseTopology = dcrouter.BindPersistence(engine.stores)
 	if dcrouterRestoreStateFromPersistErr := dcrouter.RestoreStateFromPersist(engine.stores); dcrouterRestoreStateFromPersistErr != nil {
 		return fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)

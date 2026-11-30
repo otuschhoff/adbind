@@ -411,15 +411,15 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 	}
 
 	if wire, ok := s.resolver.(wireQuestionResolver); ok && len(questions) == 1 {
-		return resolveWireQuestion(ctx, wire, header, questions)
+		return s.resolveWireQuestion(ctx, wire, header, questions)
 	}
 
 	return s.buildCompatibilityReply(ctx, header, questions)
 }
 
-func resolveWireQuestion(ctx context.Context, wire wireQuestionResolver, header dnsmessage.Header, questions []dnsmessage.Question) ([]byte, error) {
+func (s *ResolverService) resolveWireQuestion(ctx context.Context, wire wireQuestionResolver, header dnsmessage.Header, questions []dnsmessage.Question) ([]byte, error) {
 	question := questions[0]
-	qualified, nameErr := dnsmessage.NewName(ensureTrailingDot(qualifyQueryName(strings.TrimSuffix(question.Name.String(), "."))))
+	qualified, nameErr := dnsmessage.NewName(ensureTrailingDot(s.qualifyQueryName(question.Name.String())))
 	if nameErr != nil {
 		return nil, fmt.Errorf("qualify DNS question name: %w", nameErr)
 	}
@@ -514,7 +514,7 @@ func (s *ResolverService) answerQuestionContext(ctx context.Context, builder *dn
 		return 0, nil
 	}
 
-	name := qualifyQueryName(strings.TrimSuffix(question.Name.String(), "."))
+	name := s.qualifyQueryName(question.Name.String())
 
 	switch question.Type {
 	case dnsmessage.TypeA:
@@ -660,7 +660,7 @@ func ensureTrailingDot(name string) string {
 	return name + "."
 }
 
-func qualifyQueryName(name string) string {
+func (s *ResolverService) qualifyQueryName(name string) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(name), ".")
 	if trimmed == "" {
 		return ""
@@ -671,15 +671,11 @@ func qualifyQueryName(name string) string {
 		return trimmed
 	}
 
-	suffix := strings.TrimSuffix(strings.TrimSpace(GetPrimaryDNSDomain()), ".")
-	if suffix == "" {
-		suffix = strings.TrimSuffix(strings.TrimSpace(GetDefaultLookupDomain()), ".")
-	}
-	if suffix == "" {
+	resolver, ok := s.resolver.(interface{ PrimaryDomain() string })
+	if !ok || resolver.PrimaryDomain() == "" {
 		return trimmed
 	}
-
-	return trimmed + "." + suffix
+	return trimmed + "." + resolver.PrimaryDomain()
 }
 
 func reverseLookupNameToIP(name string) (string, error) {

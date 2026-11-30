@@ -389,7 +389,6 @@ func (d *Domain) startManagedScanners(cfg Config) {
 
 func (d *Domain) startDCRouter(cfg Config) error {
 	_ = cfg
-	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	d.bindRuntimeHealth()
 	d.setState(StateDCRouterReady)
 	return nil
@@ -511,6 +510,7 @@ func (d *Domain) startDNSInfrastructureLocked(cfg Config) error {
 		DebugLookups:         cfg.DebugDNSLookups,
 		DebugManager:         cfg.DebugDNSMgr,
 		PrimaryDomain:        d.dnsDomain,
+		Topology:             dcrouter.DNSProvider(d.dnsDomain),
 		BootstrapFallbackDNS: cfg.DNSBootstrapFallback,
 	})
 
