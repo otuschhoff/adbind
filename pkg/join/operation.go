@@ -20,17 +20,20 @@ import (
 
 const joinOperationBudget = 2 * time.Minute
 
-type joinDirectoryDialer struct{}
+type joinDirectoryDialer struct{ resolver *dns.CachingResolver }
 
-func (joinDirectoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+func (d joinDirectoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("split join LDAP address: %w", err)
 	}
 	addresses := []string{host}
 	if net.ParseIP(host) == nil {
-		ensureGlobalDNSResolver("")
-		addresses, err = dns.GetResolver().LookupHost(ctx, host)
+		resolver := d.resolver
+		if resolver == nil {
+			resolver = newJoinResolver("")
+		}
+		addresses, err = resolver.LookupHost(ctx, host)
 		if err != nil {
 			return nil, fmt.Errorf("resolve join LDAP host: %w", err)
 		}
@@ -156,7 +159,7 @@ func closeDirectoryOnExit(ctx context.Context, conn *ldap.Conn, resultErr *error
 }
 
 func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, preferredKDC string) (err error) {
-	cfg := krb5.Config{Keytab: candidate, Principal: opts.ComputerPrincipal, DNSDomain: opts.Domain}
+	cfg := krb5.Config{Keytab: candidate, Principal: opts.ComputerPrincipal, DNSDomain: opts.Domain, Resolver: opts.resolver}
 	service, err := krb5.NewMachineContextService(ctx, credentialbackend.Keytab, cfg, preferredKDC)
 	if err != nil {
 		return fmt.Errorf("initialize candidate keytab verification: %w", err)

@@ -61,7 +61,7 @@ func BindPersistence(stores *persist.Owner) func() {
 
 // RestoreStateFromPersist hydrates dcrouter internal state from the persistent store.
 // Best-effort: it never returns an error for missing data.
-func RestoreStateFromPersist(stores *persist.Owner) error {
+func RestoreStateFromPersist(stores *persist.Owner, resolver DiscoveryResolver) error {
 	store := stores.Active()
 	if store == nil {
 		return nil
@@ -82,13 +82,13 @@ func RestoreStateFromPersist(stores *persist.Owner) error {
 		return fmt.Errorf("read persisted controller router state: %w", err)
 	}
 	if siteFound {
-		restorePersistedSite(siteSnap)
+		restorePersistedSite(siteSnap, resolver)
 	}
 
 	return nil
 }
 
-func restorePersistedSite(siteSnap persistedSiteState) {
+func restorePersistedSite(siteSnap persistedSiteState, resolver DiscoveryResolver) {
 	sites := &registry.sites
 	sites.mu.Lock()
 	sites.names = make(map[string]string, len(siteSnap.DomainSiteName))
@@ -123,7 +123,7 @@ func restorePersistedSite(siteSnap persistedSiteState) {
 	sites.mu.Unlock()
 
 	for _, domain := range domains {
-		UpdateRouterSite(domain, GetDomainRouter(domain))
+		UpdateRouterSite(domain, GetDomainRouter(domain), resolver)
 	}
 
 	logging.Infof("[DCROUTER] Restored site state from persistent cache")

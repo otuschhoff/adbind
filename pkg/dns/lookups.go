@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// LookupHostCached performs a host lookup using the compatibility resolver.
+// LookupHostCached performs a standalone lookup using OS-configured DNS.
 func LookupHostCached(hostname string) ([]string, error) {
 	return LookupHostCachedContext(context.Background(), hostname)
 }
@@ -18,28 +18,25 @@ func LookupHostCachedContext(parent context.Context, hostname string) ([]string,
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("before cached host lookup: %w", err)
 	}
-	addrs, err := compatibilityResolver().LookupHost(ctx, hostname)
+	addrs, err := osResolver().LookupHost(ctx, hostname)
 	if err != nil {
 		return addrs, fmt.Errorf("look up cached host: %w", err)
 	}
 	return addrs, nil
 }
 
-// LookupAddrCached performs a reverse lookup using the compatibility resolver.
+// LookupAddrCached performs a standalone reverse lookup using OS-configured DNS.
 func LookupAddrCached(ipAddr string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 	defer cancel()
-	names, err := compatibilityResolver().LookupAddr(ctx, ipAddr)
+	names, err := osResolver().LookupAddr(ctx, ipAddr)
 	if err != nil {
 		return names, fmt.Errorf("look up cached reverse address: %w", err)
 	}
 	return names, nil
 }
 
-func compatibilityResolver() *CachingResolver {
-	if current := initializedResolver(); current != nil {
-		return current
-	}
+func osResolver() *CachingResolver {
 	tiers := NewServerTierManager(0)
 	tiers.SetOSServers(LoadOSDNSServers())
 	const ttl = time.Hour

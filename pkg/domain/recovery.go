@@ -12,7 +12,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
@@ -37,8 +36,8 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 	d.stateMu.RLock()
 	started := d.stateDCRouter
 	d.stateMu.RUnlock()
-	if started && dns.IsResolverInitialized() {
-		_ = dcrouter.DiscoverDomainContext(ctx, d.dnsDomain)
+	if started && d.cfg.Resolver != nil {
+		_ = dcrouter.DiscoverDomainContext(ctx, d.dnsDomain, d.cfg.Resolver)
 	}
 	count := 0
 	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {

@@ -39,6 +39,7 @@ type Config struct {
 	CacheWriter       ldapcache.Writer
 	MachineService    *krb5.Service
 	KerberosOwner     *krb5.Owner
+	Resolver          *dns.CachingResolver
 	CredentialBackend credentialbackend.Kind
 	ServiceLimits     netutil.Limits
 	DNSDomain         string
@@ -233,9 +234,7 @@ func New(cfg Config) (*Domain, error) {
 		return nil, fmt.Errorf("failed to derive base DN for %s", dnsDomain)
 	}
 
-	if cfg.KerberosOwner == nil {
-		cfg.KerberosOwner = krb5.NewOwnerWithPersistence(cfg.CacheWriter.State.Persistence())
-	}
+	configureDomainResolvers(&cfg, dnsDomain)
 	d := &Domain{domainState: &domainState{
 		dnsDomain:          dnsDomain,
 		baseDN:             baseDN,
@@ -282,8 +281,9 @@ func (d *Domain) DNSDomain() string { return d.dnsDomain }
 
 func (d *Domain) machineConfig() krb5.Config {
 	return krb5.Config{
-		Metrics: d.cfg.Metrics,
-		Keytab:  d.cfg.KerberosKeytab, Principal: d.cfg.KerberosPrincipal,
+		Metrics:  d.cfg.Metrics,
+		Resolver: d.cfg.Resolver,
+		Keytab:   d.cfg.KerberosKeytab, Principal: d.cfg.KerberosPrincipal,
 		DNSDomain:  d.dnsDomain,
 		ServiceSPN: d.cfg.KerberosServiceSPN,
 		DebugKrb5:  d.cfg.DebugKrb5, DebugKrb5Cache: d.cfg.DebugKrb5Cache,
@@ -418,7 +418,7 @@ func (d *Domain) startDiscovery() error {
 		return nil
 	}
 	// Ensure domain discovery has run at least once.
-	if err := discovery.EnsureDomainDiscovered(d.dnsDomain); err != nil {
+	if err := discovery.EnsureDomainDiscovered(d.dnsDomain, d.cfg.Resolver); err != nil {
 		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
 	}
 	d.setState(StateDiscovered)
@@ -502,19 +502,7 @@ func (d *Domain) startDNSInfrastructureLocked(cfg Config) error {
 	if d.dnsResolverSvc != nil {
 		return nil
 	}
-	dns.InitializeGlobalResolver(dns.ResolverOptions{
-		Metrics:              cfg.Metrics,
-		NegativeTTL:          cfg.NegativeDNSCacheTTL,
-		FallbackWait:         cfg.DNSFallbackWait,
-		DebugCache:           cfg.DebugDNSCache,
-		DebugLookups:         cfg.DebugDNSLookups,
-		DebugManager:         cfg.DebugDNSMgr,
-		PrimaryDomain:        d.dnsDomain,
-		Topology:             dcrouter.DNSProvider(d.dnsDomain),
-		BootstrapFallbackDNS: cfg.DNSBootstrapFallback,
-	})
-
-	svc, err := dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits)
+	svc, err := dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits, d.cfg.Resolver)
 	if err != nil {
 		logging.Infof("[DOMAIN] DNS resolver service disabled: %v", err)
 		return nil
@@ -880,6 +868,7 @@ func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fq
 		Dialer:                    DirectoryDialer{dc: dc},
 		MachineService:            d.machineService,
 		KerberosOwner:             cfg.KerberosOwner,
+		Resolver:                  d.cfg.Resolver,
 		Server:                    server,
 		ProxySearch:               cfg.LDAPProxyReads,
 		BaseDN:                    d.baseDN,

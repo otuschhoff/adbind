@@ -6,12 +6,15 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
 // EnsureDomainDiscovered normalizes a DNS domain and triggers discovery.
 // An empty normalized domain is a no-op.
-func EnsureDomainDiscovered(dnsDomain string) error {
-	return ensureDomainDiscovered(dnsDomain, dcrouter.DiscoverDomain)
+func EnsureDomainDiscovered(dnsDomain string, resolver *dns.CachingResolver) error {
+	return ensureDomainDiscovered(dnsDomain, func(domain string) error {
+		return dcrouter.DiscoverDomain(domain, resolver)
+	})
 }
 
 func ensureDomainDiscovered(dnsDomain string, discover func(string) error) error {

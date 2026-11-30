@@ -15,7 +15,6 @@ import (
 	"time"
 
 	routeadapter "github.com/otuschhoff/adbind/ad/compat/router"
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -74,10 +73,7 @@ func TestSiteRefreshJoinsAndDoesNotPublishCanceledAnswers(t *testing.T) {
 				sites.mu.Unlock()
 				done := make(chan error, 1)
 				go func() {
-					done <- refreshSitePreference(ctx, domain, "New", "192.0.2.9",
-						func(ctx context.Context, domain, site string) (siteAnswer, error) {
-							return lookupSite(ctx, domain, site, resolver)
-						})
+					done <- RefreshSitePreference(ctx, domain, "New", "192.0.2.9", resolver)
 				}()
 				time.Sleep(400 * time.Millisecond)
 				synctest.Wait()
@@ -141,10 +137,7 @@ func TestSiteRefreshDeduplicatesAndPreservesAnswerOrder(t *testing.T) {
 			return []string{"192.0.2.1"}, nil
 		},
 	}
-	err := refreshSitePreference(t.Context(), domain, "Site", "192.0.2.3",
-		func(ctx context.Context, domain, site string) (siteAnswer, error) {
-			return lookupSite(ctx, domain, site, resolver)
-		})
+	err := RefreshSitePreference(t.Context(), domain, "Site", "192.0.2.3", resolver)
 	addresses := GetSiteDNSServers(domain)
 	if err != nil || calls.Load() != 2 || !slices.Equal(addresses, []string{"192.0.2.2", "192.0.2.1"}) {
 		t.Fatalf("refresh = %v, %v, with %d target calls", addresses, err, calls.Load())
@@ -182,14 +175,7 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 		t.Fatalf("stores.Open() error = %v", err)
 	}
 
-	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: "example.com"})
-	tiers := dns.GetResolver().GetServerTierManager()
-	if tiers == nil {
-		t.Fatal("initialized resolver has no server tier manager")
-	}
-	tiers.SetOSServers(nil)
-
-	SetDomainSitePreferenceWithMatchedIP("EXAMPLE.COM", "Site-A", "192.0.2.55")
+	SetDomainSitePreferenceWithMatchedIP("EXAMPLE.COM", "Site-A", "192.0.2.55", nil)
 	if got := GetDomainSite("example.com"); got != "Site-A" {
 		t.Fatalf("GetDomainSite() = %q, want %q", got, "Site-A")
 	}
@@ -216,8 +202,25 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("stores.Open() restore error = %v", err)
 	}
-	if err := RestoreStateFromPersist(stores); err != nil {
+	var refreshes int
+	resolver := siteLookupStub{
+		srv: func(_ context.Context, query string) (string, []*net.SRV, error) {
+			refreshes++
+			if query != "_ldap._tcp.Site-A._sites.dc._msdcs.example.com" {
+				t.Errorf("restore queried %q", query)
+			}
+			dc, ok := GetDomainRouter("example.com").GetDCWithRole(DCRoleLDAP)
+			if !ok || dc.FQDN != "dc1.example.com" {
+				t.Errorf("site refresh ran before restoring LDAP routes: %v, %v", dc, ok)
+			}
+			return "", nil, nil
+		},
+	}
+	if err := RestoreStateFromPersist(stores, resolver); err != nil {
 		t.Fatalf("RestoreStateFromPersist(stores) error = %v", err)
+	}
+	if refreshes != 1 {
+		t.Errorf("restored site refreshes = %d, want 1", refreshes)
 	}
 
 	if got := GetDomainSite("example.com"); got != "Site-A" {

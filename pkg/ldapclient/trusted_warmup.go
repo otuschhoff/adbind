@@ -65,7 +65,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 
 	go func() {
 		defer wg.Done()
-		if err := discovery.EnsureDomainDiscovered(targetDomain); err != nil {
+		if err := discovery.EnsureDomainDiscovered(targetDomain, c.resolver); err != nil {
 			logging.Infof("[TRUST-WARMUP] DiscoverDomain failed for %s: %v", targetDomain, err)
 		}
 		tryPrefetchTrustedLdap("DiscoverDomain completion")

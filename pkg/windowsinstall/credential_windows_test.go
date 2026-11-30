@@ -47,10 +47,10 @@ func TestW14CurrentUserMachineTGT(t *testing.T) {
 	if err != nil || len(records) == 0 {
 		t.Fatal("OS KDC discovery failed", err)
 	}
-	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: *nativeDomain})
+	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{PrimaryDomain: *nativeDomain})
 	for _, override := range []string{"", strings.TrimSuffix(records[0].Target, ".")} {
 		t.Run("override-"+override, func(t *testing.T) {
-			cfg := krb5.Config{Keytab: *nativeKeytab, Principal: identity.Principal, DNSDomain: *nativeDomain}
+			cfg := krb5.Config{Keytab: *nativeKeytab, Principal: identity.Principal, DNSDomain: *nativeDomain, Resolver: resolver}
 			service := krb5.NewContextService(ctx, cfg, override)
 			lease, _, err := service.AcquireClient(ctx, cfg, override, false)
 			if lease != nil {

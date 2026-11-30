@@ -1048,6 +1048,20 @@ Focused offline and race tests, the DNS API contract, Linux and Windows
 amd64 builds, and Staticcheck passed. The full offline suite did not pass.
 No live AD operations ran, and the nested SDK was unchanged.
 
+**Configured lint cleanup, batch 53:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+11 to 10 on Linux amd64 and from 27 to 26 on Windows amd64. No new
+findings or suppressions.
+
+Application runtimes and join operations now pass their DNS resolver
+explicitly. Standalone callers retain OS DNS fallback without a
+process-wide resolver. The DC-router registry remains.
+
+Focused offline tests, race tests, vet, Staticcheck, and Windows amd64
+cross-compilation passed. Broader tests encountered checkout permissions
+and configuration assertion failures. The nested SDK was unchanged and
+no live AD operations ran.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

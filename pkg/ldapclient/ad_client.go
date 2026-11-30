@@ -36,13 +36,13 @@ import (
 )
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
-func SetDomainSitePreference(domain string, site string) {
-	dcrouter.SetDomainSitePreference(domain, site)
+func SetDomainSitePreference(domain string, site string, resolver dcrouter.DiscoveryResolver) {
+	dcrouter.SetDomainSitePreference(domain, site, resolver)
 }
 
 // SetDomainSitePreferenceWithMatchedIP records the client site name and matched local IP.
-func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string) {
-	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP)
+func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string, resolver dcrouter.DiscoveryResolver) {
+	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP, resolver)
 }
 
 const (
@@ -63,6 +63,7 @@ func FormatKrbExpiry(expiry time.Time) string {
 func toKrb5Config(config Config) krb5.Config {
 	return krb5.Config{
 		Metrics:                  config.Metrics,
+		Resolver:                 config.Resolver,
 		Keytab:                   config.KerberosKeytab,
 		Principal:                config.KerberosPrincipal,
 		ServiceSPN:               config.KerberosServiceSPN,
@@ -79,6 +80,7 @@ func toKrb5Config(config Config) krb5.Config {
 type ADClient struct {
 	metrics         *stats.Collector
 	cacheWriter     ldapcache.Writer
+	resolver        *dns.CachingResolver
 	conn            *ldap.Conn
 	baseDN          string
 	domain          string
@@ -162,6 +164,7 @@ func (c *ADClient) ServerHost() string {
 type Config struct {
 	Metrics     *stats.Collector
 	CacheWriter ldapcache.Writer
+	Resolver    *dns.CachingResolver
 
 	// MachineService is borrowed from the application generation. Standalone
 	// legacy callers may omit it and retain operation-owned authentication.
@@ -446,6 +449,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 	return &ADClient{
 		metrics:                   config.Metrics,
 		cacheWriter:               config.CacheWriter,
+		resolver:                  config.Resolver,
 		conn:                      conn,
 		baseDN:                    config.BaseDN,
 		domain:                    config.Domain,
@@ -597,7 +601,10 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	}
 
 	// Set discovered DCs as the preferred DNS servers for the domain
-	tiers := dns.GetResolver().GetServerTierManager()
+	if c.resolver == nil {
+		return nil
+	}
+	tiers := c.resolver.GetServerTierManager()
 	tiers.SetDomainServers(c.dnsDomain, resolvedIPs)
 	// Since OptimizeDNSServersForDomain() is only called for the primary domain ADClient,
 	// always set it as the default lookup domain when DCs are discovered and configured
@@ -643,8 +650,8 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 // search, address lookups, and admission to DNS tier publication.
 func (c *ADClient) OptimizeDNSServersForSiteContext(ctx context.Context, siteName string) error {
 	var tiers *dns.ServerTierManager
-	if dns.IsResolverInitialized() {
-		tiers = dns.GetResolver().GetServerTierManager()
+	if c.resolver != nil {
+		tiers = c.resolver.GetServerTierManager()
 	}
 	return c.optimizeSiteDNS(ctx, siteName, net.DefaultResolver.LookupHost, tiers)
 }
@@ -1157,7 +1164,13 @@ func (c *ADClient) GetClientSiteName() (string, error) {
 // clientAddr optionally binds a local source IP; caller cancellation is terminal,
 // while a CLDAP-only timeout may still fall back to LDAP.
 func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
-	return c.getClientSiteWithFallback(clientAddr, CLDAPPingContext)
+	ping := CLDAPPingContext
+	if c != nil && c.resolver != nil {
+		ping = func(ctx context.Context, dcAddr, clientAddr string) (*NetlogonResponse, error) {
+			return CLDAPPingWithResolver(ctx, dcAddr, clientAddr, c.resolver)
+		}
+	}
+	return c.getClientSiteWithFallback(clientAddr, ping)
 }
 
 func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(context.Context, string, string) (*NetlogonResponse, error)) (string, string, error) {

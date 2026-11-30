@@ -4,6 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -19,8 +20,12 @@ type Owner struct {
 }
 
 // NewOwnerWithPersistence uses the runtime cache for display-only ticket metadata.
-func NewOwnerWithPersistence(stores *persist.Owner) *Owner {
-	return &Owner{stores: stores}
+func NewOwnerWithPersistence(stores *persist.Owner, resolver *dns.CachingResolver) *Owner {
+	o := &Owner{stores: stores}
+	if resolver != nil {
+		o.topology.resolver = resolver
+	}
+	return o
 }
 
 // NewOwner uses provider for KDC routing, or the standard DC router if nil.

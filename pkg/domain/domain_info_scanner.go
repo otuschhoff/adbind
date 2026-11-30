@@ -289,7 +289,7 @@ func (d *Domain) refreshDomainInfoSites(ctx context.Context, client *ldapclient.
 	if target.joined && clientSite != "" {
 		siteCtx, cancel := context.WithTimeout(ctx, dns.LookupTimeout)
 		defer cancel()
-		if err := dcrouter.RefreshSitePreference(siteCtx, target.domain, clientSite, matchedIP); err != nil {
+		if err := dcrouter.RefreshSitePreference(siteCtx, target.domain, clientSite, matchedIP, d.cfg.Resolver); err != nil {
 			logging.Debugf("[DOMAIN] Site routing refresh for %s: %v", target.domain, err)
 		}
 		if err := client.OptimizeDNSServersForSiteContext(siteCtx, clientSite); err != nil {

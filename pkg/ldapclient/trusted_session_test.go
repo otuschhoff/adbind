@@ -13,7 +13,6 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
 func TestTrustedSessionMetadataOwnership(t *testing.T) {
@@ -169,9 +168,6 @@ func TestTrustedSessionRoutingCancellationAndTransport(t *testing.T) {
 }
 
 func TestTrustedSessionMissingRouteDeadline(t *testing.T) {
-	if dns.IsResolverInitialized() {
-		t.Fatal("offline trusted-wait fixture must not use a host DNS resolver")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	client := &ADClient{ctx: ctx}

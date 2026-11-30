@@ -38,7 +38,7 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 	}
 
 	go func() {
-		if err := discovery.EnsureDomainDiscovered(joinedDomain); err != nil {
+		if err := discovery.EnsureDomainDiscovered(joinedDomain, c.resolver); err != nil {
 			logging.Infof("[JOIN-WARMUP] DiscoverDomain failed for %s: %v", joinedDomain, err)
 		}
 

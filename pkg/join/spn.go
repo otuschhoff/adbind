@@ -280,8 +280,8 @@ func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joi
 	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
-	ensureGlobalDNSResolver(resolved.Domain)
-	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); err != nil {
+	resolver := newJoinResolver(resolved.Domain)
+	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain, resolver); err != nil {
 		return nil, "", fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
 
@@ -294,7 +294,7 @@ func connectSPNDirectory(ctx context.Context, tx *joinTransaction, resolved *joi
 		return nil, "", err
 	}
 	tx.record.LDAPServer = ldapURL
-	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
+	conn, err := connectAdminLDAPWithResolver(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath, resolver)
 	return conn, ldapHost, err
 }
 
