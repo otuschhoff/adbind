@@ -582,6 +582,28 @@ func TestSerializeCarriesActualResultCode(t *testing.T) {
 	}
 }
 
+func TestEncodeHeaderBounds(t *testing.T) {
+	resp := &WinbinddResponse{
+		Length: 7, Result: WinbindResultPending, StructVersion: 33,
+		WireLengthOverride: 17, ExtraLen: 99, ExtraData: make([]byte, WinbindMaxExtraData+1),
+	}
+	if _, err := resp.EncodeHeader(); err == nil || resp.Length != 7 {
+		t.Fatalf("oversized header: err=%v, Length=%d", err, resp.Length)
+	}
+	if wire, err := resp.Serialize(); err == nil || wire != nil || resp.Length != 7 {
+		t.Fatalf("oversized serialization: err=%v, bytes=%d, Length=%d", err, len(wire), resp.Length)
+	}
+	resp.ExtraData = resp.ExtraData[:WinbindMaxExtraData]
+	header, err := resp.EncodeHeader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Length != 4008+WinbindMaxExtraData || binary.LittleEndian.Uint32(header[:4]) != 17 ||
+		binary.LittleEndian.Uint32(header[4:]) != WinbindResultPending {
+		t.Fatalf("invalid header %x or actual length %d", header, resp.Length)
+	}
+}
+
 func BenchmarkLargeGroupSerialization(b *testing.B) {
 	for _, members := range []int{100, 10000} {
 		b.Run(fmt.Sprint(members), func(b *testing.B) {

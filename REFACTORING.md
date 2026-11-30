@@ -324,10 +324,10 @@ allocs/op. The new stage benchmark uses 5,002 local records from the same
 | `index_records` (fresh index, including key normalization) | 5,722,232–5,722,235 | 35,158 |
 
 The stages are localization probes, not additive shares or live-heap
-measurements. The extra domain check is a measurable RP5 candidate only if
-a later change preserves malformed-DN and cross-domain refusal. RP6 is
-optional; the sampled persist, Winbind, DNS-hit and route counts stayed
-within the rounded prior baseline.
+measurements. The extra domain check was a measurable RP5 candidate only if
+the change preserved malformed-DN and cross-domain refusal. The sampled
+persist, Winbind, DNS-hit and route counts stayed within the rounded prior
+baseline. See the RP6 receipt for the subsequent Winbind result.
 
 | Deferred finding | RP0 disposition |
 |---|---|
@@ -588,6 +588,64 @@ platforms, Windows test compilation, and portable Windows service tests
 passed. The Linux daemon short run excluded the two known RP0 fixture
 failures. Windows binaries were not executed; no live AD testing was done.
 Rollback is a single revert, without a cache-format migration.
+
+#### RP6 Winbind socket reply receipt
+
+Baseline: `4309fd7dab08059a60610c4fab2e2bdb06989aa1`. The 10K serialization
+fixture allocated 155,648 B/op, attributable to the contiguous reply copy.
+Ordinary socket replies with at least 32 KiB of extra data now write the
+8-byte header, 4,000-byte fixed data and extra data synchronously under one
+deadline. Any write failure stops the frame and the connection. The socket
+still rejects extra data above 1 MiB before writing; its admission reservation
+is unchanged. Debugging and active recording still use one contiguous copy,
+as do smaller replies. `Serialize` still returns an owned copy, and both
+paths use the same bounded header encoder. The segmented path adds no pool
+or connection-owned buffer; only the 8-byte header replaces the full-frame
+allocation.
+
+The approved gate was at least 90% lower B/op for the 10K encode-and-write
+fixture, no increase in allocation count or retained buffering, at most
+5% median slowdown, and wire/size/short-write parity. An initial vectored
+prototype added two allocations per reply and was discarded. A first
+unpinned sequential run had a noisy 5.98% increase for the 100-member
+fixture (`p=0.065`); a longer, CPU-pinned, counterbalanced run passed:
+
+| Members | Allocated bytes/op | allocs/op | Median Unix socket round trip |
+|---|---:|---:|---:|
+| 0 | 10,516 → 10,516 | 9 → 9 | 29.71 → 29.89 µs |
+| 100 | 12,564 → 12,564 | 9 → 9 | 30.74 → 30.72 µs |
+| 2,185 (first fixture above threshold) | 47,380 → 6,432 (-86.42%) | 9 → 9 | 46.11 → 42.60 µs (-7.61%) |
+| 10,000 | 162,068 → 6,432 (-96.03%) | 9 → 9 | 88.12 → 59.47 µs (-32.51%) |
+
+`benchstat` reported no significant small-reply latency changes and
+`p=0.000` for both large fixtures. Measurements use Go 1.26.11 on Linux
+amd64, QEMU Virtual CPU 2.5+. The benchmark includes request framing,
+dispatch and a real Unix stream consumer, with responses built outside
+the timer. It does not measure directory lookup or group construction.
+Copy `pkg/server/socket_server_bench_test.go` to the baseline checkout,
+compile `go test -c -o "$scratch/<variant>.test" ./pkg/server` on both sides,
+then run ten serial samples per binary, alternating which runs first in
+each pair. Use the same available CPU for both:
+
+```sh
+taskset -c 3 "$scratch/<variant>.test" -test.run '^$' \
+  -test.bench '^BenchmarkWinbindSocketReply$' -test.benchmem \
+  -test.cpu 1 -test.benchtime 500ms
+# Collect each variant's samples in its own file, then:
+benchstat "$scratch/baseline.txt" "$scratch/candidate.txt"
+```
+
+Fixtures cover exact threshold and limit, limit + 1, binary data, overridden
+wire length, ordered replies, deadline failure, partial progress, failed
+later segments, redacted recording and admission release. Focused protocol,
+server and handler normal/race tests, vet, Linux/Windows diff lint, and
+Linux/Windows daemon builds passed. Windows test compilation was compile-only
+(`pkg/server` has no Windows test files). Linux daemon short tests passed
+with the two previously failing fixture groups excluded. This is not a
+full root-suite or native Windows qualification.
+
+Rollback is a single revert; no wire format, configuration, or data
+migration is needed.
 
 ### RP7: Close one reproduced backlog item
 

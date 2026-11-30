@@ -133,6 +133,10 @@ func (s *Server) Start() error {
 // handleConnection handles a single client connection
 const winbindConnectionBytes = 6 << 20
 
+// Keep smaller replies on one write; segment larger replies to avoid copying
+// their extra data into a second buffer.
+const winbindSegmentedExtraThreshold = 32 << 10
+
 // QueryAdapter reuses the existing codec without its historical socket setup.
 // It is only for the translated legacy endpoint, not a native/SSSD profile.
 func (s *Server) QueryAdapter() QueryAdapter {
@@ -225,8 +229,8 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 			closeSocketRecorder(s.logger, recorder)
 		}
 
-		respData := s.dispatchWinbindRequest(parent, req, recorder, responseCounter)
-		if respData == nil || !s.writeWinbindResponse(conn, respData) {
+		resp := s.dispatchWinbindRequest(parent, req)
+		if !s.sendWinbindResponse(conn, recorder, responseCounter, resp) {
 			return
 		}
 	}
@@ -277,10 +281,7 @@ func closeSocketRecorder(appLogger *logging.Logger, recorder *socketConversation
 func (s *Server) dispatchWinbindRequest(
 	parent context.Context,
 	req *protocol.WinbinddRequest,
-	recorder *socketConversationRecorder,
-	sequence int,
-) []byte {
-	const maxResponseExtraBytes = 1 << 20
+) *protocol.WinbinddResponse {
 	if s.debugReq {
 		s.logger.Infof("[SOCK-REQ] Received command: %d from PID: %d", req.Cmd, req.Pid)
 		s.logger.Infof("[SOCK-REQ] Request: %s", requestSummaryWithProtocol(req, s.effectiveProtocolVersion()))
@@ -299,8 +300,20 @@ func (s *Server) dispatchWinbindRequest(
 			}
 		}
 	}
-	if resp == nil || len(resp.ExtraData) > maxResponseExtraBytes {
-		return nil
+	return resp
+}
+
+func (s *Server) sendWinbindResponse(
+	conn net.Conn,
+	recorder *socketConversationRecorder,
+	sequence int,
+	resp *protocol.WinbinddResponse,
+) bool {
+	if resp == nil || len(resp.ExtraData) > protocol.WinbindMaxExtraData {
+		return false
+	}
+	if len(resp.ExtraData) >= winbindSegmentedExtraThreshold && recorder == nil && !s.debugReq {
+		return s.writeSegmentedWinbindResponse(conn, resp)
 	}
 
 	// Send response
@@ -310,7 +323,7 @@ func (s *Server) dispatchWinbindRequest(
 	respData, err := resp.Serialize()
 	if err != nil {
 		s.logger.Infof("Error serializing response: %v", err)
-		return nil
+		return false
 	}
 	if err := recorder.RecordResponse(sequence, resp, respData); err != nil {
 		s.logger.Infof("Socket recorder write response failed, disabling recorder: %v", err)
@@ -319,14 +332,37 @@ func (s *Server) dispatchWinbindRequest(
 	if s.debugReq {
 		s.logger.Infof("[SOCK-REQ] Response #%d: %s", sequence, responseSummary(resp, respData))
 	}
-	return respData
+	return s.writeWinbindResponse(conn, respData)
 }
 
-func (s *Server) writeWinbindResponse(conn net.Conn, data []byte) bool {
+func (s *Server) writeSegmentedWinbindResponse(conn net.Conn, resp *protocol.WinbinddResponse) bool {
+	header, err := resp.EncodeHeader()
+	if err != nil {
+		s.logger.Infof("Error serializing response: %v", err)
+		return false
+	}
+	if !s.setWinbindWriteDeadline(conn) {
+		return false
+	}
+	// The handler hands off the reply; none of its slices outlive this write.
+	return s.writeWinbindPart(conn, header[:]) &&
+		s.writeWinbindPart(conn, resp.Data[:]) &&
+		s.writeWinbindPart(conn, resp.ExtraData)
+}
+
+func (s *Server) setWinbindWriteDeadline(conn net.Conn) bool {
 	if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 		s.logger.Debugf("Error setting winbind response write deadline: %v", err)
 		return false
 	}
+	return true
+}
+
+func (s *Server) writeWinbindResponse(conn net.Conn, data []byte) bool {
+	return s.setWinbindWriteDeadline(conn) && s.writeWinbindPart(conn, data)
+}
+
+func (s *Server) writeWinbindPart(conn net.Conn, data []byte) bool {
 	for written := 0; written < len(data); {
 		n, err := conn.Write(data[written:])
 		if err == nil && n == 0 {
