@@ -970,6 +970,12 @@ inspects keytabs by path; it does not replace metadata extraction from
 an already loaded keytab, raw-key ownership, or private file access.
 Those callers still use the keytab bridge.
 
+The daemon LDAP transport adapter sources its trust, policy, dialer, and
+protection error types and sentinels from [`ad/ldap`](ad/ldap) at the
+existing SDK pin. These are the same underlying types and error values.
+Raw dialing, binding, frame handling, and trust diagnostics still use
+the transport bridge; this change does not adopt the SDK session owner.
+
 ### F6 / P1: Offline checks do not close release qualification
 
 External qualification (R9/Phase 20) remains independent. Track exact source,
