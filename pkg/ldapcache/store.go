@@ -173,11 +173,17 @@ type ObjectRecord struct {
 }
 
 func keyForDN(dn string) string {
+	key, _ := keyAndDomainForDN(dn)
+	return key
+}
+
+func keyAndDomainForDN(dn string) (key, domain string) {
 	dn = strings.TrimSpace(dn)
 	if dn == "" {
-		return ""
+		return "", ""
 	}
-	return ldapObjectPrefix + DomainForDN(dn) + ":" + strings.ToLower(dn)
+	domain = DomainForDN(dn)
+	return ldapObjectPrefix + domain + ":" + strings.ToLower(dn), domain
 }
 
 // LoadObjectRecordByDN loads a cached/persisted record by DN.
@@ -220,7 +226,7 @@ func (s *State) LoadObjectRecordByDNFromStoreContext(ctx context.Context, store 
 		metrics.IncLDAPCacheMiss()
 		return record, false, nil
 	}
-	if validationErr := s.validatePersistedRecord(record, key); validationErr != nil {
+	if _, validationErr := s.validatePersistedRecord(record, key); validationErr != nil {
 		store.ReportFailure(persist.LDAPObject, persist.Read, persist.ErrCorrupt)
 		return ObjectRecord{}, false, validationErr
 	}
@@ -246,52 +252,18 @@ func (s *State) IterateObjectRecordsFromStore(store *persist.Store, onRecord fun
 
 // IterateObjectRecordsFromStoreContext binds a cancellable scan to its owner's store.
 func (s *State) IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.Store, onRecord func(record ObjectRecord) error) error {
-	return s.iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix, onRecord)
+	return s.iterateObjectRecords(ctx, store, "", onRecord)
 }
 
-// IterateDomainObjectRecordsContext avoids decoding unrelated domain namespaces.
+// IterateDomainObjectRecordsContext scans the domain key prefix and visits only
+// records whose DN belongs to the domain. Corrupt records under the prefix abort
+// the scan even if they would not reach onRecord.
 func (s *State) IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store, domain string, onRecord func(ObjectRecord) error) error {
 	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if domain == "" {
 		return fmt.Errorf("LDAP cache domain is empty")
 	}
-	return s.iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix+domain+":", onRecord)
-}
-
-func (s *State) iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) error {
-	if contextErr := ctx.Err(); contextErr != nil {
-		return fmt.Errorf("scan LDAP objects: %w", contextErr)
-	}
-	if store == nil {
-		s.debugf("iterate skipped reason=no-store")
-		return nil
-	}
-	s.debugf("iterate start prefix=%q", prefix)
-	var callbackErr error
-	err := store.IterateJSONPrefixContext(ctx, prefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
-		rec, ok := value.(*ObjectRecord)
-		if !ok || rec == nil {
-			return persist.ErrCorrupt
-		}
-		if err := s.validatePersistedRecord(*rec, key); err != nil {
-			return err
-		}
-		if !s.freshRecord(*rec) {
-			return nil
-		}
-		pruneStaleAttributes(rec)
-		s.debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
-		callbackErr = onRecord(*rec)
-		return callbackErr
-	})
-	store.ReportFailure(persist.LDAPObject, persist.Iterate, err)
-	if callbackErr != nil {
-		return callbackErr
-	}
-	if err != nil {
-		return fmt.Errorf("iterate LDAP object cache: %w", err)
-	}
-	return nil
+	return s.iterateObjectRecords(ctx, store, domain, onRecord)
 }
 
 // Writer carries the runtime diagnostics even when no store is active.
@@ -760,26 +732,89 @@ func (s *State) findDN(store *persist.Store, domain, attribute, value string, me
 	return "", nil
 }
 
+func (s *State) iterateObjectRecords(
+	ctx context.Context,
+	store *persist.Store,
+	domain string,
+	onRecord func(ObjectRecord) error,
+) error {
+	if contextErr := ctx.Err(); contextErr != nil {
+		return fmt.Errorf("scan LDAP objects: %w", contextErr)
+	}
+	if store == nil {
+		s.debugf("iterate skipped reason=no-store")
+		return nil
+	}
+	prefix := ldapObjectPrefix
+	if domain != "" {
+		prefix += domain + ":"
+	}
+	s.debugf("iterate start prefix=%q", prefix)
+	var callbackErr error
+	newRecord := func() any { return new(ObjectRecord) }
+	err := store.IterateJSONPrefixContext(ctx, prefix, newRecord, func(key string, value any) error {
+		rec, ok := value.(*ObjectRecord)
+		if !ok || rec == nil {
+			return persist.ErrCorrupt
+		}
+		visit, err := s.prepareScannedRecord(rec, key, domain)
+		if err != nil || !visit {
+			return err
+		}
+		callbackErr = onRecord(*rec)
+		return callbackErr
+	})
+	store.ReportFailure(persist.LDAPObject, persist.Iterate, err)
+	if callbackErr != nil {
+		return callbackErr
+	}
+	if err != nil {
+		return fmt.Errorf("iterate LDAP object cache: %w", err)
+	}
+	return nil
+}
+
+func (s *State) prepareScannedRecord(rec *ObjectRecord, key, domain string) (bool, error) {
+	recordDomain, err := s.validatePersistedRecord(*rec, key)
+	if err != nil {
+		return false, err
+	}
+	if !s.freshRecord(*rec) {
+		return false, nil
+	}
+	pruneStaleAttributes(rec)
+	s.debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
+	if domain == "" {
+		return true, nil
+	}
+	// Storage keys trim the DN; the scope check historically used the raw DN.
+	if strings.TrimSpace(rec.DN) != rec.DN {
+		recordDomain = DomainForDN(rec.DN)
+	}
+	return strings.EqualFold(recordDomain, domain), nil
+}
+
 func (s *State) freshRecord(record ObjectRecord) bool {
 	now := time.Now()
 	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(s.CurrentPolicy().TTL))
 }
 
-func (s *State) validatePersistedRecord(record ObjectRecord, key string) error {
-	if keyForDN(record.DN) != key {
-		return persist.ErrCorrupt
+func (s *State) validatePersistedRecord(record ObjectRecord, key string) (string, error) {
+	expectedKey, domain := keyAndDomainForDN(record.DN)
+	if expectedKey != key {
+		return "", persist.ErrCorrupt
 	}
 	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(time.Now()) ||
 		record.ExpiresAt.IsZero() || !record.ExpiresAt.After(record.UpdatedAt) ||
 		record.ExpiresAt.After(record.UpdatedAt.Add(s.CurrentPolicy().TTL))) {
-		return persist.ErrCorrupt
+		return "", persist.ErrCorrupt
 	}
 	for _, expiry := range record.AttributeExpiry {
 		if expiry.After(record.ExpiresAt) {
-			return persist.ErrCorrupt
+			return "", persist.ErrCorrupt
 		}
 	}
-	return nil
+	return domain, nil
 }
 
 func pruneStaleAttributes(record *ObjectRecord) {

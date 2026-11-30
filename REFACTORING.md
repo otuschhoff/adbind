@@ -546,6 +546,49 @@ testing, or change to enrollment, DNS, mutation, or opsctl was performed.
   Keep correctness and boundary tests green. If the improvement is not
   repeatable, do not land the optimization as a win.
 
+#### RP5 identity rebuild receipt
+
+Baseline: `5cd9eecfd1f8da6dad3a130215f01bce920ddabe`. The 10K memory profile
+attributed 15.19% of sampled allocation objects to the duplicate daemon-side
+DN domain check. The cache scan now reuses the domain derived while checking
+the persisted key instead of parsing each normal DN a second time. Prefix
+selection is not authorization: exact domain membership still gates callbacks,
+and corruption under the prefix still aborts the scan. The uncommon raw DN
+that differs from its trimmed key input retains the raw-DN check. No key
+format, page size, JSON projection, cache accounting, or generation fence
+changed.
+
+The approved gate was at least 10% fewer allocations at each size, lower
+B/op, at most 5% regression in median time or retained bytes, and unchanged
+index accounting. Matched serial runs (Go 1.26.11, Linux amd64, QEMU Virtual
+CPU version 2.5+, `-cpu 1`, eight samples per side) passed:
+
+| Mixed-domain fixture | allocs/op | Allocated bytes/op | Median rebuild time | Post-GC snapshot heap |
+|---|---:|---:|---:|---:|
+| 10K rows | 516.6K → 401.6K (-22.27%) | 21.43 → 19.48 MiB (-9.08%) | 125.0 → 114.8 ms (-8.14%) | 3.026 MiB, unchanged at reported precision |
+| 100K rows | 5.163M → 4.013M (-22.27%) | 204.1 → 184.6 MiB (-9.53%) | 1.359 → 1.220 s (-10.28%) | 27.39 MiB, unchanged at reported precision |
+
+`benchstat` reported `p=0.000` for the rebuild changes and no significant
+retained-heap or stage-benchmark changes. `indexed-records` stayed at 5,002
+and 50,002, and `index-bytes` at 4,709,376 and 47,076,876. Reproduce in
+separate checkouts with the same benchmark source, then compare the outputs:
+
+```sh
+go test -run '^$' -bench '^BenchmarkIdentityCandidateRetention/(10000|100000)$|^BenchmarkIdentityRebuildStages$' \
+  -benchmem -count 8 -benchtime 300ms -cpu 1 ./pkg/domain
+go test -run '^$' -bench '^BenchmarkIdentitySnapshotLiveHeap$' \
+  -count 8 -benchtime 1x -cpu 1 ./pkg/domain
+```
+
+Fixtures cover escaped/case-folded DNs, prefix-only neighbors, trim-sensitive
+legacy records, and a corrupt later row refusing to publish a partial index
+until repaired. Domain, LDAP cache, and persistence short and three shuffled
+race runs passed. Vet, Linux/Windows diff lint, daemon builds for both
+platforms, Windows test compilation, and portable Windows service tests
+passed. The Linux daemon short run excluded the two known RP0 fixture
+failures. Windows binaries were not executed; no live AD testing was done.
+Rollback is a single revert, without a cache-format migration.
+
 ### RP7: Close one reproduced backlog item
 
 Open only the selected ID. For R11/R7, show the exact uncovered command or

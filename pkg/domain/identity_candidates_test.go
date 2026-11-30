@@ -354,6 +354,28 @@ func TestIdentityCandidatesUnicodeAndDomainIsolation(t *testing.T) {
 	}
 }
 
+func TestIdentityRebuildDoesNotPublishAfterScopedCorruption(t *testing.T) {
+	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
+	store := d.identityStore()
+	const badKey = "ldap:obj:v2:example.test:zz"
+	if err := store.SetJSON(badKey, map[string]string{"dn": "not-a-dn"}); err != nil {
+		t.Fatal(err)
+	}
+	entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice")
+	if entry != nil || found || !errors.Is(err, persist.ErrCorrupt) {
+		t.Fatalf("corrupt rebuild exposed a result: entry=%v found=%t err=%v", entry, found, err)
+	}
+	if stats := d.IdentityCapacity(); stats.Records != 0 {
+		t.Fatalf("corrupt rebuild published a partial index: %+v", stats)
+	}
+	if err := store.Delete(badKey); err != nil {
+		t.Fatal(err)
+	}
+	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry == nil || !found || err != nil {
+		t.Fatalf("rebuild did not recover: entry=%v found=%t err=%v", entry, found, err)
+	}
+}
+
 func TestIdentityCandidatesConcurrentRefresh(t *testing.T) {
 	d := capacityDomain(t, 1000)
 	var workers sync.WaitGroup

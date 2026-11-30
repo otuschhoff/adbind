@@ -1253,12 +1253,17 @@ func (d *Domain) rebuildIndexesFromCache() {
 }
 
 func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) error) error {
-	err := d.LDAPCacheState().IterateDomainObjectRecordsContext(d.queryContext(), d.identityStore(), d.dnsDomain, func(record ldapcache.ObjectRecord) error {
-		if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
-			return nil
+	visit := callback
+	if normalizeDomain(d.dnsDomain) != d.dnsDomain {
+		// Preserve the caller's original scope for legacy, noncanonical domains.
+		visit = func(record ldapcache.ObjectRecord) error {
+			if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
+				return nil
+			}
+			return callback(record)
 		}
-		return callback(record)
-	})
+	}
+	err := d.LDAPCacheState().IterateDomainObjectRecordsContext(d.queryContext(), d.identityStore(), d.dnsDomain, visit)
 	if err != nil {
 		return fmt.Errorf("iterate cached domain objects: %w", err)
 	}

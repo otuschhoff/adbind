@@ -1,11 +1,38 @@
 package domain
 
 import (
+	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
+
+// Run with -benchtime=1x. The fixture and store are live in both samples.
+func BenchmarkIdentitySnapshotLiveHeap(b *testing.B) {
+	for _, count := range []int{10_000, 100_000} {
+		b.Run(strconv.Itoa(count), func(b *testing.B) {
+			d := capacityDomain(b, count)
+			var before, after runtime.MemStats
+			var retained float64
+			for b.Loop() {
+				runtime.GC()
+				runtime.ReadMemStats(&before)
+				snapshot, err := d.buildIdentitySnapshot(b.Context(), d.identityStore())
+				if err != nil || snapshot.overBudget || snapshot.records != count/2+2 {
+					b.Fatalf("expected a complete snapshot for %d fixture rows, build error: %v", count, err)
+				}
+				runtime.GC()
+				runtime.ReadMemStats(&after)
+				runtime.KeepAlive(snapshot)
+				runtime.KeepAlive(d)
+				retained = float64(after.HeapAlloc) - float64(before.HeapAlloc)
+			}
+			b.ReportMetric(retained, "live-B")
+		})
+	}
+}
 
 func BenchmarkIdentityRebuildStages(b *testing.B) {
 	const count = 10_000
