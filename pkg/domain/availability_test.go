@@ -652,13 +652,13 @@ func BenchmarkIdentityAvailabilityMaintenance(b *testing.B) {
 						if operation == "persist_500" {
 							size = 500
 						}
-						if err := (ldapcache.Writer{}).SaveProjectedEntries("dc.example.test", f.entries[0][:size], refreshProjection()); err != nil {
+						if err := d.cfg.CacheWriter.SaveProjectedEntries("dc.example.test", f.entries[0][:size], refreshProjection()); err != nil {
 							b.Fatal(err)
 						}
 					case "legacy_rebuild":
 						d.rebuildIndexesFromCache()
 					case "candidate_rebuild":
-						ldapcache.InvalidateQueries()
+						d.LDAPCacheState().InvalidateQueries()
 						if _, err := d.identitySnapshot(b.Context()); err != nil {
 							b.Fatal(err)
 						}
@@ -722,13 +722,14 @@ func prepareFullRecoveryCheckpoint(t *testing.T, d *Domain, key string, ttl time
 
 type availabilityRevisionContext struct {
 	context.Context
+	state                *ldapcache.State
 	checks, invalidateAt int
 }
 
 func (c *availabilityRevisionContext) Err() error {
 	c.checks++
 	if c.checks == c.invalidateAt {
-		ldapcache.InvalidateQueries()
+		c.state.InvalidateQueries()
 	}
 	return c.Context.Err()
 }
@@ -746,7 +747,7 @@ func TestIdentityAvailabilityRevisionCauseIsSpecific(t *testing.T) {
 		if _, _, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); err != nil {
 			t.Fatal(err)
 		}
-		ctx := &availabilityRevisionContext{Context: t.Context(), invalidateAt: trigger}
+		ctx := &availabilityRevisionContext{Context: t.Context(), state: d.LDAPCacheState(), invalidateAt: trigger}
 		entry, _, err := d.WithContext(ctx).cachedMappedEntry("user", "sAMAccountName", "alice")
 		if entry != nil || !errors.Is(err, ldapattr.ErrIdentityChanged) || !errors.Is(err, ldapattr.ErrInvalidMapping) {
 			t.Errorf("revision change at check %d lacks its specific fence cause: entry=%v error=%v", trigger, entry, err)

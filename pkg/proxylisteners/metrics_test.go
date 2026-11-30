@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/domain"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 )
 
@@ -26,7 +25,7 @@ func TestLDAPMetricsUseRealBackendAggregatesAndOmitDisabledBackend(t *testing.T)
 			t.Error(closeErr)
 		}
 	}()
-	backend, err := ldapproxy.NewBackendWithCachePolicy(account, ldapcache.CurrentPolicy())
+	backend, err := ldapproxy.NewBackend(account)
 	if err != nil {
 		t.Fatal(err)
 	}

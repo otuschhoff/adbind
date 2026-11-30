@@ -2633,7 +2633,7 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
 	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", groupEntry)
-	groupRec, found, err := ldapcache.LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")
+	groupRec, found, err := new(ldapcache.State).LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")
 	if err != nil {
 		t.Fatalf("LoadObjectRecordByDN(group) error = %v", err)
 	}
@@ -2696,7 +2696,7 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 		{Name: "loginShell", Values: []string{"/bin/bash"}},
 	}
 	(ldapcache.Writer{}).SaveEntry("dc1.testdomain.local", userEntry)
-	userRec, found, err := ldapcache.LoadObjectRecordByDN("CN=alice,DC=testdomain,DC=local")
+	userRec, found, err := new(ldapcache.State).LoadObjectRecordByDN("CN=alice,DC=testdomain,DC=local")
 	if err != nil {
 		t.Fatalf("LoadObjectRecordByDN(user) error = %v", err)
 	}

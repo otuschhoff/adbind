@@ -122,7 +122,10 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	if opts.ExternalInfrastructure {
 		return startWithExternalInfrastructure(ctx, cfg, opts)
 	}
-	dnsLimits, err := configureDomainCaches(cfg)
+	if opts.CacheWriter.State == nil {
+		opts.CacheWriter.State = new(ldapcache.State)
+	}
+	dnsLimits, err := configureDomainCaches(cfg, opts.CacheWriter.State)
 	if err != nil {
 		return nil, err
 	}
@@ -204,8 +207,10 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if err != nil {
 		return nil, fmt.Errorf("read infrastructure ldap cache limits: %w", err)
 	}
-	if policyErr := ldapcache.ConfigurePolicy(policy); policyErr != nil {
-		return nil, fmt.Errorf("configure infrastructure ldap cache: %w", policyErr)
+	if opts.CacheWriter.State != nil {
+		if policyErr := opts.CacheWriter.State.ConfigurePolicy(policy); policyErr != nil {
+			return nil, fmt.Errorf("configure infrastructure ldap cache: %w", policyErr)
+		}
 	}
 	dnsLimits, dnsLimitsErr := dns.NewCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes)
 	if dnsLimitsErr != nil {
@@ -306,6 +311,9 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 	if client == nil || client.ServerHost() == "" {
 		return nil, errors.New("generation requires a probed LDAP client")
 	}
+	if opts.CacheWriter.State == nil {
+		opts.CacheWriter.State = client.LDAPCacheState()
+	}
 	opts.ExternalInfrastructure = true
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
@@ -355,7 +363,7 @@ func startWithExternalInfrastructure(ctx context.Context, cfg *config.Config, op
 	return domain, nil
 }
 
-func configureDomainCaches(cfg *config.Config) (dns.CacheLimits, error) {
+func configureDomainCaches(cfg *config.Config, state *ldapcache.State) (dns.CacheLimits, error) {
 	if cfg == nil {
 		return dns.CacheLimits{}, nil
 	}
@@ -364,7 +372,7 @@ func configureDomainCaches(cfg *config.Config) (dns.CacheLimits, error) {
 	if err != nil {
 		return dns.CacheLimits{}, fmt.Errorf("read ldap cache limits: %w", err)
 	}
-	if policyErr := ldapcache.ConfigurePolicy(policy); policyErr != nil {
+	if policyErr := state.ConfigurePolicy(policy); policyErr != nil {
 		return dns.CacheLimits{}, fmt.Errorf("configure ldap cache: %w", policyErr)
 	}
 	dnsLimits, err := dns.NewCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes)

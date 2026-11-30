@@ -8,7 +8,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -43,7 +42,7 @@ func TestCompleteInventoryDoesNotInvalidateItselfOrPersistPartialCoverage(t *tes
 		}
 	})
 	client := contractReadClient(t, func(packet *ber.Packet) []byte { return contractReadResponse(t, packet) })
-	revision, query := persist.Global().Revision(), ldapcache.QueryRevision()
+	revision, query := persist.Global().Revision(), client.LDAPCacheState().QueryRevision()
 	for range 2 {
 		users, err := client.WithContext(t.Context()).CompletePOSIXUsers(4096, 512<<10)
 		if err != nil || len(users) != 1 || users[0].UID != 65536 {
@@ -54,7 +53,7 @@ func TestCompleteInventoryDoesNotInvalidateItselfOrPersistPartialCoverage(t *tes
 			t.Fatal(groups, err)
 		}
 	}
-	if revision != persist.Global().Revision() || query != ldapcache.QueryRevision() {
+	if revision != persist.Global().Revision() || query != client.LDAPCacheState().QueryRevision() {
 		t.Fatal("complete inventory populated optional persistence and invalidated itself")
 	}
 }

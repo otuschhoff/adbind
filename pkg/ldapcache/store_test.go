@@ -57,11 +57,11 @@ func checkRepeatedMembershipAdmission(t *testing.T, field string) {
 	if !errors.Is(err, ldapattr.ErrInvalidMapping) || !errors.As(err, &mapping) || mapping.Attribute != key {
 		t.Fatalf("admission error = %v, want invalid mapping for %s", err, key)
 	}
-	rec, found, err := LoadObjectRecordByDN(dn)
+	rec, found, err := new(State).LoadObjectRecordByDN(dn)
 	if err != nil || !found || !slices.Equal(rec.Attributes[key], values) {
 		t.Fatalf("stored %s = %v, found = %t, error = %v; want %v", key, rec.Attributes[key], found, err, values)
 	}
-	if _, found, err := LoadObjectRecordByDN(otherDN); err != nil || found {
+	if _, found, err := new(State).LoadObjectRecordByDN(otherDN); err != nil || found {
 		t.Fatalf("preceding entry found = %t, error = %v; want rollback", found, err)
 	}
 }
@@ -119,7 +119,7 @@ func checkProjectedRangeReplacement(t *testing.T, mode string) {
 	if err := (Writer{}).SaveProjectedEntry(dc, ldap.NewEntry(dn, reply), projection); err != nil {
 		t.Fatal(err)
 	}
-	rec, found, err := LoadObjectRecordByDN(dn)
+	rec, found, err := new(State).LoadObjectRecordByDN(dn)
 	if err != nil || !found {
 		t.Fatalf("read cached record: found = %t, error = %v", found, err)
 	}
@@ -211,14 +211,14 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 		}()
 	}
 	workers.Wait()
-	record, found, err := LoadObjectRecordByDN(dn)
+	record, found, err := new(State).LoadObjectRecordByDN(dn)
 	if err != nil || !found || len(record.PerDCVariant) != 16 {
 		t.Fatalf("concurrent metadata lost: %d %v", len(record.PerDCVariant), err)
 	}
 	if err := (Writer{}).SaveProjectedEntry("dc1", ldap.NewEntry(dn, map[string][]string{"displayName": {"New"}}), []string{"displayName", "member"}); err != nil {
 		t.Fatal(err)
 	}
-	record, found, readErr := LoadObjectRecordByDN(dn)
+	record, found, readErr := new(State).LoadObjectRecordByDN(dn)
 	if readErr != nil || !found {
 		t.Fatalf("load projected record: found = %t, error = %v", found, readErr)
 	}
@@ -230,23 +230,23 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 	if err := (Writer{}).SaveProjectedEntry("dc1", ldap.NewEntry(newDN, map[string][]string{"sAMAccountName": {"new"}, "objectGUID": {"guid-one"}}), []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := LoadObjectRecordByDN(dn); err != nil || found {
+	if _, found, err := new(State).LoadObjectRecordByDN(dn); err != nil || found {
 		t.Fatalf("rename retained old identity: found = %t, error = %v", found, err)
 	}
-	if FindDN("example.test", "samaccountname", "old") != "" || FindDN("example.test", "samaccountname", "new") != newDN || FindDN("other.test", "samaccountname", "new") != "" {
+	if new(State).FindDN("example.test", "samaccountname", "old") != "" || new(State).FindDN("example.test", "samaccountname", "new") != newDN || new(State).FindDN("other.test", "samaccountname", "new") != "" {
 		t.Fatal("index rename/isolation broken")
 	}
 	if err := (Writer{}).DeleteRecord(newDN); err != nil {
 		t.Fatal(err)
 	}
-	if FindDN("example.test", "samaccountname", "new") != "" {
+	if new(State).FindDN("example.test", "samaccountname", "new") != "" {
 		t.Fatal("deleted identity indexed")
 	}
 	legacy := ObjectRecord{DN: dn, Attributes: map[string][]string{"samaccountname": {"legacy"}}}
 	if err := store.SetJSON("ldap:obj:v1:"+dn, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := LoadObjectRecordByDN(dn); err != nil || found {
+	if _, found, err := new(State).LoadObjectRecordByDN(dn); err != nil || found {
 		t.Fatalf("legacy nonexpiring record trusted: found = %t, error = %v", found, err)
 	}
 	legacy.Version = 2
@@ -254,7 +254,7 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 	if err := store.SetJSON(keyForDN(dn), legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := LoadObjectRecordByDN(dn); !errors.Is(err, persist.ErrCorrupt) || found {
+	if _, found, err := new(State).LoadObjectRecordByDN(dn); !errors.Is(err, persist.ErrCorrupt) || found {
 		t.Fatalf("invalid expired record: found = %t, error = %v", found, err)
 	}
 	if err := store.Close(); err != nil {
@@ -307,7 +307,7 @@ func TestBoundedDeletionBatchRollsBackRecordsAndIndexes(t *testing.T) {
 	}
 	for index := range 127 {
 		name := fmt.Sprintf("user%03d", index)
-		if FindDN("example.test", "samaccountname", name) != dns[index] {
+		if new(State).FindDN("example.test", "samaccountname", name) != dns[index] {
 			t.Fatal("failed batch partially removed record/index", index)
 		}
 	}
@@ -318,7 +318,7 @@ func TestBoundedDeletionBatchRollsBackRecordsAndIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for index, dn := range dns {
-		if _, found, err := LoadObjectRecordByDN(dn); err != nil || found {
+		if _, found, err := new(State).LoadObjectRecordByDN(dn); err != nil || found {
 			t.Fatal("deleted record retained", index, err)
 		}
 		var indexed string
@@ -348,7 +348,7 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 		if saveErr := (Writer{}).SaveProjectedEntry("dc.example.test", entry, []string{"*"}); saveErr != nil {
 			t.Fatal(saveErr)
 		}
-		record, found, err := LoadObjectRecordByDN(dn)
+		record, found, err := new(State).LoadObjectRecordByDN(dn)
 		if err != nil || !found {
 			t.Fatal("valid baseline missing", err)
 		}
@@ -356,7 +356,7 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 		case "future-update":
 			record.UpdatedAt = time.Now().Add(time.Hour)
 		case "excessive-expiry":
-			record.ExpiresAt = record.UpdatedAt.Add(2 * CurrentPolicy().TTL)
+			record.ExpiresAt = record.UpdatedAt.Add(2 * DefaultPolicy().TTL)
 		case "wrong-dn":
 			record.DN = "CN=foreign,DC=other,DC=test"
 		case "legacy":
@@ -367,7 +367,7 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 		if writeErr := store.SetJSON(keyForDN(dn), record); writeErr != nil {
 			t.Fatal(writeErr)
 		}
-		actual, found, err := LoadObjectRecordByDN(dn)
+		actual, found, err := new(State).LoadObjectRecordByDN(dn)
 		corrupt := scenario != "legacy"
 		if corrupt && !errors.Is(err, persist.ErrCorrupt) {
 			t.Fatalf("corrupt read did not signal incomplete data: %s %v", scenario, err)
@@ -379,7 +379,7 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 			t.Fatalf("corrupt or unsupported record accepted: %s", scenario)
 		}
 		count := 0
-		err = IterateObjectRecords(func(ObjectRecord) error { count++; return nil })
+		err = new(State).IterateObjectRecords(func(ObjectRecord) error { count++; return nil })
 		if count != 0 || (corrupt && !errors.Is(err, persist.ErrCorrupt)) || (!corrupt && err != nil) {
 			t.Fatalf("corrupt iteration: %s count=%d err=%v", scenario, count, err)
 		}
@@ -387,7 +387,7 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 			if err := (Writer{}).SaveProjectedEntry("dc.example.test", ldap.NewEntry(dn, map[string][]string{"displayName": {"updated"}}), []string{"displayName"}); err != nil {
 				t.Fatal(err)
 			}
-			actual, found, readErr := LoadObjectRecordByDN(dn)
+			actual, found, readErr := new(State).LoadObjectRecordByDN(dn)
 			if readErr != nil || !found {
 				t.Fatalf("load updated record: found = %t, error = %v", found, readErr)
 			}
@@ -411,31 +411,27 @@ func TestCacheCapsAndPartialUpdateDoesNotRenewMembership(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	prior := CurrentPolicy()
-	if err := ConfigurePolicy(Policy{TTL: time.Minute, MaxEntries: 3, MaxBytes: 8192, MaxRecordBytes: 1024}); err != nil {
+	state := new(State)
+	writer := Writer{State: state}
+	if err := state.ConfigurePolicy(Policy{TTL: time.Minute, MaxEntries: 3, MaxBytes: 8192, MaxRecordBytes: 1024}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := ConfigurePolicy(prior); err != nil {
-			t.Error(err)
-		}
-	})
 	for index := 0; index < 20; index++ {
-		(Writer{}).SaveEntry("dc1", ldap.NewEntry(fmt.Sprintf("CN=user%d,DC=example,DC=test", index), map[string][]string{"objectClass": {"user"}, "sAMAccountName": {fmt.Sprint(index)}}))
+		writer.SaveEntry("dc1", ldap.NewEntry(fmt.Sprintf("CN=user%d,DC=example,DC=test", index), map[string][]string{"objectClass": {"user"}, "sAMAccountName": {fmt.Sprint(index)}}))
 	}
 	if count, err := store.CountPrefix(ldapObjectPrefix); err != nil || count != 3 {
 		t.Fatalf("cache entries=%d, error=%v", count, err)
 	}
 	large := ldap.NewEntry("CN=large,DC=example,DC=test", map[string][]string{"member": {strings.Repeat("a", 2048)}})
-	if err := (Writer{}).SaveProjectedEntry("dc1", large, nil); err == nil {
+	if err := writer.SaveProjectedEntry("dc1", large, nil); err == nil {
 		t.Fatal("oversized record accepted")
 	}
 	if count, err := store.CountPrefix(ldapObjectPrefix); err != nil || count != 3 {
 		t.Fatalf("failed admission changed records: count=%d, error=%v", count, err)
 	}
 	dn := "CN=group,DC=example,DC=test"
-	(Writer{}).SaveEntry("dc1", ldap.NewEntry(dn, map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"group"}, "member": {"alice"}}))
-	record, found, readErr := LoadObjectRecordByDN(dn)
+	writer.SaveEntry("dc1", ldap.NewEntry(dn, map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"group"}, "member": {"alice"}}))
+	record, found, readErr := state.LoadObjectRecordByDN(dn)
 	if readErr != nil || !found {
 		t.Fatalf("load group record: found = %t, error = %v", found, readErr)
 	}
@@ -443,10 +439,10 @@ func TestCacheCapsAndPartialUpdateDoesNotRenewMembership(t *testing.T) {
 	if err := store.SetJSONWithExpiry(keyForDN(dn), record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := (Writer{}).SaveProjectedEntry("dc1", ldap.NewEntry(dn, map[string][]string{"displayName": {"new"}}), []string{"displayName"}); err != nil {
+	if err := writer.SaveProjectedEntry("dc1", ldap.NewEntry(dn, map[string][]string{"displayName": {"new"}}), []string{"displayName"}); err != nil {
 		t.Fatal(err)
 	}
-	record, found, readErr = LoadObjectRecordByDN(dn)
+	record, found, readErr = state.LoadObjectRecordByDN(dn)
 	if readErr != nil || !found {
 		t.Fatalf("load updated group record: found = %t, error = %v", found, readErr)
 	}

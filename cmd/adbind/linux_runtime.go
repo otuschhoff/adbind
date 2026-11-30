@@ -109,6 +109,7 @@ type linuxEngine struct {
 	restore           func() error
 	store             *persist.Store
 	persistenceHealth *persist.HealthTracker
+	ldapCache         ldapcache.State
 	records           logging.RecordRegistry
 	host              *hostconfig.Manager
 	manager           *reconfigure.Manager
@@ -273,12 +274,12 @@ func (engine *linuxEngine) openPersistentCache() error {
 }
 
 func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linuxRuntimeOptions) error {
-	ldapcache.SetDebug(opts.DebugLDAPCache)
+	engine.ldapCache.SetDebug(opts.DebugLDAPCache)
 	cachePolicy, err := cfg.CacheLimits.LDAPPolicy()
 	if err != nil {
 		return fmt.Errorf("resolve Linux LDAP cache limits: %w", err)
 	}
-	if policyErr := ldapcache.ConfigurePolicy(cachePolicy); policyErr != nil {
+	if policyErr := engine.ldapCache.ConfigurePolicy(cachePolicy); policyErr != nil {
 		return fmt.Errorf("configure Linux LDAP cache policy: %w", policyErr)
 	}
 	dnsLimits, limitsErr := dns.NewCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes)
@@ -297,7 +298,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		return fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)
 	}
 	if opts.FlushLDAP {
-		if flushErr := (ldapcache.Writer{Health: engine.persistenceHealth}).FlushAll(); flushErr != nil {
+		if flushErr := (ldapcache.Writer{State: &engine.ldapCache, Health: engine.persistenceHealth}).FlushAll(); flushErr != nil {
 			return fmt.Errorf("flush Linux LDAP cache: %w", flushErr)
 		}
 		if indexesErr := engine.store.DeletePrefix("domain:idx:"); indexesErr != nil {

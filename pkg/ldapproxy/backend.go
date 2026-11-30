@@ -59,6 +59,7 @@ func (a *authorization) close() {
 
 // Backend coordinates protected LDAP reads, caching, and authentication.
 type Backend struct {
+	cacheState                                                                 *ldapcache.State
 	machine                                                                    func() ([]readSession, error)
 	disableHedge                                                               bool
 	reads, attempts, hedges, ineligible, failures                              atomic.Uint64
@@ -91,7 +92,10 @@ func (b *Backend) Snapshot() ReadStats {
 
 // NewBackend creates a proxy backend using the current cache policy.
 func NewBackend(d *domain.Domain) (*Backend, error) {
-	return NewBackendWithCachePolicy(d, ldapcache.CurrentPolicy())
+	if d == nil {
+		return NewBackendWithCachePolicy(nil, ldapcache.DefaultPolicy())
+	}
+	return NewBackendWithCachePolicy(d, d.LDAPCacheState().CurrentPolicy())
 }
 
 // NewBackendWithCachePolicy creates a backend with an explicit cache policy.
@@ -111,6 +115,7 @@ func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Back
 		return result, nil
 	}}
 	backend.resolveIdentity = d.ResolveProxyBindIdentity
+	backend.cacheState = d.LDAPCacheState()
 	backend.credentialGenerationSource = d.ProxyCredentialGeneration
 	backend.credentialOutageState = d.ProxyCredentialOutage
 	backend.bindCandidates = func(ctx context.Context, limit int) ([]bindCandidate, int, error) {

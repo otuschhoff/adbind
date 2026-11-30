@@ -15,7 +15,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -117,12 +116,12 @@ func TestNetgroupProtectedMachineReadsDoNotCacheOrSurviveRetirement(t *testing.T
 		defer session.Close()
 		return netgroup.Read(t.Context(), session, base, "root")
 	}
-	revision := ldapcache.QueryRevision()
+	revision := d.LDAPCacheState().QueryRevision()
 	got, err := read()
 	if err != nil || len(got) != 1 || got[0] != (netgroup.Triple{Host: "HOST", User: "user", Domain: "domain"}) {
 		t.Fatal("protected reader failed", got, err)
 	}
-	if searches.Load() != 5 || ldapcache.QueryRevision() != revision {
+	if searches.Load() != 5 || d.LDAPCacheState().QueryRevision() != revision {
 		t.Fatal("netgroup scan populated identity cache or skipped source coherence", searches.Load())
 	}
 	oversize.Store(true)

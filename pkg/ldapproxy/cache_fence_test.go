@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
 func TestCacheInflightInvalidationRejectsStaleResultAndDrains(t *testing.T) {
@@ -50,7 +48,7 @@ func TestCacheInflightInvalidationRejectsStaleResultAndDrains(t *testing.T) {
 				t.Fatal("cold producer did not reach invalidation boundary")
 			}
 			if directoryUpdate {
-				ldapcache.InvalidateQueries()
+				backend.cacheState.InvalidateQueries()
 			} else {
 				generation.Add(1)
 			}

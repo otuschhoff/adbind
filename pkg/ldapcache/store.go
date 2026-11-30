@@ -40,7 +40,9 @@ type Policy struct {
 	MaxEntries, MaxBytes, MaxRecordBytes int
 }
 
-var cacheConfiguration struct {
+// State owns policy, query invalidation, and debug settings shared by one runtime.
+// The zero value uses the default policy.
+type State struct {
 	policy   atomic.Pointer[Policy]
 	revision atomic.Uint64
 	debug    atomic.Bool
@@ -55,22 +57,24 @@ func DefaultPolicy() Policy {
 
 // CurrentPolicy returns the active persistent-cache policy, or DefaultPolicy
 // if no policy has been configured.
-func CurrentPolicy() Policy {
-	if policy := cacheConfiguration.policy.Load(); policy != nil {
-		return *policy
+func (s *State) CurrentPolicy() Policy {
+	if s != nil {
+		if policy := s.policy.Load(); policy != nil {
+			return *policy
+		}
 	}
 	return DefaultPolicy()
 }
 
-// ConfigurePolicy normalizes and sets the process-wide persistent-cache policy
+// ConfigurePolicy normalizes and sets the runtime's persistent-cache policy
 // and advances the query revision. An invalid policy leaves both unchanged.
-func ConfigurePolicy(policy Policy) error {
+func (s *State) ConfigurePolicy(policy Policy) error {
 	policy, err := NormalizePolicy(policy)
 	if err != nil {
 		return err
 	}
-	cacheConfiguration.policy.Store(&policy)
-	InvalidateQueries()
+	s.policy.Store(&policy)
+	s.InvalidateQueries()
 	return nil
 }
 
@@ -124,12 +128,12 @@ func isVariantAttribute(name string) bool {
 }
 
 // SetDebug enables verbose LDAP cache logging for reads/writes/misses.
-func SetDebug(enabled bool) {
-	cacheConfiguration.debug.Store(enabled)
+func (s *State) SetDebug(enabled bool) {
+	s.debug.Store(enabled)
 }
 
-func debugf(format string, args ...any) {
-	if cacheConfiguration.debug.Load() {
+func (s *State) debugf(format string, args ...any) {
+	if s != nil && s.debug.Load() {
 		logging.Debugf("[LDAPCACHE] "+format, args...)
 	}
 }
@@ -157,12 +161,12 @@ func keyForDN(dn string) string {
 
 // LoadObjectRecordByDN loads a cached/persisted record by DN.
 // Returns (record, found, error).
-func LoadObjectRecordByDN(dn string, metrics ...*stats.Collector) (ObjectRecord, bool, error) {
-	return LoadObjectRecordByDNFromStoreContext(context.Background(), persist.Global(), dn, metrics...)
+func (s *State) LoadObjectRecordByDN(dn string, metrics ...*stats.Collector) (ObjectRecord, bool, error) {
+	return s.LoadObjectRecordByDNFromStoreContext(context.Background(), persist.Global(), dn, metrics...)
 }
 
 // LoadObjectRecordByDNFromStoreContext keeps point reads on the scan owner's store.
-func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.Store, dn string, collectors ...*stats.Collector) (ObjectRecord, bool, error) {
+func (s *State) LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.Store, dn string, collectors ...*stats.Collector) (ObjectRecord, bool, error) {
 	var metrics *stats.Collector
 	if len(collectors) != 0 {
 		metrics = collectors[0]
@@ -171,13 +175,13 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", contextErr)
 	}
 	if store == nil {
-		debugf("read miss dn=%q reason=no-store", dn)
+		s.debugf("read miss dn=%q reason=no-store", dn)
 		metrics.IncLDAPCacheMiss()
 		return ObjectRecord{}, false, nil
 	}
 	key := keyForDN(dn)
 	if key == "" {
-		debugf("read miss dn=%q reason=empty-dn", dn)
+		s.debugf("read miss dn=%q reason=empty-dn", dn)
 		metrics.IncLDAPCacheMiss()
 		return ObjectRecord{}, false, nil
 	}
@@ -191,71 +195,71 @@ func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.St
 		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", ctxErr)
 	}
 	if !found {
-		debugf("read miss dn=%q", dn)
+		s.debugf("read miss dn=%q", dn)
 		metrics.IncLDAPCacheMiss()
 		return record, false, nil
 	}
-	if validationErr := validatePersistedRecord(record, key); validationErr != nil {
+	if validationErr := s.validatePersistedRecord(record, key); validationErr != nil {
 		store.ReportFailure(persist.LDAPObject, persist.Read, persist.ErrCorrupt)
 		return ObjectRecord{}, false, validationErr
 	}
-	if !freshRecord(record) {
+	if !s.freshRecord(record) {
 		return ObjectRecord{}, false, nil
 	}
 	pruneStaleAttributes(&record)
-	debugf("read hit dn=%q attrs=%d seenByDC=%d", record.DN, len(record.Attributes), len(record.SeenByDC))
+	s.debugf("read hit dn=%q attrs=%d seenByDC=%d", record.DN, len(record.Attributes), len(record.SeenByDC))
 	metrics.IncLDAPCacheHit()
 	return record, true, nil
 }
 
 // IterateObjectRecords iterates over all persisted LDAP object records.
 // Expired records (if any) are skipped/cleaned up by the persistence layer.
-func IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
-	return IterateObjectRecordsFromStore(persist.Global(), onRecord)
+func (s *State) IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
+	return s.IterateObjectRecordsFromStore(persist.Global(), onRecord)
 }
 
 // IterateObjectRecordsFromStore binds a scan to its owner's store lifetime.
-func IterateObjectRecordsFromStore(store *persist.Store, onRecord func(record ObjectRecord) error) error {
-	return IterateObjectRecordsFromStoreContext(context.Background(), store, onRecord)
+func (s *State) IterateObjectRecordsFromStore(store *persist.Store, onRecord func(record ObjectRecord) error) error {
+	return s.IterateObjectRecordsFromStoreContext(context.Background(), store, onRecord)
 }
 
 // IterateObjectRecordsFromStoreContext binds a cancellable scan to its owner's store.
-func IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.Store, onRecord func(record ObjectRecord) error) error {
-	return iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix, onRecord)
+func (s *State) IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.Store, onRecord func(record ObjectRecord) error) error {
+	return s.iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix, onRecord)
 }
 
 // IterateDomainObjectRecordsContext avoids decoding unrelated domain namespaces.
-func IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store, domain string, onRecord func(ObjectRecord) error) error {
+func (s *State) IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store, domain string, onRecord func(ObjectRecord) error) error {
 	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if domain == "" {
 		return fmt.Errorf("LDAP cache domain is empty")
 	}
-	return iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix+domain+":", onRecord)
+	return s.iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix+domain+":", onRecord)
 }
 
-func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) error {
+func (s *State) iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) error {
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("scan LDAP objects: %w", contextErr)
 	}
 	if store == nil {
-		debugf("iterate skipped reason=no-store")
+		s.debugf("iterate skipped reason=no-store")
 		return nil
 	}
-	debugf("iterate start prefix=%q", prefix)
+	s.debugf("iterate start prefix=%q", prefix)
 	var callbackErr error
 	err := store.IterateJSONPrefixContext(ctx, prefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return persist.ErrCorrupt
 		}
-		if err := validatePersistedRecord(*rec, key); err != nil {
+		if err := s.validatePersistedRecord(*rec, key); err != nil {
 			return err
 		}
-		if !freshRecord(*rec) {
+		if !s.freshRecord(*rec) {
 			return nil
 		}
 		pruneStaleAttributes(rec)
-		debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
+		s.debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
 		callbackErr = onRecord(*rec)
 		return callbackErr
 	})
@@ -271,6 +275,7 @@ func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefi
 
 // Writer carries the runtime diagnostics even when no store is active.
 type Writer struct {
+	State  *State
 	Health *persist.HealthTracker
 }
 
@@ -292,7 +297,7 @@ func (w Writer) SaveEntries(dc string, entries []*ldap.Entry) {
 
 // FlushAll removes all persisted LDAP object cache entries.
 func (w Writer) FlushAll() (err error) {
-	InvalidateQueries()
+	w.State.InvalidateQueries()
 	store := persist.Global()
 	defer func() { w.report(store, persist.Clear, err) }()
 	if store == nil {
@@ -356,17 +361,17 @@ func clearProjectedAttributes(record *ObjectRecord, dc string, projection []stri
 func (w Writer) SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) (err error) {
 	store := persist.Global()
 	defer func() { w.report(store, persist.Write, err) }()
-	defer InvalidateQueries()
+	defer w.State.InvalidateQueries()
 	if store == nil {
 		return persist.ErrUnavailable
 	}
 	updateErr := store.Update(func(tx *persist.Transaction) error {
 		for _, entry := range entries {
-			if err := saveProjectedEntry(tx, dc, entry, projection); err != nil {
+			if err := w.State.saveProjectedEntry(tx, dc, entry, projection); err != nil {
 				return err
 			}
 		}
-		policy := CurrentPolicy()
+		policy := w.State.CurrentPolicy()
 		if err := tx.EnforceLimits(ldapObjectPrefix, policy.MaxEntries, policy.MaxBytes); err != nil {
 			return fmt.Errorf("enforce LDAP object limits: %w", err)
 		}
@@ -381,14 +386,14 @@ func (w Writer) SaveProjectedEntries(dc string, entries []*ldap.Entry, projectio
 	return nil
 }
 
-func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, projection []string) error {
+func (s *State) saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, projection []string) error {
 	if entry == nil {
-		debugf("write skipped reason=nil-entry")
+		s.debugf("write skipped reason=nil-entry")
 		return nil
 	}
 	dn := strings.TrimSpace(entry.DN)
 	if dn == "" {
-		debugf("write skipped reason=empty-dn")
+		s.debugf("write skipped reason=empty-dn")
 		return fmt.Errorf("LDAP cache DN is empty")
 	}
 	dc = strings.ToLower(strings.TrimSpace(dc))
@@ -397,11 +402,11 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	}
 
 	key := keyForDN(dn)
-	record, foundExisting, loadErr := loadProjectedRecord(tx, key, dn)
+	record, foundExisting, loadErr := s.loadProjectedRecord(tx, key, dn)
 	if loadErr != nil {
 		return loadErr
 	}
-	prepareProjection(&record, dn, dc)
+	s.prepareProjection(&record, dn, dc)
 	if err := mergeProjectedAttributes(&record, dc, entry, projection); err != nil {
 		return err
 	}
@@ -413,17 +418,17 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 	if err != nil {
 		return fmt.Errorf("measure encoded LDAP object: %w", err)
 	}
-	if len(body) > CurrentPolicy().MaxRecordBytes {
+	if len(body) > s.CurrentPolicy().MaxRecordBytes {
 		return fmt.Errorf("LDAP record exceeds byte limit")
 	}
 	if err := tx.SetJSONWithExpiry(key, &record, record.ExpiresAt); err != nil {
 		return fmt.Errorf("store merged LDAP object: %w", err)
 	}
-	debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
+	s.debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
 	return nil
 }
 
-func loadProjectedRecord(tx *persist.Transaction, key, dn string) (ObjectRecord, bool, error) {
+func (s *State) loadProjectedRecord(tx *persist.Transaction, key, dn string) (ObjectRecord, bool, error) {
 	record := ObjectRecord{
 		DN:           dn,
 		UpdatedAt:    time.Now().UTC(),
@@ -440,14 +445,14 @@ func loadProjectedRecord(tx *persist.Transaction, key, dn string) (ObjectRecord,
 			return ObjectRecord{}, false, deleteErr
 		}
 	}
-	if foundExisting && (!freshRecord(record) || !strings.EqualFold(record.DN, dn)) {
+	if foundExisting && (!s.freshRecord(record) || !strings.EqualFold(record.DN, dn)) {
 		record = ObjectRecord{DN: dn}
 	}
 	pruneStaleAttributes(&record)
 	return record, foundExisting, nil
 }
 
-func prepareProjection(record *ObjectRecord, dn, dc string) {
+func (s *State) prepareProjection(record *ObjectRecord, dn, dc string) {
 	if record.Attributes == nil {
 		record.Attributes = map[string][]string{}
 	}
@@ -464,7 +469,7 @@ func prepareProjection(record *ObjectRecord, dn, dc string) {
 	record.DN = dn
 	record.Version = 2
 	record.UpdatedAt = time.Now().UTC()
-	record.ExpiresAt = record.UpdatedAt.Add(CurrentPolicy().TTL)
+	record.ExpiresAt = record.UpdatedAt.Add(s.CurrentPolicy().TTL)
 	record.SeenByDC[dc] = record.UpdatedAt
 }
 
@@ -649,7 +654,7 @@ func (w Writer) DeleteRecords(dns []string) (err error) {
 	if len(dns) == 0 || len(dns) > 128 {
 		return fmt.Errorf("LDAP cache deletion requires between 1 and 128 records")
 	}
-	defer InvalidateQueries()
+	defer w.State.InvalidateQueries()
 	if store == nil {
 		return persist.ErrUnavailable
 	}
@@ -676,20 +681,20 @@ func (w Writer) DeleteRecords(dns []string) (err error) {
 
 // FindDN returns a case-insensitive index hint rechecked against the cached
 // object. It returns an empty string on a miss or persistence error.
-func FindDN(domain, attribute, value string, metrics ...*stats.Collector) string {
-	dn, _ := FindDNWithError(domain, attribute, value, metrics...)
+func (s *State) FindDN(domain, attribute, value string, metrics ...*stats.Collector) string {
+	dn, _ := s.FindDNWithError(domain, attribute, value, metrics...)
 	return dn
 }
 
 // FindDNWithError distinguishes an ordinary hint miss from failed persistence.
-func FindDNWithError(domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
+func (s *State) FindDNWithError(domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
 	store := persist.Global()
-	result, err := findDN(store, domain, attribute, value, metrics...)
+	result, err := s.findDN(store, domain, attribute, value, metrics...)
 	store.ReportFailure(persist.LDAPIndex, persist.Read, err)
 	return result, err
 }
 
-func findDN(store *persist.Store, domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
+func (s *State) findDN(store *persist.Store, domain, attribute, value string, metrics ...*stats.Collector) (string, error) {
 	if store == nil {
 		return "", nil
 	}
@@ -701,7 +706,7 @@ func findDN(store *persist.Store, domain, attribute, value string, metrics ...*s
 	if !found {
 		return "", nil
 	}
-	record, found, err := LoadObjectRecordByDN(dn, metrics...)
+	record, found, err := s.LoadObjectRecordByDN(dn, metrics...)
 	if err != nil {
 		return "", err
 	}
@@ -716,18 +721,18 @@ func findDN(store *persist.Store, domain, attribute, value string, metrics ...*s
 	return "", nil
 }
 
-func freshRecord(record ObjectRecord) bool {
+func (s *State) freshRecord(record ObjectRecord) bool {
 	now := time.Now()
-	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(CurrentPolicy().TTL))
+	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(s.CurrentPolicy().TTL))
 }
 
-func validatePersistedRecord(record ObjectRecord, key string) error {
+func (s *State) validatePersistedRecord(record ObjectRecord, key string) error {
 	if keyForDN(record.DN) != key {
 		return persist.ErrCorrupt
 	}
 	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(time.Now()) ||
 		record.ExpiresAt.IsZero() || !record.ExpiresAt.After(record.UpdatedAt) ||
-		record.ExpiresAt.After(record.UpdatedAt.Add(CurrentPolicy().TTL))) {
+		record.ExpiresAt.After(record.UpdatedAt.Add(s.CurrentPolicy().TTL))) {
 		return persist.ErrCorrupt
 	}
 	for _, expiry := range record.AttributeExpiry {

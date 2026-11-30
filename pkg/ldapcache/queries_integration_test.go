@@ -45,30 +45,27 @@ func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	prior := CurrentPolicy()
-	t.Cleanup(func() {
-		if err := ConfigurePolicy(prior); err != nil {
-			t.Error(err)
-		}
-	})
+	state := new(State)
+	other := new(State)
+	writer := Writer{State: state}
 	snapshot := querySnapshot("CN=alice,DC=example,DC=test")
 	for _, observe := range []struct {
 		name string
 		run  func() error
 	}{
 		{"save", func() error {
-			return (Writer{}).SaveProjectedEntries("dc1", snapshot.Result.Entries, snapshot.Projection)
+			return writer.SaveProjectedEntries("dc1", snapshot.Result.Entries, snapshot.Projection)
 		}},
-		{"delete", func() error { return (Writer{}).DeleteRecord(snapshot.Result.Entries[0].DN) }},
-		{"flush", (Writer{}).FlushAll},
-		{"policy", func() error { return ConfigurePolicy(prior) }},
+		{"delete", func() error { return writer.DeleteRecord(snapshot.Result.Entries[0].DN) }},
+		{"flush", writer.FlushAll},
+		{"policy", func() error { return state.ConfigurePolicy(DefaultPolicy()) }},
 	} {
 		t.Run(observe.name, func(t *testing.T) {
-			before := QueryRevision()
+			before := state.QueryRevision()
 			if err := observe.run(); err != nil {
 				t.Fatal(err)
 			}
-			if QueryRevision() <= before {
+			if state.QueryRevision() <= before || other.QueryRevision() != 0 {
 				t.Fatal("directory observation left old query scope reachable")
 			}
 		})
@@ -76,8 +73,8 @@ func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
 	if err := persist.CloseGlobal(); err != nil {
 		t.Fatal(err)
 	}
-	before := QueryRevision()
-	if err := (Writer{}).FlushAll(); err != nil || QueryRevision() <= before {
+	before := state.QueryRevision()
+	if err := writer.FlushAll(); err != nil || state.QueryRevision() <= before || other.QueryRevision() != 0 {
 		t.Fatal("memory-only flush did not fence queries", err)
 	}
 }

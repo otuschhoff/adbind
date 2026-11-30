@@ -32,7 +32,7 @@ func (d *Domain) QueryFence() func() error {
 func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) error, error) {
 	owner := d.domainState
 	store := d.identityStore()
-	revision, policy := store.Revision(), ldapcache.QueryRevision()
+	revision, policy := store.Revision(), owner.LDAPCacheState().QueryRevision()
 	snapshot, err := d.identitySnapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -45,7 +45,7 @@ func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) err
 		if err := ldapContextError(ctx); err != nil {
 			return err
 		}
-		if store != owner.identityStore() || revision%2 != 0 || revision != store.Revision() || policy != ldapcache.QueryRevision() {
+		if store != owner.identityStore() || revision%2 != 0 || revision != store.Revision() || policy != owner.LDAPCacheState().QueryRevision() {
 			return fmt.Errorf("%w: %w", ldapattr.ErrIdentityChanged, ldapattr.ErrInvalidMapping)
 		}
 		if !time.Now().Before(expires) {
@@ -66,7 +66,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 	}
-	record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
+	record, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
 	if err != nil {
 		return "", fmt.Errorf("member record: %w", withIdentityStoreContextCause(ctx, err))
 	}

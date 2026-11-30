@@ -18,7 +18,6 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -171,7 +170,7 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			revision := ldapcache.QueryRevision()
+			revision := client.LDAPCacheState().QueryRevision()
 			for _, host := range []bool{false, true} {
 				hostRead.Store(host)
 				read := ReadUsers
@@ -183,7 +182,7 @@ func TestSSHRealProtectedPagedSourcesWithoutIdentityCacheWrites(t *testing.T) {
 					t.Fatal("protected census incomplete", len(records), err)
 				}
 			}
-			if pages.Load() != 12 || server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || ldapcache.QueryRevision() != revision {
+			if pages.Load() != 12 || server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || client.LDAPCacheState().QueryRevision() != revision {
 				t.Fatal("SSH query lost bounded machine coverage or wrote identity cache", pages.Load(), server.UserBinds.Load(), server.PlainOperations.Load())
 			}
 		})

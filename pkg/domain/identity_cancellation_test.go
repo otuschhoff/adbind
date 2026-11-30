@@ -403,7 +403,7 @@ func TestCachedIdentityCancellationAtLastCheckpoint(t *testing.T) {
 					t.Fatal(err)
 				}
 				if cold {
-					ldapcache.InvalidateQueries()
+					d.LDAPCacheState().InvalidateQueries()
 				}
 				const initialChecks = 1 << 30
 				parent, cancel := context.WithCancel(t.Context())
@@ -417,7 +417,7 @@ func TestCachedIdentityCancellationAtLastCheckpoint(t *testing.T) {
 				total := initialChecks - ctx.checks.Load()
 				ctx.checks.Store(total)
 				if cold {
-					ldapcache.InvalidateQueries()
+					d.LDAPCacheState().InvalidateQueries()
 				}
 				value, err = lookup.run(d.WithContext(ctx))
 				if !errors.Is(err, context.Canceled) || (value != nil && !reflect.ValueOf(value).IsZero()) {

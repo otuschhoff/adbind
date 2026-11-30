@@ -52,14 +52,14 @@ func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
 	dn := "CN=private,DC=example,DC=test"
 	for name, action := range map[string]func() error{
 		"read": func() error {
-			record, found, err := LoadObjectRecordByDN(dn)
+			record, found, err := new(State).LoadObjectRecordByDN(dn)
 			if found || record.DN != "" {
 				t.Fatal("read returned a success-shaped record")
 			}
 			return err
 		},
 		"index-read": func() error {
-			result, err := FindDNWithError("example.test", "samaccountname", "private")
+			result, err := new(State).FindDNWithError("example.test", "samaccountname", "private")
 			if result != "" {
 				t.Fatal("failed index read returned a DN")
 			}
@@ -69,7 +69,7 @@ func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
 		"delete": func() error { return (Writer{}).DeleteRecord(dn) },
 		"clear":  (Writer{}).FlushAll,
 		"iterate": func() error {
-			return IterateObjectRecords(func(ObjectRecord) error { t.Fatal("closed store invoked callback"); return nil })
+			return new(State).IterateObjectRecords(func(ObjectRecord) error { t.Fatal("closed store invoked callback"); return nil })
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -107,10 +107,10 @@ func TestLDAPCorruptionAndCallbackErrorsAreExplicit(t *testing.T) {
 		if err := store.SetJSON(keyForDN(dn), value); err != nil {
 			t.Fatal(err)
 		}
-		if record, found, err := LoadObjectRecordByDN(dn); found || record.DN != "" || !errors.Is(err, persist.ErrCorrupt) {
+		if record, found, err := new(State).LoadObjectRecordByDN(dn); found || record.DN != "" || !errors.Is(err, persist.ErrCorrupt) {
 			t.Fatalf("corrupt read: %+v %t %v", record, found, err)
 		}
-		if err := IterateObjectRecords(func(ObjectRecord) error { t.Fatal("corrupt record escaped validation"); return nil }); !errors.Is(err, persist.ErrCorrupt) {
+		if err := new(State).IterateObjectRecords(func(ObjectRecord) error { t.Fatal("corrupt record escaped validation"); return nil }); !errors.Is(err, persist.ErrCorrupt) {
 			t.Fatal("corrupt iteration appeared complete", err)
 		}
 		if err := store.Delete(keyForDN(dn)); err != nil {
@@ -121,7 +121,7 @@ func TestLDAPCorruptionAndCallbackErrorsAreExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	failure := errors.New("incomplete callback")
-	scanErr := IterateObjectRecords(func(ObjectRecord) error { return failure })
+	scanErr := new(State).IterateObjectRecords(func(ObjectRecord) error { return failure })
 	// Compare the actual pointers: finding failure in the chain is not enough.
 	if !reflect.ValueOf(scanErr).Equal(reflect.ValueOf(failure)) {
 		t.Fatal("callback failure lost", scanErr)

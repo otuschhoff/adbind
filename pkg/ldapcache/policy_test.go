@@ -63,9 +63,10 @@ func TestPolicyDefaultsAndBoundaries(t *testing.T) {
 }
 
 func TestPolicyPublicationAndQueryCacheShareNormalization(t *testing.T) {
-	prior := cacheConfiguration.policy.Swap(nil)
-	t.Cleanup(func() { cacheConfiguration.policy.Store(prior) })
-	if CurrentPolicy() != DefaultPolicy() {
+	t.Parallel()
+	state := new(State)
+	other := new(State)
+	if state.CurrentPolicy() != DefaultPolicy() {
 		t.Fatal("unconfigured current policy differs from defaults")
 	}
 	for _, requested := range []Policy{{}, {TTL: 7 * time.Second, MaxEntries: 3, MaxBytes: 4096, MaxRecordBytes: 1024}} {
@@ -73,17 +74,20 @@ func TestPolicyPublicationAndQueryCacheShareNormalization(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		revision := QueryRevision()
-		if configureErr := ConfigurePolicy(requested); configureErr != nil || CurrentPolicy() != want || QueryRevision() != revision+1 {
-			t.Fatalf("published policy/fence differs: %+v %v", CurrentPolicy(), configureErr)
+		revision := state.QueryRevision()
+		if configureErr := state.ConfigurePolicy(requested); configureErr != nil || state.CurrentPolicy() != want || state.QueryRevision() != revision+1 {
+			t.Fatalf("published policy/fence differs: %+v %v", state.CurrentPolicy(), configureErr)
 		}
 		cache, err := NewQueryCache(requested, nil)
 		if err != nil || cache.policy != want {
 			t.Fatalf("query cache policy differs: %+v %v", cache, err)
 		}
-		revision = QueryRevision()
-		if err := ConfigurePolicy(Policy{TTL: -1}); err == nil || CurrentPolicy() != want || QueryRevision() != revision {
+		revision = state.QueryRevision()
+		if err := state.ConfigurePolicy(Policy{TTL: -1}); err == nil || state.CurrentPolicy() != want || state.QueryRevision() != revision {
 			t.Fatal("invalid policy changed published policy or fenced callers", err)
+		}
+		if other.CurrentPolicy() != DefaultPolicy() || other.QueryRevision() != 0 {
+			t.Fatal("policy publication crossed runtime owners")
 		}
 		if cache, err := NewQueryCache(Policy{TTL: -1}, nil); cache != nil || err == nil {
 			t.Fatalf("invalid query policy produced a cache: %+v %v", cache, err)

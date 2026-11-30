@@ -384,7 +384,7 @@ func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, erro
 	}
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListUsersRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
+	if !refreshedAt.IsZero() && time.Since(refreshedAt) < d.LDAPCacheState().CurrentPolicy().TTL {
 		return time.Since(cacheStart), 0, nil
 	}
 
@@ -417,7 +417,7 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 	}
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListGroupsRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
+	if !refreshedAt.IsZero() && time.Since(refreshedAt) < d.LDAPCacheState().CurrentPolicy().TTL {
 		return time.Since(cacheStart), 0, nil
 	}
 
@@ -438,7 +438,7 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 	}
 
 	refreshedAt = d.idx.GetListGroupsRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
+	if !refreshedAt.IsZero() && time.Since(refreshedAt) < d.LDAPCacheState().CurrentPolicy().TTL {
 		return time.Since(cacheStart), 0, nil
 	}
 

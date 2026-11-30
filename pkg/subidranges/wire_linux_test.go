@@ -17,7 +17,6 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -130,7 +129,7 @@ func TestSubIDRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			revision := ldapcache.QueryRevision()
+			revision := client.LDAPCacheState().QueryRevision()
 			records, err := Read(t.Context(), protectedSession{client}, sourceBase)
 			if err != nil || len(records) != 130 {
 				t.Fatal("protected allocation census incomplete", len(records), err)
@@ -140,7 +139,7 @@ func TestSubIDRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 					t.Fatalf("high-bit or independent interval lost: %+v", record)
 				}
 			}
-			if pages.Load() != 4 || server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || ldapcache.QueryRevision() != revision {
+			if pages.Load() != 4 || server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || client.LDAPCacheState().QueryRevision() != revision {
 				t.Fatal("allocation census lost paging/protection or mutated cache", pages.Load(), server.UserBinds.Load(), server.PlainOperations.Load())
 			}
 		})

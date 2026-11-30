@@ -18,7 +18,6 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -145,12 +144,12 @@ func TestSudoRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close()
-			revision := ldapcache.QueryRevision()
+			revision := client.LDAPCacheState().QueryRevision()
 			records, err := Read(t.Context(), protectedSession{client}, sourceBase)
 			if err != nil || len(records) != 260 || len(records[0].Values("sudoCommand")) != 2 {
 				t.Fatal("protected sudo census incomplete", len(records), err)
 			}
-			if pages.Load() != 6 || server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || ldapcache.QueryRevision() != revision {
+			if pages.Load() != 6 || server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || client.LDAPCacheState().QueryRevision() != revision {
 				t.Fatal("sudo lost protected paging or mutated identity cache", pages.Load(), server.UserBinds.Load(), server.PlainOperations.Load())
 			}
 		})

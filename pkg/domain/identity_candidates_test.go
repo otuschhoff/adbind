@@ -43,7 +43,7 @@ func testCachedCandidateCancellation(t *testing.T, useScan, cancelAtEnd bool) {
 	entry := posixEntry(name, class, "1001", "2001", "S-1-5-21-5-7-6-1001")
 	d := identityDomain(t, entry, posixEntry("bob", class, "1002", "2001", "S-1-5-21-5-7-6-1002"))
 	if useScan {
-		useCandidateScan(t)
+		useCandidateScan(t, d.LDAPCacheState())
 	}
 	snapshot, err := d.identitySnapshot(t.Context())
 	if err != nil || snapshot == nil || snapshot.overBudget != useScan {
@@ -77,20 +77,14 @@ func assertCandidateCancellation(t *testing.T, noCandidates bool, err, cause err
 	}
 }
 
-func useCandidateScan(t *testing.T) {
+func useCandidateScan(t *testing.T, state *ldapcache.State) {
 	t.Helper()
-	policy := ldapcache.CurrentPolicy()
-	scan := policy
+	scan := state.CurrentPolicy()
 	scan.MaxBytes = 4096
 	scan.MaxRecordBytes = 1024
-	if err := ldapcache.ConfigurePolicy(scan); err != nil {
+	if err := state.ConfigurePolicy(scan); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := ldapcache.ConfigurePolicy(policy); err != nil {
-			t.Error(err)
-		}
-	})
 }
 
 func TestIdentityStoreContextCausePreservesIndependentError(t *testing.T) {
@@ -138,17 +132,17 @@ func TestIdentityCandidatesFenceRawWritesAndClosedStore(t *testing.T) {
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "missing"); entry != nil || found || err != nil {
 		t.Fatalf("negative control: %v %t %v", entry, found, err)
 	}
-	record, found, err := ldapcache.LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
+	record, found, err := new(ldapcache.State).LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
 	if err != nil || !found {
 		t.Fatal(err)
 	}
-	revision := ldapcache.QueryRevision()
+	revision := d.LDAPCacheState().QueryRevision()
 	record.Attributes["samaccountname"] = []string{"missing"}
 	key := "ldap:obj:v2:example.test:" + strings.ToLower(record.DN)
 	if err := d.idx.store.SetJSONWithExpiry(key, record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
-	if ldapcache.QueryRevision() != revision {
+	if d.LDAPCacheState().QueryRevision() != revision {
 		t.Fatal("raw-write control unexpectedly used query invalidation")
 	}
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "missing"); entry == nil || !found || err != nil {
@@ -201,7 +195,7 @@ func TestIdentityCandidatesWarmCapacityIsRevisionBounded(t *testing.T) {
 		}
 	}
 	stats := d.IdentityCapacity()
-	if stats.Builds != 1 || stats.Records != 502 || stats.ScanFallbacks != 0 || stats.AccountedBytes > ldapcache.CurrentPolicy().MaxBytes/4 {
+	if stats.Builds != 1 || stats.Records != 502 || stats.ScanFallbacks != 0 || stats.AccountedBytes > d.LDAPCacheState().CurrentPolicy().MaxBytes/4 {
 		t.Fatalf("warm lookups rescanned or exceeded capacity: %+v", stats)
 	}
 }
@@ -298,7 +292,7 @@ func TestIdentityCandidatesCoalesceAndCancelWaiters(t *testing.T) {
 
 func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
-	record, _, err := ldapcache.LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
+	record, _, err := new(ldapcache.State).LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +305,7 @@ func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 	}
 	snapshot := d.identities.snapshot
 	expiry := record.AttributeExpiry["objectclass"]
-	if !snapshot.expires.Equal(expiry) || !snapshot.valid(d.idx.store, expiry.Add(-time.Nanosecond)) || snapshot.valid(d.idx.store, expiry) {
+	if !snapshot.expires.Equal(expiry) || !snapshot.valid(d.idx.store, d.LDAPCacheState(), expiry.Add(-time.Nanosecond)) || snapshot.valid(d.idx.store, d.LDAPCacheState(), expiry) {
 		t.Fatal("candidate expiry does not enforce the earliest attribute boundary")
 	}
 	record.AttributeExpiry["objectclass"] = time.Now().Add(-time.Second)
@@ -327,14 +321,9 @@ func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 	if err := (ldapcache.Writer{}).SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"}); err != nil {
 		t.Fatal(err)
 	}
-	policy := ldapcache.CurrentPolicy()
-	t.Cleanup(func() {
-		if err := ldapcache.ConfigurePolicy(policy); err != nil {
-			t.Error(err)
-		}
-	})
+	policy := d.LDAPCacheState().CurrentPolicy()
 	for _, maxEntries := range []int{1, 2} {
-		if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: policy.TTL, MaxEntries: maxEntries, MaxBytes: 4096, MaxRecordBytes: 1024}); err != nil {
+		if err := d.LDAPCacheState().ConfigurePolicy(ldapcache.Policy{TTL: policy.TTL, MaxEntries: maxEntries, MaxBytes: 4096, MaxRecordBytes: 1024}); err != nil {
 			t.Fatal(err)
 		}
 		if user, err := d.GetUser("alice"); err != nil || user == nil {
@@ -415,14 +404,14 @@ func BenchmarkIdentityCandidateRetention(b *testing.B) {
 			d := capacityDomain(b, count)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				ldapcache.InvalidateQueries()
+				d.LDAPCacheState().InvalidateQueries()
 				if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000"); entry == nil || !found || err != nil {
 					b.Fatalf("capacity fixture: %v %t %v", entry, found, err)
 				}
 			}
 			b.StopTimer()
 			stats := d.IdentityCapacity()
-			if stats.Records != count/2+2 || stats.AccountedBytes > ldapcache.CurrentPolicy().MaxBytes/identityCandidateBudgetShare || stats.ScanFallbacks != 0 {
+			if stats.Records != count/2+2 || stats.AccountedBytes > d.LDAPCacheState().CurrentPolicy().MaxBytes/identityCandidateBudgetShare || stats.ScanFallbacks != 0 {
 				b.Fatalf("candidate capacity not met: %+v", stats)
 			}
 			b.ReportMetric(float64(stats.AccountedBytes), "index-bytes")

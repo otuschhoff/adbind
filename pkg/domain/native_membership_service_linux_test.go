@@ -133,6 +133,7 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	}
 	var reads atomic.Int32
 	var invalidate atomic.Bool
+	cacheState := new(ldapcache.State)
 	server := ldaptest.StartMachine(t, kt, func(packet *ber.Packet, identity string) []byte {
 		if packet.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
@@ -142,7 +143,7 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 		}
 		reads.Add(1)
 		if invalidate.Load() {
-			ldapcache.InvalidateQueries()
+			cacheState.InvalidateQueries()
 		}
 		operation := packet.Children[1]
 		base, ok := operation.Children[0].Value.(string)
@@ -188,6 +189,7 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 	d, err := New(Config{
 		DNSDomain: "example.test", KerberosKeytab: path,
 		KerberosPrincipal: "MACHINE$@EXAMPLE.TEST", LDAPProxyReads: true, ExternalInfrastructure: true,
+		CacheWriter: ldapcache.Writer{State: cacheState},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -254,14 +256,14 @@ func TestNativeMembershipAtomicSharedServiceStabilizesWithoutCensusCacheWrites(t
 		if checkpointErr != nil {
 			t.Fatal(checkpointErr)
 		}
-		revision, policy, before := d.identityStore().Revision(), ldapcache.QueryRevision(), reads.Load()
+		revision, policy, before := d.identityStore().Revision(), cacheState.QueryRevision(), reads.Load()
 		attempts := 0
 		if atomicErr := service.Atomic(t.Context(), func(ctx context.Context) error { attempts++; return read(ctx) }); atomicErr != nil {
 			t.Fatalf("real membership census self-invalidated: %v", atomicErr)
 		}
-		if attempts != 1 || reads.Load() <= before || revision != d.identityStore().Revision() || policy != ldapcache.QueryRevision() {
+		if attempts != 1 || reads.Load() <= before || revision != d.identityStore().Revision() || policy != cacheState.QueryRevision() {
 			t.Fatalf("bounded census wrote cache or retried: attempts=%d reads=%d revision=%d/%d policy=%d/%d",
-				attempts, reads.Load()-before, revision, d.identityStore().Revision(), policy, ldapcache.QueryRevision())
+				attempts, reads.Load()-before, revision, d.identityStore().Revision(), policy, cacheState.QueryRevision())
 		}
 		if checkpointErr := check(t.Context()); checkpointErr != nil {
 			t.Fatalf("membership reads invalidated lifetime checkpoint: %v", checkpointErr)

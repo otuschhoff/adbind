@@ -14,11 +14,20 @@ import (
 
 // QueryRevision fences proxy snapshots when existing directory storage observes
 // updates/deletes. Authorization-scoped snapshots never enter that persistence.
-func QueryRevision() uint64 { return cacheConfiguration.revision.Load() }
+func (s *State) QueryRevision() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.revision.Load()
+}
 
-// InvalidateQueries advances the process-wide revision used to fence query
+// InvalidateQueries advances the runtime's revision used to fence query
 // snapshots after directory storage changes.
-func InvalidateQueries() { cacheConfiguration.revision.Add(1) }
+func (s *State) InvalidateQueries() {
+	if s != nil {
+		s.revision.Add(1)
+	}
+}
 
 // QuerySnapshot holds an LDAP search result and the metadata used to decide
 // whether it can answer another query within the same authorization scope.

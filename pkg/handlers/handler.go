@@ -17,7 +17,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	adldap "github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -295,7 +294,7 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 		return h.domainObj.GetSAMAccountNameByDN(dn)
 	}
 
-	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
+	if rec, found, err := h.adClient.LDAPCacheState().LoadObjectRecordByDN(dn); err == nil && found {
 		if vals := rec.Attributes["samaccountname"]; len(vals) > 0 {
 			if sam := strings.TrimSpace(vals[0]); sam != "" {
 				return sam

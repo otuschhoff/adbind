@@ -17,7 +17,6 @@ import (
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -118,12 +117,12 @@ func TestAutofsProtectedWireCensusWithoutPublicationOrIdentityCache(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			revision := ldapcache.QueryRevision()
+			revision := client.LDAPCacheState().QueryRevision()
 			maps, err := reader.Read(t.Context())
 			if err != nil || len(maps) != 2 || len(maps[0].Entries) != 520 || searches.Load() != 12 || !session.closed.Load() {
 				t.Fatal("incomplete protected query census", len(maps), err, searches.Load())
 			}
-			if server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || ldapcache.QueryRevision() != revision ||
+			if server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || client.LDAPCacheState().QueryRevision() != revision ||
 				cfg.AutomountSyncEnabled() || reader.reader.policy.Enabled {
 				t.Fatal("query mutated identity state or enabled host effects")
 			}

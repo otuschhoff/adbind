@@ -50,7 +50,7 @@ func matchesCachedIdentityValue(attribute, raw, value string) bool {
 }
 
 func (d *Domain) cachedMappedEntry(class, attribute, value string) (*ldap.Entry, bool, error) {
-	revision := ldapcache.QueryRevision()
+	revision := d.LDAPCacheState().QueryRevision()
 	store := d.identityStore()
 	storeRevision := store.Revision()
 	if storeRevision%2 != 0 {
@@ -60,7 +60,7 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (*ldap.Entry,
 	if err != nil {
 		return entry, found, err
 	}
-	if revision != ldapcache.QueryRevision() || store != d.identityStore() || storeRevision != store.Revision() {
+	if revision != d.LDAPCacheState().QueryRevision() || store != d.identityStore() || storeRevision != store.Revision() {
 		return nil, true, identityChanged()
 	}
 	if err := ldapContextError(d.queryContext()); err != nil {
@@ -103,7 +103,7 @@ func (d *Domain) resolveCachedMappedEntry(class, attribute, value string, revisi
 	if err := d.verifyCachedSIDMapping(entry, class, idAttribute); err != nil {
 		return nil, true, err
 	}
-	if revision != ldapcache.QueryRevision() {
+	if revision != d.LDAPCacheState().QueryRevision() {
 		return nil, true, identityChanged()
 	}
 	if err := ldapContextError(d.queryContext()); err != nil {

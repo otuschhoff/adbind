@@ -180,7 +180,7 @@ func TestListGroupEligibilityValidatesGroupTypeShape(t *testing.T) {
 			}
 
 			identityDomain(t, entry)
-			cached, found, err := ldapcache.LoadObjectRecordByDN(entry.DN)
+			cached, found, err := new(ldapcache.State).LoadObjectRecordByDN(entry.DN)
 			if err != nil || !found {
 				t.Fatalf("cached group found = %t, error = %v", found, err)
 			}

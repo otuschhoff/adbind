@@ -10,7 +10,6 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -216,5 +215,5 @@ func TestCacheUserSnapshotsNeverEnterPersistentObjectOrIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ldapcache.InvalidateQueries()
+	b.cacheState.InvalidateQueries()
 }

@@ -88,7 +88,7 @@ func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byt
 	if err != nil {
 		return [32]byte{}, "", 0, err
 	}
-	revision := ldapcache.QueryRevision()
+	revision := b.cacheState.QueryRevision()
 	scope := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%d", generation, options.generation, identity, revision)))
 	return scope, generation, revision, nil
 }
