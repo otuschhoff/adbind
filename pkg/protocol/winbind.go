@@ -334,28 +334,37 @@ func isNSSWinbindLayout(req *WinbinddRequest) bool {
 // Serialize converts the response structure to bytes for transmission.
 // It calculates lengths automatically and returns the serialized data.
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
-	// Native Samba responses use an 8-byte length/result header in versions 31-33.
-	dataSize := len(r.Data)
+	header, err := r.EncodeHeader()
+	if err != nil {
+		return nil, err
+	}
+	wire := make([]byte, 0, r.Length)
+	wire = append(wire, header[:]...)
+	wire = append(wire, r.Data[:]...)
+	wire = append(wire, r.ExtraData...)
+	return wire, nil
+}
+
+// EncodeHeader validates the response size and returns the native length/result
+// header. On success, Length holds the actual frame size, even if the encoded
+// length is overridden for replay. Send Data and ExtraData after the header.
+func (r *WinbinddResponse) EncodeHeader() ([8]byte, error) {
+	var header [8]byte
 	extraLen := len(r.ExtraData)
 	if extraLen > WinbindMaxExtraData {
-		return nil, fmt.Errorf("response extra data exceeds limit")
+		return header, fmt.Errorf("response extra data exceeds limit")
 	}
 
-	// Length includes header, fixed data, and any extra data.
-	// Length = 8 (header: length + result) + data + extra
-	r.Length = uint32(8 + dataSize + extraLen)
+	r.Length = uint32(len(header) + len(r.Data) + extraLen)
 
 	wireLength := r.Length
 	if r.WireLengthOverride > 0 {
 		wireLength = r.WireLengthOverride
 	}
 
-	wire := make([]byte, 0, r.Length)
-	wire = binary.LittleEndian.AppendUint32(wire, wireLength)
-	wire = binary.LittleEndian.AppendUint32(wire, r.Result)
-	wire = append(wire, r.Data[:]...)
-	wire = append(wire, r.ExtraData...)
-	return wire, nil
+	binary.LittleEndian.PutUint32(header[:4], wireLength)
+	binary.LittleEndian.PutUint32(header[4:], r.Result)
+	return header, nil
 }
 
 // ExtractString extracts a null-terminated string from a fixed-size byte array.

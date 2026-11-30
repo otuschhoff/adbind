@@ -11,12 +11,14 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
-// RequestHandler handles one decoded winbindd request.
+// RequestHandler handles one decoded winbindd request. The server takes
+// ownership of the returned response, including its extra data, for the write.
 type RequestHandler interface {
 	HandleRequest(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
 }
 
 // ContextRequestHandler handles a winbindd request with a lifecycle context.
+// It transfers ownership of the response as RequestHandler does.
 type ContextRequestHandler interface {
 	HandleRequestContext(context.Context, *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
 }

@@ -124,6 +124,7 @@ type legacyFrameConn struct {
 	failReadAt     int
 	failWriteAt    int
 	writeMode      string
+	writeModeAt    int
 	readDeadlines  int
 	writeDeadlines int
 	writes         int
@@ -155,7 +156,7 @@ func (c *legacyFrameConn) Read(p []byte) (int, error) {
 func (c *legacyFrameConn) Write(p []byte) (int, error) {
 	c.trace = append(c.trace, 'w')
 	c.writes++
-	if c.writes == 1 {
+	if c.writes == max(1, c.writeModeAt) {
 		switch c.writeMode {
 		case "zero":
 			return 0, nil
@@ -169,10 +170,130 @@ func (c *legacyFrameConn) Write(p []byte) (int, error) {
 	return c.output.Write(p)
 }
 
+func TestLargeWinbindSocketReplyBoundaries(t *testing.T) {
+	const requestSize = 1824
+	request := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(request, requestSize)
+	binary.LittleEndian.PutUint32(request[4:], protocol.WinbindCmdInterfaceVersion)
+	const fixedSize = 4008
+
+	for _, tt := range []struct {
+		name        string
+		size        int
+		writeMode   string
+		writeModeAt int
+		deadlineErr bool
+		debug       bool
+		record      bool
+		trace       string
+		wantCalls   int
+		prefix      int // Negative means two complete replies.
+	}{
+		{name: "below threshold", size: winbindSegmentedExtraThreshold - 1, trace: "rRWwrWwrRC", wantCalls: 2, prefix: -1},
+		{name: "exact threshold", size: winbindSegmentedExtraThreshold, trace: "rRWwwwrWwwwrRC", wantCalls: 2, prefix: -1},
+		{name: "exact limit", size: protocol.WinbindMaxExtraData, trace: "rRWwwwrWwwwrRC", wantCalls: 2, prefix: -1},
+		{name: "over limit", size: protocol.WinbindMaxExtraData + 1, trace: "rRC", wantCalls: 1},
+		{name: "debug", size: winbindSegmentedExtraThreshold, debug: true, trace: "rRWwrWwrRC", wantCalls: 2, prefix: -1},
+		{name: "recording", size: winbindSegmentedExtraThreshold, record: true, trace: "rRWwrWwrRC", wantCalls: 2, prefix: -1},
+		{name: "deadline failure", size: winbindSegmentedExtraThreshold, deadlineErr: true, trace: "rRWC", wantCalls: 1},
+		{name: "zero fixed progress", size: winbindSegmentedExtraThreshold, writeMode: "zero", writeModeAt: 2, trace: "rRWwwC", wantCalls: 1, prefix: 8},
+		{name: "partial fixed with error", size: winbindSegmentedExtraThreshold, writeMode: "error", writeModeAt: 2, trace: "rRWwwC", wantCalls: 1, prefix: 9},
+		{name: "partial extra with error", size: winbindSegmentedExtraThreshold, writeMode: "error", writeModeAt: 3, trace: "rRWwwwC", wantCalls: 1, prefix: fixedSize + 1},
+		{name: "partial fixed progress", size: winbindSegmentedExtraThreshold, writeMode: "partial", writeModeAt: 2, trace: "rRWwwwwrWwwwrRC", wantCalls: 2, prefix: -1},
+		{name: "partial extra progress", size: winbindSegmentedExtraThreshold, writeMode: "partial", writeModeAt: 3, trace: "rRWwwwwrWwwwrRC", wantCalls: 2, prefix: -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			first := protocol.WinbinddResponse{
+				Result: protocol.WinbindResultPending, StructVersion: 33, Length: 1,
+				WireLengthOverride: 17, ExtraLen: 99,
+				ExtraData: bytes.Repeat([]byte{0, 0xff, 0x80, 'x'}, (tt.size+3)/4)[:tt.size],
+			}
+			first.Data[0], first.Data[len(first.Data)-1] = 0xfe, 0x88
+			second := first
+			second.WireLengthOverride, second.Result, second.Data[0] = 0, protocol.WinbindResultOK, 0x21
+			replies := []*protocol.WinbinddResponse{&first, &second}
+			calls := 0
+			svc, err := NewServer(nil, "", &mockHandler{handleFunc: func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+				calls++
+				return replies[calls-1], nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.SetDebugSocketRequests(tt.debug)
+			var dir string
+			if tt.record {
+				dir = filepath.Join(t.TempDir(), "private")
+				if recordErr := svc.SetRecordSocketDir(dir, new(logging.RecordRegistry)); recordErr != nil {
+					t.Fatal(recordErr)
+				}
+			}
+			conn := &legacyFrameConn{
+				input: bytes.NewReader(bytes.Repeat(request, 2)), writeMode: tt.writeMode, writeModeAt: tt.writeModeAt,
+			}
+			if tt.deadlineErr {
+				conn.failWriteAt = 1
+			}
+			svc.handleConnection(conn)
+			if got := string(conn.trace); got != tt.trace || calls != tt.wantCalls {
+				t.Fatalf("trace %q and %d dispatches, want %q and %d", got, calls, tt.trace, tt.wantCalls)
+			}
+			if snapshot := svc.Admission(); snapshot.Workers != 0 || snapshot.ReservedBytes != 0 {
+				t.Fatalf("reply exit leaked admission: %+v", snapshot)
+			}
+			if tt.size > protocol.WinbindMaxExtraData {
+				if first.Length != 1 || conn.output.Len() != 0 {
+					t.Fatal("oversized reply was encoded or written")
+				}
+				return
+			}
+			for _, resp := range replies[:calls] {
+				if int64(resp.Length) != int64(fixedSize+tt.size) {
+					t.Errorf("actual response length = %d, want %d", resp.Length, fixedSize+tt.size)
+				}
+			}
+			want, err := first.Serialize()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.prefix < 0 {
+				next, err := second.Serialize()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = append(want, next...)
+			} else {
+				want = want[:tt.prefix]
+			}
+			if !bytes.Equal(conn.output.Bytes(), want) {
+				t.Fatalf("unexpected wire bytes (got %d, want %d)", conn.output.Len(), len(want))
+			}
+			if tt.record {
+				files, err := filepath.Glob(filepath.Join(dir, "*.log"))
+				if err != nil || len(files) != 1 {
+					t.Fatalf("record files: %v, %v", files, err)
+				}
+				data, err := os.ReadFile(files[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				rawLen := fmt.Sprintf("raw_len=%d\npayload=omitted", fixedSize+tt.size)
+				if bytes.Count(data, []byte(rawLen)) != 2 || bytes.Contains(data, first.ExtraData[:12]) {
+					t.Fatal("recording did not preserve response length and redaction")
+				}
+			}
+		})
+	}
+}
+
 func (c *legacyFrameConn) Close() error {
 	c.trace = append(c.trace, 'C')
 	return nil
 }
+
+func (c *legacyFrameConn) LocalAddr() net.Addr { return &net.UnixAddr{Name: "server", Net: "unix"} }
+
+func (c *legacyFrameConn) RemoteAddr() net.Addr { return &net.UnixAddr{Name: "client", Net: "unix"} }
 
 func FuzzSocketSidebands(f *testing.F) {
 	f.Add([]byte("S-1-5-21-5-7-6-500\x00"))
