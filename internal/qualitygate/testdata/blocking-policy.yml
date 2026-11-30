@@ -101,7 +101,7 @@ linters:
           exclude-test-files: "false"
   exclusions:
     rules:
-      - path: ^go\.mod$
+      - path: '^(go\.mod|integration/library-consumers/(ad-dns|combined)/go\.mod)$'
         linters: [gomoddirectives]
         text: '^local replacement are not allowed: github\.com/otuschhoff/adbind/ad$'
       - path: _test\.go
