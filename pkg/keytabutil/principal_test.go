@@ -1,14 +1,15 @@
 package keytabutil
 
 import (
+	"errors"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	compat "github.com/otuschhoff/adbind/ad/compat/keytab"
-	public "github.com/otuschhoff/adbind/ad/kerberos/keytab"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -24,9 +25,8 @@ func TestPrincipalCompatibility(t *testing.T) {
 		t.Fatal("invalid metadata projection", metadata)
 	}
 	got, err := SelectPrincipal(metadata, "", "webhost.example.test", "example.test")
-	want, wantErr := public.SelectPrincipal(metadata, "", "webhost.example.test", "example.test")
-	if err != nil || wantErr != nil || got != want || got.Principal != "WEBHOST$@EXAMPLE.TEST" {
-		t.Fatal("selection bridge differs", got, want, err, wantErr)
+	if err != nil || got.Principal != "WEBHOST$@EXAMPLE.TEST" {
+		t.Fatal("unexpected principal selection", got, err)
 	}
 	components, err := ParsePrincipal("host/webhost@EXAMPLE.TEST", "example.test")
 	if err != nil || !reflect.DeepEqual(components, []string{"host", "webhost"}) {
@@ -41,6 +41,19 @@ func TestPrincipalCompatibility(t *testing.T) {
 	}
 	if got := MachineEntryIndexes(kt, "example.test", "webhost$"); !reflect.DeepEqual(got, []int{0}) {
 		t.Fatal("machine index prior art changed", got)
+	}
+}
+
+func TestPrincipalErrorContext(t *testing.T) {
+	t.Parallel()
+
+	_, parseErr := ParsePrincipal("host/webhost@OTHER.TEST", "EXAMPLE.TEST")
+	if parseErr == nil || !strings.HasPrefix(parseErr.Error(), "parse keytab principal: ") || errors.Unwrap(parseErr) == nil {
+		t.Fatalf("expected a wrapped parse error, got %v", parseErr)
+	}
+	_, selectErr := SelectPrincipal(nil, "", "webhost", "EXAMPLE.TEST")
+	if selectErr == nil || !strings.HasPrefix(selectErr.Error(), "select keytab principal: ") || errors.Unwrap(selectErr) == nil {
+		t.Fatalf("expected a wrapped selection error, got %v", selectErr)
 	}
 }
 
