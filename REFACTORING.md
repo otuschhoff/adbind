@@ -252,6 +252,7 @@ allocation tuning in the same PR.
 | RP7 | RP0 reproduction per finding | One confirmed diagnostics, SDK, coverage, lint or availability issue per PR (R4/R7/R8/R11/R12/R13). |
 | RP8 | Accepted phases included in the candidate | Qualify exact artifacts; report offline and external/native status separately (R9/F6). |
 | RP9 | RP2 schema ownership; RP0 schema inventory | SDK-only prerequisite: centralize four account attribute names and preserve existing reads. |
+| RP10 | RP9 and RP0 directory characterization | Planned SDK-only typed machine-account read; no daemon adoption or publication. |
 
 Start with `RP0 lifecycle` and `RP0 schema`. `RP0 identity` can run
 independently, but don't collect timing data concurrently with other heavy
@@ -863,6 +864,71 @@ This restores the SDK-local SAM literals and removes the four public constants.
 There is no data or configuration migration. Publication requires separate
 authorization; daemon adoption must use a published SDK, not a local replacement.
 Typed machine-account reads, enrollment and mutations are outside RP9.
+
+### RP10: Typed machine-account read
+
+**Status: planned; implementation and public API require approval.** Add a
+read-only projection in [the SDK directory package](./ad/directory). Keep
+the bound search owner explicit. Do not add a facade method, open a
+connection, acquire credentials, or change any existing read path.
+
+The [SSPI adapter](./pkg/sspimachine/directory.go) searches for a computer by
+SAM after checking RootDSE on the same protected socket. It uses a critical
+domain-scope control, checks enabled trust flags, and compares previously
+recorded IDs. The [Windows join adapter](./pkg/windowsjoin/remote.go) also
+uses DNS-name lookup, revision and key version checks, and may accept a
+disabled workstation account at specific transaction stages. SSPI renders
+GUIDs as raw-order hex; join renders Windows GUID text with mixed byte
+order. Share neither the searches nor these proof policies by default.
+
+Execute in this order, starting at an exact green RP9 baseline:
+
+1. **Characterize the inputs.** Run the focused SDK directory and Windows
+   adapter fixtures. Record the ordered projections, controls, result
+   handling and exact ID bytes with independent fixture literals. Use
+   a non-symmetric GUID and a SID with nontrivial little-endian subauthorities.
+2. **Add the typed projection.** Proposed surface: `directory.MachineAccount`,
+   `DecodeMachineAccount(entry)`, and `ReadMachineAccount(ctx, searcher, base, sam)`.
+   Return a concrete value with DN, SAM, raw GUID `[16]byte`, raw domain SID
+   `[28]byte`, and `uint32` UAC. Require a valid non-root DN, `computer` in
+   `objectClass`, and one nonempty value for each other projected attribute.
+   Match attribute names case-insensitively; reject repeated blocks and
+   optioned/ranged variants of projected attributes. Require a nonzero GUID
+   and a binary revision-1, authority-5 SID with five subauthorities
+   beginning with 21. Parse UAC as bounded unsigned decimal without deriving
+   an authorization decision. Preserve caller ownership and return no
+   partial value on failure. Keep display format and account eligibility
+   outside the SDK.
+3. **Add the lookup.** Accept an explicit parsed base and full bounded
+   SAM including its terminal `$`; never append the suffix or infer the
+   base. Use the existing `Searcher` contract for one logical subtree
+   search with alias dereferencing disabled, a two-entry uniqueness bound,
+   an escaped `objectClass=computer`/SAM filter, and the five attributes
+   in SSPI projection order. Use the critical valueless AD domain-scope
+   control. Require a strict descendant DN and a SAM that equals the
+   requested name under case folding.
+   Preserve search errors even if rows accompany them; distinguish empty,
+   ambiguous, missing-attribute, incomplete-attribute and malformed results
+   using existing directory errors. Do not treat size limits or referrals
+   as successful uniqueness. Prove one wire search using the existing
+   unpaged profile; a `Searcher` call alone does not establish wire count,
+   referral handling, or socket identity. Document that the caller owns
+   transport protection, deadlines, paging profile and endpoint selection,
+   and that a decoded account is not proof of machine identity.
+4. **Qualify before considering adoption.** Test exact requests, preflight
+   refusal with zero calls, cardinality, error precedence, cancellation,
+   mixed-case and malformed attributes, DN confinement, and binary ownership.
+   Cover controls and incomplete results on a protected loopback reader;
+   verify a public consumer from an offline replacement-free archive.
+   Run `make sdk-check sdk-archive-check` and record Windows cross-build
+   evidence separately from native execution. Re-evaluate the exact diff:
+   no daemon, enrollment, mutation, dependency or RootDSE changes.
+
+Rollback before release: revert the additive SDK commit; no persisted data
+or configuration changes. After offline qualification, publication remains
+a separate decision. Any later SSPI adoption must preserve the existing
+socket, wire request, generation and proof checks; migrating Windows join
+requires a separate contract and phase.
 
 ### F6 / P1: Offline checks do not close release qualification
 
