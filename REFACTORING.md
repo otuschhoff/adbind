@@ -971,16 +971,13 @@ an already loaded keytab, raw-key ownership, or private file access.
 Those callers still use the keytab bridge.
 
 The daemon LDAP transport adapter sources its trust, policy, dialer, and
-protection error types and sentinels from [`ad/ldap`](ad/ldap) at the
-existing SDK pin. These are the same underlying types and error values.
-Raw dialing, binding, frame handling, and trust diagnostics still use
-the transport bridge; this change does not adopt the SDK session owner.
-
-The SDK now exposes diagnostic-aware constructors for both file-backed
-and supplied-PEM trust snapshots. The daemon can move its trust loading
-and reload callers after a release contains these APIs. Keep its warning
-callbacks and error context, and leave session ownership and raw dialing
-on their existing paths.
+protection error types and sentinels from [`ad/ldap`](ad/ldap). These
+are the same underlying types and error values. With the daemon pin at
+`ad/v0.11.0` (`0d4bec25`), file-backed startup and supplied-PEM reload
+also use the public SDK constructors. The adapter retains the daemon's warning
+callbacks and error context. Raw dialing, binding, frame handling, and
+standalone policy validation still use the transport bridge; the daemon
+has not adopted the SDK session owner.
 
 ### F6 / P1: Offline checks do not close release qualification
 
