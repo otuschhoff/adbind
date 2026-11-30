@@ -192,7 +192,7 @@ func TestLoadConfigReadErrorCauses(t *testing.T) {
 			if pathError.Path != path || pathError.Op != "open" {
 				t.Fatalf("wrong filesystem provenance: %+v", pathError)
 			}
-			if want := "failed to read config file: " + pathError.Error(); err.Error() != want {
+			if want := "failed to read config file: open regular input: " + pathError.Error(); err.Error() != want {
 				t.Fatalf("configuration error text changed: got %q, want %q", err, want)
 			}
 		})

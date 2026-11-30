@@ -125,6 +125,12 @@ linters:
 
   exclusions:
     rules:
+      # The root checkout tests the nested SDK in place. Archive consumers test
+      # the normal module requirement without this replacement.
+      - path: ^go\.mod$
+        linters:
+          - gomoddirectives
+        text: '^local replacement are not allowed: github\.com/otuschhoff/adbind/ad$'
       # Relax complexity, global-table, and error-wrapping rules in test files
       - path: _test\.go
         linters:

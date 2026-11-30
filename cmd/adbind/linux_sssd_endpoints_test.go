@@ -14,6 +14,7 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
@@ -34,14 +35,16 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 					Name: "native", Enabled: true, Kind: "winbind", Path: filepath.Join(filepath.Dir(path), "native"), Profile: "ubuntu2204-amd64",
 				})
 			}
-			service, _ := querytest.New(t)
 			source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
 			engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
+				var service *identityquery.Service
+				if ready && mode != "missing-provider" {
+					// Use the runtime accounting owner, as production generations do.
+					service, _ = querytest.NewWithEnumeration(t, &engine.enumeration)
+				}
 				return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 					result, err := fixtureGeneration(engine, candidate, ready)
-					if ready && mode != "missing-provider" {
-						result.Queries = service
-					}
+					result.Queries = service
 					return result, err
 				}
 			})
@@ -126,7 +129,7 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 			if admission := engine.observation().Admission; admission.Workers != 0 || admission.ReservedBytes != 0 {
 				t.Fatal("SSSD endpoint did not drain admission", admission)
 			}
-			if usage := service.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+			if usage := engine.Snapshot().Enumeration; usage.Leases != 0 || usage.Bytes != 0 {
 				t.Fatal("shutdown leaked enumeration", usage)
 			}
 		})

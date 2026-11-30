@@ -101,5 +101,8 @@ linters:
           exclude-test-files: "false"
   exclusions:
     rules:
+      - path: ^go\.mod$
+        linters: [gomoddirectives]
+        text: '^local replacement are not allowed: github\.com/otuschhoff/adbind/ad$'
       - path: _test\.go
         linters: [gocognit, gochecknoglobals, wrapcheck, exhaustruct_v5, forbidigo]

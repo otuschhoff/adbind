@@ -34,7 +34,7 @@ func TestQueryEndpointErrorOrder(t *testing.T) {
 		{"path before mode", func(c *Config) {
 			c.IdentityQueries.Endpoints[0].Path = "relative"
 			c.IdentityQueries.Endpoints[0].Mode = "0777"
-		}, `identity_queries endpoint "first": Unix socket requires a clean absolute path of at most 107 bytes`},
+		}, `identity_queries endpoint "first": unix socket requires a clean absolute path of at most 107 bytes`},
 		{"limits before required provider", func(c *Config) {
 			endpoint := &c.IdentityQueries.Endpoints[0]
 			endpoint.Enabled = true
