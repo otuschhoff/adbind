@@ -141,7 +141,7 @@ func TestGenerationEngineRetainsDiagnosticsUntilFinalDrain(t *testing.T) {
 						t.Fatal("caller timeout released diagnostics before final disposal")
 					}
 					select {
-					case <-engine.closed:
+					case <-engine.shutdown.Done():
 						t.Fatal("engine reported final completion before both owners drained")
 					default:
 					}

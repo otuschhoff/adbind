@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/shutdown"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -38,15 +38,13 @@ type GenerationEngine struct {
 	monitor  context.Context
 	watching chan struct{}
 	done     chan error
-	once     sync.Once
-	closed   chan struct{}
-	closeErr error
+	shutdown shutdown.Drain
 }
 
 func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger, manager *reconfigure.Manager, opts InstalledOptions) *GenerationEngine {
 	engine := &GenerationEngine{
 		service: service, logger: logger, manager: manager, opts: opts,
-		done: make(chan error, 1), watching: make(chan struct{}), closed: make(chan struct{}),
+		done: make(chan error, 1), watching: make(chan struct{}), shutdown: shutdown.New(),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	engine.cancel = cancel
@@ -129,22 +127,16 @@ func (e *GenerationEngine) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("shutdown context is required")
 	}
-	e.once.Do(func() {
-		e.cancel()
+	completed, err := e.shutdown.Wait(ctx, e.cancel, func() error {
 		// The caller bounds its wait, not the lifetime of retained owners.
 		drain := context.WithoutCancel(ctx)
-		go func() {
-			e.closeErr = e.service.Close()
-			e.closeErr = errors.Join(e.closeErr, e.manager.Close(drain))
-			<-e.watching
-			e.closeErr = errors.Join(e.closeErr, e.logger.CloseContext(drain))
-			close(e.closed)
-		}()
+		closeErr := e.service.Close()
+		closeErr = errors.Join(closeErr, e.manager.Close(drain))
+		<-e.watching
+		return errors.Join(closeErr, e.logger.CloseContext(drain))
 	})
-	select {
-	case <-e.closed:
-		return e.closeErr
-	case <-ctx.Done():
-		return fmt.Errorf("wait for managed proxy generation to close: %w", ctx.Err())
+	if completed {
+		return err //nolint:wrapcheck // Preserve the adapter's existing cleanup result.
 	}
+	return fmt.Errorf("wait for managed proxy generation to close: %w", err)
 }

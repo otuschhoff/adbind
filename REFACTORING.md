@@ -363,6 +363,24 @@ removed, and the same matrix and race checks pass with identical state and
 cleanup outcomes. If the ordering or ownership doesn't match, stop and
 document why rather than introducing a policy flag to hide the difference.
 
+#### RP1 implementation receipt
+
+The Linux engine and Windows managed-generation engine now use the root
+internal `shutdown.Drain` for one-time cancellation, asynchronous cleanup
+and completion publication. Each caller still waits with its own deadline.
+The helper distinguishes a completed cleanup error from an interrupted wait
+so the adapters retain their existing error messages and timeout effects.
+Linux still passes the first caller's context where it previously did;
+Windows still drains without that caller's cancellation. Resource order,
+readiness, diagnostics and the Windows service wrapper stay adapter-owned.
+
+The focused RP0 lifecycle matrix and the new shared-drain test exercise
+pre-canceled startup of cleanup, independent wait deadlines, retained
+ownership, late completion and repeat joins. The unrelated Linux certificate
+CLI and SSSD fixture failures recorded in RP0 remain separate. Windows
+portable fixtures run on Linux; the Windows build is compile-only.
+Revert this commit to restore separate shutdown bookkeeping.
+
 ### RP2–RP4: Centralize vocabulary, then adopt SDK reads
 
 - **RP2:** begin with the RootDSE attribute family. Prefer an existing owner
