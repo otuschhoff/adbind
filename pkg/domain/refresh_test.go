@@ -389,7 +389,7 @@ func TestReadRefreshIdentityInvocationBytes(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			root := ldap.NewEntry("", map[string][]string{refreshHighestUSN: {"10"}, refreshNamingContext: {base}})
+			root := ldap.NewEntry("", map[string][]string{refreshHighestUSN: {"10"}, "defaultNamingContext": {base}})
 			root.Attributes = append(root.Attributes, &ldap.EntryAttribute{
 				Name: refreshInvocationID + tt.option, Values: nil, ByteValues: [][]byte{{0, 0xff, 0x80}},
 			})
@@ -462,7 +462,7 @@ func TestRefreshValidatesAllEntryDNsBeforeApplyingTombstones(t *testing.T) {
 func checkRefreshRejectsPageEntries(t *testing.T, d *Domain, entries []*ldap.Entry) {
 	t.Helper()
 	root := ldap.NewEntry("", map[string][]string{
-		refreshHighestUSN: {"10"}, refreshNamingContext: {d.baseDN}, refreshInvocationID: {"inv"},
+		refreshHighestUSN: {"10"}, "defaultNamingContext": {d.baseDN}, refreshInvocationID: {"inv"},
 	})
 	var roots, pages int
 	search := func(_ context.Context, req *ldap.SearchRequest) (*ldap.SearchResult, error) {

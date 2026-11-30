@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -114,20 +115,20 @@ func oneValue(entry *ldap.Entry, name string) (string, error) {
 
 func confirmRoot(conn *ldap.Conn, p Plan) error {
 	root, err := directorySearch(conn, "", "(objectClass=*)", ldap.ScopeBaseObject,
-		[]string{"defaultNamingContext", "dnsHostName"}, false)
+		[]string{schema.RootDSEDefaultNamingContext, schema.RootDSEDNSHostName}, false)
 	if err != nil {
 		return err
 	}
 	if root == nil {
 		return errors.New("verified DC rootDSE is missing")
 	}
-	naming, err := oneValue(root, "defaultNamingContext")
+	naming, err := oneValue(root, schema.RootDSEDefaultNamingContext)
 	if err != nil {
 		return err
 	}
 	actual, err := ldap.ParseDN(naming)
 	expected, parseErr := ldap.ParseDN(p.BaseDN)
-	dc, hostErr := oneValue(root, "dnsHostName")
+	dc, hostErr := oneValue(root, schema.RootDSEDNSHostName)
 	if err != nil || parseErr != nil || hostErr != nil || !actual.EqualFold(expected) ||
 		!strings.EqualFold(dc, p.Server) || root.DN != "" {
 		return errors.New("verified DC rootDSE does not confirm selected domain/DC")

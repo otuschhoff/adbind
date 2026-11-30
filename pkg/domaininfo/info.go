@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -54,16 +55,16 @@ func (d *DomainInfo) GetRootDSE(attributes []string) (*ldap.Entry, error) {
 // GetNetBIOSName retrieves the NetBIOS domain name from Active Directory configuration.
 // The NetBIOS name is stored in the Partitions container's crossRef object.
 func (d *DomainInfo) GetNetBIOSName() (string, error) {
-	rootEntry, err := d.GetRootDSE([]string{"defaultNamingContext", "configurationNamingContext"})
+	rootEntry, err := d.GetRootDSE([]string{schema.RootDSEDefaultNamingContext, schema.RootDSEConfigurationNamingContext})
 	if err != nil {
 		return "", err
 	}
 
-	defaultNC, err := ldapattr.SingleAttribute(rootEntry, "defaultNamingContext")
+	defaultNC, err := ldapattr.SingleAttribute(rootEntry, schema.RootDSEDefaultNamingContext)
 	if err != nil {
 		return "", fmt.Errorf("read default naming context from root DSE: %w", err)
 	}
-	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
+	configNC, err := ldapattr.SingleAttribute(rootEntry, schema.RootDSEConfigurationNamingContext)
 	if err != nil {
 		return "", fmt.Errorf("read configuration naming context from root DSE: %w", err)
 	}
@@ -138,12 +139,12 @@ func (d *DomainInfo) GetDomainGUID(baseDNOverride string) (string, error) {
 
 // GetForestName retrieves the forest root DNS domain name from the root DSE.
 func (d *DomainInfo) GetForestName() (string, error) {
-	rootEntry, err := d.GetRootDSE([]string{"rootDomainNamingContext"})
+	rootEntry, err := d.GetRootDSE([]string{schema.RootDSERootDomainNamingContext})
 	if err != nil {
 		return "", err
 	}
 
-	rootNC, err := ldapattr.SingleAttribute(rootEntry, "rootDomainNamingContext")
+	rootNC, err := ldapattr.SingleAttribute(rootEntry, schema.RootDSERootDomainNamingContext)
 	if err != nil {
 		return "", fmt.Errorf("read forest naming context from root DSE: %w", err)
 	}

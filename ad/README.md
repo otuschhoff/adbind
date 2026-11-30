@@ -26,6 +26,7 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
 | [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust, bounded reads and opt-in mutations; no Kerberos/discovery dependency |
 | [directory](directory) | Validated SAM/principal selectors, schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
+| [schema](schema) | Exact RootDSE attribute names for callers that build or interpret their own LDAP searches; no read policy |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
 | [readrace](readrace) | Dependency-light bounded immediate/hedged read scheduler; authorization and protocol/result policy remain caller-owned |

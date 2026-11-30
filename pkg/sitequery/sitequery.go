@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
@@ -49,12 +50,12 @@ func (sq *SiteQuery) GetClientSiteName() (string, error) {
 
 // ListSites returns the Active Directory site names from the configuration partition.
 func (sq *SiteQuery) ListSites() ([]string, error) {
-	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"configurationNamingContext"})
+	rootEntry, err := sq.domainInfo.GetRootDSE([]string{schema.RootDSEConfigurationNamingContext})
 	if err != nil {
 		return nil, fmt.Errorf("read site configuration from rootDSE: %w", err)
 	}
 
-	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
+	configNC, err := ldapattr.SingleAttribute(rootEntry, schema.RootDSEConfigurationNamingContext)
 	if err != nil {
 		return nil, fmt.Errorf("decode site configuration naming context: %w", err)
 	}
@@ -91,12 +92,12 @@ func (sq *SiteQuery) ListSites() ([]string, error) {
 
 // ListSiteSubnets returns all AD site subnet mappings.
 func (sq *SiteQuery) ListSiteSubnets() ([]sitedetect.SiteSubnet, error) {
-	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"configurationNamingContext"})
+	rootEntry, err := sq.domainInfo.GetRootDSE([]string{schema.RootDSEConfigurationNamingContext})
 	if err != nil {
 		return nil, fmt.Errorf("read subnet configuration from rootDSE: %w", err)
 	}
 
-	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
+	configNC, err := ldapattr.SingleAttribute(rootEntry, schema.RootDSEConfigurationNamingContext)
 	if err != nil {
 		return nil, fmt.Errorf("decode subnet configuration naming context: %w", err)
 	}

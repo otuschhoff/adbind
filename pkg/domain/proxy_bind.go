@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
@@ -179,11 +180,13 @@ func (d *Domain) confirmProxyUserIdentity(ctx context.Context, search func(conte
 }
 
 func probeProxyWritable(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)) (string, error) {
+	const rootDSETimeLimitSeconds = 2
 	unavailable := func() error {
 		return &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: ErrProxyEligibility}
 	}
 	result, err := search(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		1, 2, false, "(objectClass=*)", []string{"dsServiceName", "configurationNamingContext"}, nil))
+		1, rootDSETimeLimitSeconds, false, "(objectClass=*)",
+		[]string{"dsServiceName", schema.RootDSEConfigurationNamingContext}, nil))
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +194,7 @@ func probeProxyWritable(ctx context.Context, search func(context.Context, *ldap.
 		return "", unavailable()
 	}
 	service := string(singleProxyAttribute(result.Entries[0], "dsServiceName"))
-	config := string(singleProxyAttribute(result.Entries[0], "configurationNamingContext"))
+	config := string(singleProxyAttribute(result.Entries[0], schema.RootDSEConfigurationNamingContext))
 	serviceDN, err := ldap.ParseDN(service)
 	configDN, configErr := ldap.ParseDN(config)
 	if err != nil || configErr != nil || len(configDN.RDNs) == 0 || !configDN.AncestorOfFold(serviceDN) {

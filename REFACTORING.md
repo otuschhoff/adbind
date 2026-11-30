@@ -405,6 +405,44 @@ Revert this commit to restore separate shutdown bookkeeping.
   Roll back by reverting the adapter and dependency change, not by retagging.
   Do not migrate mutations, DNS forwarding, enrollment or opsctl in this track.
 
+#### RP2 implementation receipt
+
+[The SDK schema package](ad/schema/rootdse.go) owns five exact LDAP wire names:
+`defaultNamingContext`, `configurationNamingContext`, `rootDomainNamingContext`,
+`dnsHostName`, and `supportedControl`. The approved additive API is five
+untyped string constants. The package imports nothing: Windows join and SSPI,
+like the other raw LDAP callers, need the names without depending on the SDK
+directory reader or adopting its request policy.
+
+The SDK RootDSE projection and both AD facade paths now share these names with
+daemon consumers in enrollment and reconfiguration, domain metadata, refresh,
+proxy writable-DC probing, site queries, and SSPI verification. This removes
+the private refresh spelling alias and all repeated exact literals in those
+read paths. The two refresh fixtures that used the alias now supply the same
+literal independently. Existing wire-test expectations remain unchanged.
+
+Intentional exceptions: the local LDAP proxy's synthesized advertisement
+(`supportedControl` and its lowercase lookup key) stays with the server; it
+describes local capabilities, not a read from an upstream DC. `dNSHostName`
+on directory objects and the normalized `dnshostname` record key are not
+RootDSE vocabulary. Other attribute families stay local. No request
+projection, ordering, limit, filter, allowlist, dial, or validation changed;
+the proxy writable-DC probe's existing two-second server limit is now named
+locally to satisfy diff lint, not shared with another read policy.
+
+The focused pre-change suite passed. Post-change verification included the
+full SDK short suite, two race runs of the SDK directory and AD facade
+suites and affected daemon packages, affected root short suites (including
+release-package tests), SDK and scoped root vet, and Linux and Windows amd64
+builds. Configured Linux and Windows new-diff lint found no remaining scoped
+issues. Windows test binaries compiled but were not executed. The root
+short run excluded the two known failing groups recorded in RP0. A source
+comparison after expanding the constants confirmed the same arguments and
+literal values as the baseline.
+
+Revert the RP2 commit to restore local spellings. No release, live AD
+check, native Windows qualification, or RP3/RP4 read adoption was performed.
+
 ### RP5–RP6: Deliver measured allocation reductions
 
 - **RP5:** start in `pkg/domain` with one profile-supported change, such as
