@@ -2,6 +2,7 @@ package ldap
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"slices"
 	"testing"
@@ -40,6 +41,11 @@ func TestLegacyClientListUsers(t *testing.T) {
 				row:     enumerationRow{name: "host$", id: "2002", class: "computer"},
 				wantIDs: []uint32{2001},
 			},
+			{
+				name:    "duplicate binary sid is rejected before filtering a computer account",
+				row:     enumerationRow{name: "host$", id: "2002", class: "computer", sid: enumerationBinarySID(2001)},
+				wantErr: ldapattr.ErrAmbiguousMapping, wantAttribute: "objectSid",
+			},
 		},
 		project: func(t *testing.T, row *UserInfo, name string) uint32 {
 			t.Helper()
@@ -58,11 +64,31 @@ func TestLegacyClientListGroups(t *testing.T) {
 		list: Client.ListGroups, class: "group", idAttr: "gidNumber",
 		filter:     "(&(objectClass=group)(gidNumber=*))",
 		attributes: []string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
-		extra: []enumerationCase{{
-			name:    "reject incomplete membership",
-			row:     enumerationRow{name: "ranged", id: "2002", extra: testAttribute("member;range=0-1499", "cn=account")},
-			wantErr: ldapattr.ErrInvalidMapping, wantAttribute: "member",
-		}},
+		extra: []enumerationCase{
+			{
+				name:    "reject incomplete membership",
+				row:     enumerationRow{name: "ranged", id: "2002", extra: testAttribute("member;range=0-1499", "cn=account")},
+				wantErr: ldapattr.ErrInvalidMapping, wantAttribute: "member",
+			},
+			{
+				name:    "reject an invalid first row without returning the valid second row",
+				first:   enumerationRow{name: "first", id: "0"},
+				row:     enumerationRow{name: "second", id: "2002"},
+				wantErr: ldapattr.ErrInvalidMapping, wantAttribute: "gidNumber",
+			},
+			{
+				name:    "accept a single group without a sid",
+				first:   enumerationRow{name: "first", id: "2001", omitSID: true},
+				wantIDs: []uint32{2001},
+			},
+			{
+				name:    "reject duplicate sid after a row without a sid",
+				first:   enumerationRow{name: "first", id: "2001", omitSID: true},
+				row:     enumerationRow{name: "second", id: "2002", sid: enumerationBinarySID(2002)},
+				third:   enumerationRow{name: "third", id: "2003", sid: "S-1-5-21-1-2-3-2002"},
+				wantErr: ldapattr.ErrAmbiguousMapping, wantAttribute: "objectSid",
+			},
+		},
 		project: func(t *testing.T, row *GroupInfo, name string) uint32 {
 			t.Helper()
 			if row.Name != name || !slices.Equal(row.Members, []string{"cn=account,dc=example,dc=test"}) {
@@ -83,7 +109,9 @@ type enumerationSpec[T any] struct {
 
 type enumerationCase struct {
 	name          string
+	first         enumerationRow
 	row           enumerationRow
+	third         enumerationRow
 	wantIDs       []uint32
 	wantErr       error
 	wantAttribute string
@@ -94,6 +122,7 @@ type enumerationCase struct {
 type enumerationRow struct {
 	name, id, class, sid string
 	omitPrimaryGID       bool
+	omitSID              bool
 	extra                *ldap.EntryAttribute
 }
 
@@ -111,7 +140,7 @@ func testLegacyEnumeration[T any](t *testing.T, spec enumerationSpec[T]) {
 			wantErr: ldapattr.ErrAmbiguousMapping, wantAttribute: spec.idAttr,
 		},
 		{
-			name: "duplicate sid", row: enumerationRow{name: "duplicate", id: "2002", sid: "S-1-5-21-5-7-6-2001"},
+			name: "duplicate sid", row: enumerationRow{name: "duplicate", id: "2002", sid: "S-1-5-21-1-2-3-2001"},
 			wantErr: ldapattr.ErrAmbiguousMapping, wantAttribute: "objectSid",
 		},
 		{
@@ -152,12 +181,17 @@ func runEnumerationCase[T any](t *testing.T, spec enumerationSpec[T], tc enumera
 		t.Fatal(err)
 	}
 	if !tc.empty {
-		writeSearchTestPacket(t, peer, id, spec.entry(enumerationRow{
-			name: "first", id: "2001", sid: "S-1-5-21-5-7-6-2001",
-		}))
+		first := tc.first
+		if first.name == "" {
+			first = enumerationRow{name: "first", id: "2001", sid: "S-1-5-21-1-2-3-2001"}
+		}
+		writeSearchTestPacket(t, peer, id, spec.entry(first))
 	}
 	if tc.row.name != "" {
 		writeSearchTestPacket(t, peer, id, spec.entry(tc.row))
+	}
+	if tc.third.name != "" {
+		writeSearchTestPacket(t, peer, id, spec.entry(tc.third))
 	}
 	if !errors.Is(tc.wantErr, context.DeadlineExceeded) {
 		writeSearchTestDone(t, peer, id, tc.status)
@@ -216,7 +250,10 @@ func (s enumerationSpec[T]) entry(row enumerationRow) *ber.Packet {
 		sid = "S-1-5-21-5-7-6-2002"
 	}
 	attrs := []*ldap.EntryAttribute{
-		testAttribute("sAMAccountName", row.name), testAttribute(s.idAttr, row.id), testAttribute("objectSid", sid),
+		testAttribute("sAMAccountName", row.name), testAttribute(s.idAttr, row.id),
+	}
+	if !row.omitSID {
+		attrs = append(attrs, testAttribute("objectSid", sid))
 	}
 	if s.class == "user" && !row.omitPrimaryGID {
 		attrs = append(attrs, testAttribute("gidNumber", "3001"))
@@ -232,4 +269,10 @@ func (s enumerationSpec[T]) entry(row enumerationRow) *ber.Packet {
 
 func testAttribute(name, value string) *ldap.EntryAttribute {
 	return &ldap.EntryAttribute{Name: name, Values: []string{value}}
+}
+
+func enumerationBinarySID(id uint32) string {
+	sid := [28]byte{1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3}
+	binary.LittleEndian.PutUint32(sid[24:], id)
+	return string(sid[:])
 }

@@ -1,7 +1,6 @@
 package ldap
 
 import (
-	"encoding/binary"
 	"strconv"
 	"testing"
 	"time"
@@ -23,26 +22,41 @@ func (s *groupBenchmarkSearcher) SearchWithContext(req *ldap.SearchRequest, _ ti
 
 func BenchmarkDirectoryListGroups(b *testing.B) {
 	const base = "dc=example,dc=test"
-	for _, count := range []int{1, 100, 1000} {
-		b.Run("rows="+strconv.Itoa(count), func(b *testing.B) {
+	for _, spec := range []struct {
+		name  string
+		count int
+		bad   bool
+	}{
+		{name: "rows=1", count: 1},
+		{name: "rows=100", count: 100},
+		{name: "rows=1000", count: 1000},
+		{name: "reject-first-of-1000", count: 1000, bad: true},
+	} {
+		b.Run(spec.name, func(b *testing.B) {
+			count := spec.count
 			entries := make([]*ldap.Entry, count)
 			for i := range entries {
 				id := uint32(2001 + i)
 				name := "group-" + strconv.FormatUint(uint64(id), 10)
-				sid := [28]byte{1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3}
-				binary.LittleEndian.PutUint32(sid[24:], id)
 				entries[i] = ldap.NewEntry("cn="+name+","+base, map[string][]string{
 					"sAMAccountName": {name},
 					"gidNumber":      {strconv.FormatUint(uint64(id), 10)},
-					"objectSid":      {string(sid[:])},
+					"objectSid":      {enumerationBinarySID(id)},
 					"member":         {"cn=account," + base},
 				})
+			}
+			if spec.bad {
+				entries[0].Attributes = nil
 			}
 			searcher := NewGroupSearcher(nil, &mockConnProvider{baseDN: base}, &groupBenchmarkSearcher{entries: entries})
 			b.ReportAllocs()
 			for b.Loop() {
 				groups, err := searcher.ListGroups()
-				if err != nil || len(groups) != count {
+				if spec.bad {
+					if err == nil || groups != nil {
+						b.Fatalf("expected rejection without partial groups: %v", err)
+					}
+				} else if err != nil || len(groups) != count {
 					b.Fatalf("list groups: got %d rows, want %d: %v", len(groups), count, err)
 				}
 			}

@@ -409,10 +409,27 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
-	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
+	if len(entries) == 0 {
+		return []*ldapattr.GroupInfo{}, nil
+	}
+	// Don't size the result and duplicate maps until the first row is valid.
+	first, err := qe.converter.GroupFromEntry(entries[0])
+	if err != nil {
+		return nil, fmt.Errorf("map enumerated group: %w", err)
+	}
+	if len(entries) == 1 {
+		return []*ldapattr.GroupInfo{first}, nil
+	}
+
+	groups := make([]*ldapattr.GroupInfo, 1, len(entries))
+	groups[0] = first
 	seen := make(map[uint32]struct{}, len(entries))
+	seen[first.GID] = struct{}{}
 	seenSIDs := make(map[string]struct{}, len(entries))
-	for _, entry := range entries {
+	if first.SID != "" {
+		seenSIDs[first.SID] = struct{}{}
+	}
+	for _, entry := range entries[1:] {
 		group, err := qe.converter.GroupFromEntry(entry)
 		if err != nil {
 			return nil, fmt.Errorf("map enumerated group: %w", err)
