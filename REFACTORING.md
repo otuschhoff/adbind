@@ -64,7 +64,7 @@ before claiming broader closure.
 | P1: Linux/Windows composition duplicates lifecycle policy (R5) | `cmd/adbind/linux_run.go` handles source checks, reload and shutdown; `linux_runtime.go` owns startup rollback and listener/engine lifetime. Windows `cmd/adbind/main_windows.go` constructs command/service plans, while `pkg/windowsservice/runtime.go` and `generation.go` own the factory and transitions. | First write a shared characterization matrix, then extract **one** common transition or rollback primitive into root `internal/` (not the AD SDK). Start with prepare/validate/publish/retire ordering and error ownership, not a universal engine. Verify failed startup, failed reload leaving the active generation intact, stop during start, late completion, repeated close, readiness and old-generation drain. |
 | P1: AD read contracts are duplicated across application paths | `pkg/windowsjoin/remote.go`, `pkg/sspimachine/directory.go` and `ad/directory/read.go` have overlapping RootDSE/computer read attributes; ordinary and raced facade reads in `ad/adclient/client.go` and `race.go` both consume `defaultNamingContext`. | Start with typed RootDSE decoding and a machine-account read projection with GUID/SID and single-valued fields. Compare missing/duplicate/invalid cases and protect connection identity. Adapt the daemon to the published SDK incrementally. Keep host ownership, join transactions, rollback, registry/keytab writes and privilege decisions in the daemon. |
 | P1: Cold identity rebuild dominates measured allocation | `pkg/domain/identity_candidates_test.go` shows allocation scaling; sampled profiles implicate DN parsing, JSON and page/index construction. | Profile one stage at a time; normalize a validated DN once per record per rebuild, then test a narrow typed scan/projection that avoids materializing full LDAP entries when not needed. Keep revision fencing, uniqueness/ambiguity and complete-page checks. See allocation plan below. |
-| P2: Repeated AD schema strings have no single owner | `sAMAccountName`, `objectSid`, `objectGUID`, `userAccountControl` and `defaultNamingContext` recur across `ad/directory`, `ad/adclient`, `pkg/windowsjoin`, `pkg/sspimachine`, `pkg/ldapquery` and Windows configuration. | Prefer typed selectors and projections. If multiple modules need raw names, put stable protocol identifiers in a dependency-light SDK leaf such as `ad/schema` (`AttrSAMAccountName`, `AttrObjectSID`, `AttrDefaultNamingContext`). Keep canonical wire spelling; validate LDAP case/escaping, ordered attributes where observable, and exact binary fields. Do not globalize projections or allowlists just because their lists overlap. |
+| P2: Some daemon callers still repeat AD schema strings | RP2 centralized the RootDSE names in `ad/schema`; RP9 adds the canonical `sAMAccountName`, `objectSid`, `objectGUID`, and `userAccountControl` names in the same package. Daemon account-name literals remain unchanged. | Prefer typed selectors and projections. Adopt the account constants in daemon callers only after a separately authorized SDK release. Preserve LDAP escaping, observable projection order, and exact binary fields. Do not globalize projections or allowlists just because their lists overlap. |
 | P2: Limits need semantic owners, not a common constants package | `pkg/config/identity_queries.go` and `query_infopipe.go` set query limits/reservations; `pkg/windowsservice/protocol.go` owns `MaxControlBytes`; `cmd/adbind/linux_runtime.go` has profiler bounds. | Keep wire IDs/OIDs with the protocol that defines them; use an existing dependency constant when it has identical meaning. Keep application defaults with config, query budget formulas with their admission owner, and ABI values with the build-tagged binding. Never unify equal numbers for different budgets. For confirmed duplicates, add a boundary test and remove the second default source. |
 | P2: Other SDK follow-ups need separate reproductions | Historical R12 (software credential budgets) and R13 (mapped-unspecified endpoint rejection) are tracked in the reviewed plan; R14 (site discovery cancellation) and compatibility-only R16 were recorded complete. | Reproduce R12/R13 on the chosen exact SDK version before changing it: independent waiter budgets; invalid normalized endpoints produce zero dials. Do not combine with package extraction. |
 | P2: Diagnostics and edge coverage (R11/R7) | R11 already closed several exact paths: diagnostic preflight, KDC/LDAP SRV cancellation, protected LDAP dial/bind, Kerberos signals and ticket transport, final report checking on both Kerberos commands and the DNS diagnostic lifecycle. Coverage receipts are path-specific. | Do not redo closed paths or infer full command coverage. Reproduce remaining failures on current source, then add offline tests for cancellation, failed output and cleanup for the individual entrypoint. |
@@ -251,6 +251,7 @@ allocation tuning in the same PR.
 | RP6 | RP0 baseline for that workload | Optional, independent performance pilots in persistence, Winbind or route churn. |
 | RP7 | RP0 reproduction per finding | One confirmed diagnostics, SDK, coverage, lint or availability issue per PR (R4/R7/R8/R11/R12/R13). |
 | RP8 | Accepted phases included in the candidate | Qualify exact artifacts; report offline and external/native status separately (R9/F6). |
+| RP9 | RP2 schema ownership; RP0 schema inventory | SDK-only prerequisite: centralize four account attribute names and preserve existing reads. |
 
 Start with `RP0 lifecycle` and `RP0 schema`. `RP0 identity` can run
 independently, but don't collect timing data concurrently with other heavy
@@ -834,6 +835,34 @@ qualification blockers and invalidates the passing receipt for that tree.
 Qualification branches only were pushed. No release, SDK publication,
 deployment, or live AD write occurred. Elevated service-account/SSPI and
 other R9/Phase 20 external gates remain open.
+
+### RP9: Canonical account attribute names
+
+The [SDK schema package](./ad/schema/account.go) owns four account attribute
+names: `AttrSAMAccountName` (`sAMAccountName`), `AttrObjectGUID`
+(`objectGUID`), `AttrObjectSID` (`objectSid`), and `AttrUserAccountControl`
+(`userAccountControl`). The SAM branches of the SDK selectors, the user
+and group projections, and their shared decoder use the SAM constant.
+The other three constants are vocabulary only; they add no reader.
+
+The exit checks are exact wire spelling, unchanged escaped SAM and SPN filters,
+and unchanged ordered user and group projections. Keep expected wire strings
+independent of the constants in tests. No account projection, LDAP behavior,
+RootDSE behavior, dependency version, or daemon consumer changes in this phase.
+
+**Disposition: implemented and qualified offline with Go 1.26.11.**
+
+| Gate | Result |
+|---|---|
+| Schema, directory, facade, and admail example | Passed three shuffled race repetitions, including literal wire-name, selector, and projection expectations. The same packages' tests cross-compiled for Windows amd64; they were not run on Windows. |
+| Full SDK | Passed `make sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle`, including both fixed race seeds and three randomized repetitions. |
+| Consumer contracts | Passed `go test -short ./internal/librarycontract` and `make sdk-archive-check`, including tests from the archived SDK source and replacement-free Linux/Windows consumer builds. The private file proxy did not publish a module. |
+
+Rollback: revert the RP9 commit before any SDK release or downstream adoption.
+This restores the SDK-local SAM literals and removes the four public constants.
+There is no data or configuration migration. Publication requires separate
+authorization; daemon adoption must use a published SDK, not a local replacement.
+Typed machine-account reads, enrollment and mutations are outside RP9.
 
 ### F6 / P1: Offline checks do not close release qualification
 

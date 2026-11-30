@@ -40,7 +40,7 @@ func TestTypedObjectsEscapeSelectorsAndOwnSnapshots(t *testing.T) {
 	if err != nil || user.SAMAccountName != name || user.DN != finder.entry.DN || user.DisplayName != "" {
 		t.Fatal(user, err)
 	}
-	if !strings.Contains(finder.filter, `sAMAccountName=a\2a\29\28sAMAccountName=\2a\29`) ||
+	if finder.filter != `(&(objectCategory=person)(objectClass=user)(sAMAccountName=a\2a\29\28sAMAccountName=\2a\29))` ||
 		!reflect.DeepEqual(finder.attributes, []string{"objectClass", "sAMAccountName", "userPrincipalName", "displayName", "mail", "proxyAddresses"}) {
 		t.Fatal("unsafe selector or projection", finder.filter, finder.attributes)
 	}
@@ -56,7 +56,8 @@ func TestTypedObjectsEscapeSelectorsAndOwnSnapshots(t *testing.T) {
 	if err != nil || group.SAMAccountName != name || group.Description != "" {
 		t.Fatal(group, err)
 	}
-	if !strings.HasPrefix(finder.filter, "(&(objectClass=group)") || len(finder.attributes) != 6 {
+	if finder.filter != `(&(objectClass=group)(sAMAccountName=a\2a\29\28sAMAccountName=\2a\29))` ||
+		!reflect.DeepEqual(finder.attributes, []string{"objectClass", "sAMAccountName", "displayName", "description", "mail", "proxyAddresses"}) {
 		t.Fatal("group selector/projection", finder.filter, finder.attributes)
 	}
 	if _, err := group.CanonicalMail(); !errors.Is(err, ErrMissingAttribute) {
