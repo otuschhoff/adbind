@@ -5,6 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -107,6 +110,12 @@ func TestJoinMetadataInspectionErrors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.read()
+			if runtime.GOOS == "windows" {
+				if !errors.Is(err, syscall.EINVAL) || !strings.HasPrefix(err.Error(), "resolve ") {
+					t.Fatalf("expected path resolution to reject NUL before inspection, got %v", err)
+				}
+				return
+			}
 			if cause, ok := errors.AsType[*os.PathError](errors.Unwrap(err)); !ok || cause.Op != "lstat" {
 				t.Fatalf("expected a wrapped lstat error, got %v", err)
 			}

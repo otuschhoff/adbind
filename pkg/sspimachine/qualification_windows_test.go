@@ -427,20 +427,27 @@ func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkRefusals := func() {
+		for _, path := range []string{image + "-other", image} {
+			process, processErr := qualificationProcess(windows.GetCurrentProcessId(), path, sid)
+			if processErr == nil || process != 0 {
+				if process != 0 {
+					if closeErr := windows.CloseHandle(process); closeErr != nil {
+						t.Error(closeErr)
+					}
+				}
+				t.Fatal("unrelated process acquired qualification termination capability")
+			}
+		}
+	}
+	// Initialize native process/token APIs before measuring repeated ownership checks.
+	checkRefusals()
 	before, err := qualificationHandles()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{image + "-other", image} {
-		process, processErr := qualificationProcess(windows.GetCurrentProcessId(), path, sid)
-		if processErr == nil || process != 0 {
-			if process != 0 {
-				if closeErr := windows.CloseHandle(process); closeErr != nil {
-					t.Error(closeErr)
-				}
-			}
-			t.Fatal("unrelated process acquired qualification termination capability")
-		}
+	for range 10 {
+		checkRefusals()
 	}
 	after, err := qualificationHandles()
 	if err != nil || after > before {

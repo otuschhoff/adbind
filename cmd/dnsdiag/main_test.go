@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +17,17 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-const validDiagnosticConfig = "domain:\n  dns_domain: home.test\n"
+func diagnosticFixtureConfig(domain string) string {
+	body := "domain:\n  dns_domain: " + domain + "\n"
+	if runtime.GOOS == "windows" {
+		return "runtime: {profile: windows_proxy}\n" + body
+	}
+	return body
+}
 
 func testConfig(t *testing.T) string {
 	t.Helper()
-	return writeTestConfig(t, validDiagnosticConfig)
+	return writeTestConfig(t, diagnosticFixtureConfig("home.test"))
 }
 
 func writeTestConfig(t *testing.T, data string) string {
@@ -35,6 +42,11 @@ func writeTestConfig(t *testing.T, data string) string {
 func TestCommandConfigRejection(t *testing.T) {
 	t.Parallel()
 
+	invalidDomainError := "domain.dns_domain: invalid DNS domain"
+	if runtime.GOOS == "windows" {
+		// The proxy profile validates DNS labels before the diagnostic sees them.
+		invalidDomainError = "invalid diagnostic configuration: domain.dns_domain has an invalid DNS label"
+	}
 	for _, tt := range []struct {
 		name string
 		path func(*testing.T) string
@@ -45,14 +57,15 @@ func TestCommandConfigRejection(t *testing.T) {
 		}, want: "read diagnostic configuration"},
 		{name: "directory", path: (*testing.T).TempDir, want: "read diagnostic configuration"},
 		{name: "oversized", path: func(t *testing.T) string {
-			return writeTestConfig(t, validDiagnosticConfig+strings.Repeat(" ", 1<<20+1-len(validDiagnosticConfig)))
+			body := diagnosticFixtureConfig("home.test")
+			return writeTestConfig(t, body+strings.Repeat(" ", 1<<20+1-len(body)))
 		}, want: "read diagnostic configuration"},
 		{name: "malformed YAML", path: func(t *testing.T) string {
 			return writeTestConfig(t, "domain: [PRIVATE_YAML_FIXTURE\n")
 		}, want: "invalid diagnostic configuration"},
 		{name: "invalid joined domain", path: func(t *testing.T) string {
-			return writeTestConfig(t, "domain:\n  dns_domain: bad..test\n")
-		}, want: "domain.dns_domain: invalid DNS domain"},
+			return writeTestConfig(t, diagnosticFixtureConfig("bad..test"))
+		}, want: invalidDomainError},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -214,7 +227,7 @@ func TestCommandStageFailures(t *testing.T) {
 				loads++
 				return []string{"invalid", bootstrap.LocalAddr().String(), bootstrap.LocalAddr().String()}
 			})
-			configText := validDiagnosticConfig
+			configText := diagnosticFixtureConfig("home.test")
 			if systemSuccess {
 				configText += strings.Repeat(" ", 1<<20-len(configText))
 			}

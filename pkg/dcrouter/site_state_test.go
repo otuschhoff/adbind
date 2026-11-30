@@ -153,6 +153,11 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("stores.Open() error = %v", err)
 	}
+	t.Cleanup(func() {
+		if err := stores.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	routing.SetDomainSitePreferenceWithMatchedIP("EXAMPLE.COM", "Site-A", "192.0.2.55", nil)
 	if got := routing.GetDomainSite("example.com"); got != "Site-A" {
@@ -177,7 +182,9 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	routing.PersistStateToPersistStore()
 
 	restoredRouting := NewOwner(nil)
-	_ = stores.Close()
+	if err := stores.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := stores.Open(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("stores.Open() restore error = %v", err)
 	}

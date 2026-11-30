@@ -237,6 +237,10 @@ func TestConfigValidationStageOrderAndTrustEffects(t *testing.T) {
 	}
 }
 
+func isConfigStatOperation(op string) bool {
+	return op == "stat" || op == "GetFileAttributesEx"
+}
+
 func TestConfigValidationFileAndBackendCauses(t *testing.T) {
 	for _, target := range []string{"ca", "keytab"} {
 		t.Run(target, func(t *testing.T) {
@@ -255,8 +259,11 @@ func TestConfigValidationFileAndBackendCauses(t *testing.T) {
 			}
 			err := cfg.Validate()
 			cause, ok := errors.AsType[*os.PathError](err)
-			if !errors.Is(err, os.ErrNotExist) || !ok || cause == nil || cause.Path != path || cause.Op != op {
+			if !errors.Is(err, os.ErrNotExist) || !ok || cause.Path != path {
 				t.Fatalf("lost first filesystem failure or provenance: %v", err)
+			}
+			if cause.Op != op && (op != "stat" || !isConfigStatOperation(cause.Op)) {
+				t.Fatalf("wrong filesystem operation: %v", err)
 			}
 			if (cfg.LDAPTrust() != nil) != (target == "keytab") {
 				t.Fatal("wrong trust state after filesystem rejection")

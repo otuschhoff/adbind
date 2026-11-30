@@ -23,7 +23,7 @@ func openPrivateInput(path string) (*os.File, error) {
 	}
 	handle, err := openAnchoredPrivateInput(path)
 	if err != nil {
-		return nil, err
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
 	if err := validatePrivateHandle(handle, user.User.Sid.String()); err != nil {
 		return nil, errors.Join(err, windows.CloseHandle(handle))

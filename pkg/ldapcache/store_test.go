@@ -128,15 +128,17 @@ func checkProjectedRangeReplacement(t *testing.T, state *State, mode string) {
 }
 
 func TestLDAPCache_PersistsVariantAttrsPerDC(t *testing.T) {
-	t.Cleanup(func() {
-	})
-
 	tempDir := t.TempDir()
 	stores := new(persist.Owner)
 	_, err := stores.Open(filepath.Join(tempDir, "badger"))
 	if err != nil {
 		t.Fatalf("init persist: %v", err)
 	}
+	t.Cleanup(func() {
+		if closeErr := stores.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
 
 	entry := &ldap.Entry{DN: "CN=User1,DC=example,DC=com"}
 	entry.Attributes = []*ldap.EntryAttribute{
