@@ -73,7 +73,11 @@ func machineServiceForBind(ctx context.Context, config Config) (*krb5.Service, f
 		}
 		return config.MachineService, func() error { return nil }, nil
 	}
-	service, err := krb5.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
+	owner := config.KerberosOwner
+	if owner == nil {
+		owner = new(krb5.Owner)
+	}
+	service, err := owner.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open LDAP machine service: %w", err)
 	}
@@ -88,7 +92,20 @@ func (c *ADClient) credentialService() *krb5.Service {
 	if c.machineService != nil {
 		return c.machineService
 	}
-	return krb5.DefaultService()
+	return c.warmupService
+}
+
+func (c *ADClient) prepareWarmupService(config Config) {
+	if c.machineService != nil || config.Isolated || config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
+		return
+	}
+	owner := config.KerberosOwner
+	if owner == nil {
+		owner = new(krb5.Owner)
+		c.ownsWarmupService = true
+	}
+	c.warmupService = owner.Service()
+	c.warmupService.Prepare(toKrb5Config(config))
 }
 
 func validatedLDAPSPN(config Config, host string) (string, error) {

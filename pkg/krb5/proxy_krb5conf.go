@@ -6,20 +6,16 @@ import (
 	"strings"
 )
 
-func setProxyServiceRunning(running bool) {
-	processDefaults.proxyRunning.Store(running)
-}
-
 // SyncLocalKrb5ConfForProxy rejects unowned proxy Kerberos configuration writes.
 //
 // Deprecated: configure explicit host_integration.kerberos ownership instead.
-func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
+func (o *Owner) SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 	primary := normalizeDomainForConf(primaryDomain)
 	if primary == "" {
 		return fmt.Errorf("primary domain is required")
 	}
 
-	if !processDefaults.proxyRunning.Load() {
+	if o.proxies.Load() == 0 {
 		return fmt.Errorf("krb5 proxy service is not running")
 	}
 
@@ -37,12 +33,17 @@ func RestoreLocalKrb5ConfAfterProxy(_ string) error {
 // configuration using the discovered KDC topology for the primary domain and
 // any discovered trusted domains.
 func BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
+	return new(Owner).BuildDirectKrb5ConfFromTopology(primaryDomain)
+}
+
+// BuildDirectKrb5ConfFromTopology renders a direct configuration using this owner's topology.
+func (o *Owner) BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
 	primary := normalizeDomainForConf(primaryDomain)
 	if primary == "" {
 		return "", fmt.Errorf("primary domain is required")
 	}
 
-	realms := collectKrbRealms(primary)
+	realms := o.topology.collectKrbRealms(primary)
 	if len(realms) == 0 {
 		return "", fmt.Errorf("no realms with KRB-enabled DCs discovered")
 	}
@@ -50,7 +51,7 @@ func BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
 	realmKDCs := make(map[string][]string, len(realms))
 	for _, realm := range realms {
 		domain := normalizeDomainForConf(realm)
-		kdcs := uniqueSortedKDCs(krbServersForDomain(domain))
+		kdcs := uniqueSortedKDCs(o.topology.servers(domain))
 		if len(kdcs) == 0 {
 			continue
 		}
@@ -70,8 +71,8 @@ func WriteDirectKrb5ConfFromTopology(_ string, _ string) error {
 	return fmt.Errorf("unowned Kerberos writes disabled; render BuildDirectKrb5ConfFromTopology and apply with explicit ownership")
 }
 
-func collectKrbRealms(primaryDomain string) []string {
-	knownDomains := knownDomains()
+func (t topology) collectKrbRealms(primaryDomain string) []string {
+	knownDomains := t.domains()
 	realmSet := make(map[string]struct{}, len(knownDomains)+1)
 
 	for _, domain := range knownDomains {
@@ -79,13 +80,13 @@ func collectKrbRealms(primaryDomain string) []string {
 		if normalized == "" {
 			continue
 		}
-		if len(krbServersForDomain(normalized)) == 0 {
+		if len(t.servers(normalized)) == 0 {
 			continue
 		}
 		realmSet[strings.ToUpper(normalized)] = struct{}{}
 	}
 
-	if len(krbServersForDomain(primaryDomain)) > 0 {
+	if len(t.servers(primaryDomain)) > 0 {
 		realmSet[strings.ToUpper(primaryDomain)] = struct{}{}
 	}
 

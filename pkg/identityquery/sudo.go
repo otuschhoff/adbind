@@ -43,9 +43,11 @@ func (s *Service) SudoRules(ctx context.Context, name string, uid uint32, defaul
 			return nil, failure(Unsupported, errors.New("sudo provider/checkpoint not configured for every selected domain"))
 		}
 	}
-	records, err := execute(ctx, s, func(view session) ([]sudorules.Rule, error) {
+	var out queryResult[[]sudorules.Rule]
+	err = out.execute(ctx, s, func(view session) ([]sudorules.Rule, error) {
 		return s.readSudoCandidates(ctx, view, name, uid, defaults)
 	})
+	records := out.value
 	if err != nil && CodeOf(err) != NotFound {
 		return nil, err
 	}

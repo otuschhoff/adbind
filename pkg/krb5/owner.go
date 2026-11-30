@@ -1,0 +1,30 @@
+package krb5
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+// Owner scopes Kerberos topology, the reusable service, and legacy proxy
+// listener state to one application or standalone consumer. Its zero value
+// uses the standard DC router.
+type Owner struct {
+	topology    topology
+	serviceOnce sync.Once
+	service     *Service
+	proxies     atomic.Int64
+}
+
+// NewOwner uses provider for KDC routing, or the standard DC router if nil.
+func NewOwner(provider TopologyProvider) *Owner {
+	return &Owner{topology: topology{provider: provider}}
+}
+
+// Service returns this owner's reusable Kerberos service. The owner of that
+// service is responsible for shutting it down when done.
+func (o *Owner) Service() *Service {
+	o.serviceOnce.Do(func() {
+		o.service = newService(o.topology)
+	})
+	return o.service
+}

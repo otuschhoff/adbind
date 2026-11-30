@@ -47,9 +47,11 @@ func (s *Service) UserNames(ctx context.Context) ([]string, error) {
 }
 
 func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.UserInfo, error) {
-	return execute(ctx, s, func(view session) ([]*ldapattr.UserInfo, error) {
+	var out queryResult[[]*ldapattr.UserInfo]
+	err := out.execute(ctx, s, func(view session) ([]*ldapattr.UserInfo, error) {
 		return s.collectUsers(ctx, view, posix, complete)
 	})
+	return out.value, err
 }
 
 func (s *Service) collectUsers(ctx context.Context, view session, posix, complete bool) ([]*ldapattr.UserInfo, error) {
@@ -193,9 +195,11 @@ func (s *Service) GroupNames(ctx context.Context) ([]string, error) {
 }
 
 func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr.GroupInfo, error) {
-	return execute(ctx, s, func(view session) ([]*ldapattr.GroupInfo, error) {
+	var out queryResult[[]*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) ([]*ldapattr.GroupInfo, error) {
 		return s.collectGroups(ctx, view, posix, complete)
 	})
+	return out.value, err
 }
 
 func (s *Service) collectGroups(ctx context.Context, view session, posix, complete bool) ([]*ldapattr.GroupInfo, error) {

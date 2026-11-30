@@ -3,6 +3,8 @@ package krb5
 import (
 	"strings"
 	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 func TestBuildLocalKrb5Conf(t *testing.T) {
@@ -28,15 +30,40 @@ func TestBuildLocalKrb5Conf(t *testing.T) {
 }
 
 func TestSyncLocalKrb5ConfForProxy_RequiresRunningProxy(t *testing.T) {
-	setProxyServiceRunning(false)
-	if err := SyncLocalKrb5ConfForProxy("example.com"); err == nil || err.Error() != "krb5 proxy service is not running" {
-		t.Fatalf("expected not running error, got: %v", err)
+	const stopped = "krb5 proxy service is not running"
+	const running = "unowned Kerberos writes disabled; configure host_integration.kerberos"
+	check := func(owner *Owner, want string) {
+		t.Helper()
+		if err := owner.SyncLocalKrb5ConfForProxy("example.com"); err == nil || err.Error() != want {
+			t.Fatalf("proxy sync = %v, want %q", err, want)
+		}
 	}
-	setProxyServiceRunning(true)
-	t.Cleanup(func() { setProxyServiceRunning(false) })
-	if err := SyncLocalKrb5ConfForProxy("example.com"); err == nil || err.Error() != "unowned Kerberos writes disabled; configure host_integration.kerberos" {
-		t.Fatalf("running proxy must still refuse unowned writes, got: %v", err)
+	closeProxy := func(proxy *ProxyService) {
+		t.Helper()
+		if err := proxy.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
+	owner, other := new(Owner), new(Owner)
+	check(owner, stopped)
+	first, err := owner.StartProxyServiceWithLimits("127.0.0.1:0", netutil.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeProxy(first) })
+	check(owner, running)
+	check(other, stopped)
+
+	second, err := owner.StartProxyServiceWithLimits("127.0.0.1:0", netutil.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeProxy(second) })
+	closeProxy(first)
+	closeProxy(first)
+	check(owner, running)
+	closeProxy(second)
+	check(owner, stopped)
 }
 
 func TestBuildDirectKrb5Conf_UsesExplicitKDCs(t *testing.T) {

@@ -107,6 +107,8 @@ type ADClient struct {
 	records                   *logging.RecordRegistry
 	proxySearch               bool
 	machineService            *krb5.Service
+	warmupService             *krb5.Service
+	ownsWarmupService         bool
 
 	// Query executor for search operations
 	queryExecutor *ldapquery.QueryExecutor
@@ -170,9 +172,12 @@ type Config struct {
 	TLSRevocation     string
 	Trust             *ldaptransport.Trust
 	Isolated          bool
-	Domain            string
-	DNSDomain         string
-	PageSize          int
+	// KerberosOwner supplies topology and, for non-isolated clients without a
+	// MachineService, a borrowed warmup service. A standalone client owns its own.
+	KerberosOwner *krb5.Owner
+	Domain        string
+	DNSDomain     string
+	PageSize      int
 	// Kerberos/GSSAPI authentication (optional, takes precedence over BindDN/BindPassword)
 	KerberosKeytab     string
 	KerberosPrincipal  string
@@ -395,10 +400,6 @@ func (target adTarget) finishSetup(ctx context.Context, config Config, conn *lda
 		}
 	}
 
-	if config.MachineService == nil && !config.Isolated && config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
-		krb5.PrepareDefaultService(toKrb5Config(config))
-	}
-
 	if err := target.bind(ctx, conn, config); err != nil {
 		return nil, closeFailedLDAPSetup(conn, err)
 	}
@@ -417,6 +418,7 @@ func (target adTarget) finishSetup(ctx context.Context, config Config, conn *lda
 			return nil, closeFailedLDAPSetup(conn, err)
 		}
 	}
+	client.prepareWarmupService(config)
 
 	// Initialize the DC router for this domain (ensures immediate setup for DC tracking)
 	if config.DNSDomain != "" {
@@ -753,9 +755,19 @@ func resolveSiteDNS(ctx context.Context, domain string, servers map[string]struc
 
 // Close closes the LDAP connection and releases associated resources.
 func (c *ADClient) Close() {
-	if c != nil && c.conn != nil {
+	if c == nil {
+		return
+	}
+	if c.conn != nil {
 		if err := c.conn.Close(); err != nil {
 			logging.Warnf("Failed to close LDAP connection")
+		}
+	}
+	if c.ownsWarmupService {
+		ctx, cancel := context.WithTimeout(context.Background(), ldaputil.OperationTimeout)
+		defer cancel()
+		if err := c.warmupService.Shutdown(ctx); err != nil {
+			logging.Warnf("Failed to drain LDAP Kerberos warmup service: %v", err)
 		}
 	}
 }

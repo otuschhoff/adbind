@@ -83,16 +83,19 @@ func (s *Service) accountSID(view session, sid string) (Account, int, error) {
 // It verifies that the owning backend maps the account name back to the
 // same SID and kind.
 func (s *Service) LookupSID(ctx context.Context, sid string) (Account, error) {
-	return execute(ctx, s, func(view session) (Account, error) {
+	var out queryResult[Account]
+	err := out.execute(ctx, s, func(view session) (Account, error) {
 		result, _, err := s.accountSID(view, sid)
 		return result, err
 	})
+	return out.value, err
 }
 
 // NativeSIDNameType keeps the native SID_NAME_ALIAS distinction out of Kind,
 // whose Group value is shared by POSIX groups and aliases.
 func (s *Service) NativeSIDNameType(ctx context.Context, sid string) (uint32, error) {
-	return execute(ctx, s, func(view session) (uint32, error) {
+	var out queryResult[uint32]
+	err := out.execute(ctx, s, func(view session) (uint32, error) {
 		account, owner, err := s.accountSID(view, sid)
 		if err != nil {
 			return 0, err
@@ -112,6 +115,7 @@ func (s *Service) NativeSIDNameType(ctx context.Context, sid string) (uint32, er
 		}
 		return kind, nil
 	})
+	return out.value, err
 }
 
 // LookupName resolves a qualified or unqualified account name without
@@ -131,7 +135,8 @@ func (s *Service) LookupNameKind(ctx context.Context, name string, kind Kind) (A
 }
 
 func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind) (Account, error) {
-	return execute(ctx, s, func(view session) (Account, error) {
+	var out queryResult[Account]
+	err := out.execute(ctx, s, func(view session) (Account, error) {
 		account, indexes, err := s.parseName(name)
 		if err != nil {
 			return Account{}, err
@@ -152,6 +157,7 @@ func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind
 		}
 		return reverse, nil
 	})
+	return out.value, err
 }
 
 func (s *Service) accountByName(view session, index int, name string, expected Kind) (Account, error) {
@@ -169,7 +175,8 @@ func (s *Service) accountByName(view session, index int, name string, expected K
 // UserBySID returns a POSIX user after checking that the SID resolves to a
 // user and that the UID maps back to the same identity.
 func (s *Service) UserBySID(ctx context.Context, sid string) (*ldapattr.UserInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
+	var out queryResult[*ldapattr.UserInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
 		account, owner, err := s.accountSID(view, sid)
 		if err != nil {
 			return nil, err
@@ -191,6 +198,7 @@ func (s *Service) UserBySID(ctx context.Context, sid string) (*ldapattr.UserInfo
 		userCopy.Domain = s.scopes[owner].DNSName
 		return &userCopy, nil
 	})
+	return out.value, err
 }
 
 func (s *Service) checkUserSIDMapping(view session, user *ldapattr.UserInfo, account Account, owner int) error {
@@ -247,7 +255,8 @@ func (s *Service) unixSID(view session, id UnixID) (string, int, error) {
 // UnixIDToSID resolves a typed POSIX ID to a canonical SID, verifies the
 // reverse ID mapping, and checks the SID's account kind and owning domain.
 func (s *Service) UnixIDToSID(ctx context.Context, id UnixID) (string, error) {
-	return execute(ctx, s, func(view session) (string, error) {
+	var out queryResult[string]
+	err := out.execute(ctx, s, func(view session) (string, error) {
 		sid, owner, err := s.unixSID(view, id)
 		if err != nil {
 			return "", err
@@ -273,13 +282,15 @@ func (s *Service) UnixIDToSID(ctx context.Context, id UnixID) (string, error) {
 		}
 		return sid, nil
 	})
+	return out.value, err
 }
 
 // SIDToUnixID resolves a SID to a POSIX ID of the requested kind. A kind
 // mismatch is an invalid mapping; the reverse ID lookup must agree on SID
 // and owning domain.
 func (s *Service) SIDToUnixID(ctx context.Context, sid string, kind Kind) (UnixID, error) {
-	return execute(ctx, s, func(view session) (UnixID, error) {
+	var out queryResult[UnixID]
+	err := out.execute(ctx, s, func(view session) (UnixID, error) {
 		if kind != User && kind != Group {
 			return UnixID{}, failure(InvalidRequest, ldapattr.ErrInvalidMapping)
 		}
@@ -305,6 +316,7 @@ func (s *Service) SIDToUnixID(ctx context.Context, sid string, kind Kind) (UnixI
 		}
 		return id, nil
 	})
+	return out.value, err
 }
 
 func (s *Service) checkUnixSIDMapping(view session, id UnixID, sid string, owner int) error {
@@ -321,7 +333,8 @@ func (s *Service) checkUnixSIDMapping(view session, id UnixID, sid string, owner
 // UnixIDsToSIDs preserves input positions (including duplicates). An empty SID
 // denotes authoritative absence, never a provider or mapping-validation error.
 func (s *Service) UnixIDsToSIDs(ctx context.Context, ids []UnixID) ([]string, error) {
-	return execute(ctx, s, func(view session) ([]string, error) {
+	var out queryResult[[]string]
+	err := out.execute(ctx, s, func(view session) ([]string, error) {
 		for _, id := range ids {
 			if err := validID(id); err != nil {
 				return nil, err
@@ -341,12 +354,14 @@ func (s *Service) UnixIDsToSIDs(ctx context.Context, ids []UnixID) ([]string, er
 		}
 		return result, nil
 	})
+	return out.value, err
 }
 
 // SIDsToUnixIDs uses a zero Kind for an unmapped position. All positive and
 // negative rows share the same source views and final generation fence.
 func (s *Service) SIDsToUnixIDs(ctx context.Context, sids []string) ([]UnixID, error) {
-	return execute(ctx, s, func(view session) ([]UnixID, error) {
+	var out queryResult[[]UnixID]
+	err := out.execute(ctx, s, func(view session) ([]UnixID, error) {
 		canonical := make([]string, len(sids))
 		for i, sid := range sids {
 			var err error
@@ -366,6 +381,7 @@ func (s *Service) SIDsToUnixIDs(ctx context.Context, sids []string) ([]UnixID, e
 		}
 		return result, nil
 	})
+	return out.value, err
 }
 
 func (s *Service) optionalUnixID(ctx context.Context, view session, sid string) (UnixID, error) {
@@ -398,7 +414,8 @@ func missingUnixMapping(err error, kind Kind) bool {
 // the user, primary group and foreign nested groups; it disables local alias
 // expansion rather than filtering by SID prefix.
 func (s *Service) NativeUserSIDs(ctx context.Context, sid string, domainGroupsOnly bool) ([]string, error) {
-	return execute(ctx, s, func(view session) ([]string, error) {
+	var out queryResult[[]string]
+	err := out.execute(ctx, s, func(view session) ([]string, error) {
 		account, owner, err := s.accountSID(view, sid)
 		if err != nil {
 			return nil, err
@@ -419,6 +436,7 @@ func (s *Service) NativeUserSIDs(ctx context.Context, sid string, domainGroupsOn
 		}
 		return nativeTokenSIDs(account.SID, candidates)
 	})
+	return out.value, err
 }
 
 func nativeTokenSIDs(userSID string, candidates []string) ([]string, error) {
@@ -448,7 +466,8 @@ func nativeTokenSIDs(userSID string, candidates []string) ([]string, error) {
 // The POSIX primary GID and the Windows primaryGroupID are independent facts.
 // Only an explicitly absent gidNumber may exclude a security group.
 func (s *Service) NativeGroups(ctx context.Context, name string) (*Membership, error) {
-	return execute(ctx, s, func(view session) (*Membership, error) {
+	var out queryResult[*Membership]
+	err := out.execute(ctx, s, func(view session) (*Membership, error) {
 		user, owner, err := s.userName(view, name)
 		if err != nil {
 			return nil, err
@@ -468,6 +487,7 @@ func (s *Service) NativeGroups(ctx context.Context, name string) (*Membership, e
 		}
 		return result, nil
 	})
+	return out.value, err
 }
 
 func (s *Service) fillNativeSupplementaryGroups(ctx context.Context, result *Membership, sids []string) error {
@@ -554,20 +574,23 @@ func (s *Service) nativeMemberName(view session, sid string) (string, error) {
 // NativeGroupByName flattens nested directory membership for NSS records while
 // retaining the legacy GroupByName projection for existing handlers.
 func (s *Service) NativeGroupByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+	var out queryResult[*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		group, owner, err := s.groupName(view, name)
 		if err != nil {
 			return nil, err
 		}
 		return s.nativeGroupMembers(view, group, owner)
 	})
+	return out.value, err
 }
 
 // NativeGroupByGID verifies the GID and reverse name mapping, then resolves
 // flattened native membership when the backend provides it. Otherwise it
 // uses the ordinary POSIX member projection.
 func (s *Service) NativeGroupByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+	var out queryResult[*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
 			return nil, failure(InvalidRequest, err)
 		}
@@ -587,12 +610,14 @@ func (s *Service) NativeGroupByGID(ctx context.Context, gid uint32) (*ldapattr.G
 		}
 		return s.nativeGroupMembers(view, group, owner)
 	})
+	return out.value, err
 }
 
 // NativeAliasSIDs is SAMR-style direct alias membership of an arbitrary SID
 // set, not a user-token expansion. A provider must prove the complete result.
 func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members []string) ([]string, error) {
-	return execute(ctx, s, func(view session) ([]string, error) {
+	var out queryResult[[]string]
+	err := out.execute(ctx, s, func(view session) ([]string, error) {
 		if len(members) > nativeMembershipLimit {
 			return nil, failure(TooLarge, errors.New("native alias input exceeds membership limit"))
 		}
@@ -622,6 +647,7 @@ func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members
 		}
 		return nativeAliasesInDomain(info.SID, candidates)
 	})
+	return out.value, err
 }
 
 func nativeAliasesInDomain(domainSID string, candidates []string) ([]string, error) {
@@ -661,7 +687,8 @@ const (
 // includes the user SID first; DomainGroupSIDs excludes it and filters to
 // the user's domain; AliasSIDs uses the backend's alias membership.
 func (s *Service) SIDs(ctx context.Context, sid string, kind SIDSetKind) ([]string, error) {
-	return execute(ctx, s, func(view session) ([]string, error) {
+	var out queryResult[[]string]
+	err := out.execute(ctx, s, func(view session) ([]string, error) {
 		if kind > AliasSIDs {
 			return nil, failure(InvalidRequest, ldapattr.ErrInvalidMapping)
 		}
@@ -683,6 +710,7 @@ func (s *Service) SIDs(ctx context.Context, sid string, kind SIDSetKind) ([]stri
 		}
 		return projectSIDs(account.SID, kind, candidates)
 	})
+	return out.value, err
 }
 
 func projectSIDs(userSID string, kind SIDSetKind, candidates []string) ([]string, error) {

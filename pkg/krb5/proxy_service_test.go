@@ -150,7 +150,7 @@ func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
 	if err := reservedUDP.Close(); err != nil {
 		t.Fatal(err)
 	}
-	service, err := startProxyService(address, netutil.Limits{ShutdownTimeout: time.Second}, forward)
+	service, err := StartProxyServiceWithForwarder(address, netutil.Limits{ShutdownTimeout: time.Second}, forward)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestForwardContextCancelsHungKDC(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, _, _, err := raceForwardContext(ctx, []byte{1}, []string{listener.Addr().String()}, "EXAMPLE.COM", "AS-REQ", "tcp")
+		_, _, _, err := (topology{}).raceForward(ctx, []byte{1}, []string{listener.Addr().String()}, "EXAMPLE.COM", "AS-REQ", "tcp")
 		done <- err
 	}()
 	select {

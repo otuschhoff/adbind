@@ -8,7 +8,8 @@ import (
 
 // GroupIdentityByName validates identity without resolving unrequested members.
 func (s *Service) GroupIdentityByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+	var out queryResult[*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		group, owner, err := s.groupName(view, name)
 		if err != nil {
 			return nil, err
@@ -17,6 +18,7 @@ func (s *Service) GroupIdentityByName(ctx context.Context, name string) (*ldapat
 		groupCopy.Domain, groupCopy.Members = s.scopes[owner].DNSName, nil
 		return &groupCopy, nil
 	})
+	return out.value, err
 }
 
 // GroupIdentityByGID resolves a POSIX GID and verifies the reverse name
@@ -25,7 +27,8 @@ func (s *Service) GroupIdentityByGID(ctx context.Context, gid uint32) (*ldapattr
 	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
 		return nil, failure(InvalidRequest, err)
 	}
-	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+	var out queryResult[*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		group, owner, err := s.groupID(view, gid)
 		if err != nil {
 			return nil, err
@@ -41,4 +44,5 @@ func (s *Service) GroupIdentityByGID(ctx context.Context, gid uint32) (*ldapattr
 		groupCopy.Domain, groupCopy.Members = s.scopes[owner].DNSName, nil
 		return &groupCopy, nil
 	})
+	return out.value, err
 }

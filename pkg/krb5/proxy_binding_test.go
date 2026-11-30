@@ -22,7 +22,8 @@ func TestProxyRequiresBothTransports(t *testing.T) {
 		t.Fatal(err)
 	}
 	address := occupied.Addr().String()
-	service, err := startProxyService(address, netutil.Limits{}, nil)
+	owner := new(Owner)
+	service, err := owner.StartProxyServiceWithLimits(address, netutil.Limits{})
 	if err == nil || service != nil {
 		if service != nil {
 			if closeErr := service.Close(); closeErr != nil {
@@ -43,7 +44,7 @@ func TestProxyRequiresBothTransports(t *testing.T) {
 	if closeErr := occupied.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	service, err = startProxyService(address, netutil.Limits{}, nil)
+	service, err = owner.StartProxyServiceWithLimits(address, netutil.Limits{})
 	if err == nil || service != nil {
 		if service != nil {
 			if closeErr := service.Close(); closeErr != nil {

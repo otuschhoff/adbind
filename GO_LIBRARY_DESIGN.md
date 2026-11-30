@@ -365,8 +365,8 @@ reachability alone does not establish that an import starts a service.
 |---|---|
 | [DNS client](pkg/dns/resolver.go), [DNS service](pkg/dns/resolver_service.go) | Resolution shares a package with UDP/TCP listeners and host-resolver integration; `NewResolver` obtains `persist.Global()` |
 | [Router service](pkg/dcrouter/service.go), [persistence](pkg/dcrouter/persist.go) | Domain registry, primary domain and persistence use process-global owners |
-| [Kerberos providers](pkg/krb5/providers.go), [service](pkg/krb5/service.go) | Package-global providers/default service; the package also includes KDC proxy/listener and provisioning code |
-| [LDAP client](pkg/ldapclient/ad_client.go) | Construction reaches global routing and, outside isolated mode, prepares the default Kerberos service; the facade imports query conversion, SID/POSIX mapping, trust and cache functionality |
+| [Kerberos owner](pkg/krb5/owner.go), [service](pkg/krb5/service.go) | The application owner scopes the topology provider, reusable service, and legacy proxy state. Generation and operation services retain their separate lifetimes. The package also includes KDC proxy/listener and provisioning code. |
+| [LDAP client](pkg/ldapclient/ad_client.go) | Construction reaches global DC routing. For ticket warmup, a client borrows a machine service or an explicitly supplied Kerberos owner's reusable service; a standalone non-isolated client owns its own. |
 | [Query executor](pkg/ldapquery/executor.go) | Generic paging shares a package with POSIX-oriented converters and lookup behavior |
 | [CLDAP wire code](ad/discovery/netlogon/wire.go) | At L0, parsing lived in the large LDAP facade; L2 moves it and bounded BER validation into the optional SDK leaf |
 | [Utilities](pkg/netutil/), [logging](pkg/logging/), [stats](pkg/stats/) | Broad utility boundaries and global instrumentation retain dependencies; Windows selections also reach `windowsplatform` |
@@ -755,7 +755,7 @@ not just changing the daemon's imports.
 | DNS `servers.go:init` | Reads OS DNS configuration at import time; does not start a listener. SDK must defer that read to explicit construction/input |
 | DNS resolver construction/global initialization | Reads resolver configuration, topology provider and global persistence; global publication is first-initialization-owned |
 | Router discovery/site/health APIs | Global domain/site registries, role-check sharing, DNS/TCP probes, callback workers and optional persistence; callbacks may outlive registration changes |
-| Kerberos default/provider/cache constructors | Global provider/default service state; memory cache immediately starts a one-second pruning worker and creation flights; `ClientCache.Close(ctx)` owns joining |
+| Kerberos owner/provider/cache constructors | Each application owner selects its topology provider and lazily creates its reusable service. The default provider reads the standard DC router. A memory cache starts its pruning worker and creation flights; `ClientCache.Close(ctx)` owns joining. |
 | Kerberos operation service | Five-second operation-owned context, explicit keytab reads, KDC traffic and serialized leases; not a new long-lived SDK constructor |
 | LDAP construction and reads | Construction dials/authenticates, loads host/additional trust, may prepare default credentials and establishes router state. `Isolated` is not a general no-globals/no-cache guarantee |
 | LDAP `persistentSearcher` | Copies the request, adds `objectClass`/`objectGUID`, and may write optional global cache after completed reads; the schema-neutral SDK path must not inherit mandatory cache projection |

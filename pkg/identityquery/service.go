@@ -226,81 +226,86 @@ func (s *Service) Atomic(ctx context.Context, read func(context.Context) error) 
 	if read == nil {
 		return failure(InvalidRequest, errors.New("atomic query callback is required"))
 	}
-	_, err := execute(ctx, s, func(view session) (struct{}, error) {
+	return execute(ctx, s, func(view session) error {
 		request, cancel := context.WithCancel(context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view}))
 		defer cancel()
-		return struct{}{}, read(request)
+		return read(request)
 	})
-	return err
 }
 
-func execute[T any](ctx context.Context, s *Service, query func(session) (T, error)) (T, error) {
-	var zero T
+// queryResult holds the value accepted by the execution engine. It starts at
+// the zero value and is private to one query invocation.
+type queryResult[T any] struct {
+	value T
+}
+
+func (dst *queryResult[T]) execute(ctx context.Context, s *Service, query func(session) (T, error)) error {
+	var pending T
+	err := execute(ctx, s, func(view session) error {
+		var err error
+		pending, err = query(view)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	dst.value = pending
+	return nil
+}
+
+func execute(ctx context.Context, s *Service, query func(session) error) error {
 	if ctx == nil {
-		return zero, failure(InvalidRequest, errors.New("query context is required"))
+		return failure(InvalidRequest, errors.New("query context is required"))
 	}
 	if err := ctx.Err(); err != nil {
-		return zero, classified(err)
+		return classified(err)
 	}
 	if read, ok := ctx.Value(atomicReadKey{}).(atomicRead); ok && read.owner == s {
-		value, err := query(read.view)
-		if ctx.Err() != nil {
-			return zero, classified(ctx.Err())
+		err := query(read.view)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return classified(ctxErr)
 		}
-		if err != nil {
-			return zero, classified(err)
-		}
-		return value, nil
+		return classified(err)
 	}
 	// A read-through may populate its own cache. Retry once under the new fence,
 	// but never return a cross-domain result assembled across changing revisions.
-	for attempt := 0; attempt < 2; attempt++ {
-		result := executeFencedQuery(ctx, s, query, attempt == 0)
-		if !result.retry {
-			return result.value, result.err
-		}
+	retry, err := executeFencedQuery(ctx, s, query, true)
+	if !retry {
+		return err
 	}
-	panic("unreachable query retry")
+	_, err = executeFencedQuery(ctx, s, query, false)
+	return err
 }
 
-type fencedQueryResult[T any] struct {
-	value T
-	retry bool
-	err   error
-}
-
-func executeFencedQuery[T any](ctx context.Context, s *Service, query func(session) (T, error), allowRetry bool) fencedQueryResult[T] {
+func executeFencedQuery(ctx context.Context, s *Service, query func(session) error, allowRetry bool) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return fencedQueryResult[T]{err: classified(err)}
+		return false, classified(err)
 	}
 	view, err := s.openSession(ctx)
 	if err != nil {
-		return fencedQueryResult[T]{err: err}
+		return false, err
 	}
-	value, err := query(view)
-	if ctx.Err() != nil {
-		return fencedQueryResult[T]{err: classified(ctx.Err())}
+	err = query(view)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, classified(ctxErr)
 	}
 	if err != nil && CodeOf(err) != NotFound {
 		if errors.Is(err, ldapattr.ErrIdentityChanged) && allowRetry {
-			return fencedQueryResult[T]{retry: true}
+			return true, nil
 		}
-		return fencedQueryResult[T]{err: classified(err)}
+		return false, classified(err)
 	}
 	fenceErr := view.checkFences()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fencedQueryResult[T]{err: classified(ctxErr)}
+		return false, classified(ctxErr)
 	}
 	if fenceErr != nil {
-		if !errors.Is(fenceErr, ldapattr.ErrIdentityChanged) || !allowRetry {
-			return fencedQueryResult[T]{err: classified(fenceErr)}
+		if errors.Is(fenceErr, ldapattr.ErrIdentityChanged) && allowRetry {
+			return true, nil
 		}
-		return fencedQueryResult[T]{retry: true}
+		return false, classified(fenceErr)
 	}
-	if err != nil {
-		return fencedQueryResult[T]{err: classified(err)}
-	}
-	return fencedQueryResult[T]{value: value}
+	return false, classified(err)
 }
 
 func (s *Service) openSession(ctx context.Context) (session, error) {
@@ -477,7 +482,8 @@ func (s *Service) userName(view session, name string) (*ldapattr.UserInfo, int, 
 // UserByName returns a POSIX user with its owning DNS domain after verifying
 // the UID mapping. Unqualified names must resolve uniquely across scopes.
 func (s *Service) UserByName(ctx context.Context, name string) (*ldapattr.UserInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
+	var out queryResult[*ldapattr.UserInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
 		user, owner, err := s.userName(view, name)
 		if err != nil {
 			return nil, err
@@ -486,12 +492,14 @@ func (s *Service) UserByName(ctx context.Context, name string) (*ldapattr.UserIn
 		userCopy.Domain = s.scopes[owner].DNSName
 		return &userCopy, nil
 	})
+	return out.value, err
 }
 
 // UserByUID resolves a valid POSIX UID across scopes and checks the reverse
 // name mapping before returning the user with its owning DNS domain.
 func (s *Service) UserByUID(ctx context.Context, uid uint32) (*ldapattr.UserInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
+	var out queryResult[*ldapattr.UserInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
 		if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
 			return nil, failure(InvalidRequest, err)
 		}
@@ -518,6 +526,7 @@ func (s *Service) UserByUID(ctx context.Context, uid uint32) (*ldapattr.UserInfo
 		userCopy.Domain = s.scopes[owner].DNSName
 		return &userCopy, nil
 	})
+	return out.value, err
 }
 
 func (s *Service) groupMembers(view session, group *ldapattr.GroupInfo, owner int) (*ldapattr.GroupInfo, error) {
@@ -601,13 +610,15 @@ func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int
 // GroupByName resolves a POSIX group by qualified or unqualified name, checks
 // the GID mapping, and returns the group with its resolved member names.
 func (s *Service) GroupByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+	var out queryResult[*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		group, owner, err := s.groupName(view, name)
 		if err != nil {
 			return nil, err
 		}
 		return s.groupMembers(view, group, owner)
 	})
+	return out.value, err
 }
 
 // GroupByGID resolves a POSIX GID across scopes, verifies the reverse name
@@ -626,7 +637,8 @@ func (s *Service) GroupByGIDBounded(ctx context.Context, gid uint32, maxMembers 
 }
 
 func (s *Service) groupByGID(ctx context.Context, gid uint32, maxMembers int) (*ldapattr.GroupInfo, error) {
-	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+	var out queryResult[*ldapattr.GroupInfo]
+	err := out.execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
 			return nil, failure(InvalidRequest, err)
 		}
@@ -649,6 +661,7 @@ func (s *Service) groupByGID(ctx context.Context, gid uint32, maxMembers int) (*
 		}
 		return s.groupMembers(view, group, owner)
 	})
+	return out.value, err
 }
 
 // Membership holds a POSIX user, its primary GID, and distinct supplementary
@@ -676,7 +689,8 @@ func (s *Service) GroupsBounded(ctx context.Context, name string, maxGroups int)
 }
 
 func (s *Service) groupMembership(ctx context.Context, name string, maxGroups int) (*Membership, error) {
-	return execute(ctx, s, func(view session) (*Membership, error) {
+	var out queryResult[*Membership]
+	err := out.execute(ctx, s, func(view session) (*Membership, error) {
 		user, owner, err := s.userName(view, name)
 		if err != nil {
 			return nil, err
@@ -695,6 +709,7 @@ func (s *Service) groupMembership(ctx context.Context, name string, maxGroups in
 		}
 		return result, nil
 	})
+	return out.value, err
 }
 
 func (s *Service) fillSupplementaryGroups(view session, result *Membership, gids []uint32, maxGroups int) error {

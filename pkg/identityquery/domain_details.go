@@ -27,7 +27,8 @@ type domainPropertiesBackend interface {
 // DomainDetails returns the selected domain's identity, mode, and primary
 // status. It returns Unsupported if the backend cannot supply mode properties.
 func (s *Service) DomainDetails(ctx context.Context, selector string) (DomainDetails, error) {
-	return execute(ctx, s, func(view session) (DomainDetails, error) {
+	var out queryResult[DomainDetails]
+	err := out.execute(ctx, s, func(view session) (DomainDetails, error) {
 		index, err := s.selectDomain(selector)
 		if err != nil {
 			return DomainDetails{}, err
@@ -46,4 +47,5 @@ func (s *Service) DomainDetails(ctx context.Context, selector string) (DomainDet
 		}
 		return DomainDetails{DomainInfo: info, DomainProperties: properties, Primary: s.scopes[index].Primary}, nil
 	})
+	return out.value, err
 }

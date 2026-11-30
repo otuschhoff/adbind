@@ -58,9 +58,11 @@ type certificateMatches struct {
 }
 
 func (s *Service) lookupCertificate(ctx context.Context, query []byte) ([]Account, error) {
-	accounts, err := execute(ctx, s, func(view session) ([]Account, error) {
+	var out queryResult[[]Account]
+	err := out.execute(ctx, s, func(view session) ([]Account, error) {
 		return s.collectCertificateMatches(ctx, view, query)
 	})
+	accounts := out.value
 	if err != nil && CodeOf(err) != NotFound {
 		return nil, err
 	}

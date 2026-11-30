@@ -988,6 +988,22 @@ under the checkout's permissions. The DNS and controller-routing
 prototype was reverted; the store and LDAP cache configuration globals
 remain. The nested SDK was unchanged. No live AD operations ran.
 
+**Configured lint cleanup, batch 49:** Closed two shared findings.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+16 to 14 on Linux amd64 and from 32 to 30 on Windows amd64. No new
+findings or suppressions.
+
+Kerberos topology, reusable credentials, and legacy proxy state now
+belong to explicit owners instead of process defaults. Identity queries
+publish typed results only after the freshness check accepts the read.
+The single retry and cancellation precedence are unchanged. Timed
+Winbind name lookups reject a missing result rather than dereferencing it.
+
+Focused Linux tests and race tests, vet, and Windows test
+cross-compilation passed. Broader testing encountered existing
+checkout-permission and DNS inventory failures. Native Windows and live
+AD operations were not run. The nested SDK was unchanged.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

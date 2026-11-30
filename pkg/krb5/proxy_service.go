@@ -30,16 +30,17 @@ const (
 // ProxyService exposes a local Kerberos proxy that forwards KDC requests to
 // KRB-enabled domain controllers for the request's target realm.
 type ProxyService struct {
-	udpConn    *net.UDPConn
-	tcpLn      net.Listener
-	wg         sync.WaitGroup
-	work       *netutil.Work
-	closeOnce  sync.Once
-	forward    func(context.Context, []byte, string) ([]byte, string, string, error)
-	endpoint   *listeners.Endpoint
-	failed     chan error
-	drain      netutil.ListenerDrain
-	unregister func()
+	udpConn     *net.UDPConn
+	tcpLn       net.Listener
+	wg          sync.WaitGroup
+	work        *netutil.Work
+	closeOnce   sync.Once
+	forward     func(context.Context, []byte, string) ([]byte, string, string, error)
+	endpoint    *listeners.Endpoint
+	failed      chan error
+	drain       netutil.ListenerDrain
+	unregister  func()
+	legacyOwner *Owner
 }
 
 // StartProxyEndpoint owns one transport; legacy all-or-nothing callers are unchanged.
@@ -115,19 +116,34 @@ func StartProxyServiceWithAddr(addr string) (*ProxyService, error) {
 
 // StartProxyServiceWithLimits starts a proxy with explicit admission limits.
 func StartProxyServiceWithLimits(addr string, limits netutil.Limits) (*ProxyService, error) {
-	return startProxyService(addr, limits, nil)
+	return new(Owner).StartProxyServiceWithLimits(addr, limits)
+}
+
+// StartProxyServiceWithLimits starts a legacy proxy owned by o.
+func (o *Owner) StartProxyServiceWithLimits(addr string, limits netutil.Limits) (*ProxyService, error) {
+	return o.startProxyService(addr, limits, nil)
 }
 
 // StartProxyServiceWithForwarder starts a proxy using an explicit forwarding function.
 func StartProxyServiceWithForwarder(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
+	return new(Owner).StartProxyServiceWithForwarder(addr, limits, forward)
+}
+
+// StartProxyServiceWithForwarder starts a legacy proxy owned by o with an explicit forwarder.
+func (o *Owner) StartProxyServiceWithForwarder(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
 	if forward == nil {
 		return nil, fmt.Errorf("kerberos forwarder is required")
 	}
-	return startProxyService(addr, limits, forward)
+	return o.startProxyService(addr, limits, forward)
 }
 
 // SnapshotForwarder validates and snapshots realm-to-KDC proxy routes.
 func SnapshotForwarder(routes map[string][]string) (func(context.Context, []byte, string) ([]byte, string, string, error), error) {
+	return new(Owner).SnapshotForwarder(routes)
+}
+
+// SnapshotForwarder snapshots routes and uses this owner's routing health feedback.
+func (o *Owner) SnapshotForwarder(routes map[string][]string) (func(context.Context, []byte, string) ([]byte, string, string, error), error) {
 	snapshot, err := snapshotKDCRoutes(routes)
 	if err != nil {
 		return nil, err
@@ -144,7 +160,7 @@ func SnapshotForwarder(routes map[string][]string) (func(context.Context, []byte
 		if transport != "tcp" && transport != "udp" {
 			return nil, realm, kind, fmt.Errorf("invalid Kerberos transport")
 		}
-		return raceForwardContext(ctx, payload, candidates, realm, kind, transport)
+		return o.topology.raceForward(ctx, payload, candidates, realm, kind, transport)
 	}, nil
 }
 
@@ -169,10 +185,10 @@ func snapshotKDCRoutes(routes map[string][]string) (map[string][]string, error) 
 	return snapshot, nil
 }
 
-func startProxyService(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
-	service := &ProxyService{work: netutil.NewWork(limits), forward: forward}
+func (o *Owner) startProxyService(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
+	service := &ProxyService{work: netutil.NewWork(limits), forward: forward, legacyOwner: o}
 	if service.forward == nil {
-		service.forward = service.forwardKerberosRequestContext
+		service.forward = o.topology.forwardRequest
 	}
 
 	var udpErr error
@@ -196,7 +212,7 @@ func startProxyService(addr string, limits netutil.Limits, forward func(context.
 		return nil, fmt.Errorf("failed to bind KRB5 TCP on %s: %w", addr, tcpErr)
 	}
 
-	setProxyServiceRunning(true)
+	o.proxies.Add(1)
 
 	if service.udpConn != nil {
 		service.wg.Add(1)
@@ -220,8 +236,8 @@ func startProxyService(addr string, limits netutil.Limits, forward func(context.
 // Close shuts down the proxy listeners.
 func (s *ProxyService) Close() error {
 	s.closeOnce.Do(func() {
-		if s.endpoint == nil {
-			setProxyServiceRunning(false)
+		if s.legacyOwner != nil {
+			s.legacyOwner.proxies.Add(-1)
 		}
 	})
 	if err := s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister); err != nil {
@@ -366,13 +382,13 @@ func (s *ProxyService) forwardRequest(ctx context.Context, payload []byte, trans
 	return response, realm, kind, nil
 }
 
-func (s *ProxyService) forwardKerberosRequestContext(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
+func (t topology) forwardRequest(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
 	realm, reqType, err := extractRealmFromKRBRequest(payload)
 	if err != nil {
 		return nil, "", "", err
 	}
 
-	candidates, err := kdcCandidatesContext(ctx, realm, "")
+	candidates, err := t.kdcCandidates(ctx, realm, "")
 	if err != nil {
 		return nil, realm, reqType, err
 	}
@@ -381,9 +397,9 @@ func (s *ProxyService) forwardKerberosRequestContext(ctx context.Context, payloa
 	}
 
 	if transport == "tcp" {
-		return raceForwardContext(ctx, payload, candidates, realm, reqType, "tcp")
+		return t.raceForward(ctx, payload, candidates, realm, reqType, "tcp")
 	}
-	return raceForwardContext(ctx, payload, candidates, realm, reqType, "udp")
+	return t.raceForward(ctx, payload, candidates, realm, reqType, "udp")
 }
 
 func extractRealmFromKRBRequest(payload []byte) (string, string, error) {
@@ -409,19 +425,19 @@ func writeTCPFrame(w io.Writer, payload []byte) error {
 	return nil
 }
 
-func raceForwardContext(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string) ([]byte, string, string, error) {
-	reply, realm, reqType, err := kdc.Race(ctx, payload, candidates, realm, reqType, transport, kdcTransportOptions())
+func (t topology) raceForward(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string) ([]byte, string, string, error) {
+	reply, realm, reqType, err := kdc.Race(ctx, payload, candidates, realm, reqType, transport, t.transportOptions())
 	if err != nil {
 		return reply, realm, reqType, fmt.Errorf("forward Kerberos request to candidate KDCs: %w", err)
 	}
 	return reply, realm, reqType, nil
 }
 
-func kdcTransportOptions() kdc.Options {
+func (t topology) transportOptions() kdc.Options {
 	dialer := net.Dialer{Timeout: kdcDialTimeout, Control: netutil.GuardLocalProxyDial}
 	return kdc.Options{
 		DialContext:  dialer.DialContext,
-		BeginAttempt: beginKRBAttempt,
+		BeginAttempt: t.beginKRBAttempt,
 		Classify: func(err error) (error, bool) {
 			feedback := err
 			if dcrouter.ClassifyError(err) == dcrouter.FailureOther {
