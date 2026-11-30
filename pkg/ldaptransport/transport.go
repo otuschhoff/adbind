@@ -13,6 +13,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	core "github.com/otuschhoff/adbind/ad/compat/ldaptransport"
+	sdkldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
@@ -20,7 +21,7 @@ import (
 type (
 	// Dialer opens the raw socket under the caller's context, before protection
 	// is negotiated.
-	Dialer = core.Dialer
+	Dialer = sdkldap.Dialer
 	// SealedBind specifies the GSSAPI context and exact service principal for
 	// a sealed connection, optionally with proxy frame bounds.
 	SealedBind = core.SealedBind
@@ -38,13 +39,13 @@ type (
 	SASLResultError = core.SASLResultError
 	// ProtectionError identifies a protection failure and retains its LDAP
 	// host and underlying error.
-	ProtectionError = core.ProtectionError
+	ProtectionError = sdkldap.ProtectionError
 	// Policy selects LDAP protection, optional CA material, and the
 	// certificate revocation mode.
-	Policy = core.Policy
+	Policy = sdkldap.TrustPolicy
 	// Trust is an immutable TLS trust snapshot. Additional intermediates may
 	// help build a chain but do not automatically become trust anchors.
-	Trust = core.Trust
+	Trust = sdkldap.Trust
 )
 
 // ProxyFrameLimit is the default maximum size in bytes for a bounded LDAP frame.
@@ -52,9 +53,9 @@ const ProxyFrameLimit = core.ProxyFrameLimit
 
 var (
 	// ErrProtection classifies LDAP connection protection failures.
-	ErrProtection = core.ErrProtection
+	ErrProtection = sdkldap.ErrProtection
 	// ErrUnsupportedProtection identifies unsupported protection modes.
-	ErrUnsupportedProtection = core.ErrUnsupportedProtection
+	ErrUnsupportedProtection = sdkldap.ErrUnsupportedProtection
 	// ErrProxyProtocol identifies an invalid frame or operation in bounded LDAP.
 	ErrProxyProtocol = core.ErrProxyProtocol
 )
