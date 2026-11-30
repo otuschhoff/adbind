@@ -257,7 +257,8 @@ func TestEndpointCIDRRejectsActualLoopbackPeer(t *testing.T) {
 	}
 	endpoint := listeners.Endpoint{Service: "ldap", Address: netip.MustParseAddrPort(address), Transport: "tcp", Enabled: true}
 	endpoint.AllowedClients = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
-	bound, err := server.StartEndpoint(context.Background(), endpoint)
+	guard := new(netutil.LoopGuard)
+	bound, err := server.StartEndpoint(context.Background(), endpoint, guard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +279,7 @@ func TestEndpointCIDRRejectsActualLoopbackPeer(t *testing.T) {
 	if err := bound.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := netutil.GuardLocalProxyDial("tcp4", address, nil); err != nil {
+	if err := guard.Control("tcp4", address, nil); err != nil {
 		t.Fatal("endpoint exclusion retained after drain", err)
 	}
 }

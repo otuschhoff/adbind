@@ -60,7 +60,9 @@ func TestLinuxListenerProtocolsAndIndependentRecovery(t *testing.T) {
 					}
 				}()
 				c := clock()
-				service, err := Start(t.Context(), linuxListenerPlan(t, host, dnsPort, kerberosPort), forwarders(),
+				fwd := forwarders()
+				fwd.LoopGuard = new(netutil.LoopGuard)
+				service, err := Start(t.Context(), linuxListenerPlan(t, host, dnsPort, kerberosPort), fwd,
 					listeners.Options{Clock: c, Jitter: func() float64 { return .5 }, Event: func(listeners.Event) {}})
 				if err != nil {
 					t.Fatal(err)
@@ -107,7 +109,7 @@ func TestLinuxListenerProtocolsAndIndependentRecovery(t *testing.T) {
 				if err := service.Close(); err != nil {
 					t.Fatal(err)
 				}
-				if err := netutil.GuardLocalProxyDial("tcp", dnsAddress, nil); err != nil {
+				if err := fwd.LoopGuard.Control("tcp", dnsAddress, nil); err != nil {
 					t.Fatal("drained instance retained upstream exclusion", err)
 				}
 				if !timer.stopped.Load() {

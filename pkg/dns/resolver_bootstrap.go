@@ -36,6 +36,7 @@ func newResolverWithOSLoader(opts ResolverOptions, load func() []string) *Cachin
 
 	// Create config for resolver
 	cfg := &Config{
+		LoopGuard:      opts.LoopGuard,
 		Metrics:        opts.Metrics,
 		Persistence:    opts.Persistence,
 		Topology:       opts.Topology,

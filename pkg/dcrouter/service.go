@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 // RouterDNSProvider exposes an owner's DNS topology and endpoint health.
@@ -46,6 +47,7 @@ func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), b
 // Owner holds the live DC routes, site preferences and persistence binding for
 // one application runtime. Use NewOwner to create an independent instance.
 type Owner struct {
+	guard         *netutil.LoopGuard
 	mu            sync.RWMutex
 	debugUpdateMu sync.Mutex // Serialize propagation after releasing mu.
 	routers       map[string]*Router
@@ -57,7 +59,13 @@ type Owner struct {
 
 // NewOwner creates empty routing state.
 func NewOwner() *Owner {
+	return NewOwnerWithLoopGuard(nil)
+}
+
+// NewOwnerWithLoopGuard uses guard for DC role probes in this runtime.
+func NewOwnerWithLoopGuard(guard *netutil.LoopGuard) *Owner {
 	return &Owner{
+		guard:   guard,
 		routers: make(map[string]*Router),
 		sites: siteState{
 			servers: make(map[string][]string),
@@ -65,6 +73,14 @@ func NewOwner() *Owner {
 			ips:     make(map[string]string),
 		},
 	}
+}
+
+// LoopGuard returns the guard shared by this runtime's discovery and proxies.
+func (o *Owner) LoopGuard() *netutil.LoopGuard {
+	if o == nil {
+		return nil
+	}
+	return o.guard
 }
 
 func normalizeDomain(d string) string {

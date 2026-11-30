@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
@@ -148,6 +149,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	// Restore may refresh site SRV records, so build the resolver first.
 	if domainCfg.Resolver == nil {
 		domainCfg.Resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+			LoopGuard:            domainCfg.Routing.LoopGuard(),
 			Metrics:              opts.Metrics,
 			Persistence:          opts.CacheWriter.State.Persistence(),
 			CacheLimits:          dnsLimits,
@@ -227,6 +229,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	resolver := opts.Resolver
 	if resolver == nil {
 		resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+			LoopGuard:            opts.Routing.LoopGuard(),
 			Metrics:              opts.Metrics,
 			Persistence:          opts.CacheWriter.State.Persistence(),
 			CacheLimits:          dnsLimits,
@@ -276,7 +279,8 @@ func configureDomainResolvers(cfg *Config, dnsDomain string) {
 	}
 	if cfg.Resolver == nil {
 		cfg.Resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
-			Metrics: cfg.Metrics, NegativeTTL: cfg.NegativeDNSCacheTTL, FallbackWait: cfg.DNSFallbackWait,
+			LoopGuard: cfg.Routing.LoopGuard(),
+			Metrics:   cfg.Metrics, NegativeTTL: cfg.NegativeDNSCacheTTL, FallbackWait: cfg.DNSFallbackWait,
 			DebugCache: cfg.DebugDNSCache, DebugLookups: cfg.DebugDNSLookups, DebugManager: cfg.DebugDNSMgr,
 			PrimaryDomain: dnsDomain, Topology: cfg.Routing.DNSProvider(dnsDomain),
 			BootstrapFallbackDNS: cfg.DNSBootstrapFallback,
@@ -316,7 +320,12 @@ func (infrastructure *Infrastructure) Close() error {
 
 // LDAPDialer returns a context-aware dialer for the given controller's directory endpoints.
 func LDAPDialer(dc dcrouter.DC) DirectoryDialer {
-	return DirectoryDialer{dc: toAdDC(dc, "")}
+	return LDAPDialerWithLoopGuard(dc, nil)
+}
+
+// LDAPDialerWithLoopGuard uses guard before connecting to controller addresses.
+func LDAPDialerWithLoopGuard(dc dcrouter.DC, guard *netutil.LoopGuard) DirectoryDialer {
+	return DirectoryDialer{dc: toAdDC(dc, ""), guard: guard}
 }
 
 // StartGenerationFromApp adopts a probed LDAP client in an isolated generation

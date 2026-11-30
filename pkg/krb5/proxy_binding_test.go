@@ -3,10 +3,13 @@ package krb5
 import (
 	"context"
 	"net"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/nettest"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	kconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/messages"
@@ -110,6 +113,22 @@ func TestSnapshotKDCForwarderRetainsExplicitRoutes(t *testing.T) {
 	}
 	if serverErr := <-done; serverErr != nil {
 		t.Fatal(serverErr)
+	}
+	guard := new(netutil.LoopGuard)
+	first := NewOwner(RoutingTopology{Routing: dcrouter.NewOwnerWithLoopGuard(guard)})
+	second := NewOwner(RoutingTopology{Routing: dcrouter.NewOwnerWithLoopGuard(guard)})
+	endpoint := netip.MustParseAddrPort(upstream.LocalAddr().String())
+	release := guard.Register([]netip.AddrPort{endpoint})
+	defer release()
+	for _, owner := range []*Owner{first, second} {
+		guarded, err := owner.SnapshotForwarder(map[string][]string{"EXAMPLE.TEST": {endpoint.String()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err = guarded(ctx, packet, "udp")
+		if err == nil || !strings.Contains(err.Error(), "would recurse") {
+			t.Fatalf("guarded KDC route was not rejected: %v", err)
+		}
 	}
 	if _, err := SnapshotForwarder(map[string][]string{"EXAMPLE.TEST": {"127.0.0.1:88"}}); err == nil {
 		t.Fatal("recursive proxy route accepted")

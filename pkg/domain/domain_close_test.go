@@ -27,6 +27,7 @@ import (
 func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 	for _, transport := range []string{"legacy", "udp", "tcp"} {
 		t.Run(transport, func(t *testing.T) {
+			guard := new(netutil.LoopGuard)
 			d, err := newFailoverDomain()
 			if err != nil {
 				t.Fatal(err)
@@ -64,7 +65,7 @@ func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 			} else {
 				resolver, err = dns.StartResolverEndpoint(t.Context(), listeners.Endpoint{
 					Service: "dns", Transport: transport, Address: dnsAddress, Enabled: true,
-				}, limits, query)
+				}, limits, guard, query)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -81,7 +82,7 @@ func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 			} else {
 				proxy, err = krb5.StartProxyEndpoint(t.Context(), listeners.Endpoint{
 					Service: "kerberos", Transport: transport, Address: krbAddress, Enabled: true,
-				}, limits, forward)
+				}, limits, guard, forward)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -122,7 +123,7 @@ func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 			}
 			if transport != "legacy" {
 				for _, address := range []netip.AddrPort{dnsAddress, krbAddress} {
-					if netutil.GuardLocalProxyDial(transport, address.String(), nil) == nil {
+					if guard.Control(transport, address.String(), nil) == nil {
 						t.Error("failed drain released recursion exclusion")
 					}
 				}
@@ -150,7 +151,7 @@ func TestDomainCloseRetainsBlockedInfrastructure(t *testing.T) {
 			}
 			if transport != "legacy" {
 				for _, address := range []netip.AddrPort{dnsAddress, krbAddress} {
-					if err := netutil.GuardLocalProxyDial(transport, address.String(), nil); err != nil {
+					if err := guard.Control(transport, address.String(), nil); err != nil {
 						t.Error("successful drain retained recursion exclusion", err)
 					}
 				}

@@ -11,7 +11,6 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	core "github.com/otuschhoff/adbind/ad/compat/dns"
-	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -148,8 +147,8 @@ func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Du
 	cache.activeCore().Put(key, message, ttl)
 }
 
-func guardedDNSDial(ctx context.Context, network, address string) (net.Conn, error) {
-	dialer := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
+func (r *CachingResolver) dialUpstream(ctx context.Context, network, address string) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: 2 * time.Second, Control: r.LoopGuard().Control}
 	conn, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
 		return nil, fmt.Errorf("dial DNS upstream: %w", err)
@@ -158,7 +157,7 @@ func guardedDNSDial(ctx context.Context, network, address string) (net.Conn, err
 }
 
 func exchangeWire(ctx context.Context, server string, question dnsmessage.Question) (*dnsmessage.Message, error) {
-	reply, err := core.Exchange(ctx, server, question, guardedDNSDial)
+	reply, err := core.Exchange(ctx, server, question, (*CachingResolver)(nil).dialUpstream)
 	if err != nil {
 		return reply, fmt.Errorf("exchange DNS wire message: %w", err)
 	}
@@ -167,7 +166,7 @@ func exchangeWire(ctx context.Context, server string, question dnsmessage.Questi
 
 func (r *CachingResolver) dnsCore() *core.Resolver {
 	return &core.Resolver{
-		Cache: r.wire.activeCore(), Fallback: r.fallback, NegativeTTL: r.negTTL, Dial: guardedDNSDial,
+		Cache: r.wire.activeCore(), Fallback: r.fallback, NegativeTTL: r.negTTL, Dial: r.dialUpstream,
 		Plan: func(name string) ([]string, []string) {
 			preferred, fallback, _ := r.tiers.LookupPlanWithReason(normalizeDomainKey(name))
 			return filterDialableDNSServersWithProbe(preferred, r.hasIPv6), filterDialableDNSServersWithProbe(fallback, r.hasIPv6)

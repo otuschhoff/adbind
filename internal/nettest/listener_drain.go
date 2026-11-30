@@ -40,6 +40,7 @@ func frameFixturePacket(t *testing.T, packet []byte, headerBytes int) []byte {
 
 // ListenerDrainFixture captures one adapter listener lifecycle for contract tests.
 type ListenerDrainFixture struct {
+	Guard        *netutil.LoopGuard
 	Address      string
 	Close        func() error
 	Done         <-chan error
@@ -150,7 +151,7 @@ func checkDrainAdmission(t *testing.T, fixture ListenerDrainFixture, transport, 
 		fixture.Work.Release(maxBytes)
 		t.Fatal("retention budget exceeded")
 	}
-	if transport != "legacy" && netutil.GuardLocalProxyDial(network, fixture.Address, nil) == nil {
+	if transport != "legacy" && fixture.Guard.Control(network, fixture.Address, nil) == nil {
 		t.Fatal("live endpoint lost recursion exclusion")
 	}
 	return admitted.RejectedWork
@@ -194,7 +195,7 @@ func checkDrainTermination(t *testing.T, fixture ListenerDrainFixture, transport
 	default:
 		t.Fatal("endpoint terminal signal missing after loop drain")
 	}
-	if !cooperative && netutil.GuardLocalProxyDial(network, fixture.Address, nil) == nil {
+	if !cooperative && fixture.Guard.Control(network, fixture.Address, nil) == nil {
 		t.Fatal("timed-out owner released recursion exclusion")
 	}
 }
@@ -205,7 +206,7 @@ func checkDrainRejoin(t *testing.T, fixture ListenerDrainFixture, transport, net
 		t.Fatal("late completion did not allow a clean rejoin", err)
 	}
 	if transport != "legacy" {
-		if err := netutil.GuardLocalProxyDial(network, fixture.Address, nil); err != nil {
+		if err := fixture.Guard.Control(network, fixture.Address, nil); err != nil {
 			t.Fatal("clean drain retained recursion exclusion", err)
 		}
 	}

@@ -456,7 +456,7 @@ func dialAuthWithDeadlineFixture(t *testing.T, raw *setupDeadlineConn, wantBinds
 		return raw, nil
 	})
 	before := time.Now()
-	auth, err := dialAuthBindConnContext(t.Context(), peer.URL, trust, dialer)
+	auth, err := dialAuthBindConnContext(t.Context(), peer.URL, trust, dialer, nil)
 	after := time.Now()
 	if auth != nil {
 		t.Cleanup(func() {

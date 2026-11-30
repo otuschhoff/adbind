@@ -338,7 +338,12 @@ func TestLinuxRuntimeOutageReloadAndSessionRetirement(t *testing.T) {
 		t.Fatal("resolve fixture proxy settings:", err)
 	}
 	waitLinux(t, func() bool { return engine.proxy.Snapshot().Readiness == "ready" }, "physical endpoints")
-	client, err := ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", settings.LDAP.Port))
+	address := fmt.Sprintf("127.0.0.1:%d", settings.LDAP.Port)
+	guard := engine.routing.LoopGuard()
+	if guard == nil || engine.resolver.LoopGuard() != guard || guard.Control("tcp", address, nil) == nil {
+		t.Fatal("runtime discovery, resolver and LDAP listener do not share the loop guard")
+	}
+	client, err := ldap.DialURL("ldap://" + address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,6 +358,9 @@ func TestLinuxRuntimeOutageReloadAndSessionRetirement(t *testing.T) {
 	})
 	if err := engine.manager.Reload(t.Context(), source.read, true); err != nil {
 		t.Fatal("eligible policy reload rejected", err)
+	}
+	if guard.Control("tcp", address, nil) == nil {
+		t.Fatal("reload dropped the live listener's exclusion")
 	}
 	if err := client.UnauthenticatedBind(""); err == nil {
 		t.Fatal("publication preserved an old LDAP connection")

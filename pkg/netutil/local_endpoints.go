@@ -9,45 +9,54 @@ import (
 	"syscall"
 )
 
-var localEndpoints = struct {
-	sync.RWMutex
+// LoopGuard tracks the local proxy endpoints of one runtime. Its zero value
+// is ready to use; a nil guard has no registrations.
+type LoopGuard struct {
+	mu   sync.RWMutex
 	refs map[netip.AddrPort]int
-}{refs: make(map[netip.AddrPort]int)}
-
-// RegisterLocalEndpoints protects discovery and forwarding, including workers
-// detached from request cancellation, until all owned listeners have drained.
-func RegisterLocalEndpoints(endpoints []netip.AddrPort) func() {
-	endpoints = slices.Clone(endpoints)
-	localEndpoints.Lock()
-	for _, endpoint := range endpoints {
-		localEndpoints.refs[endpoint]++
-	}
-	localEndpoints.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			localEndpoints.Lock()
-			defer localEndpoints.Unlock()
-			for _, endpoint := range endpoints {
-				localEndpoints.refs[endpoint]--
-				if localEndpoints.refs[endpoint] == 0 {
-					delete(localEndpoints.refs, endpoint)
-				}
-			}
-		})
-	}
 }
 
-// GuardLocalProxyDial runs after hostname resolution but before connecting.
-func GuardLocalProxyDial(_, address string, _ syscall.RawConn) error {
+// Register returns an idempotent release function. The caller must wait for
+// its listeners and detached workers to drain before releasing the endpoints.
+func (g *LoopGuard) Register(endpoints []netip.AddrPort) func() {
+	if g == nil || len(endpoints) == 0 {
+		return func() {}
+	}
+	endpoints = slices.Clone(endpoints)
+	g.mu.Lock()
+	if g.refs == nil {
+		g.refs = make(map[netip.AddrPort]int)
+	}
+	for _, endpoint := range endpoints {
+		g.refs[endpoint]++
+	}
+	g.mu.Unlock()
+	return sync.OnceFunc(func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for _, endpoint := range endpoints {
+			g.refs[endpoint]--
+			if g.refs[endpoint] == 0 {
+				delete(g.refs, endpoint)
+			}
+		}
+	})
+}
+
+// Control checks a resolved target before connecting, including when used as
+// net.Dialer.Control.
+func (g *LoopGuard) Control(_, address string, _ syscall.RawConn) error {
 	target, err := netip.ParseAddrPort(address)
 	if err != nil {
 		return fmt.Errorf("invalid resolved upstream endpoint: %w", err)
 	}
+	if g == nil {
+		return nil
+	}
 	target = netip.AddrPortFrom(target.Addr().Unmap(), target.Port())
-	localEndpoints.RLock()
-	defer localEndpoints.RUnlock()
-	for endpoint := range localEndpoints.refs {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	for endpoint := range g.refs {
 		if endpoint.Port() != target.Port() || endpoint.Addr().Is4() != target.Addr().Is4() {
 			continue
 		}

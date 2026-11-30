@@ -57,7 +57,8 @@ func (result *sealedDialResult) dial(ctx context.Context, server string, trust *
 		return errors.Join(confidentialityErr, adapter.DeleteSecContext())
 	}
 	tcpStart := time.Now()
-	result.conn, result.raw, err = ldaptransport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn, Proxy: config.ProxySearch})
+	transport := ldaptransport.Transport{LoopGuard: config.LoopGuard}
+	result.conn, result.raw, err = transport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn, Proxy: config.ProxySearch})
 	config.Metrics.ObserveDCTCPHandshake(host, "ldap_dial", time.Since(tcpStart), err)
 	config.Metrics.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
 	if err != nil {

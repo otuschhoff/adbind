@@ -165,6 +165,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		options.KerberosOwner = krb5.NewOwnerWithPersistence(options.CacheWriter.State.Persistence(), options.Resolver, krb5.RoutingTopology{Routing: options.Routing})
 	}
 	template.Routing = options.Routing
+	template.LoopGuard = options.Routing.LoopGuard()
 	template.KerberosOwner = options.KerberosOwner
 	setup := reloadGeneration{
 		template: template, options: options, infrastructure: infrastructure, owner: owner,
@@ -229,13 +230,13 @@ func routeReloadLDAP(ctx context.Context, ldapConfig *ldapclient.Config, router 
 	if ldapConfig.Server == "" {
 		if dc, found := router.GetDCWithRole(dcrouter.DCRoleLDAP); found && len(dc.IPs) > 0 {
 			ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), "389")
-			ldapConfig.Dialer = domain.LDAPDialer(dc)
+			ldapConfig.Dialer = domain.LDAPDialerWithLoopGuard(dc, ldapConfig.LoopGuard)
 			return dc, nil
 		}
 		ldapConfig.Server = "ldap://" + net.JoinHostPort(dnsDomain, "389")
 	} else {
 		if dc, found := findReloadLDAPController(router, ldaputil.ExtractHostFromURL(ldapConfig.Server)); found {
-			ldapConfig.Dialer = domain.LDAPDialer(dc)
+			ldapConfig.Dialer = domain.LDAPDialerWithLoopGuard(dc, ldapConfig.LoopGuard)
 			return dc, nil
 		}
 	}
@@ -243,7 +244,7 @@ func routeReloadLDAP(ctx context.Context, ldapConfig *ldapclient.Config, router 
 	if err != nil {
 		return dcrouter.DC{}, err
 	}
-	ldapConfig.Dialer = domain.LDAPDialer(controller)
+	ldapConfig.Dialer = domain.LDAPDialerWithLoopGuard(controller, ldapConfig.LoopGuard)
 	return controller, nil
 }
 
@@ -342,6 +343,7 @@ func (g reloadGeneration) prepare(ctx context.Context, cfg *config.Config) (reco
 
 func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Context, []byte) ([]byte, error), func(context.Context, []byte, string) ([]byte, string, string, error), error) {
 	privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{
+		LoopGuard:            g.options.Routing.LoopGuard(),
 		Metrics:              g.options.Metrics,
 		Persistence:          g.options.CacheWriter.State.Persistence(),
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,

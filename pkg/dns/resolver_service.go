@@ -56,7 +56,7 @@ type wireQuestionResolver interface {
 
 // StartResolverEndpoint owns exactly one transport without changing legacy
 // resolver/host integration state. Configuration is validated before binding.
-func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, guard *netutil.LoopGuard, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
 		return nil, fmt.Errorf("validate DNS endpoint: %w", err)
 	}
@@ -68,7 +68,7 @@ func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, lim
 	}
 	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
 	s := &ResolverService{query: query, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
-	s.unregister = netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address})
+	s.unregister = guard.Register([]netip.AddrPort{endpoint.Address})
 	fail := func(err error) (*ResolverService, error) {
 		s.work.Stop()
 		s.unregister()

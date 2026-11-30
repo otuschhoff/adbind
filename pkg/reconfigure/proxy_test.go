@@ -102,7 +102,7 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 	endpoint, err := first.StartEndpointWithHandler(t.Context(), listeners.Endpoint{
 		Service: "ldap",
 		Address: mustAddrPort(t, address), Transport: "tcp", Enabled: true,
-	}, manager.ServeLDAP)
+	}, nil, manager.ServeLDAP)
 	if err != nil {
 		t.Fatal(err)
 	}

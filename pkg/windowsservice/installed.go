@@ -21,6 +21,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/proxygeneration"
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
@@ -88,8 +89,9 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if configureCacheErr != nil {
 		return nil, fmt.Errorf("configure installed DNS cache limits: %w", configureCacheErr)
 	}
-	routing := dcrouter.NewOwner()
+	routing := dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
 	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
+		LoopGuard:            routing.LoopGuard(),
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		Topology:             routing.DNSProvider(cfg.Domain.DNSDomain),
@@ -118,7 +120,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if reloadErr := manager.Reload(ctx, source, false); reloadErr != nil {
 		return nil, fmt.Errorf("load initial installed proxy generation: %w", reloadErr)
 	}
-	proxy, err := startInstalledListeners(ctx, cfg, opts.StateDirectory, manager, logger)
+	proxy, err := startInstalledListeners(ctx, cfg, opts.StateDirectory, manager, logger, routing.LoopGuard())
 	if err != nil {
 		return nil, err
 	}
@@ -182,8 +184,9 @@ func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger 
 	return manager
 }
 
-func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir string, manager *reconfigure.Manager, logger *logging.Logger) (*proxylisteners.Service, error) {
+func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir string, manager *reconfigure.Manager, logger *logging.Logger, guard *netutil.LoopGuard) (*proxylisteners.Service, error) {
 	forwarders := proxylisteners.Forwarders{
+		LoopGuard:          guard,
 		LDAPStateDirectory: filepath.Join(stateDir, "ldap"),
 		DNS:                manager.ForwardDNS, Kerberos: manager.ForwardKRB, ServeLDAP: manager.ServeLDAP,
 		LDAPMetrics: func() *proxylisteners.LDAPMetrics {

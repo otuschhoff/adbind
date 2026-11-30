@@ -41,7 +41,8 @@ func TestLegacyDialGuardsDefaultAndCustomDialers(t *testing.T) {
 	if !ok {
 		t.Fatalf("TCP listener address has type %T", listener.Addr())
 	}
-	unregister := netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.AddrPort()})
+	transport := Transport{LoopGuard: new(netutil.LoopGuard)}
+	unregister := transport.LoopGuard.Register([]netip.AddrPort{endpoint.AddrPort()})
 	defer unregister()
 	config := &tls.Config{ServerName: "dc.example.test", MinVersion: tls.VersionTLS12}
 	server := "ldaps://" + endpoint.String()
@@ -54,7 +55,7 @@ func TestLegacyDialGuardsDefaultAndCustomDialers(t *testing.T) {
 			owned = &guardedConn{Conn: client, remote: endpoint}
 			dialer = guardedDialer{owned}
 		}
-		conn, raw, err := Dial(context.Background(), server, config, dialer, nil)
+		conn, raw, err := transport.Dial(context.Background(), server, config, dialer, nil)
 		if conn != nil || raw != nil || err == nil || !strings.Contains(err.Error(), "recurse") {
 			t.Fatalf("custom=%v: recursion escaped legacy guard: conn=%v raw=%v err=%v", custom, conn, raw, err)
 		}

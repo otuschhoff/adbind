@@ -19,6 +19,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
@@ -49,7 +50,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	}
 	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	opts.Routing = dcrouter.NewOwner()
+	opts.Routing = dcrouter.NewOwnerWithLoopGuard(new(netutil.LoopGuard))
 	if bootstrap.DebugDCRouter {
 		opts.Routing.SetDCRouterDebug(true)
 	}
