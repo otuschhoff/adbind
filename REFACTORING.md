@@ -155,6 +155,37 @@ go test ./pkg/ldap -run '^$' -bench '^BenchmarkDirectoryListGroups$' \
   -benchmem -cpu=1 -count=8 -benchtime=150ms
 ```
 
+The follow-up `BenchmarkLegacyClientEnumerationWire` exercises the unpaged
+legacy client over an in-memory pipe with pre-encoded LDAP replies. At 1,000
+rows, groups allocated 17.50 MiB and about 329,586 objects per call, and users
+allocated 17.42 MiB and about 331,721 objects. BER decoding accounted for
+roughly 90% and 87% of sampled allocation bytes, respectively. A separate
+24-call group run sampled up to 5 MiB live at GC, not a continuous peak
+measurement. The benchmark includes fixture framing and pipe traffic; it
+does not cover TLS, paging, or a live directory.
+
+The contiguous group layout trial reduced mapper allocations from 2,024 to
+1,025 per 1,000 groups, but only cut wire allocations by 0.30%, with no
+statistically significant wire speedup. Holding one result from each batch
+retained about 119 KiB per result after GC, versus about 114 B with separate
+objects. The production layout remains unchanged. Instead, group enumeration
+validates the first row before allocating batch-sized bookkeeping. Rejecting
+the first of 1,000 predecoded rows now takes 1.44 KiB rather than 81.35 KiB,
+and 6.20 microseconds rather than 41.20. Allocations were unchanged on
+successful binary-SID batches; mapping the successful 1,000-row case took
+about 0.8% longer.
+
+Keep the existing SID string in full results. A separate projection that
+doesn't consume SID text could avoid formatting it, but must still validate
+SIDs and detect duplicate identities across binary and canonical text forms.
+A getter on the full result would change the field contract and only defer
+the allocation for callers that eventually request the string.
+
+```sh
+go test ./pkg/ldap -run '^$' -bench '^BenchmarkLegacyClientEnumerationWire$' \
+  -benchmem -cpu=1 -count=8 -benchtime=300ms
+```
+
 Linux amd64, Go 1.26.11, QEMU Virtual CPU 2.5+, `-cpu=1`, five runs,
 `-benchtime=250ms -benchmem`, no integration flags. Ranges below are observed
 runs; no before/after improvement is claimed. `allocs/op` counts heap
