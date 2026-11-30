@@ -22,9 +22,22 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	entry := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"objectClass": {"user"}})
-	if saveErr := (Writer{State: NewState(nil, stores)}).SaveProjectedEntry("fixture.invalid", entry, []string{"*"}); saveErr != nil {
-		t.Fatal(saveErr)
+	const objectClass = "objectClass"
+	const userClass = "user"
+	attributes := map[string][]string{objectClass: {userClass}}
+	entry := ldap.NewEntry(`CN=alice,DC=\65XAMPLE,DC=TEST`, attributes)
+	// This valid record shares the storage prefix but not the DN's domain.
+	neighbor := ldap.NewEntry("CN=bob,DC=example,DC=test:other", attributes)
+	// Key normalization trims the final nonbreaking space; the legacy DN
+	// scope check does not. A valid key is not enough to admit this row.
+	const paddedDN = "CN=carol,DC=example,DC=test\u00a0"
+	state := NewState(nil, stores)
+	writer := Writer{State: state, store: nil, Health: nil}
+	for _, row := range []*ldap.Entry{entry, neighbor} {
+		if saveErr := writer.SaveProjectedEntry("fixture.invalid", row, []string{"*"}); saveErr != nil {
+			t.Fatal(saveErr)
+		}
+		copyFixtureRecordWithDN(t, store, entry.DN, paddedDN)
 	}
 	if corruptErr := store.SetJSON(ldapObjectPrefix+"other.test:broken", "malformed foreign payload"); corruptErr != nil {
 		t.Fatal(corruptErr)
@@ -61,6 +74,25 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 	}
 	if _, found, err := NewState(nil, stores).LoadObjectRecordByDNFromStoreContext(t.Context(), store, entry.DN); !found || err != nil {
 		t.Fatalf("valid point read: %t %v", found, err)
+	}
+	if err := store.SetJSON(keyForDN(neighbor.DN), "corrupt prefix neighbor"); err != nil {
+		t.Fatal(err)
+	}
+	err = state.IterateDomainObjectRecordsContext(t.Context(), store, "example.test", read)
+	if !errors.Is(err, persist.ErrCorrupt) {
+		t.Fatalf("prefix neighbor corruption did not abort the scan: %v", err)
+	}
+}
+
+func copyFixtureRecordWithDN(t *testing.T, store *persist.Store, sourceDN, dn string) {
+	t.Helper()
+	var row ObjectRecord
+	if found, err := store.GetJSON(keyForDN(sourceDN), &row); !found || err != nil {
+		t.Fatalf("read fixture row: found=%t err=%v", found, err)
+	}
+	row.DN = dn
+	if err := store.SetJSON(keyForDN(dn), row); err != nil {
+		t.Fatal(err)
 	}
 }
 
