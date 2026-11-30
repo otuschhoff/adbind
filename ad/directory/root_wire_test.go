@@ -122,11 +122,11 @@ func TestRootDSEUnpagedProtectedSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal("subsequent paged unique lookup failed", err)
 	}
-	if mail, err := CanonicalMail(user); err != nil || mail != "alice@example.test" {
-		t.Fatal("canonical mail lookup failed", mail, err)
+	if mail, mailErr := CanonicalMail(user); mailErr != nil || mail != "alice@example.test" {
+		t.Fatal("canonical mail lookup failed", mail, mailErr)
 	}
-	if _, err := RootDSE(t.Context(), client); err != nil {
-		t.Fatal("reused RootDSE session failed", err)
+	if _, rootErr := RootDSE(t.Context(), client); rootErr != nil {
+		t.Fatal("reused RootDSE session failed", rootErr)
 	}
 	metadata, err := ReadRootDSE(t.Context(), client)
 	if err != nil || metadata.DefaultNamingContext != "DC=example,DC=test" {

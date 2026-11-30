@@ -41,8 +41,8 @@ func ReadRootDSE(ctx context.Context, searcher Searcher) (RootDSEMetadata, error
 	if err != nil {
 		return RootDSEMetadata{}, fmt.Errorf("search root dse: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
-		return RootDSEMetadata{}, fmt.Errorf("finish root dse search: %w", err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return RootDSEMetadata{}, fmt.Errorf("finish root dse search: %w", ctxErr)
 	}
 	if len(entries) != 1 {
 		return RootDSEMetadata{}, fmt.Errorf("root dse read: %w: expected exactly one entry", ErrMalformed)

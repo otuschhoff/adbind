@@ -82,23 +82,39 @@ func TestDecodeRootDSERejectsInvalidMetadata(t *testing.T) {
 		},
 		{name: "empty optional", row: rootEntry(rootAttribute("dnsHostName")), want: directory.ErrMissingAttribute},
 		{name: "empty control set", row: rootEntry(rootAttribute("supportedControl")), want: directory.ErrMissingAttribute},
-		{name: "duplicate scalar blocks", row: rootEntry(rootAttribute("defaultNamingContext", "DC=example")),
-			want: directory.ErrAmbiguousAttribute},
-		{name: "multiple scalar values", row: rootEntry(rootAttribute("dnsHostName", "dc.test", "dc.test")),
-			want: directory.ErrAmbiguousAttribute},
-		{name: "duplicate control blocks",
+		{
+			name: "duplicate scalar blocks", row: rootEntry(rootAttribute("defaultNamingContext", "DC=example")),
+			want: directory.ErrAmbiguousAttribute,
+		},
+		{
+			name: "multiple scalar values", row: rootEntry(rootAttribute("dnsHostName", "dc.test", "dc.test")),
+			want: directory.ErrAmbiguousAttribute,
+		},
+		{
+			name: "duplicate control blocks",
 			row:  rootEntry(rootAttribute("supportedControl", "1.2"), rootAttribute("SupportedControl", "1.3")),
-			want: directory.ErrAmbiguousAttribute},
-		{name: "duplicate control value", row: rootEntry(rootAttribute("supportedControl", "1.2", "1.2")),
-			want: directory.ErrAmbiguousAttribute},
-		{name: "optioned scalar", row: rootEntry(rootAttribute("dnshostname;binary", "dc.test")),
-			want: directory.ErrIncompleteAttribute},
-		{name: "ranged control", row: rootEntry(rootAttribute("supportedControl;range=0-1", "1.2", "1.3")),
-			want: directory.ErrIncompleteAttribute},
-		{name: "invalid dn", row: rootEntry(rootAttribute("configurationNamingContext", "not a dn")),
-			want: directory.ErrMalformed},
-		{name: "root dn as context", row: rootEntry(rootAttribute("rootDomainNamingContext", " ")),
-			want: directory.ErrMalformed},
+			want: directory.ErrAmbiguousAttribute,
+		},
+		{
+			name: "duplicate control value", row: rootEntry(rootAttribute("supportedControl", "1.2", "1.2")),
+			want: directory.ErrAmbiguousAttribute,
+		},
+		{
+			name: "optioned scalar", row: rootEntry(rootAttribute("dnshostname;binary", "dc.test")),
+			want: directory.ErrIncompleteAttribute,
+		},
+		{
+			name: "ranged control", row: rootEntry(rootAttribute("supportedControl;range=0-1", "1.2", "1.3")),
+			want: directory.ErrIncompleteAttribute,
+		},
+		{
+			name: "invalid dn", row: rootEntry(rootAttribute("configurationNamingContext", "not a dn")),
+			want: directory.ErrMalformed,
+		},
+		{
+			name: "root dn as context", row: rootEntry(rootAttribute("rootDomainNamingContext", " ")),
+			want: directory.ErrMalformed,
+		},
 		{name: "invalid utf8", row: rootEntry(rootAttribute("dnsHostName", "\xff")), want: directory.ErrMalformed},
 		{name: "space in host", row: rootEntry(rootAttribute("dnsHostName", "dc test")), want: directory.ErrMalformed},
 		{name: "control in host", row: rootEntry(rootAttribute("dnsHostName", "dc\x00.test")), want: directory.ErrMalformed},
@@ -142,17 +158,27 @@ func TestReadRootDSESearchBoundary(t *testing.T) {
 	}{
 		{name: "one search", rows: []adldap.Entry{valid}, searchErr: nil, cancelAt: "", wantErr: nil, wantCalls: 1},
 		{name: "no entry", rows: nil, searchErr: nil, cancelAt: "", wantErr: directory.ErrMalformed, wantCalls: 1},
-		{name: "two entries", rows: []adldap.Entry{valid, valid}, searchErr: nil, cancelAt: "",
-			wantErr: directory.ErrMalformed, wantCalls: 1},
-		{name: "denial with entry", rows: []adldap.Entry{valid}, searchErr: ldapErr, cancelAt: "",
-			wantErr: ldapErr, wantCalls: 1},
+		{
+			name: "two entries", rows: []adldap.Entry{valid, valid}, searchErr: nil, cancelAt: "",
+			wantErr: directory.ErrMalformed, wantCalls: 1,
+		},
+		{
+			name: "denial with entry", rows: []adldap.Entry{valid}, searchErr: ldapErr, cancelAt: "",
+			wantErr: ldapErr, wantCalls: 1,
+		},
 		{name: "pre-canceled", rows: nil, searchErr: nil, cancelAt: "before", wantErr: context.Canceled, wantCalls: 0},
-		{name: "canceled with successful reply", rows: []adldap.Entry{valid}, searchErr: nil, cancelAt: cancelDuringSearch,
-			wantErr: context.Canceled, wantCalls: 1},
-		{name: "preserve search deadline", rows: nil, searchErr: context.DeadlineExceeded, cancelAt: "",
-			wantErr: context.DeadlineExceeded, wantCalls: 1},
-		{name: "search error wins over cancellation", rows: []adldap.Entry{valid}, searchErr: ldapErr,
-			cancelAt: cancelDuringSearch, wantErr: ldapErr, wantCalls: 1},
+		{
+			name: "canceled with successful reply", rows: []adldap.Entry{valid}, searchErr: nil, cancelAt: cancelDuringSearch,
+			wantErr: context.Canceled, wantCalls: 1,
+		},
+		{
+			name: "preserve search deadline", rows: nil, searchErr: context.DeadlineExceeded, cancelAt: "",
+			wantErr: context.DeadlineExceeded, wantCalls: 1,
+		},
+		{
+			name: "search error wins over cancellation", rows: []adldap.Entry{valid}, searchErr: ldapErr,
+			cancelAt: cancelDuringSearch, wantErr: ldapErr, wantCalls: 1,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -163,7 +189,7 @@ func TestReadRootDSESearchBoundary(t *testing.T) {
 			calls := 0
 			search := rootSearcher(func(callCtx context.Context, req *ldap.SearchRequest) ([]adldap.Entry, error) {
 				calls++
-				checkRootDSERequest(t, ctx, callCtx, req)
+				checkRootDSERequest(ctx, callCtx, t, req)
 				if tt.cancelAt == cancelDuringSearch {
 					cancel()
 				}
@@ -178,7 +204,7 @@ func TestReadRootDSESearchBoundary(t *testing.T) {
 				t.Fatalf("ReadRootDSE = %+v, %v after %d calls; want %+v, %v after %d",
 					got, err, calls, want, tt.wantErr, tt.wantCalls)
 			}
-			if tt.searchErr == ldapErr {
+			if errors.Is(tt.searchErr, ldapErr) {
 				checkRootDSELDAPError(t, err)
 			}
 		})
@@ -188,12 +214,14 @@ func TestReadRootDSESearchBoundary(t *testing.T) {
 	}
 }
 
-func checkRootDSERequest(t *testing.T, ctx, callCtx context.Context, req *ldap.SearchRequest) {
+func checkRootDSERequest(ctx, callCtx context.Context, t *testing.T, req *ldap.SearchRequest) {
 	t.Helper()
 	want := ldap.NewSearchRequest(
 		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=*)",
-		[]string{"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext",
-			"dnsHostName", "supportedControl"}, nil,
+		[]string{
+			"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext",
+			"dnsHostName", "supportedControl",
+		}, nil,
 	)
 	if callCtx != ctx || !reflect.DeepEqual(req, want) {
 		t.Fatalf("search changed context or request: %+v", req)
