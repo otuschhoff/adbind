@@ -711,6 +711,54 @@ receipts; native and external gates are accounted for separately. If a
 required gate is unavailable, mark qualification incomplete. No tag, release
 or deployment is authorized by finishing these phases.
 
+#### RP8 qualification receipt (2026-11-30)
+
+**Disposition: qualification incomplete.** Candidate
+`7e92e0e2671b47d92ad9b21b96c1486960ef5c67` includes RP0-RP7 plus
+behavior-preserving fixes for analyzer findings in the Windows generation
+drain, LDAP cache scan, SSPI adapter and SDK RootDSE code. The comparison
+baseline is `d150f5c01c69ff14dc43fd3fa8248677590ffffa`. Checks used Go 1.26.11
+on Linux amd64, `GOWORK=off`, `GOPROXY=off`, and a private build cache for
+final qualification. Use `umask 022` for the broad suite: `077` masks the
+intentionally broad permissions in several negative fixtures.
+
+| Gate | Result |
+|---|---|
+| Focused Linux tests | Lifecycle, identity rebuild/cache, Winbind, Windows service's portable tests, Windows join, SSPI adapter and certificate executable fixtures passed during qualification. Affected root packages passed two shuffled race repetitions after the root analyzer fixes. |
+| Root `make build`, `make vet` | Passed on the candidate. |
+| Root `make test`, `make race` | Both failed in `pkg/config`, `cmd/adbind`, `cmd/krbdiag` and `internal/librarycontract`. The race target stopped after the first failing seed. |
+| `make sdk-build sdk-test sdk-vet` and isolated `make sdk-race` | Passed on the candidate, including both race seeds. An earlier concurrent run hit a paging deadline assertion and a TLS mutation fixture timeout; the full isolated retry passed without code changes. |
+| `make sdk-archive-check` | Passed on the candidate after prerequisite preparation. The replacement-free RootDSE, SDK and application archives, consumer matrix and rejection controls passed. This is a private file-proxy check, not publication. |
+| Configured lint and consumer targets | Root `make golangci` still reports the existing checkout-only SDK replacement. Both `sdk-dns-consumer-check` and `sdk-combined-consumer-check` stop at the inherited complexity diagnostic in `ad/internal/credential/cache.go`; their replacement-free archive counterparts passed. |
+| `make query-support`, `go test -count=1 ./internal/releasepkg` | Passed. |
+
+Baseline checks reproduced the configuration error-order/read-cause,
+Kerberos diagnostic, and DNS exported-surface failures. The separate SSSD
+enumeration accounting failure was reproduced before RP7 and remains
+open. No assertions, analyzer thresholds, or exclusions were changed to
+make these gates pass.
+
+Local executable hashes below are from clean-source
+`GOOS=<os> GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=true`
+builds of `./cmd/adbind` and `./cmd/adctl`. `go version -m` reported the
+candidate revision and `vcs.modified=false` for all four.
+
+| Target | Executable | SHA-256 |
+|---|---|---|
+| Linux amd64 | adbind | `f9ebfe40e5cbc5b72775a48b5a927fcc6fa4226a50063d3d8f724ecbfa224dd4` |
+| Linux amd64 | adctl | `c89208894b527c61706d344f010d297278318089f1c436fab095e5f0f24159d9` |
+| Windows amd64 | adbind | `0a92996c2abd6b040b740e82f3773cae53b2b2f50a42f5bdc4b90d42e7d989f8` |
+| Windows amd64 | adctl | `b8d47a62b291aa2e75e4846d2b246072f45eea7ef03e387b405e269247ac3da7` |
+
+Windows `go test -c` passed for the daemon, shared drain, Windows service,
+Windows join, SSPI adapter, protocol, identity domain, LDAP cache and SDK
+directory/client packages. The socket server has no Windows test files.
+These are compile-only results. To close qualification, resolve the open
+root test and configured lint/consumer gate failures in their owning
+scopes, rerun the gates against the new exact candidate, and run affected
+tests on native Windows. R9/Phase 20 evidence remains separate. No tag,
+publication, deployment or live AD write was performed.
+
 ### F6 / P1: Offline checks do not close release qualification
 
 External qualification (R9/Phase 20) remains independent. Track exact source,
