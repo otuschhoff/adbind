@@ -15,7 +15,7 @@ cold identity rebuild; optimize it separately from package moves.
 | Area | Current state and owner |
 |---|---|
 | Daemon | Linux owns systemd activation, signals and Unix query services. Windows owns SCM, foreground service, named-pipe authorization and native resource lifetimes. Both already use instance-owned logging and other shared application components. |
-| AD SDK | Separate module: discovery/routing, Kerberos, protected LDAP, typed directory reads, AD-aware DNS, facade and bounded opt-in mutation. The daemon checkout uses `ad v0.0.0` with `replace => ./ad`; this is not distribution evidence. |
+| AD SDK | Separate module: discovery/routing, Kerberos, protected LDAP, typed directory reads, AD-aware DNS, facade and bounded opt-in mutation. The daemon checkout requires `ad v0.10.0` and uses `replace => ./ad` to test checkout source; this is not distribution evidence. |
 | Identity and query stack | Provisioned POSIX identity, generation-fenced candidates, persistent cache and wire adapters are application policy. Query protocols share semantics, not necessarily framing, authentication or enumeration. |
 | Delivery | Offline archive/dependency closure (R20), SPN error classification (R19), generation retirement (R17/R18), and legacy drain (R15) were completed within their documented scope. Lint batches through 64 left zero scoped root Linux/Windows amd64 reports excluding local module replacement reports; the final batches include accepted, narrowly scoped exceptions, not removal of native ABI calls. This is not a new whole-repository or release qualification. |
 
@@ -758,6 +758,54 @@ root test and configured lint/consumer gate failures in their owning
 scopes, rerun the gates against the new exact candidate, and run affected
 tests on native Windows. R9/Phase 20 evidence remains separate. No tag,
 publication, deployment or live AD write was performed.
+
+#### RP8 offline follow-up
+
+**Disposition: offline gates passed; native and external qualification remain
+open.** The clean candidate was `cb600a072ea73671f092a30d3e673940a9124585`.
+Its fixes supersede the offline failures in the earlier receipt. Checks ran
+serially on Linux amd64 with Go 1.26.11, `GOWORK=off`, `GOPROXY=off`,
+`umask 022`, and an owned build cache.
+
+- The SSSD fixture used a private accounting counter while runtime status
+  read the engine counter. The fixture now uses the runtime owner, preserving
+  active lease/byte and shutdown drain assertions; it passed 20 shuffled
+  race repetitions.
+- Config and Kerberos diagnostic fixtures now expect the existing error
+  context while retaining validation order, cause, provenance, redaction
+  and pre-dial assertions. The DNS guard checks the site-refresh method on
+  the router owner and freezes the inventory including the previously landed
+  router, loop-guard and logger ownership changes; SDK exports are unchanged.
+- The credential cache extracts only the abandoned-creation wait. Context
+  errors, lock ownership, generation checks, waiter budgets, and retries
+  are unchanged. Blocking lint permits only the named SDK local-replacement
+  diagnostic in the root and two checkout fixture manifests. Neither a
+  blanket replacement allowance nor a complexity threshold change was needed.
+
+| Gate | Exact-candidate result |
+|---|---|
+| Root `make build test vet race` | Passed, including both maintained race seeds. |
+| `make sdk-build sdk-test sdk-vet sdk-race` | Passed, including both maintained race seeds. |
+| `make golangci`, `make sdk-dns-consumer-check`, `make sdk-combined-consumer-check` | Passed, including SDK quality and both consumers' shuffled race suites. |
+| `make sdk-archive-prerequisites sdk-archive-check` | Passed, including replacement-free archive consumers and rejection controls. Private file-proxy evidence only. |
+| `make query-support`, `go test -count=1 ./internal/releasepkg` | Passed. |
+| Windows amd64 | Daemon and CLI cross-built; daemon, Kerberos diagnostic, and SDK credential tests compiled. No Windows binaries or tests were run. |
+
+Clean `-trimpath -buildvcs=true` amd64 builds (`CGO_ENABLED=0`) reported
+the candidate revision and `vcs.modified=false` for each executable:
+
+| Target | Executable | SHA-256 |
+|---|---|---|
+| Linux | adbind | `c76a6387401c45b072e7ce5156d1d03e9457fccb96b3796cf874e453218e1175` |
+| Linux | adctl | `bbd7aeac5ffce2b61d8a22b4a5036e15b146596c749b7fdebe53f558c685cffb` |
+| Windows | adbind | `a72fcc1a9ff5a0b8ae66780c381216f70267e6e7e305a13d774d664a8991612f` |
+| Windows | adctl | `7a0024d8f0d8808248f3bff9b9520249e27c1aeb57696cb419ad97f003506373` |
+
+Rollback requires no schema, deployment, or published SDK changes. Reverting
+the follow-up source commits (`cb600a07`, then `c1b2affc`) returns to the
+previous offline gate failures; do not carry the passing receipt over to
+that tree. Native Windows and R9/Phase 20 evidence still require separate
+qualification. No tag, publication, deployment, or live AD write occurred.
 
 ### F6 / P1: Offline checks do not close release qualification
 
