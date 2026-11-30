@@ -171,12 +171,24 @@ func optionalValue(entry *adldap.Entry, name string) (string, error) {
 // Absent optional attributes are represented by an empty slice. Repeated
 // attribute blocks are never combined into apparently valid data.
 func attributeValues(entry *adldap.Entry, name string) ([]string, error) {
+	attribute, err := findAttribute(entry, name)
+	if err != nil || attribute == nil {
+		return nil, err
+	}
+	values := make([]string, len(attribute.Values))
+	for index, value := range attribute.Values {
+		values[index] = string(value)
+	}
+	return values, nil
+}
+
+func findAttribute(entry *adldap.Entry, name string) (*adldap.Attribute, error) {
 	if entry == nil {
 		return nil, ErrMalformed
 	}
-	var values []string
-	found := false
-	for _, attribute := range entry.Attributes {
+	var found *adldap.Attribute
+	for index := range entry.Attributes {
+		attribute := &entry.Attributes[index]
 		base, _, optioned := strings.Cut(attribute.Name, ";")
 		if optioned && strings.EqualFold(base, name) {
 			return nil, fmt.Errorf("%w: %s", ErrIncompleteAttribute, name)
@@ -184,14 +196,10 @@ func attributeValues(entry *adldap.Entry, name string) ([]string, error) {
 		if !strings.EqualFold(attribute.Name, name) {
 			continue
 		}
-		if found {
+		if found != nil {
 			return nil, ErrAmbiguousAttribute
 		}
-		found = true
-		values = make([]string, len(attribute.Values))
-		for index, value := range attribute.Values {
-			values[index] = string(value)
-		}
+		found = attribute
 	}
-	return values, nil
+	return found, nil
 }

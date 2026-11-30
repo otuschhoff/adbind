@@ -904,6 +904,20 @@ and `AttrUserAccountControl`. These constants are vocabulary, not a read
 projection or a decoder. Keep filter values LDAP-escaped and GUID/SID values
 binary when using the names in your own requests.
 
+### Typed machine-account metadata
+
+Use `directory.ReadMachineAccount(ctx, searcher, baseDN, "WORKSTATION$")`
+with an existing protected search owner and an explicit base DN. The lookup
+requires one matching descendant and sends a critical AD domain-scope
+control. For one wire request, use a search owner configured for unpaged
+reads. The owner enforces protection, deadlines, and complete results without
+following referrals. The helper does not establish a connection itself.
+
+Use `directory.DecodeMachineAccount(entry)` if the caller already has a
+complete LDAP entry. Both helpers return GUID and SID in LDAP byte order
+and the numeric UAC without interpreting eligibility. A successful decode
+or lookup does not prove a machine's identity, trust, or enabled state.
+
 ### Typed RootDSE metadata
 
 Use `directory.ReadRootDSE(ctx, searcher)` for one unpaged base search through
