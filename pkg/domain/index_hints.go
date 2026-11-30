@@ -289,7 +289,7 @@ func (i *index) resolveMemberSAMLower(member string) string {
 		return strings.ToLower(sam)
 	}
 
-	if rec, found, err := ldapcache.LoadObjectRecordByDN(member, i.metrics); err == nil && found {
+	if rec, found, err := i.cacheState.LoadObjectRecordByDN(member, i.metrics); err == nil && found {
 		if vals := rec.Attributes["samaccountname"]; len(vals) > 0 {
 			sam := strings.ToLower(strings.TrimSpace(vals[0]))
 			if isLikelySAMAccountName(sam) {
@@ -340,7 +340,7 @@ func (i *index) expireHints() {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	count := len(i.userSAM) + len(i.groupSAM) + len(i.userSID) + len(i.groupSID) + len(i.groupSAMGID) + len(i.userUID) + len(i.groupGID) + len(i.groupGIDHot) + len(i.dnSAM) + len(i.dnUID) + len(i.dnGID) + len(i.userGroups) + len(i.listUserSAM) + len(i.listGroupSAM)
-	if i.now().Sub(i.cacheAt) < ldapcache.CurrentPolicy().TTL && count < maxIndexHints && i.hintBytes <= maxIndexHintBytes {
+	if i.now().Sub(i.cacheAt) < i.cacheState.CurrentPolicy().TTL && count < maxIndexHints && i.hintBytes <= maxIndexHintBytes {
 		return
 	}
 	i.resetHintsLocked()
@@ -385,7 +385,7 @@ func (i *index) persistHint(key string, value any) error {
 	if !strings.HasPrefix(key, idxListUsersMetaKey) && !strings.HasPrefix(key, idxListGroupsMetaKey) {
 		return nil
 	}
-	err := i.store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(ldapcache.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
+	err := i.store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(i.cacheState.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
 	i.store.ReportFailure(persist.DomainIndex, persist.Write, err)
 	if err != nil {
 		return fmt.Errorf("persist index freshness hint: %w", err)

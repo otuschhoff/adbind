@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
 type credentialAuthority struct {
@@ -34,7 +32,7 @@ func (b *Backend) credentialGeneration() string {
 	if b.credentialGenerationSource != nil {
 		generation = b.credentialGenerationSource()
 	}
-	return fmt.Sprintf("%s:%d", generation, ldapcache.QueryRevision())
+	return fmt.Sprintf("%s:%d", generation, b.cacheState.QueryRevision())
 }
 
 // CredentialSnapshot returns a point-in-time copy of credential-cache metrics.

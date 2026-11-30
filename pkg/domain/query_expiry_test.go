@@ -62,7 +62,7 @@ func TestQueryFencePreservesCancellationAfterCapture(t *testing.T) {
 func TestComposedQueryFenceRejectsElapsedAttributeExpiryWithoutAWrite(t *testing.T) {
 	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
 	d := identityDomain(t, user)
-	record, found, err := ldapcache.LoadObjectRecordByDN(user.DN)
+	record, found, err := new(ldapcache.State).LoadObjectRecordByDN(user.DN)
 	if err != nil || !found {
 		t.Fatalf("missing expiry fixture: %v", err)
 	}

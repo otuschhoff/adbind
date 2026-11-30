@@ -182,7 +182,7 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	const memberAttribute = "memberOf"
 	ctx := d.queryContext()
-	revision := ldapcache.QueryRevision()
+	revision := d.LDAPCacheState().QueryRevision()
 	users, err := d.cachedIdentityEntries("user", "sAMAccountName", strings.TrimSpace(username))
 	if err != nil || len(users) == 0 {
 		return nil, false, err
@@ -206,7 +206,7 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	if err != nil || !found {
 		return nil, found, err
 	}
-	if revision != ldapcache.QueryRevision() {
+	if revision != d.LDAPCacheState().QueryRevision() {
 		return nil, true, &ldapattr.MappingError{Attribute: memberAttribute, Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := ldapContextError(ctx); err != nil {
@@ -260,7 +260,7 @@ func (d *Domain) verifyCachedMembershipGID(entry *ldap.Entry, gid uint32) (bool,
 }
 
 func (d *Domain) cachedMembershipEntry(ctx context.Context, dn string, memberName *ldap.DN) (*ldap.Entry, bool, error) {
-	rec, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
+	rec, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, d.cfg.Metrics)
 	if err != nil {
 		return nil, false, fmt.Errorf("cached group mapping: %w", withIdentityStoreContextCause(ctx, err))
 	}

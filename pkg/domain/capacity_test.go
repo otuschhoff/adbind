@@ -55,16 +55,13 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 	if err := persist.CloseGlobal(); err != nil {
 		tb.Fatal(err)
 	}
-	previous := ldapcache.CurrentPolicy()
-	if err := ldapcache.ConfigurePolicy(policy); err != nil {
+	state := new(ldapcache.State)
+	if err := state.ConfigurePolicy(policy); err != nil {
 		tb.Fatal(err)
 	}
 	directory := tb.TempDir()
 	tb.Cleanup(func() {
 		if err := persist.CloseGlobal(); err != nil {
-			tb.Error(err)
-		}
-		if err := ldapcache.ConfigurePolicy(previous); err != nil {
 			tb.Error(err)
 		}
 	})
@@ -98,7 +95,7 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 			tb.Fatal(updateErr)
 		}
 	}
-	d, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused", ExternalInfrastructure: true})
+	d, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused", ExternalInfrastructure: true, CacheWriter: ldapcache.Writer{State: state}})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -148,7 +145,7 @@ func BenchmarkIdentityCapacity(b *testing.B) {
 						b.ResetTimer()
 						for i := 0; i < b.N; i++ {
 							if cold {
-								ldapcache.InvalidateQueries()
+								d.LDAPCacheState().InvalidateQueries()
 							}
 							start := time.Now()
 							run()

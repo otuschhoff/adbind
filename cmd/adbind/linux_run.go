@@ -65,6 +65,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 		template.Metrics = engine.metrics
 		bootstrap.Metrics = engine.metrics
 		template.CacheWriter.Health = engine.persistenceHealth
+		template.CacheWriter.State = &engine.ldapCache
 		bootstrap.CacheWriter = template.CacheWriter
 		template.Records = &engine.records
 		bootstrap.Records = template.Records

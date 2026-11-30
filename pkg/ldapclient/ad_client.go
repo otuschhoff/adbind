@@ -132,6 +132,14 @@ type ADClient struct {
 	trustDomain *trustdomain.TrustDomain
 }
 
+// LDAPCacheState returns the policy and revision used by this client's cache writer.
+func (c *ADClient) LDAPCacheState() *ldapcache.State {
+	if c == nil {
+		return nil
+	}
+	return c.cacheWriter.State
+}
+
 // LDAPConn returns the underlying LDAP connection.
 // It is intended for higher-level orchestration components (e.g. pkg/domain).
 func (c *ADClient) LDAPConn() *ldap.Conn {
@@ -237,6 +245,9 @@ func NewADClient(config Config) (*ADClient, error) {
 // from the configured domain when omitted, and initializes directory queries.
 // The context bounds setup; use WithContext to scope subsequent queries.
 func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
+	if config.CacheWriter.State == nil {
+		config.CacheWriter.State = new(ldapcache.State)
+	}
 	if err := validateADClientConfig(config); err != nil {
 		return nil, err
 	}

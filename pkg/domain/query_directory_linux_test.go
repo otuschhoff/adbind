@@ -14,7 +14,6 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -101,7 +100,7 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	}
 	defer closeDomainFixture(t, d)
 	d.dcClients[client.ServerHost()] = client
-	revision := ldapcache.QueryRevision()
+	revision := d.LDAPCacheState().QueryRevision()
 	check, err := d.QueryDirectoryCheckpoint(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +130,7 @@ func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	if err := check(t.Context()); err == nil {
 		t.Fatal("retired connection survived checkpoint")
 	}
-	if ldapcache.QueryRevision() != revision || len(d.ldapBorrowers) != 0 || len(d.ldapRetired) != 0 || source.UserBinds.Load() != 0 || source.PlainOperations.Load() != 0 {
+	if d.LDAPCacheState().QueryRevision() != revision || len(d.ldapBorrowers) != 0 || len(d.ldapRetired) != 0 || source.UserBinds.Load() != 0 || source.PlainOperations.Load() != 0 {
 		t.Fatal("database populated identity cache, retained source lease, or used unprotected/user reads")
 	}
 }

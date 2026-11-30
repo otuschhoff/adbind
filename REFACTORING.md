@@ -1004,6 +1004,21 @@ cross-compilation passed. Broader testing encountered existing
 checkout-permission and DNS inventory failures. Native Windows and live
 AD operations were not run. The nested SDK was unchanged.
 
+**Configured lint cleanup, batch 50:** Closed one shared finding.
+Uncapped counts, excluding variable `gomoddirectives` reports, fell from
+14 to 13 on Linux amd64 and from 30 to 29 on Windows amd64. No new
+findings or suppressions.
+
+Linux and Windows runtimes now own LDAP cache policy, debug settings,
+and query revisions. Reload generations share that owner so policy
+changes still invalidate in-flight reads. The persistent store's
+rotation and ownership are unchanged.
+
+Offline cache-consumer tests, targeted race tests, vet, and Windows test
+cross-compilation passed. Checkout permissions and Unix socket path
+limits blocked some Linux startup and reload tests. Native Windows and
+live AD operations were not run. The nested SDK was unchanged.
+
 **Scope:** application, nested AD SDK, public consumers and delivery tooling.
 **Status:** assessment plus automated analyzer reporting; delivery closure R20,
 platform retirement R17/R18 and legacy drain R15 implemented and qualified

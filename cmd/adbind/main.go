@@ -71,15 +71,15 @@ func profilerHandler() http.Handler {
 	return mux
 }
 
-func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool, health *persist.HealthTracker) bool {
-	store, err := persist.InitializeGlobal("", persist.WithHealth(health))
+func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool, writer ldapcache.Writer) bool {
+	store, err := persist.InitializeGlobal("", persist.WithHealth(writer.Health))
 	if err != nil {
 		logger.Warnf("Persistent cache disabled: %v", err)
 		return false
 	}
 	logger.Infof("Persistent cache enabled at %s", store.Dir())
 	if flushLDAP {
-		flushLegacyLDAPCache(logger, store, ldapcache.Writer{Health: health})
+		flushLegacyLDAPCache(logger, store, writer)
 	}
 	if flushDNS {
 		if err := dns.FlushPersistentCaches(store); err != nil {
@@ -343,7 +343,8 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	if mirrorPath := logger.MirrorFilePath(); mirrorPath != "" {
 		logger.Infof("Log mirroring enabled: %s", mirrorPath)
 	}
-	ldapcache.SetDebug(opts.debugLDAPCache)
+	cacheState := new(ldapcache.State)
+	cacheState.SetDebug(opts.debugLDAPCache)
 
 	if opts.pprofEnabled {
 		stop, err := opts.startLegacyProfiler(logger)
@@ -369,7 +370,8 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	}
 
 	health := new(persist.HealthTracker)
-	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache, health) {
+	writer := ldapcache.Writer{State: cacheState, Health: health}
+	if initializeLegacyCache(logger, opts.flushLDAPCache, opts.flushDNSCache, writer) {
 		defer closeLegacyCache(logger)
 	}
 
@@ -382,7 +384,7 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	}
 
 	logLegacyStartup(cfg, logger)
-	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback, metrics, ldapcache.Writer{Health: health})
+	return opts.runLegacyDomain(runCtx, cfg, logger, effectiveDNSFallback, metrics, writer)
 }
 
 func shutdownLegacyKerberos(owner *krb5.Owner) {

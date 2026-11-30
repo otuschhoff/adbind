@@ -14,7 +14,7 @@ import (
 )
 
 func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
-	revision := ldapcache.QueryRevision()
+	revision := d.LDAPCacheState().QueryRevision()
 	var entries []*ldap.Entry
 	seen := make(map[uint32]struct{})
 	seenSIDs := make(map[string]struct{})
@@ -51,7 +51,7 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 	if err != nil {
 		return nil, found, withIdentityStoreContextCause(d.queryContext(), err)
 	}
-	if revision != ldapcache.QueryRevision() {
+	if revision != d.LDAPCacheState().QueryRevision() {
 		return nil, found, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
 	}
 	return entries, found, nil

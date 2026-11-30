@@ -208,6 +208,9 @@ type ldapQueryResult[T any] struct {
 // New creates an unstarted domain generation. It requires a DNS domain, a
 // Kerberos keytab and principal, and an available credential backend.
 func New(cfg Config) (*Domain, error) {
+	if cfg.CacheWriter.State == nil {
+		cfg.CacheWriter.State = new(ldapcache.State)
+	}
 	backend, err := credentialbackend.Parse(string(cfg.CredentialBackend))
 	if err != nil {
 		return nil, fmt.Errorf("parse machine credential backend: %w", err)
@@ -257,6 +260,7 @@ func New(cfg Config) (*Domain, error) {
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	d.machineService = cfg.MachineService
 	d.idx.metrics = cfg.Metrics
+	d.idx.cacheState = cfg.CacheWriter.State
 	if d.machineService == nil {
 		service, err := cfg.KerberosOwner.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
 		if err != nil {
@@ -1251,7 +1255,7 @@ func (d *Domain) rebuildIndexesFromCache() {
 }
 
 func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) error) error {
-	err := ldapcache.IterateDomainObjectRecordsContext(d.queryContext(), d.identityStore(), d.dnsDomain, func(record ldapcache.ObjectRecord) error {
+	err := d.LDAPCacheState().IterateDomainObjectRecordsContext(d.queryContext(), d.identityStore(), d.dnsDomain, func(record ldapcache.ObjectRecord) error {
 		if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
 			return nil
 		}

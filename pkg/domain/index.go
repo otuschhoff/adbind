@@ -34,12 +34,13 @@ const (
 )
 
 type index struct {
-	metrics   *stats.Collector
-	dnsDomain string
-	store     *persist.Store
-	cacheAt   time.Time
-	hintBytes int
-	now       func() time.Time
+	cacheState *ldapcache.State
+	metrics    *stats.Collector
+	dnsDomain  string
+	store      *persist.Store
+	cacheAt    time.Time
+	hintBytes  int
+	now        func() time.Time
 
 	mu           sync.RWMutex
 	userSAM      map[string]string          // sam(lower) -> dn
@@ -200,8 +201,8 @@ func (i *index) GetGroupDNBySID(sid string) string {
 func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 	i.expireHints()
 	if i.store != nil {
-		dn := ldapcache.FindDN(i.dnsDomain, "samaccountname", sam, i.metrics)
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
+		dn := i.cacheState.FindDN(i.dnsDomain, "samaccountname", sam, i.metrics)
+		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "gidNumber")
 		}
@@ -260,8 +261,8 @@ func (i *index) GetGroupDNByGID(gid uint32) string {
 func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 	i.expireHints()
 	if i.store != nil {
-		dn := ldapcache.FindDN(i.dnsDomain, "gidnumber", strconv.FormatUint(uint64(gid), 10), i.metrics)
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
+		dn := i.cacheState.FindDN(i.dnsDomain, "gidnumber", strconv.FormatUint(uint64(gid), 10), i.metrics)
+		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if !found || !containsFold(record.Attributes["objectclass"], "group") {
 			return groupGIDSummary{}, false
 		}
@@ -323,7 +324,7 @@ func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummar
 
 func (i *index) listStoredGroupSummaries(ctx context.Context) ([]groupGIDSummary, error) {
 	var summaries []groupGIDSummary
-	err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
+	err := i.cacheState.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(record) {
 			return nil
 		}
@@ -554,7 +555,7 @@ func (i *index) GetSAMByDN(dn string) string {
 func (i *index) GetUIDByDN(dn string) uint32 {
 	i.expireHints()
 	if i.store != nil {
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
+		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "uidNumber")
 		}
@@ -578,7 +579,7 @@ func (i *index) GetUIDByDN(dn string) uint32 {
 func (i *index) GetGIDByDN(dn string) uint32 {
 	i.expireHints()
 	if i.store != nil {
-		record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
+		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
 			return recordPOSIXIDHint(record, "gidNumber")
 		}
@@ -623,7 +624,7 @@ func (i *index) GetUserGroupsBySAM(sam string) []uint32 {
 func (i *index) samByDNContext(ctx context.Context, dn string) string {
 	i.expireHints()
 	if i.store != nil {
-		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, i.metrics)
+		record, found, err := i.cacheState.LoadObjectRecordByDNFromStoreContext(ctx, persist.Global(), dn, i.metrics)
 		if err == nil && found {
 			return strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"]))
 		}
@@ -641,7 +642,7 @@ func (i *index) samByDNContext(ctx context.Context, dn string) string {
 
 func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string, error) {
 	var names []string
-	err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
+	err := i.cacheState.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != i.dnsDomain {
 			return nil
 		}
@@ -668,8 +669,8 @@ func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string,
 }
 
 func (i *index) freshDN(attribute, value, class string) string {
-	dn := ldapcache.FindDN(i.dnsDomain, attribute, value, i.metrics)
-	record, found, _ := ldapcache.LoadObjectRecordByDN(dn, i.metrics)
+	dn := i.cacheState.FindDN(i.dnsDomain, attribute, value, i.metrics)
+	record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 	if found && containsFold(record.Attributes["objectclass"], class) {
 		return dn
 	}

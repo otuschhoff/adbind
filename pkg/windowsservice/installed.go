@@ -150,7 +150,7 @@ func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSet
 
 func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger) *reconfigure.Manager {
 	first := true
-	writer := ldapcache.Writer{Health: new(persist.HealthTracker)}
+	writer := ldapcache.Writer{State: new(ldapcache.State), Health: new(persist.HealthTracker)}
 	var manager *reconfigure.Manager
 	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 		if first {

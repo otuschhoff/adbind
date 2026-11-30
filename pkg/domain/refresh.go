@@ -293,7 +293,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	if connectionErr := checkRefreshConnection(ctx, current); connectionErr != nil {
 		return connectionErr
 	}
-	full := !found || previous.requiresFull(host, d.baseDN, invocation, highest)
+	full := !found || previous.requiresFull(host, d.baseDN, invocation, highest, d.LDAPCacheState().CurrentPolicy().TTL)
 	if !full && highest == previous.USN {
 		return nil
 	}
@@ -335,9 +335,9 @@ func (d *Domain) finishRefresh(ctx context.Context, scan refreshScan, store *per
 	})
 }
 
-func (c refreshCheckpoint) requiresFull(host, base, invocation string, highest uint64) bool {
+func (c refreshCheckpoint) requiresFull(host, base, invocation string, highest uint64, ttl time.Duration) bool {
 	return c.Version != 2 || c.Invocation != invocation || c.DC != host || !strings.EqualFold(c.NamingContext, base) ||
-		highest < c.USN || c.LastFullAt.After(time.Now()) || time.Since(c.LastFullAt) >= ldapcache.CurrentPolicy().TTL
+		highest < c.USN || c.LastFullAt.After(time.Now()) || time.Since(c.LastFullAt) >= ttl
 }
 
 func checkRefreshConnection(ctx context.Context, current func() bool) error {
@@ -445,7 +445,7 @@ func (d *Domain) applyRefreshPage(scan refreshScan, entries []*ldap.Entry) error
 
 func (d *Domain) deleteRefreshTombstone(entry *ldap.Entry) error {
 	guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))
-	dn, err := ldapcache.FindDNWithError(d.dnsDomain, "objectguid", guid, d.cfg.Metrics)
+	dn, err := d.LDAPCacheState().FindDNWithError(d.dnsDomain, "objectguid", guid, d.cfg.Metrics)
 	if err != nil {
 		return fmt.Errorf("resolve cached dn for refresh tombstone: %w", err)
 	}
@@ -482,7 +482,7 @@ func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, se
 		removed = removed[:0]
 		return nil
 	}
-	if err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, store, collect); err != nil {
+	if err := d.LDAPCacheState().IterateObjectRecordsFromStoreContext(ctx, store, collect); err != nil {
 		return fmt.Errorf("scan cache for objects missing from full refresh: %w", err)
 	}
 	if len(removed) > 0 {

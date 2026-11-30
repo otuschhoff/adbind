@@ -24,6 +24,7 @@ func (c *cacheClock) advance(duration time.Duration) { c.nanos.Add(int64(duratio
 func cachingBackend(t *testing.T, sessions ...readSession) (*Backend, *cacheClock, cacheOptions) {
 	t.Helper()
 	b := backendFixture(sessions...)
+	b.cacheState = new(ldapcache.State)
 	clock := &cacheClock{}
 	clock.nanos.Store(time.Now().UnixNano())
 	if err := b.configureCache(ldapcache.Policy{}, clock.now); err != nil {
@@ -273,7 +274,7 @@ func TestCacheAuthorizationGenerationBypassAndCloning(t *testing.T) {
 	cacheRead(t, b, q, nil, options)
 	options.generation++
 	cacheRead(t, b, q, nil, options)
-	ldapcache.InvalidateQueries()
+	b.cacheState.InvalidateQueries()
 	cacheRead(t, b, q, nil, options)
 	before := machine.calls.Load()
 	options.enabled = false

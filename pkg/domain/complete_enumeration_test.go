@@ -13,7 +13,6 @@ import (
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -41,24 +40,19 @@ func TestCompleteInventoryNeverPromotesPartialResidentCache(t *testing.T) {
 func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *testing.T) {
 	for _, scenario := range []string{"delete", "eviction", "attribute-expiry", "store-replacement", "raw-write"} {
 		t.Run(scenario, func(t *testing.T) {
-			policy := ldapcache.CurrentPolicy()
-			t.Cleanup(func() {
-				if err := ldapcache.ConfigurePolicy(policy); err != nil {
-					t.Error(err)
-				}
-			})
+			entry := posixEntry("alice", "user", "20001", "21001", querytest.SID+"-1000")
+			d := identityDomain(t, entry)
+			state := d.LDAPCacheState()
 			if scenario == "eviction" {
-				bounded := policy
+				bounded := state.CurrentPolicy()
 				bounded.MaxEntries = 1
-				if err := ldapcache.ConfigurePolicy(bounded); err != nil {
+				if err := state.ConfigurePolicy(bounded); err != nil {
 					t.Fatal(err)
 				}
 			}
-			entry := posixEntry("alice", "user", "20001", "21001", querytest.SID+"-1000")
-			d := identityDomain(t, entry)
 			var expiry time.Time
 			if scenario == "attribute-expiry" {
-				record, found, err := ldapcache.LoadObjectRecordByDN(entry.DN)
+				record, found, err := state.LoadObjectRecordByDN(entry.DN)
 				if err != nil || !found {
 					t.Fatal("missing source", err)
 				}
@@ -91,10 +85,10 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 			defer lease.Close()
 			switch scenario {
 			case "delete":
-				err = (ldapcache.Writer{}).DeleteRecord(entry.DN)
+				err = d.cfg.CacheWriter.DeleteRecord(entry.DN)
 			case "eviction":
-				err = (ldapcache.Writer{}).SaveProjectedEntry("dc.example.test", posixEntry("bob", "user", "20002", "21001", querytest.SID+"-1001"), []string{"*"})
-				if _, found, lookupErr := ldapcache.LoadObjectRecordByDN(entry.DN); lookupErr != nil || found {
+				err = d.cfg.CacheWriter.SaveProjectedEntry("dc.example.test", posixEntry("bob", "user", "20002", "21001", querytest.SID+"-1001"), []string{"*"})
+				if _, found, lookupErr := state.LoadObjectRecordByDN(entry.DN); lookupErr != nil || found {
 					t.Fatal("control did not evict source", found, lookupErr)
 				}
 			case "attribute-expiry":
@@ -134,7 +128,7 @@ func TestEnumerationCheckpointDoesNotRetainRequestAndFencesPolicyChanges(t *test
 	if err := check(t.Context()); err != nil {
 		t.Fatal("checkpoint retained request context", err)
 	}
-	ldapcache.InvalidateQueries()
+	d.LDAPCacheState().InvalidateQueries()
 	if err := check(t.Context()); !errors.Is(err, ldapattr.ErrIdentityChanged) {
 		t.Fatal("source invalidation not fenced", err)
 	}

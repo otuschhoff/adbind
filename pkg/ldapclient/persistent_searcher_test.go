@@ -61,7 +61,7 @@ func TestPersistentSearcherCacheAdmission(t *testing.T) {
 			openPersistentTestStore(t)
 
 			runPersistentTestSearch(t, tt.referrals, tt.memberNames)
-			_, cached, err := ldapcache.LoadObjectRecordByDN(persistentTestDN)
+			_, cached, err := new(ldapcache.State).LoadObjectRecordByDN(persistentTestDN)
 			if err != nil {
 				t.Fatal(err)
 			}

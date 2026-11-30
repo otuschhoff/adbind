@@ -548,7 +548,7 @@ func TestDNIndexVerificationValidatesLDAPResultBeforeCaching(t *testing.T) {
 
 func checkDNVerificationCachedRecord(t *testing.T, dn string, wantRecord bool) {
 	t.Helper()
-	_, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(t.Context(), persist.Global(), dn)
+	_, found, err := new(ldapcache.State).LoadObjectRecordByDNFromStoreContext(t.Context(), persist.Global(), dn)
 	if err != nil || found != wantRecord {
 		t.Errorf("cached %q: found=%t err=%v; want found=%t", dn, found, err, wantRecord)
 	}
