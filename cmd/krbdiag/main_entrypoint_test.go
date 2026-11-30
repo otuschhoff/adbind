@@ -40,6 +40,10 @@ func TestDiagnosticEntrypointAdmission(t *testing.T) {
 	for _, mode := range []string{legacyMode, tgsMode} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
+			missingIdentityStage := "keytab and principal are required"
+			if runtime.GOOS == "windows" && mode == legacyMode {
+				missingIdentityStage = "invalid LDAP diagnostic configuration: windows_proxy runtime validation requires a provisioned keytab path"
+			}
 			for _, tt := range []struct {
 				name, body, want string
 				canceled         bool
@@ -49,7 +53,7 @@ func TestDiagnosticEntrypointAdmission(t *testing.T) {
 				{
 					name: "missing Kerberos identity",
 					body: missingIdentity,
-					want: "keytab and principal are required",
+					want: missingIdentityStage,
 				},
 				{name: "pre-canceled", want: "diagnostic canceled before configuration", canceled: true},
 			} {

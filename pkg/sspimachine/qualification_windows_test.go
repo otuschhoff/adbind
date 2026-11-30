@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/sys/windows"
@@ -419,39 +420,51 @@ func qualificationProcess(pid uint32, image, sid string) (_ windows.Handle, err 
 }
 
 func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
-	image, err := os.Executable()
-	if err != nil {
+	var path [1024]uint16
+	size := uint32(len(path))
+	if err := windows.QueryFullProcessImageName(windows.CurrentProcess(), 0, &path[0], &size); err != nil {
 		t.Fatal(err)
 	}
+	image := windows.UTF16ToString(path[:size])
 	sid, err := windowsplatform.ServiceSID("adbind-w19-pid-negative")
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkRefusals := func() {
-		for _, path := range []string{image + "-other", image} {
-			process, processErr := qualificationProcess(windows.GetCurrentProcessId(), path, sid)
-			if processErr == nil || process != 0 {
+		for _, test := range []struct{ image, want string }{
+			{image + "-other", "SCM PID image differs from the task-owned executable"},
+			{image, "SCM PID token is not the exact virtual service account"},
+		} {
+			process, processErr := qualificationProcess(windows.GetCurrentProcessId(), test.image, sid)
+			if process != 0 || processErr == nil || processErr.Error() != test.want {
 				if process != 0 {
 					if closeErr := windows.CloseHandle(process); closeErr != nil {
 						t.Error(closeErr)
 					}
 				}
-				t.Fatal("unrelated process acquired qualification termination capability")
+				t.Fatalf("want ownership rejection %q, got %v", test.want, processErr)
 			}
 		}
 	}
 	// Initialize native process/token APIs before measuring repeated ownership checks.
 	checkRefusals()
-	before, err := qualificationHandles()
-	if err != nil {
-		t.Fatal(err)
+	// Sample only handles; the full process snapshot also stops the Go runtime
+	// to collect heap statistics, which is not part of this test.
+	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
+	count := func() uint32 {
+		var handles uint32
+		// #nosec G103 -- The native API writes one DWORD and does not retain the pointer.
+		if ok, _, countErr := proc.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&handles))); ok == 0 {
+			t.Fatal(countErr)
+		}
+		return handles
 	}
+	before := count()
 	for range 10 {
 		checkRefusals()
 	}
-	after, err := qualificationHandles()
-	if err != nil || after > before {
-		t.Fatal("refused ownership checks leaked process/token handles", before, after, err)
+	if after := count(); after > before {
+		t.Fatal("refused ownership checks leaked process/token handles", before, after)
 	}
 }
 
