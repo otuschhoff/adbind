@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/proxywiring"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -185,21 +185,17 @@ func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger 
 }
 
 func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir string, manager *reconfigure.Manager, logger *logging.Logger, guard *netutil.LoopGuard) (*proxylisteners.Service, error) {
-	forwarders := proxylisteners.Forwarders{
-		LoopGuard:          guard,
-		LDAPStateDirectory: filepath.Join(stateDir, "ldap"),
-		DNS:                manager.ForwardDNS, Kerberos: manager.ForwardKRB, ServeLDAP: manager.ServeLDAP,
-		LDAPMetrics: func() *proxylisteners.LDAPMetrics {
-			var metrics *proxylisteners.LDAPMetrics
-			inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-			defer cancel()
-			if inspectProxyErr := manager.InspectProxy(inspection, func(_ *config.Config, candidate reconfigure.Candidate, _ uint64) {
-				_, metrics = candidate.ProxyHealth()
-			}); inspectProxyErr != nil && !errors.Is(inspectProxyErr, reconfigure.ErrClosed) {
-				diagnosticTo(logger, "proxy_metrics_inspection_failed")
-			}
-			return metrics
-		},
+	forwarders := proxywiring.Forwarders(manager, guard, stateDir)
+	forwarders.LDAPMetrics = func() *proxylisteners.LDAPMetrics {
+		var metrics *proxylisteners.LDAPMetrics
+		inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if inspectProxyErr := manager.InspectProxy(inspection, func(_ *config.Config, candidate reconfigure.Candidate, _ uint64) {
+			_, metrics = candidate.ProxyHealth()
+		}); inspectProxyErr != nil && !errors.Is(inspectProxyErr, reconfigure.ErrClosed) {
+			diagnosticTo(logger, "proxy_metrics_inspection_failed")
+		}
+		return metrics
 	}
 	proxy, err := proxylisteners.Start(ctx, logger, cfg, forwarders, listeners.Options{
 		Event: func(event listeners.Event) {
