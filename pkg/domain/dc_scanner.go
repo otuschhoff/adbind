@@ -245,14 +245,14 @@ func (d *Domain) updateDCRouters(oldCache, newCache map[string][]CachedDC, domai
 			srvAddrs = append(srvAddrs, &net.SRV{Target: dc.Name + ".", Port: 389})
 		}
 
-		router.UpdateDomainSRV(srvAddrs, func(host string) ([]string, error) {
+		dcrouter.UpdateDomainSRV(router, srvAddrs, func(host string) ([]string, error) {
 			for _, dc := range newDCs {
 				if strings.EqualFold(dc.Name, host) {
 					return []string{dc.IP}, nil
 				}
 			}
 			return nil, nil
-		})
+		}, d.cfg.Resolver)
 
 		oldDCs := oldCache[domain]
 		if dcSetChanged(oldDCs, newDCs) {

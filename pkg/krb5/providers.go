@@ -1,6 +1,7 @@
 package krb5
 
 import (
+	"context"
 	"net"
 	"strings"
 
@@ -16,6 +17,11 @@ type TopologyProvider interface {
 
 type topology struct {
 	provider TopologyProvider
+	resolver srvResolver
+}
+
+type srvResolver interface {
+	LookupSRV(context.Context, string) (string, []*net.SRV, error)
 }
 
 type defaultTopologyProvider struct{}

@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -21,6 +22,7 @@ import (
 type BootstrapOptions struct {
 	Metrics     *stats.Collector
 	CacheWriter ldapcache.Writer
+	Resolver    *dns.CachingResolver
 
 	// MachineService is borrowed from the composition root across all domains
 	// and protected LDAP variants within the same application generation.
@@ -60,6 +62,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 
 	return Config{
 		Metrics:                   opts.Metrics,
+		Resolver:                  opts.Resolver,
 		CacheWriter:               opts.CacheWriter,
 		MachineService:            opts.MachineService,
 		KerberosOwner:             opts.KerberosOwner,
@@ -136,28 +139,24 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	if opts.DebugDCRouter {
 		dcrouter.SetDCRouterDebug(true)
 	}
-	// RestoreStateFromPersist may trigger site-based SRV refreshes that use the
-	// singleton DNS resolver. Initialize it before restore to avoid startup panics.
-	dns.InitializeGlobalResolver(dns.ResolverOptions{
-		Metrics:              opts.Metrics,
-		Persistence:          opts.CacheWriter.State.Persistence(),
-		CacheLimits:          dnsLimits,
-		NegativeTTL:          domainCfg.NegativeDNSCacheTTL,
-		FallbackWait:         domainCfg.DNSFallbackWait,
-		DebugCache:           domainCfg.DebugDNSCache,
-		DebugLookups:         domainCfg.DebugDNSLookups,
-		DebugManager:         domainCfg.DebugDNSMgr,
-		PrimaryDomain:        domainCfg.DNSDomain,
-		Topology:             dcrouter.DNSProvider(domainCfg.DNSDomain),
-		BootstrapFallbackDNS: domainCfg.DNSBootstrapFallback,
-	})
-
-	if stores := opts.CacheWriter.State.Persistence(); stores.Active() != nil {
-		if restoreErr := dcrouter.RestoreStateFromPersist(stores); restoreErr != nil {
-			logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", restoreErr)
-		}
-		dns.RefreshGlobalResolverDomainServersFromTopology()
+	// Restore may refresh site SRV records, so build the resolver first.
+	if domainCfg.Resolver == nil {
+		domainCfg.Resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+			Metrics:              opts.Metrics,
+			Persistence:          opts.CacheWriter.State.Persistence(),
+			CacheLimits:          dnsLimits,
+			NegativeTTL:          domainCfg.NegativeDNSCacheTTL,
+			FallbackWait:         domainCfg.DNSFallbackWait,
+			DebugCache:           domainCfg.DebugDNSCache,
+			DebugLookups:         domainCfg.DebugDNSLookups,
+			DebugManager:         domainCfg.DebugDNSMgr,
+			PrimaryDomain:        domainCfg.DNSDomain,
+			Topology:             dcrouter.DNSProvider(domainCfg.DNSDomain),
+			BootstrapFallbackDNS: domainCfg.DNSBootstrapFallback,
+		})
 	}
+
+	restoreDNSRouting(opts.CacheWriter.State.Persistence(), domainCfg.Resolver)
 
 	d, err := New(domainCfg)
 	if err != nil {
@@ -174,6 +173,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 type Infrastructure struct {
 	DNS      *dns.ResolverService
 	Kerberos *krb5.ProxyService
+	Resolver *dns.CachingResolver
 }
 
 // StartInfrastructureFromApp starts legacy runtime infrastructure using the default forwarders.
@@ -215,28 +215,26 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if dnsLimitsErr != nil {
 		return nil, fmt.Errorf("configure infrastructure dns cache: %w", dnsLimitsErr)
 	}
-	dns.InitializeGlobalResolver(dns.ResolverOptions{
-		Metrics:              opts.Metrics,
-		Persistence:          opts.CacheWriter.State.Persistence(),
-		CacheLimits:          dnsLimits,
-		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
-		DebugCache:           opts.DebugDNSCache,
-		DebugLookups:         opts.DebugDNSLookups,
-		DebugManager:         opts.DebugDNSMgr,
-		PrimaryDomain:        cfg.Domain.DNSDomain,
-		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
-		BootstrapFallbackDNS: opts.DNSBootstrapFallback,
-	})
-	if stores := opts.CacheWriter.State.Persistence(); stores.Active() != nil {
-		if restoreErr := dcrouter.RestoreStateFromPersist(stores); restoreErr != nil {
-			logging.Warnf("[DOMAIN] DC restore skipped: %v", restoreErr)
-		}
-		dns.RefreshGlobalResolverDomainServersFromTopology()
+	resolver := opts.Resolver
+	if resolver == nil {
+		resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+			Metrics:              opts.Metrics,
+			Persistence:          opts.CacheWriter.State.Persistence(),
+			CacheLimits:          dnsLimits,
+			NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+			FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+			DebugCache:           opts.DebugDNSCache,
+			DebugLookups:         opts.DebugDNSLookups,
+			DebugManager:         opts.DebugDNSMgr,
+			PrimaryDomain:        cfg.Domain.DNSDomain,
+			Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
+			BootstrapFallbackDNS: opts.DNSBootstrapFallback,
+		})
 	}
-	infrastructure := &Infrastructure{}
+	restoreDNSRouting(opts.CacheWriter.State.Persistence(), resolver)
+	infrastructure := &Infrastructure{Resolver: resolver}
 	if forwarders.DNS == nil {
-		infrastructure.DNS, err = dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits)
+		infrastructure.DNS, err = dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits, resolver)
 	} else {
 		infrastructure.DNS, err = dns.StartResolverServiceWithHandler("127.0.0.1:53", cfg.ServiceLimits, forwarders.DNS)
 	}
@@ -248,6 +246,30 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 		logging.Warnf("[DOMAIN] Kerberos proxy unavailable: %v", err)
 	}
 	return infrastructure, nil
+}
+
+func restoreDNSRouting(stores *persist.Owner, resolver *dns.CachingResolver) {
+	if stores.Active() == nil {
+		return
+	}
+	if err := dcrouter.RestoreStateFromPersist(stores, resolver); err != nil {
+		logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", err)
+	}
+	resolver.RefreshDomainServersFromTopology()
+}
+
+func configureDomainResolvers(cfg *Config, dnsDomain string) {
+	if cfg.Resolver == nil {
+		cfg.Resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
+			Metrics: cfg.Metrics, NegativeTTL: cfg.NegativeDNSCacheTTL, FallbackWait: cfg.DNSFallbackWait,
+			DebugCache: cfg.DebugDNSCache, DebugLookups: cfg.DebugDNSLookups, DebugManager: cfg.DebugDNSMgr,
+			PrimaryDomain: dnsDomain, Topology: dcrouter.DNSProvider(dnsDomain),
+			BootstrapFallbackDNS: cfg.DNSBootstrapFallback,
+		})
+	}
+	if cfg.KerberosOwner == nil {
+		cfg.KerberosOwner = krb5.NewOwnerWithPersistence(cfg.CacheWriter.State.Persistence(), cfg.Resolver)
+	}
 }
 
 func startInfrastructureKerberos(cfg *config.Config, owner *krb5.Owner, forwarders InfrastructureForwarders) (*krb5.ProxyService, error) {

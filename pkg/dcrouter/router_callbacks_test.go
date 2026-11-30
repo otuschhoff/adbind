@@ -62,7 +62,7 @@ func TestRouterRestoreInheritsGlobalDebug(t *testing.T) {
 		t.Fatal(err)
 	}
 	SetDCRouterDebug(true)
-	if err := RestoreStateFromPersist(stores); err != nil {
+	if err := RestoreStateFromPersist(stores, nil); err != nil {
 		t.Fatal(err)
 	}
 	r := GetDomainRouter("restore.invalid")

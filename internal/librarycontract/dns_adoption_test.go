@@ -62,7 +62,7 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 					}
 					for _, declaration := range source.API {
 						if pkg.ImportPath == dcrouterImportPath {
-							if declaration == "func RefreshSitePreference(ctx context.Context, domain, site, matchedIP string) error" {
+							if declaration == "func RefreshSitePreference(ctx context.Context, domain, site, matchedIP string, resolver DiscoveryResolver) error" {
 								siteRefreshDeclarations++
 								continue
 							}
@@ -109,7 +109,7 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			got := hex.EncodeToString(digest[:])
 			// Includes the approved root application DNS ownership changes.
 			// The nested SDK declarations are unchanged and remain guarded.
-			const want = "f47b34b8211b57ac0bcd5a9ff4395d43d3eed33ed956c1e4916f108ec632e269"
+			const want = "932bda38fa0a047cb594533a45dbb6f01083344bea1dcc0798849c00525538da"
 			if got != want {
 				t.Fatalf("frozen DNS/discovery exported inventory: got %s, want %s", got, want)
 			}

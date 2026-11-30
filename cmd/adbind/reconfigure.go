@@ -103,12 +103,16 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 	return generationFactory(template, options, infrastructure, owner, logDuration, logStats, statsInterval, "", nil, nil)
 }
 
-func resolveReloadLDAPController(ctx context.Context, host string) (dcrouter.DC, error) {
+func resolveReloadLDAPController(ctx context.Context, host string, resolver *dns.CachingResolver) (dcrouter.DC, error) {
 	var addresses []string
 	if address, err := netip.ParseAddr(host); err == nil {
 		addresses = []string{address.String()}
 	} else {
-		addresses, err = dns.GetResolver().LookupHost(ctx, host)
+		lookup := dns.LookupHostCachedContext
+		if resolver != nil {
+			lookup = resolver.LookupHost
+		}
+		addresses, err = lookup(ctx, host)
 		if err != nil {
 			return dcrouter.DC{}, fmt.Errorf("resolve reload LDAP host: %w", err)
 		}
@@ -152,7 +156,7 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 
 func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool), enumeration *identityquery.EnumerationAccounting) reconfigure.Prepare {
 	if options.KerberosOwner == nil {
-		options.KerberosOwner = krb5.NewOwnerWithPersistence(options.CacheWriter.State.Persistence())
+		options.KerberosOwner = krb5.NewOwnerWithPersistence(options.CacheWriter.State.Persistence(), options.Resolver)
 	}
 	template.KerberosOwner = options.KerberosOwner
 	setup := reloadGeneration{
@@ -177,6 +181,7 @@ type reloadGeneration struct {
 
 func (g reloadGeneration) ldapConfig(cfg *config.Config) ldapclient.Config {
 	ldapConfig := g.template
+	ldapConfig.Resolver = g.options.Resolver
 	ldapConfig.Dialer = nil
 	ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryDirectoryReadsEnabled()
 	ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN, ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = "", "", "", "", ""
@@ -227,7 +232,7 @@ func routeReloadLDAP(ctx context.Context, ldapConfig *ldapclient.Config, router 
 			return dc, nil
 		}
 	}
-	controller, err := resolveReloadLDAPController(ctx, ldaputil.ExtractHostFromURL(ldapConfig.Server))
+	controller, err := resolveReloadLDAPController(ctx, ldaputil.ExtractHostFromURL(ldapConfig.Server), ldapConfig.Resolver)
 	if err != nil {
 		return dcrouter.DC{}, err
 	}
@@ -249,8 +254,9 @@ func prepareReloadMachine(cfg *config.Config, ldapConfig *ldapclient.Config, gen
 	closeMachine := func() error { return nil }
 	if !ldapConfig.AllowAnonymousRootBind {
 		service, err := ldapConfig.KerberosOwner.NewMachineService(ldapConfig.CredentialBackend, krb5.Config{
-			Metrics: ldapConfig.Metrics,
-			Keytab:  ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
+			Metrics:  ldapConfig.Metrics,
+			Resolver: ldapConfig.Resolver,
+			Keytab:   ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
 			ServiceSPN: ldapConfig.KerberosServiceSPN, DNSDomain: ldapConfig.DNSDomain, Domain: ldapConfig.Domain,
 			DebugKrb5: ldapConfig.DebugKrb5, DebugKrb5Cache: ldapConfig.DebugKrb5Cache,
 			DebugGSSAPI: ldapConfig.DebugGSSAPI, DebugGSSAPISPNCandidates: ldapConfig.DebugGSSAPISPNCandidates,

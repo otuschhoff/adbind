@@ -91,7 +91,7 @@ func NewRouter() *Router { return newRouter("", false) }
 func newRouter(domain string, enabled bool) *Router {
 	return router.NewRouter(router.Options{
 		Domain: domain, Debug: enabled, Classify: ClassifyError,
-		Resolve: ResolveDCIPs, ProbeDNS: probeDNSCapability, Persist: PersistStateToPersistStore,
+		Resolve: ResolveDCIPs, Persist: PersistStateToPersistStore,
 		LogPrefix: domainLogPrefix, Log: func(level, format string, args ...any) {
 			switch level {
 			case "debug":

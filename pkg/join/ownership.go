@@ -232,7 +232,7 @@ func sameSPNOwner(entry, own *ldap.Entry) bool {
 
 func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {
 	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
-		Dialer: joinDirectoryDialer{},
+		Dialer: joinDirectoryDialer{resolver: opts.resolver}, Resolver: opts.resolver,
 		Server: ldapURL, DNSDomain: opts.Domain, BaseDN: baseDN, UseTLS: true,
 		TLSCAFile: opts.TLSCAPath, Protection: "tls", ProxySearch: true, Isolated: true,
 		KerberosKeytab: keytabPath, KerberosPrincipal: opts.ComputerPrincipal,

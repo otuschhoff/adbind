@@ -454,7 +454,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		return err
 	}
 	records := new(logging.RecordRegistry)
-	kerberos := krb5.NewOwnerWithPersistence(writer.State.Persistence())
+	kerberos := krb5.NewOwnerWithPersistence(writer.State.Persistence(), nil)
 	defer shutdownLegacyKerberos(kerberos)
 	ldapConfig := ldapclient.Config{
 		Metrics:                  metrics,
@@ -532,6 +532,8 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 	if err != nil {
 		return fmt.Errorf("start domain infrastructure: %w", err)
 	}
+	bootstrapOptions.Resolver = infrastructure.Resolver
+	ldapConfig.Resolver = infrastructure.Resolver
 	defer func() {
 		if infrastructureCloseErr := infrastructure.Close(); infrastructureCloseErr != nil {
 			logger.Warnf("Infrastructure drain failed: %v", infrastructureCloseErr)
@@ -595,7 +597,7 @@ func (opts *linuxCommandOptions) runLegacyWinbind(runCtx context.Context, cfg *c
 		}
 		defer stopLegacyObserver(logger, stop)
 	}
-	return runLegacyReconciliation(runCtx, cfg, logger, hostOwner, manager, source, stopSocket, errCh)
+	return runLegacyReconciliation(runCtx, cfg, logger, hostOwner, manager, source, stopSocket, errCh, ldapConfig.Resolver)
 }
 
 func (opts *linuxCommandOptions) logLegacyCacheDebugging(logger *logging.Logger) {
@@ -629,7 +631,7 @@ func stopLegacyObserver(logger *logging.Logger, stop func() error) {
 	}
 }
 
-func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, source reconfigure.Source, stopSocket func(), errCh <-chan error) error {
+func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger *logging.Logger, hostOwner *hostconfig.Manager, manager *reconfigure.Manager, source reconfigure.Source, stopSocket func(), errCh <-chan error, resolver *dns.CachingResolver) error {
 	reloadCtx, cancelReload := context.WithCancel(runCtx)
 	var reloadDone chan struct{}
 	defer func() {
@@ -645,7 +647,7 @@ func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger 
 		}
 		restoreLegacyHostConfiguration(ctx, hostOwner, logger, cfg.HostIntegration.SSH)
 	}()
-	if err := loadLegacyGeneration(runCtx, cfg, logger, manager, source); err != nil {
+	if err := loadLegacyGeneration(runCtx, cfg, logger, manager, source, resolver); err != nil {
 		return err
 	}
 	hup := make(chan os.Signal, 1)
@@ -697,9 +699,9 @@ func relayLegacyReloads(ctx context.Context, hup <-chan os.Signal, reload chan<-
 	}
 }
 
-func loadLegacyGeneration(runCtx context.Context, cfg *config.Config, logger *logging.Logger, manager *reconfigure.Manager, source reconfigure.Source) error {
+func loadLegacyGeneration(runCtx context.Context, cfg *config.Config, logger *logging.Logger, manager *reconfigure.Manager, source reconfigure.Source, resolver *dns.CachingResolver) error {
 	discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
-	if dcrouterDiscoverDomainContextErr := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain); dcrouterDiscoverDomainContextErr != nil {
+	if dcrouterDiscoverDomainContextErr := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain, resolver); dcrouterDiscoverDomainContextErr != nil {
 		logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", dcrouterDiscoverDomainContextErr)
 	}
 	cancelDiscovery()

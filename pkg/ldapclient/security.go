@@ -75,7 +75,7 @@ func machineServiceForBind(ctx context.Context, config Config) (*krb5.Service, f
 	}
 	owner := config.KerberosOwner
 	if owner == nil {
-		owner = krb5.NewOwnerWithPersistence(config.CacheWriter.State.Persistence())
+		owner = krb5.NewOwnerWithPersistence(config.CacheWriter.State.Persistence(), config.Resolver)
 	}
 	service, err := owner.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
 	if err != nil {
@@ -101,7 +101,7 @@ func (c *ADClient) prepareWarmupService(config Config) {
 	}
 	owner := config.KerberosOwner
 	if owner == nil {
-		owner = krb5.NewOwnerWithPersistence(config.CacheWriter.State.Persistence())
+		owner = krb5.NewOwnerWithPersistence(config.CacheWriter.State.Persistence(), config.Resolver)
 		c.ownsWarmupService = true
 	}
 	c.warmupService = owner.Service()

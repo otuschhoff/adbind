@@ -59,7 +59,7 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 		return dc, nil
 	}
 	logging.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
-	if dc, ok := lookupTrustedLDAPDC(ctx, domain); ok {
+	if dc, ok := lookupTrustedLDAPDC(ctx, domain, c.resolver); ok {
 		return dc, nil
 	}
 	select {
@@ -83,11 +83,11 @@ func offerTrustedLDAPDC(ready chan<- dcrouter.DC, dc *dcrouter.DC) {
 	}
 }
 
-func lookupTrustedLDAPDC(ctx context.Context, domain string) (dcrouter.DC, bool) {
-	if !dns.IsResolverInitialized() {
+func lookupTrustedLDAPDC(ctx context.Context, domain string, resolver *dns.CachingResolver) (dcrouter.DC, bool) {
+	if resolver == nil {
 		return dcrouter.DC{}, false
 	}
-	_, records, err := dns.GetResolver().LookupSRV(ctx, "_ldap._tcp.dc._msdcs."+domain+".")
+	_, records, err := resolver.LookupSRV(ctx, "_ldap._tcp.dc._msdcs."+domain+".")
 	if err != nil || len(records) == 0 {
 		return dcrouter.DC{}, false
 	}

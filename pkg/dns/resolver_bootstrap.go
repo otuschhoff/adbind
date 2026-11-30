@@ -3,7 +3,6 @@ package dns
 import (
 	"net"
 	"strings"
-	"sync"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -64,16 +63,6 @@ func bootstrapFallbackDNSServers(configured string) []string {
 	return []string{fallback}
 }
 
-// RefreshGlobalResolverDomainServersFromTopology reloads resolver domain-server tiers
-// from the current topology provider state. It is safe to call repeatedly.
-func RefreshGlobalResolverDomainServersFromTopology() {
-	current := initializedResolver()
-	if current == nil {
-		return
-	}
-	current.RefreshDomainServersFromTopology()
-}
-
 // RefreshDomainServersFromTopology reloads domain tiers from this resolver's provider.
 func (r *CachingResolver) RefreshDomainServersFromTopology() {
 	seedTierManagerFromTopology(r.tiers, r.topology)
@@ -94,65 +83,6 @@ func (r *CachingResolver) InvalidateDiscoveryRecords(queries, hosts []string) {
 		r.hostCache.Remove(strings.TrimSuffix(host, "."))
 		r.hostCache.Remove(strings.TrimSuffix(host, ".") + ".")
 	}
-}
-
-var sharedResolver struct {
-	mu      sync.RWMutex
-	current *CachingResolver
-	bound   *CachingResolver
-	init    sync.Once
-}
-
-// InitializeGlobalResolver sets up the singleton DNS resolver for the entire application.
-// This should be called exactly once during application startup with configuration.
-// Subsequent calls are safe (no-op) but only the first call's config is used.
-func InitializeGlobalResolver(opts ResolverOptions) {
-	sharedResolver.init.Do(func() {
-		current := newResolverWithOSLoader(opts, loadOSDNSServers)
-		sharedResolver.mu.Lock()
-		sharedResolver.current = current
-		sharedResolver.mu.Unlock()
-	})
-}
-
-// BindGlobalResolver selects the resolver for a managed runtime until it drains.
-// The compatibility singleton remains available to callers outside that runtime.
-func BindGlobalResolver(opts ResolverOptions) func() {
-	current := newResolverWithOSLoader(opts, loadOSDNSServers)
-	sharedResolver.mu.Lock()
-	sharedResolver.bound = current
-	sharedResolver.mu.Unlock()
-	return func() {
-		sharedResolver.mu.Lock()
-		if sharedResolver.bound == current {
-			sharedResolver.bound = nil
-		}
-		sharedResolver.mu.Unlock()
-	}
-}
-
-// GetResolver returns the singleton DNS resolver instance.
-// InitializeGlobalResolver must be called before first use.
-func GetResolver() *CachingResolver {
-	current := initializedResolver()
-	if current == nil {
-		panic("DNS resolver not initialized: call InitializeGlobalResolver() during startup")
-	}
-	return current
-}
-
-// IsResolverInitialized reports whether the process-wide resolver has been initialized.
-func IsResolverInitialized() bool {
-	return initializedResolver() != nil
-}
-
-func initializedResolver() *CachingResolver {
-	sharedResolver.mu.RLock()
-	defer sharedResolver.mu.RUnlock()
-	if sharedResolver.bound != nil {
-		return sharedResolver.bound
-	}
-	return sharedResolver.current
 }
 
 // GetServerTierManager returns the ServerTierManager from the resolver.

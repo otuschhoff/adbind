@@ -88,7 +88,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if configureCacheErr != nil {
 		return nil, fmt.Errorf("configure installed DNS cache limits: %w", configureCacheErr)
 	}
-	dns.InitializeGlobalResolver(dns.ResolverOptions{
+	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{
 		CacheLimits:          dnsLimits,
 		PrimaryDomain:        cfg.Domain.DNSDomain,
 		Topology:             dcrouter.DNSProvider(cfg.Domain.DNSDomain),
@@ -106,7 +106,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	if source == nil {
 		source = func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }
 	}
-	manager := newInstalledProxyManager(cfg, opts, logger)
+	manager := newInstalledProxyManager(cfg, opts, logger, resolver)
 	defer func() {
 		if err != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -150,7 +150,7 @@ func installedProxyConfig(cfg *config.Config) (*config.Config, config.WindowsSet
 	return cfg.WithLDAPTrust(trust), settings, nil
 }
 
-func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger) *reconfigure.Manager {
+func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger, resolver *dns.CachingResolver) *reconfigure.Manager {
 	first := true
 	writer := ldapcache.Writer{State: new(ldapcache.State), Health: new(persist.HealthTracker)}
 	var manager *reconfigure.Manager
@@ -161,7 +161,7 @@ func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger 
 			}
 		}
 		verify := opts.VerifyCredentials || !first
-		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify, writer)
+		prepared, prepareGenerationErr := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify, writer, resolver)
 		if prepareGenerationErr != nil {
 			return prepared, prepareGenerationErr
 		}
@@ -214,7 +214,7 @@ func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir s
 	return proxy, nil
 }
 
-func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool, writer ldapcache.Writer) (_ reconfigure.Candidate, err error) {
+func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool, writer ldapcache.Writer, resolver *dns.CachingResolver) (_ reconfigure.Candidate, err error) {
 	if credentialBackendErr := cfg.RequireCredentialBackend(); credentialBackendErr != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("check generation credential backend: %w", credentialBackendErr)
 	}
@@ -223,7 +223,7 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy generation settings: %w", err)
 	}
 	domainConfig, enabled := domain.BuildConfigFromApp(cfg, domain.BootstrapOptions{
-		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback, CacheWriter: writer,
+		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback, CacheWriter: writer, Resolver: resolver,
 	})
 	if !enabled {
 		return reconfigure.Candidate{}, errors.New("proxy requires a resolved machine principal and keytab")

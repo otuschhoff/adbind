@@ -122,19 +122,22 @@ func (s *ResolverService) terminal(err error) bool {
 
 // StartLocalResolverService starts UDP and TCP DNS listeners on localhost:53.
 // It returns a service only when both listeners start successfully.
-func StartLocalResolverService() (*ResolverService, error) {
-	return StartLocalResolverServiceWithAddr(defaultResolverServiceAddr)
+func StartLocalResolverService(resolver *CachingResolver) (*ResolverService, error) {
+	return StartLocalResolverServiceWithAddr(defaultResolverServiceAddr, resolver)
 }
 
 // StartLocalResolverServiceWithAddr starts UDP and TCP DNS listeners at the provided address.
 // It returns a service only when both listeners start successfully.
-func StartLocalResolverServiceWithAddr(addr string) (*ResolverService, error) {
-	return StartLocalResolverServiceWithLimits(addr, netutil.Limits{})
+func StartLocalResolverServiceWithAddr(addr string, resolver *CachingResolver) (*ResolverService, error) {
+	return StartLocalResolverServiceWithLimits(addr, netutil.Limits{}, resolver)
 }
 
 // StartLocalResolverServiceWithLimits starts the legacy UDP/TCP resolver with the supplied admission limits.
-func StartLocalResolverServiceWithLimits(addr string, limits netutil.Limits) (*ResolverService, error) {
-	return startResolverService(addr, limits, GetResolver())
+func StartLocalResolverServiceWithLimits(addr string, limits netutil.Limits, resolver *CachingResolver) (*ResolverService, error) {
+	if resolver == nil {
+		resolver = osResolver()
+	}
+	return startResolverService(addr, limits, resolver)
 }
 
 func startResolverService(addr string, limits netutil.Limits, resolver resolverLookups) (*ResolverService, error) {

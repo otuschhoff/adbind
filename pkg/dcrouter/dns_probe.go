@@ -9,36 +9,67 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-func probeDNSCapability(ctx context.Context, r *Router, host string, dc *DC) {
-	if dc == nil || len(dc.IPs) == 0 || dc.FQDN == "" {
+type hostResolver interface {
+	LookupHost(context.Context, string) ([]string, error)
+}
+
+// UpdateDomainSRV updates controller addresses and starts probes using the
+// caller's resolver, without storing it on the registry router.
+func UpdateDomainSRV(r *Router, records []*net.SRV, resolve func(string) ([]string, error), resolver hostResolver) {
+	known := dnsProbeBaseline(r)
+	r.UpdateDomainSRV(records, resolve)
+	probeNewDNSControllers(r, records, known, resolver)
+}
+
+func dnsProbeBaseline(r *Router) map[string]bool {
+	known := make(map[string]bool)
+	for _, entry := range r.State().DCs {
+		known[strings.ToLower(entry.DC.FQDN)] = len(entry.DC.IPs) > 0 || entry.LocalSite
+	}
+	return known
+}
+
+func probeNewDNSControllers(r *Router, records []*net.SRV, known map[string]bool, resolver hostResolver) {
+	if resolver == nil {
 		return
 	}
-	if !dns.IsResolverInitialized() {
-		logging.Debugf("%s DNS capability probe deferred: global resolver is not initialized", r.LogPrefix())
-		return
+	targets := make(map[string]bool, len(records))
+	for _, record := range records {
+		if record != nil {
+			targets[strings.ToLower(strings.TrimSuffix(record.Target, "."))] = true
+		}
 	}
-
-	debugEnabled := r.DebugEnabled()
-	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
-	result, _, shared := r.RoleCheck(ctx, key, func(work context.Context) (any, error) {
-		return dnsCapabilityMatches(work, r, dc, debugEnabled), nil
-	})
-
-	dnsCapable, _ := result.(bool)
-	if debugEnabled && shared {
-		logging.Debugf("%s Reused in-flight DNS role check for %s", r.LogPrefix(), host)
-	}
-	if dnsCapable {
-		r.MarkRole(host, DCRoleDNS)
-		logging.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.LogPrefix(), dc.FQDN)
+	for _, entry := range r.State().DCs {
+		dc := entry.DC
+		host := strings.ToLower(dc.FQDN)
+		if targets[host] && !known[host] && len(dc.IPs) != 0 {
+			// A detached waiter lets the router track and drain the keyed work.
+			go probeDNSCapability(r, dc, resolver)
+		}
 	}
 }
 
-func dnsCapabilityMatches(ctx context.Context, r *Router, dc *DC, debugEnabled bool) bool {
+func probeDNSCapability(r *Router, dc DC, resolver hostResolver) {
+	host := dc.FQDN
+	debugEnabled := r.DebugEnabled()
+	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
+	_, _, shared := r.RoleCheck(context.Background(), key, func(work context.Context) (any, error) {
+		if dnsCapabilityMatches(work, r, &dc, debugEnabled, resolver) && work.Err() == nil {
+			r.MarkRole(host, DCRoleDNS)
+			logging.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.LogPrefix(), dc.FQDN)
+		}
+		return nil, nil
+	})
+
+	if debugEnabled && shared {
+		logging.Debugf("%s Reused in-flight DNS role check for %s", r.LogPrefix(), host)
+	}
+}
+
+func dnsCapabilityMatches(ctx context.Context, r *Router, dc *DC, debugEnabled bool, resolver hostResolver) bool {
 	if debugEnabled {
 		logging.Debugf("%s Starting DNS capability test for %s (IPs: %v)", r.LogPrefix(), dc.FQDN, dc.IPs)
 	}
@@ -61,25 +92,24 @@ func dnsCapabilityMatches(ctx context.Context, r *Router, dc *DC, debugEnabled b
 		return false
 	}
 
-	singletonResolver := dns.GetResolver()
-	singletonCtx, singletonCancel := context.WithTimeout(ctx, 3*time.Second)
-	defer singletonCancel()
-	singletonAddrs, err := singletonResolver.LookupHost(singletonCtx, dc.FQDN)
+	resolverCtx, resolverCancel := context.WithTimeout(ctx, 3*time.Second)
+	defer resolverCancel()
+	resolverAddrs, err := resolver.LookupHost(resolverCtx, dc.FQDN)
 	if err != nil {
 		if debugEnabled {
-			logging.Debugf("%s DNS capability test failed for %s (singleton query): %v", r.LogPrefix(), dc.FQDN, err)
+			logging.Debugf("%s DNS capability test failed for %s (reference query): %v", r.LogPrefix(), dc.FQDN, err)
 		}
 		return false
 	}
 
 	for _, addr := range directAddrs {
-		if slices.Contains(singletonAddrs, addr) {
+		if slices.Contains(resolverAddrs, addr) {
 			return true
 		}
 	}
 	if debugEnabled {
-		logging.Debugf("%s DNS capability test inconclusive for %s - direct results %v != singleton results %v",
-			r.LogPrefix(), dc.FQDN, directAddrs, singletonAddrs)
+		logging.Debugf("%s DNS capability test inconclusive for %s - direct results %v != reference results %v",
+			r.LogPrefix(), dc.FQDN, directAddrs, resolverAddrs)
 	}
 	return false
 }

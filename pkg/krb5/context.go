@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/compat/kdc"
-	"github.com/otuschhoff/adbind/pkg/dns"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
 
@@ -37,7 +36,11 @@ func (o *Owner) NewContextService(ctx context.Context, cfg Config, kdcOverride s
 }
 
 func (o *Owner) newOwnedService(ctx context.Context, cancel context.CancelFunc, cfg Config, kdcOverride string) *Service {
-	service := newService(o.topology, o.stores)
+	topology := o.topology
+	if cfg.Resolver != nil {
+		topology.resolver = cfg.Resolver
+	}
+	service := newService(topology, o.stores)
 	service.operationCtx, service.operationCancel, service.kdcOverride = ctx, cancel, kdcOverride
 	service.Prepare(cfg)
 	return service
@@ -153,10 +156,10 @@ func (t topology) kdcCandidates(ctx context.Context, realm, override string) ([]
 	if len(candidates) > 0 {
 		return candidates, nil
 	}
-	if !dns.IsResolverInitialized() {
+	if t.resolver == nil {
 		return nil, fmt.Errorf("no KDC available for %s", realm)
 	}
-	_, records, err := dns.GetResolver().LookupSRV(ctx, "_kerberos._tcp."+domain+".")
+	_, records, err := t.resolver.LookupSRV(ctx, "_kerberos._tcp."+domain+".")
 	if err != nil {
 		return nil, fmt.Errorf("look up Kerberos KDCs in DNS: %w", err)
 	}

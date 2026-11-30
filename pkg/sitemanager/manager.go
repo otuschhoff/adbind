@@ -15,31 +15,23 @@ func GetDomainSite(dnsDomain string) string {
 
 // UpdateRouterSite discovers site-scoped DCs and adds them to the router.
 // The site is determined by the domain's site preference.
-// The resolver callbacks are retained for compatibility and are not called.
-func UpdateRouterSite(
-	dnsDomain string,
-	router *dcrouter.Router,
-	_ func(string) ([]string, error),
-	_ func(string) []string,
-) {
-	dcrouter.UpdateRouterSite(dnsDomain, router)
+func UpdateRouterSite(dnsDomain string, router *dcrouter.Router, resolver dcrouter.DiscoveryResolver) {
+	dcrouter.UpdateRouterSite(dnsDomain, router, resolver)
 }
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
-// The DNS server list and resolver callback are ignored.
-func SetDomainSitePreference(domain string, site string, _ []string, _ func(string) []string) {
-	dcrouter.SetDomainSitePreference(domain, site)
+func SetDomainSitePreference(domain string, site string, resolver dcrouter.DiscoveryResolver) {
+	dcrouter.SetDomainSitePreference(domain, site, resolver)
 }
 
 // SetDomainSitePreferenceWithMatchedIP records the client site name and matched local IP.
-func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string) {
-	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP)
+func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string, resolver dcrouter.DiscoveryResolver) {
+	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP, resolver)
 }
 
 // UpdateSiteDNSServersFromSRV discovers DNS servers for a site and caches them.
-// The DNS server list and resolver callback are ignored.
-func UpdateSiteDNSServersFromSRV(dnsDomain string, site string, _ []string, _ func(string) []string) {
-	dcrouter.UpdateSiteDNSServersFromSRV(dnsDomain, site)
+func UpdateSiteDNSServersFromSRV(dnsDomain string, site string, resolver dcrouter.DiscoveryResolver) {
+	dcrouter.UpdateSiteDNSServersFromSRV(dnsDomain, site, resolver)
 }
 
 // GetSiteDNSServers returns the known DNS servers for a site.

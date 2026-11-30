@@ -109,7 +109,7 @@ type linuxEngine struct {
 	restore           func() error
 	stores            *persist.Owner
 	releaseTopology   func()
-	releaseDNS        func()
+	resolver          *dns.CachingResolver
 	persistenceHealth *persist.HealthTracker
 	ldapCache         *ldapcache.State
 	records           logging.RecordRegistry
@@ -287,7 +287,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 	if limitsErr != nil {
 		return fmt.Errorf("configure Linux DNS cache limits: %w", limitsErr)
 	}
-	engine.releaseDNS = dns.BindGlobalResolver(dns.ResolverOptions{
+	engine.resolver = dns.NewResolverWithOptions(dns.ResolverOptions{
 		Metrics:              engine.metrics,
 		Persistence:          engine.stores,
 		CacheLimits:          dnsLimits,
@@ -297,7 +297,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 	})
 	engine.releaseTopology = dcrouter.BindPersistence(engine.stores)
-	if dcrouterRestoreStateFromPersistErr := dcrouter.RestoreStateFromPersist(engine.stores); dcrouterRestoreStateFromPersistErr != nil {
+	if dcrouterRestoreStateFromPersistErr := dcrouter.RestoreStateFromPersist(engine.stores, engine.resolver); dcrouterRestoreStateFromPersistErr != nil {
 		return fmt.Errorf("restore instance topology: %w", dcrouterRestoreStateFromPersistErr)
 	}
 	if opts.FlushLDAP {
@@ -671,7 +671,7 @@ func (engine *linuxEngine) watchGenerations(cfg *config.Config, opts linuxRuntim
 	go func() {
 		defer close(engine.watchDone)
 		discovery, cancel := context.WithTimeout(engine.ctx, cfg.ServiceLimits.WithDefaults().RequestTimeout)
-		if err := dcrouter.DiscoverDomainContext(discovery, cfg.Domain.DNSDomain); err != nil && engine.ctx.Err() == nil {
+		if err := dcrouter.DiscoverDomainContext(discovery, cfg.Domain.DNSDomain, engine.resolver); err != nil && engine.ctx.Err() == nil {
 			engine.logger.Warn("Domain discovery unavailable; local listeners remain running with degraded readiness")
 		}
 		cancel()
@@ -1066,9 +1066,6 @@ func (engine *linuxEngine) releaseOwnership(ctx context.Context) {
 	}
 	if engine.releaseTopology != nil {
 		engine.releaseTopology()
-	}
-	if engine.releaseDNS != nil {
-		engine.releaseDNS()
 	}
 	if engine.stores != nil {
 		engine.closeErr = errors.Join(engine.closeErr, engine.stores.Close())

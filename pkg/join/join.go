@@ -86,7 +86,7 @@ type joinOperationDependencies struct {
 // Run joins a host using the supplied administrative credentials and publishes owned machine artifacts.
 func Run(ctx context.Context, opts Options) (*Result, error) {
 	return runJoinOperation(ctx, opts, joinOperationDependencies{
-		dcrouter.DiscoverDomainContext, krb5.BuildDirectKrb5ConfFromTopology,
+		nil, krb5.BuildDirectKrb5ConfFromTopology,
 		verifyCandidateTGT, verifyProtectedComputerIdentity, beginJoinTransaction,
 	})
 }
@@ -118,7 +118,7 @@ func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperat
 	verbosef(opts.Verbose, "using LDAP server url=%s host=%s", ldapURL, ldapHost)
 	tx.record.LDAPServer = ldapURL
 
-	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath)
+	conn, err := connectAdminLDAPWithResolver(ctx, ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath, resolved.resolver)
 	if err != nil {
 		return nil, err
 	}
@@ -234,8 +234,16 @@ func prepareJoinOptions(ctx context.Context, opts Options) (*resolvedOptions, st
 
 func discoverJoinServer(ctx context.Context, resolved *resolvedOptions, dependencies joinOperationDependencies) (string, string, error) {
 	dcrouter.SetPrimaryDomain(resolved.Domain)
-	ensureGlobalDNSResolver(resolved.Domain)
-	if discoverErr := dependencies.discover(ctx, resolved.Domain); discoverErr != nil {
+	if resolved.resolver == nil {
+		resolved.resolver = newJoinResolver(resolved.Domain)
+	}
+	discover := dependencies.discover
+	if discover == nil {
+		discover = func(ctx context.Context, domain string) error {
+			return dcrouter.DiscoverDomainContext(ctx, domain, resolved.resolver)
+		}
+	}
+	if discoverErr := discover(ctx, resolved.Domain); discoverErr != nil {
 		return "", "", fmt.Errorf("discover domain %s: %w", resolved.Domain, discoverErr)
 	}
 	return chooseLDAPServer(resolved.Domain, resolved.LDAPServer)
@@ -429,6 +437,7 @@ type resolvedOptions struct {
 	KeytabPrincipals  []string
 	Verbose           bool
 	ownedObject       *ldap.Entry
+	resolver          *dns.CachingResolver
 }
 
 func stageCurrentMachineKeytab(path string) (string, error) {
@@ -486,7 +495,7 @@ func resolveOptionsContext(ctx context.Context, opts Options, readHostname func(
 		return nil, err
 	}
 
-	domain, err = resolveJoinDomain(ctx, hostname, domain)
+	domain, resolver, err := resolveJoinDomain(ctx, hostname, domain)
 	if err != nil {
 		return nil, err
 	}
@@ -543,26 +552,29 @@ func resolveOptionsContext(ctx context.Context, opts Options, readHostname func(
 		HostSPNs:          buildComputerSPNs(computerShort, fqdn),
 		KeytabPrincipals:  buildKeytabPrincipals(computerShort, fqdn),
 		Verbose:           opts.Verbose,
+		resolver:          resolver,
 	}, nil
 }
 
-func resolveJoinDomain(ctx context.Context, hostname, domain string) (string, error) {
+func resolveJoinDomain(ctx context.Context, hostname, domain string) (string, *dns.CachingResolver, error) {
+	var resolver *dns.CachingResolver
 	if domain == "" {
 		domain = detectDomainFromHostname(hostname)
 	}
 	if domain == "" {
-		domain = detectDomainFromReverseDNSContext(ctx)
+		resolver = newJoinResolver("")
+		domain = detectDomainFromReverseDNSContext(ctx, resolver)
 	}
 	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("discover join domain: %w", err)
+		return "", nil, fmt.Errorf("discover join domain: %w", err)
 	}
 	if domain == "" {
-		return "", fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
+		return "", nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
 	}
 	if err := validateHostname(domain); err != nil {
-		return "", fmt.Errorf("AD DNS domain: %w", err)
+		return "", nil, fmt.Errorf("AD DNS domain: %w", err)
 	}
-	return domain, nil
+	return domain, resolver, nil
 }
 
 func chooseLDAPServer(domain string, configured string) (string, string, error) {
@@ -610,12 +622,16 @@ func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, passwo
 	return connectAdminLDAPContext(context.Background(), ldapURL, serverHost, bindUser, password, tlsCAPath)
 }
 
-func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (_ *ldap.Conn, resultErr error) {
+func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
+	return connectAdminLDAPWithResolver(ctx, ldapURL, serverHost, bindUser, password, tlsCAPath, nil)
+}
+
+func connectAdminLDAPWithResolver(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string, resolver *dns.CachingResolver) (_ *ldap.Conn, resultErr error) {
 	tlsConfig, err := buildLDAPTLSConfig(serverHost, tlsCAPath)
 	if err != nil {
 		return nil, err
 	}
-	conn, _, err := ldaptransport.DialAdministrative(ctx, ldapURL, tlsConfig, joinDirectoryDialer{})
+	conn, _, err := ldaptransport.DialAdministrative(ctx, ldapURL, tlsConfig, joinDirectoryDialer{resolver: resolver})
 	if err != nil {
 		return nil, fmt.Errorf("connect protected LDAP %s: %w", ldapURL, err)
 	}
@@ -1056,7 +1072,7 @@ func detectDomainFromHostname(hostname string) string {
 	return normalizeDomain(strings.Join(parts[1:], "."))
 }
 
-func detectDomainFromReverseDNSContext(ctx context.Context) string {
+func detectDomainFromReverseDNSContext(ctx context.Context, resolver *dns.CachingResolver) string {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return ""
@@ -1066,8 +1082,7 @@ func detectDomainFromReverseDNSContext(ctx context.Context) string {
 		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() || ipNet.IP.To4() == nil {
 			continue
 		}
-		ensureGlobalDNSResolver("")
-		names, err := dns.GetResolver().LookupAddr(ctx, ipNet.IP.String())
+		names, err := resolver.LookupAddr(ctx, ipNet.IP.String())
 		if err != nil || len(names) == 0 {
 			continue
 		}
@@ -1217,8 +1232,8 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) (retErr err
 	return syncJoinDirectory(dir)
 }
 
-func ensureGlobalDNSResolver(primaryDomain string) {
-	dns.InitializeGlobalResolver(dns.ResolverOptions{
+func newJoinResolver(primaryDomain string) *dns.CachingResolver {
+	return dns.NewResolverWithOptions(dns.ResolverOptions{
 		NegativeTTL:   60 * time.Minute,
 		FallbackWait:  20 * time.Millisecond,
 		PrimaryDomain: primaryDomain,

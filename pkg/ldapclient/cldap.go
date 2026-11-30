@@ -34,7 +34,24 @@ func CLDAPPing(dcAddr, clientAddr string) (*NetlogonResponse, error) {
 // site selection uses the UDP source address, not an asserted filter value.
 // This unauthenticated discovery response is not an identity or trust proof.
 func CLDAPPingContext(ctx context.Context, dcAddr, clientAddr string) (*NetlogonResponse, error) {
-	return cldapPing(ctx, dcAddr, clientAddr, dns.LookupHostCachedContext, nil)
+	return CLDAPPingWithResolver(ctx, dcAddr, clientAddr, nil)
+}
+
+// CLDAPPingWithResolver uses the caller's resolver, or standalone OS DNS if nil.
+func CLDAPPingWithResolver(ctx context.Context, dcAddr, clientAddr string, resolver *dns.CachingResolver) (*NetlogonResponse, error) {
+	lookup := dns.LookupHostCachedContext
+	if resolver != nil {
+		lookup = func(parent context.Context, host string) ([]string, error) {
+			lookupCtx, cancel := context.WithTimeout(parent, dns.LookupTimeout)
+			defer cancel()
+			addresses, err := resolver.LookupHost(lookupCtx, host)
+			if err != nil {
+				return addresses, fmt.Errorf("look up cached host: %w", err)
+			}
+			return addresses, nil
+		}
+	}
+	return cldapPing(ctx, dcAddr, clientAddr, lookup, nil)
 }
 
 func cldapPing(ctx context.Context, dcAddr, clientAddr string,
@@ -76,7 +93,7 @@ func (c *ADClient) GetClientSiteViaCLDAPContext(ctx context.Context, dcAddr, cli
 	if dcAddr == "" {
 		return "", errors.New("no DC address available for CLDAP query")
 	}
-	response, err := CLDAPPingContext(ctx, dcAddr, clientAddr)
+	response, err := CLDAPPingWithResolver(ctx, dcAddr, clientAddr, c.resolver)
 	if err != nil {
 		return "", err
 	}
