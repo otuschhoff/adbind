@@ -10,9 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/directory"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -34,18 +37,8 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory verification returned no root DSE")}
 	}
 	base := domaininfo.DomainToBaseDN(owner.options.Domain)
-	dn, err := ldap.ParseDN(base)
-	if err != nil {
-		return fmt.Errorf("parse expected SSPI directory naming context: %w", err)
-	}
-	namingContexts := root.GetEqualFoldAttributeValues(schema.RootDSEDefaultNamingContext)
-	hosts := root.GetEqualFoldAttributeValues(schema.RootDSEDNSHostName)
-	if root.DN != "" || len(namingContexts) != 1 || len(hosts) != 1 || len(namingContexts[0]) > 2048 || !strings.EqualFold(hosts[0], owner.options.DC) {
-		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI root DSE did not confirm the pinned DC and domain")}
-	}
-	actualDN, err := ldap.ParseDN(namingContexts[0])
-	if err != nil || !dn.EqualFold(actualDN) {
-		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory naming context differs from machine authority")}
+	if err := confirmRootDSE(root, base, owner.options.DC); err != nil {
+		return err
 	}
 	result, err := searchDirectory(bounded, conn, owner.options.DC, machineAccountSearch(base, owner.identity.Computer))
 	if err != nil {
@@ -59,6 +52,63 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 		return fmt.Errorf("finish verifying SSPI directory identity: %w", err)
 	}
 	return nil
+}
+
+func confirmRootDSE(root *ldap.Entry, base, dc string) error {
+	expected, err := ldap.ParseDN(base)
+	if err != nil {
+		return fmt.Errorf("parse expected SSPI directory naming context: %w", err)
+	}
+	// A case-fold match against the validated ASCII pin cannot have more
+	// runes than the pin. Bound the raw value before the SDK copies it.
+	metadata, err := decodeRootDSEProof(root, utf8.UTFMax*len(dc))
+	if err != nil {
+		return &ldaptransport.ProtectionError{Host: dc, Err: fmt.Errorf("decode SSPI root DSE proof: %w", err)}
+	}
+	if !strings.EqualFold(metadata.DNSHostName, dc) {
+		return &ldaptransport.ProtectionError{
+			Host: dc, Err: errors.New("SSPI root DSE did not confirm the pinned DC and domain"),
+		}
+	}
+	actual, err := ldap.ParseDN(metadata.DefaultNamingContext)
+	if err != nil || !expected.EqualFold(actual) {
+		return &ldaptransport.ProtectionError{
+			Host: dc, Err: errors.New("SSPI directory naming context differs from machine authority"),
+		}
+	}
+	return nil
+}
+
+// searchDirectory has already checked attribute bounds and block uniqueness.
+func decodeRootDSEProof(root *ldap.Entry, maxHostBytes int) (directory.RootDSEMetadata, error) {
+	const maxContextBytes = 2048
+	const projectedAttributes = 2
+	projected := adldap.Entry{DN: root.DN, Attributes: make([]adldap.Attribute, 0, projectedAttributes)}
+	for _, attribute := range root.Attributes {
+		// Pass only the exact attributes requested on this socket. Optioned
+		// variants and unsolicited attributes were never part of SSPI proof.
+		var limit int
+		switch {
+		case strings.EqualFold(attribute.Name, schema.RootDSEDefaultNamingContext):
+			limit = maxContextBytes
+		case strings.EqualFold(attribute.Name, schema.RootDSEDNSHostName):
+			limit = maxHostBytes
+		default:
+			continue
+		}
+		values := attribute.ByteValues
+		for _, value := range values {
+			if len(value) > limit {
+				return directory.RootDSEMetadata{}, errors.New("SSPI root DSE identity value exceeds its bound")
+			}
+		}
+		projected.Attributes = append(projected.Attributes, adldap.Attribute{Name: attribute.Name, Values: values})
+	}
+	metadata, err := directory.DecodeRootDSE(&projected)
+	if err != nil {
+		return directory.RootDSEMetadata{}, fmt.Errorf("decode projected attributes: %w", err)
+	}
+	return metadata, nil
 }
 
 func searchDirectory(ctx context.Context, conn *ldap.Conn, dc string, request *ldap.SearchRequest) (*ldap.Entry, error) {

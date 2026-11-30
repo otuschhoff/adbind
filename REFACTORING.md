@@ -478,6 +478,52 @@ Rollback: revert this commit. No daemon adopter, live AD test, native Windows
 execution, or public SDK release was part of this unit. RP4 still requires
 adapter-specific parity and separate authorization if publication is needed.
 
+#### RP4 SSPI RootDSE adoption receipt
+
+The operator authorized publishing the qualified RP3 commit and migrating
+only the [SSPI adapter](pkg/sspimachine/directory.go). The annotated
+`ad/v0.10.0` tag (`47157da603df103f8e4818df675ef3bee8d37b98`) was pushed
+and verified at `5bf17f6254cc553810904c8cd938b969253b8b70`. Fresh module
+retrieval required authenticated Git access to the private repository; the
+anonymous Go proxy returned 404. The retrieved module and manifest sums were
+`h1:dAqXOjfBZyS/lsoxBKiDpwUvifsXIF05FGeBWS2/LAY=` and
+`h1:tVS2wapcIFFFBB52TuqEDywK+uF1hga1WgAUTWbsmpI=`, respectively.
+
+The adapter passes the two exact-name attributes and the original entry DN
+from its existing search to `directory.DecodeRootDSE`. It does not call
+`ReadRootDSE`, whose projection and limits differ. The adapter still owns
+the socket, search and cancellation policy, the 2048-byte naming-context
+limit, endpoint/domain comparison, and subsequent machine-account proof.
+Optioned siblings and unsolicited attributes do not enter the proof.
+Missing or malformed identity evidence remains a `ProtectionError` for
+the pinned DC; decoder failures now carry the SDK's typed cause when
+available. Search failures retain their existing handling.
+
+Identical protected fixtures passed eight shuffled race runs on both old
+and new paths. They check one dial, the exact RootDSE projection and limits,
+and the unchanged critical domain-scope control on the subsequent machine
+search. They cover equivalent DN and host spelling, the 2048/2049-byte
+boundary, wrong or ambiguous identity, and socket retirement without a
+machine search on RootDSE rejection. The successful cases exercise both
+TLS and GSS sealing with a synthetic provider.
+
+The root manifest pins `v0.10.0` and retains the existing checkout-only
+replacement for offline monorepo CI. In a separate checkout with that
+replacement removed, `GOWORK=off`, and the freshly downloaded module,
+`go mod verify` and module resolution confirmed `v0.10.0` with no replacement.
+Independent public API fixtures, adapter race tests, Linux and Windows amd64
+daemon builds, and Windows adapter test compilation passed. The verified sums
+are recorded here because checkout `go mod tidy` does not retain sums for the
+locally replaced module. Scoped vet, Linux/Windows diff lint, release-package
+tests, and the library contract tests excluding the existing DNS surface
+failure passed. The broader short suite remained red: failures in
+`cmd/krbdiag`, `pkg/automount`, `pkg/config`, `pkg/hostconfig`, `pkg/ldapcert`,
+`pkg/ldapclient`, and `pkg/logging` reproduced on the pre-adoption baseline.
+
+Rollback: revert the adapter/dependency commit; do not move the tag. No
+branch was pushed, and no deployment, native Windows execution, live AD
+testing, or change to enrollment, DNS, mutation, or opsctl was performed.
+
 ### RP5–RP6: Deliver measured allocation reductions
 
 - **RP5:** start in `pkg/domain` with one profile-supported change, such as
