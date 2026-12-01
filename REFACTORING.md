@@ -1085,9 +1085,10 @@ protection error types and sentinels from [`ad/ldap`](ad/ldap). These
 are the same underlying types and error values. With the daemon pin at
 `ad/v0.11.0` (`0d4bec25`), file-backed startup and supplied-PEM reload
 also use the public SDK constructors. The adapter retains the daemon's warning
-callbacks and error context. Raw dialing, binding, frame handling, and
-standalone policy validation still use the transport bridge; the daemon
-has not adopted the SDK session owner.
+callbacks and error context. On the candidate SDK, standalone policy
+validation uses `ad/ldap.ValidateTrustPolicy` without loading trust or
+dialing. Raw dialing, binding, and frame handling still use the transport
+bridge; the daemon has not adopted the SDK session owner.
 
 The daemon's shared-work coalescer now lives in `pkg/netutil`; domain
 refresh and the LDAP proxy cache no longer use `ad/compat/flight`.

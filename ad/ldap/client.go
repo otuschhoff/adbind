@@ -62,6 +62,12 @@ type (
 	Dialer = transport.Dialer
 )
 
+// ValidateTrustPolicy checks protection and revocation modes without reading
+// certificate files, consulting the host trust store, or opening a connection.
+func ValidateTrustPolicy(policy TrustPolicy) error {
+	return transport.ValidatePolicy(policy) //nolint:wrapcheck // Preserve the typed protection error.
+}
+
 // NewTrust loads a trust snapshot separately from the no-I/O client constructor.
 func NewTrust(policy TrustPolicy) (*Trust, error) {
 	return transport.NewTrust(policy) //nolint:wrapcheck // Preserve the underlying trust error.
