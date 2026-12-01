@@ -107,7 +107,7 @@ func (locator *Locator) resolve(ctx context.Context, endpoints []Endpoint) ([]En
 	for _, endpoint := range endpoints {
 		hosts = append(hosts, endpoint.FQDN)
 	}
-	resolved := route.ResolveHosts(ctx, hosts, locator.resolver.LookupHost)
+	resolved := ResolveHosts(ctx, hosts, locator.resolver.LookupHost)
 	var issues []Issue
 	result := make([]Endpoint, 0, len(endpoints))
 	var failures []error

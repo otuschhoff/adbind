@@ -119,7 +119,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 		r.mu.Unlock()
 		return
 	}
-	kind := r.classify(err)
+	kind := ClassifyError(err)
 	if kind == FailureProtection {
 		r.protectionRevision++
 	}
@@ -135,7 +135,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 		return
 	}
 	reachable := kind == FailureNotFound || kind == FailureCredentials || kind == FailureAuthorization
-	if err != nil && !r.retryable(err) && kind != FailureProtection && !reachable {
+	if err != nil && !retryableFailure(kind) && kind != FailureProtection && !reachable {
 		r.mu.Unlock()
 		return
 	}
@@ -147,15 +147,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 	}
 	r.healthRevision++
 	state.Revision = r.healthRevision
-	snap := state.HealthSnapshot
-	callbacks := make([]func(HealthSnapshot), 0, len(r.healthHooks))
-	for _, callback := range r.healthHooks {
-		callbacks = append(callbacks, callback)
-	}
 	r.mu.Unlock()
-	for _, callback := range callbacks {
-		callback(snap)
-	}
 }
 
 func (r *Router) applyHealthOutcomeLocked(state *endpointHealth, err error, kind FailureKind, reachable bool) bool {
@@ -179,7 +171,7 @@ func (r *Router) applyHealthOutcomeLocked(state *endpointHealth, err error, kind
 			state.Status = HealthDegraded
 			state.NextProbe = state.At
 		}
-	case r.retryable(err):
+	case retryableFailure(kind):
 		r.applyHealthBackoffLocked(state, kind)
 	default:
 		return false
@@ -222,97 +214,6 @@ func (r *Router) Health(host string, role DCRole) HealthSnapshot {
 	return HealthSnapshot{Host: host, Role: role, Status: HealthUnknown}
 }
 
-// ServiceHealth aggregates all observed endpoints for the role.
-func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.pruneHealthLocked()
-	var states []*endpointHealth
-	for _, state := range r.health {
-		if state.Role == role {
-			states = append(states, state)
-		}
-	}
-	return r.aggregateHealthLocked(role, states)
-}
-
-// RouteHealth excludes bootstrap/retired endpoints from current route health
-// and coalesces hostname/IP observations using the most recent applied outcome.
-func (r *Router) RouteHealth(role DCRole) HealthSnapshot {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.pruneHealthLocked()
-	var states []*endpointHealth
-	for host, entry := range r.entries {
-		if !entry.dc.HasRole(role) {
-			continue
-		}
-		state := r.health[healthKey{host, role}]
-		for _, address := range entry.dc.IPs {
-			alias := r.health[healthKey{address.String(), role}]
-			if alias != nil && (state == nil || alias.Revision > state.Revision) {
-				state = alias
-			}
-		}
-		if state != nil {
-			states = append(states, state)
-		}
-	}
-	return r.aggregateHealthLocked(role, states)
-}
-
-func (r *Router) aggregateHealthLocked(role DCRole, states []*endpointHealth) HealthSnapshot {
-	snapshot := HealthSnapshot{Role: role, Status: HealthUnknown, Generation: r.healthGeneration, Revision: r.healthRevision}
-	healthy, degraded, failed := 0, 0, 0
-	for _, state := range states {
-		if state.At.After(snapshot.At) {
-			snapshot.At = state.At
-		}
-		if !state.NextProbe.IsZero() && (snapshot.NextProbe.IsZero() || state.NextProbe.Before(snapshot.NextProbe)) {
-			snapshot.NextProbe = state.NextProbe
-		}
-		switch state.Status {
-		case HealthHealthy:
-			healthy++
-		case HealthDegraded:
-			degraded++
-		case HealthUnavailable:
-			failed++
-			snapshot.Reason = state.Reason
-		case HealthUnknown, HealthStopped:
-			// Neither status contributes to the aggregate outcome counts.
-		}
-	}
-	switch {
-	case healthy > 0 && failed == 0 && degraded == 0:
-		snapshot.Status = HealthHealthy
-	case healthy > 0 || degraded > 0:
-		snapshot.Status = HealthDegraded
-	case failed > 0:
-		snapshot.Status = HealthUnavailable
-	}
-	if r.healthStopped {
-		snapshot.Status = HealthStopped
-	}
-	return snapshot
-}
-
-// OnHealth registers an observer and returns a function to unsubscribe it.
-func (r *Router) OnHealth(callback func(HealthSnapshot)) func() {
-	if callback == nil {
-		return func() {}
-	}
-	r.mu.Lock()
-	if r.healthHooks == nil {
-		r.healthHooks = make(map[uint64]func(HealthSnapshot))
-	}
-	r.nextWatcherID++
-	id := r.nextWatcherID
-	r.healthHooks[id] = callback
-	r.mu.Unlock()
-	return func() { r.mu.Lock(); delete(r.healthHooks, id); r.mu.Unlock() }
-}
-
 func (r *Router) invalidateHealthLocked(host string) {
 	for key := range r.health {
 		if key.host != host {
@@ -336,29 +237,6 @@ func (r *Router) healthOwnersLocked() map[string]DCRole {
 	return owners
 }
 
-// A shared address retains evidence while any current route owns its role.
-func (r *Router) retireHealthLocked(retired []DC) {
-	if len(retired) == 0 || len(r.health) == 0 {
-		return
-	}
-	owners := r.healthOwnersLocked()
-	candidates := make(map[string]bool)
-	for _, dc := range retired {
-		candidates[strings.ToLower(dc.FQDN)] = true
-		for _, address := range dc.IPs {
-			candidates[address.String()] = true
-		}
-	}
-	for key := range r.health {
-		if candidates[key.host] && owners[key.host]&key.role == 0 {
-			r.healthRevision++
-			r.healthGeneration++
-			r.healthRetired++
-			delete(r.health, key)
-		}
-	}
-}
-
 // Bootstrap observations have no topology owner. On health activity, sweep at
 // the existing stale-health interval; idle routers need no background timer.
 func (r *Router) pruneHealthLocked() {
@@ -376,18 +254,4 @@ func (r *Router) pruneHealthLocked() {
 			delete(r.health, key)
 		}
 	}
-}
-
-// HealthCapacity reports current ownership and process-lifetime pruning counts.
-func (r *Router) HealthCapacity() (records, unrouted int, retired, expired uint64) { //nolint:nonamedreturns // Preserve the named results in the exported declaration.
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.pruneHealthLocked()
-	owners := r.healthOwnersLocked()
-	for key := range r.health {
-		if owners[key.host]&key.role == 0 {
-			unrouted++
-		}
-	}
-	return len(r.health), unrouted, r.healthRetired, r.healthExpired
 }
