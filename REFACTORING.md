@@ -1054,6 +1054,25 @@ ownership or response representation. Both implementations use the public
 SDK malformed-response and referral sentinel identities. SDK read profiles
 and controlled mutations remain SDK-owned.
 
+The SSPI daemon gate encodes its own TLS endpoint channel binding. Native
+CFX validation is still owned and tested by the SDK code that validates
+Windows records. The remaining `ad/compat/sspi` import is Windows-only:
+the daemon gate needs the native context owner, negotiated attributes,
+per-record sequence and confidentiality calls, and typed status extraction.
+The supported SDK LDAP binder does not expose that session interface.
+
+`ad/compat/ldaptransport` remains behind `pkg/ldaptransport`. Callers need
+the raw verified socket or `*ldap.Conn`, injected loop checks, session
+ownership, and distinct proxy and provisioning frame rules. The SDK's
+high-level client supplies none of those raw session contracts. Its
+private dial and frame implementations also host mutation tracking;
+copying those implementations wholesale is not a retirement path.
+
+`DecodeMachineAccount` was not adopted. Besides the optioned-attribute
+difference above, the SDK rejects control characters in SAM and DN text
+before decoding; the daemon's identity checks do not impose the same
+contract. The same-socket directory proof is unchanged.
+
 The daemon's keytab principal matching, parsing, and selection use
 [`ad/kerberos/keytab`](ad/kerberos/keytab) from the existing SDK pin. The
 daemon wrappers retain their types and error context. The daemon owns
