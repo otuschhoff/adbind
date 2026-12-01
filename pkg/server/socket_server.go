@@ -162,22 +162,27 @@ func closeSocketConnection(appLogger *logging.Logger, conn net.Conn) {
 	}
 }
 
+// readWinbindFrame may borrow reader storage until the next reader call.
+// The decoder copies frame-backed fields before probing for sideband.
 func readWinbindFrame(appLogger *logging.Logger, reader *bufio.Reader) []byte {
-	var header [4]byte
-	if _, err := io.ReadFull(reader, header[:]); err != nil {
+	const headerSize = 4
+	header, err := reader.Peek(headerSize)
+	if err != nil {
+		if len(header) > 0 && errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
 		if !errors.Is(err, io.EOF) {
 			appLogger.Infof("Error reading length: %v", err)
 		}
 		return nil
 	}
-	length := binary.LittleEndian.Uint32(header[:])
-	if length < 4 || length > 1<<20 {
+	length := binary.LittleEndian.Uint32(header)
+	if length < headerSize || length > protocol.WinbindMaxExtraData {
 		appLogger.Infof("Invalid request length: %d", length)
 		return nil
 	}
-	data := make([]byte, length)
-	copy(data, header[:])
-	if _, err := io.ReadFull(reader, data[4:]); err != nil {
+	data, err := readWinbindFixedFrame(reader, int(length), header)
+	if err != nil {
 		appLogger.Infof("Error reading request data: %v", err)
 		return nil
 	}
@@ -192,11 +197,32 @@ func readWinbindFrame(appLogger *logging.Logger, reader *bufio.Reader) []byte {
 	if extraLen == 0 {
 		return data
 	}
-	extra := make([]byte, extraLen)
-	if _, err := io.ReadFull(reader, extra); err != nil {
+	frame := make([]byte, length+extraLen)
+	copy(frame, data)
+	if _, err := io.ReadFull(reader, frame[length:]); err != nil {
 		return nil
 	}
-	return append(data, extra...)
+	return frame
+}
+
+func readWinbindFixedFrame(reader *bufio.Reader, size int, header []byte) ([]byte, error) {
+	if size <= reader.Size() {
+		data, err := reader.Peek(size)
+		if err != nil {
+			if len(data) > len(header) && errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+		// Successful Peek guarantees Discard does not read or fail.
+		_, _ = reader.Discard(size)
+		return data, nil
+	}
+	data := make([]byte, size)
+	copy(data, header)
+	_, _ = reader.Discard(len(header))
+	_, err := io.ReadFull(reader, data[len(header):])
+	return data, err
 }
 
 func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
