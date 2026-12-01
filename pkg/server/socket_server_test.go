@@ -237,6 +237,49 @@ func (c *legacyFrameConn) Write(p []byte) (int, error) {
 	return c.output.Write(p)
 }
 
+func TestSmallUnixWinbindRepliesMatchSerialization(t *testing.T) {
+	t.Parallel()
+
+	const frameSize = 1824
+	request := make([]byte, frameSize)
+	binary.LittleEndian.PutUint32(request, frameSize)
+	binary.LittleEndian.PutUint32(request[4:], protocol.WinbindCmdInterfaceVersion)
+	replies := []protocol.WinbinddResponse{
+		{Result: protocol.WinbindResultOK, ExtraData: []byte{0, 0xff, 0x7f}},
+		{Result: protocol.WinbindResultError, WireLengthOverride: 4000},
+		{Result: protocol.WinbindResultOK, ExtraData: []byte("later reply")},
+	}
+	calls := 0
+	svc, err := NewServer(nil, "", &mockHandler{handleFunc: func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+		reply := replies[calls]
+		calls++
+		return &reply, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := startWinbindFixtureSocket(t, svc)
+	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for i, response := range replies {
+		want, err := response.Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := client.Write(request); err != nil || n != len(request) {
+			t.Fatalf("request %d: wrote %d bytes: %v", i, n, err)
+		}
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(client, got); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("reply %d differs from serialization", i)
+		}
+	}
+}
+
 func TestLargeWinbindSocketReplyBoundaries(t *testing.T) {
 	const requestSize = 1824
 	request := make([]byte, requestSize)

@@ -42,7 +42,7 @@ func benchmarkWinbindSocketReply(b *testing.B, members int) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	client := startWinbindBenchmarkSocket(b, server)
+	client := startWinbindFixtureSocket(b, server)
 	got := make([]byte, len(wire))
 	b.ReportAllocs()
 	b.SetBytes(int64(len(wire)))
@@ -59,7 +59,7 @@ func benchmarkWinbindSocketReply(b *testing.B, members int) {
 	}
 }
 
-func startWinbindBenchmarkSocket(b *testing.B, server *Server) *net.UnixConn {
+func startWinbindFixtureSocket(b testing.TB, server *Server) *net.UnixConn {
 	b.Helper()
 	addr := &net.UnixAddr{Name: filepath.Join(b.TempDir(), "socket"), Net: "unix"}
 	listener, err := net.ListenUnix("unix", addr)

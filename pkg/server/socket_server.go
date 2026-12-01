@@ -229,6 +229,10 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 	reader := bufio.NewReader(conn)
 	recorder := s.startSocketRecording(conn)
 	defer closeSocketRecorder(s.logger, recorder)
+	var vectors *winbindReplyVectors
+	if unix, ok := conn.(*net.UnixConn); ok && recorder == nil && !s.debugReq {
+		vectors = &winbindReplyVectors{conn: unix}
+	}
 
 	responseCounter := 0
 	for {
@@ -256,7 +260,7 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 		}
 
 		resp := s.dispatchWinbindRequest(parent, req)
-		if !s.sendWinbindResponse(conn, recorder, responseCounter, resp) {
+		if !s.sendWinbindResponse(conn, recorder, responseCounter, resp, vectors) {
 			return
 		}
 	}
@@ -329,12 +333,16 @@ func (s *Server) sendWinbindResponse(
 	recorder *socketConversationRecorder,
 	sequence int,
 	resp *protocol.WinbinddResponse,
+	vectors *winbindReplyVectors,
 ) bool {
 	if resp == nil || len(resp.ExtraData) > protocol.WinbindMaxExtraData {
 		return false
 	}
 	if len(resp.ExtraData) >= winbindSegmentedExtraThreshold && recorder == nil && !s.debugReq {
 		return s.writeSegmentedWinbindResponse(conn, resp)
+	}
+	if vectors != nil {
+		return s.writeVectoredWinbindResponse(vectors, resp)
 	}
 
 	// Send response
@@ -354,6 +362,39 @@ func (s *Server) sendWinbindResponse(
 		s.logger.Infof("[SOCK-REQ] Response #%d: %s", sequence, responseSummary(resp, respData))
 	}
 	return s.writeWinbindResponse(conn, respData)
+}
+
+// Keep only the small write descriptors per connection, never reply data.
+type winbindReplyVectors struct {
+	conn   *net.UnixConn
+	header [8]byte
+	parts  [3][]byte
+	write  net.Buffers
+}
+
+func (s *Server) writeVectoredWinbindResponse(v *winbindReplyVectors, resp *protocol.WinbinddResponse) bool {
+	header, err := resp.EncodeHeader()
+	if err != nil {
+		s.logger.Infof("Error serializing response: %v", err)
+		return false
+	}
+	if !s.setWinbindWriteDeadline(v.conn) {
+		return false
+	}
+	v.header = header
+	v.parts = [3][]byte{v.header[:], resp.Data[:], resp.ExtraData}
+	v.write = v.parts[:]
+	n, err := v.write.WriteTo(v.conn)
+	v.write = nil
+	clear(v.parts[:])
+	if err == nil && n != int64(resp.Length) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		s.logger.Infof("Error writing response: %v", err)
+		return false
+	}
+	return true
 }
 
 func (s *Server) writeSegmentedWinbindResponse(conn net.Conn, resp *protocol.WinbinddResponse) bool {
