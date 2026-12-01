@@ -36,6 +36,73 @@ func closeSocketFixture(t *testing.T, closer io.Closer) {
 	}
 }
 
+func TestReadWinbindFrameOwnershipAndBounds(t *testing.T) {
+	t.Parallel()
+
+	const nativeSize = 2128
+	const nextSize = 1824
+	next := make([]byte, nextSize)
+	binary.LittleEndian.PutUint32(next, nextSize)
+	binary.LittleEndian.PutUint32(next[4:], protocol.WinbindCmdInterfaceVersion)
+	for _, tt := range []struct {
+		name      string
+		buffer    int
+		extra     int
+		truncated bool
+		oversized bool
+	}{
+		{name: "borrowed native fixed frame", buffer: 4096},
+		{name: "native extra beyond reader", buffer: 4096, extra: 4097},
+		{name: "native fixed frame beyond reader", buffer: 64, extra: 7},
+		{name: "exact limit", buffer: 4096, extra: protocol.WinbindMaxExtraData - nativeSize},
+		{name: "oversized native frame", buffer: 4096, oversized: true},
+		{name: "truncated native extra", buffer: 4096, extra: 7, truncated: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			frame := make([]byte, nativeSize+tt.extra)
+			binary.LittleEndian.PutUint32(frame, nativeSize)
+			binary.LittleEndian.PutUint32(frame[4:], protocol.WinbindCmdInterfaceVersion)
+			commandOffset, extraOffset, _ := protocol.NativeRequestLayout(nativeSize)
+			frame[commandOffset] = 0x7f
+			extraLen := uint32(tt.extra)
+			if tt.oversized {
+				extraLen = protocol.WinbindMaxExtraData - nativeSize + 1
+			}
+			binary.LittleEndian.PutUint32(frame[extraOffset:], extraLen)
+			copy(frame[nativeSize:], bytes.Repeat([]byte{0xfc}, tt.extra))
+			stream := frame
+			switch {
+			case tt.truncated:
+				stream = stream[:len(stream)-1]
+			case !tt.oversized:
+				stream = append(stream, next...)
+			}
+			reader := bufio.NewReaderSize(bytes.NewReader(stream), tt.buffer)
+			got := readWinbindFrame(nil, reader)
+			if tt.truncated || tt.oversized {
+				if got != nil {
+					t.Fatal("invalid request frame accepted")
+				}
+				return
+			}
+			req, err := protocol.ParseRequest(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(readWinbindFrame(nil, reader), next) {
+				t.Fatal("native frame consumed bytes from the next request")
+			}
+			reader.Reset(bytes.NewReader(make([]byte, tt.buffer)))
+			if _, err := reader.Peek(tt.buffer); err != nil {
+				t.Fatal(err)
+			}
+			if req.CommandData[0] != 0x7f || !bytes.Equal(req.ExtraData, frame[nativeSize:]) {
+				t.Fatal("decoded request aliased the frame reader")
+			}
+		})
+	}
+}
+
 func TestLegacySocketFrameIOBoundaries(t *testing.T) {
 	t.Parallel()
 
