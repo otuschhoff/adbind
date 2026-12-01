@@ -29,14 +29,8 @@ func TestNoNewCompatImports(t *testing.T) {
 		"pkg/krb5/service.go":                      "credential",
 		"pkg/krb5/ticket_cache.go":                 "credential",
 		"pkg/krb5/types.go":                        "credential",
-		"pkg/ldap/searcher.go":                     "ldapread",
-		"pkg/ldapquery/executor.go":                "ldapread",
 		"pkg/ldaptransport/transport.go":           "ldaptransport",
-		"pkg/ldaputil/bounded.go":                  "ldapread",
-		"pkg/ldaputil/context.go":                  "ldapread",
-		"pkg/sspimachine/bindings.go":              "sspi",
 		"pkg/sspimachine/native_bridge_windows.go": "sspi",
-		"pkg/sspimachine/records.go":               "sspi",
 	}
 	root := libraryRoot(t)
 	cmd := exec.CommandContext(t.Context(), "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.go")

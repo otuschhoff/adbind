@@ -1112,7 +1112,7 @@ The other three daemon service bridges need different seams:
   feedback for its endpoints; it does not restore daemon snapshots, seed the
   daemon's topology, or provide its role callbacks and protection revisions.
 
-The remaining production bridges are `credential`, `dns`, `ldapread`,
+The remaining production bridges are `credential`, `dns`,
 `ldaptransport`, `router`, and `sspi`. Move each
 caller to a supported SDK API or a daemon-owned implementation, preserving
 protected connection, request bounds, and generation/drain behavior. Migrate
