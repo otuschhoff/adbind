@@ -117,7 +117,7 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		return nil, nil, cancelErr //nolint:wrapcheck // Preserve the caller's context sentinel.
 	}
 	options, _ := ctx.Value(optionsKey{}).(Options)
-	address := dialAddress(endpoint)
+	address := EndpointAddress(endpoint)
 	raw, err := openSocket(ctx, address, dialer, options)
 	if err != nil {
 		return nil, nil, err
@@ -171,7 +171,8 @@ func dialProtection(endpoint *url.URL, trust *tls.Config, bind *SealedBind, mach
 	return trust, nil
 }
 
-func dialAddress(endpoint *url.URL) string {
+// EndpointAddress returns the socket address for a validated LDAP URL.
+func EndpointAddress(endpoint *url.URL) string {
 	port := endpoint.Port()
 	if port == "" {
 		port = "389"

@@ -21,7 +21,7 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 	if ctx == nil || server == "" {
 		return nil, errors.New("dns exchange requires a context and server")
 	}
-	endpoint := dnswire.Endpoint(server, "53")
+	endpoint := dnswire.Endpoint(server, dnswire.DefaultPort)
 	return dnswire.WalkAliases(question, func(q dnsmessage.Question) (*dnsmessage.Message, error) { //nolint:wrapcheck // Preserve the wire error for endpoint feedback.
 		return dnswire.Exchange(ctx, endpoint, q, dial, dnswire.Limits{})
 	})

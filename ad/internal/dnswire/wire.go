@@ -20,6 +20,9 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+// DefaultPort is the DNS service port used when an endpoint omits its port.
+const DefaultPort = "53"
+
 var (
 	// ErrCapacity reports that a DNS operation exceeded its configured bounds.
 	ErrCapacity = errors.New("DNS capacity exceeded")
