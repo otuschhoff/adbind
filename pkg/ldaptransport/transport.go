@@ -166,7 +166,7 @@ func (t Transport) DialAdministrative(ctx context.Context, server string, trust 
 // ValidatePolicy rejects unsupported protection or revocation modes. It does
 // not load certificate material or open a connection.
 func ValidatePolicy(policy Policy) error {
-	if err := core.ValidatePolicy(policy); err != nil {
+	if err := sdkldap.ValidateTrustPolicy(policy); err != nil {
 		return fmt.Errorf("validate LDAP transport policy: %w", err)
 	}
 	return nil
