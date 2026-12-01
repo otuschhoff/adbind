@@ -2,6 +2,8 @@ package keytabutil
 
 import (
 	"errors"
+	"math"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -9,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	compat "github.com/otuschhoff/adbind/ad/compat/keytab"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -19,7 +20,7 @@ func TestPrincipalCompatibility(t *testing.T) {
 	if err := kt.AddEntry("WEBHOST$", "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
-	defer compat.Erase(kt)
+	defer clear(kt.Entries[0].Key.KeyValue)
 	metadata := Metadata(kt)
 	if len(metadata) != 1 || metadata[0].KeyLength != 32 {
 		t.Fatal("invalid metadata projection", metadata)
@@ -57,7 +58,7 @@ func TestPrincipalErrorContext(t *testing.T) {
 	}
 }
 
-func TestPrivateFileCompatibility(t *testing.T) {
+func TestPrivateFileContract(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix permission fixture")
 	}
@@ -66,16 +67,24 @@ func TestPrivateFileCompatibility(t *testing.T) {
 	if err := dir.WriteFile("private", []byte("private fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, limit := range []int64{0, 1, 15, 100} {
-		root, rootErr := netutil.ReadPrivateFile(path, limit)
-		bridge, bridgeErr := compat.ReadPrivateFile(path, limit)
-		if !reflect.DeepEqual(root, bridge) || (rootErr == nil) != (bridgeErr == nil) {
-			t.Fatal("private read bridge differs", limit, rootErr, bridgeErr)
+	for _, limit := range []int64{15, 100} {
+		body, err := netutil.ReadPrivateFile(path, limit)
+		if err != nil || string(body) != "private fixture" {
+			t.Fatalf("private read at limit %d failed: %v", limit, err)
 		}
+	}
+	for _, limit := range []int64{0, 1, math.MaxInt64} {
+		body, err := netutil.ReadPrivateFile(path, limit)
+		if body != nil || err == nil || !strings.HasPrefix(err.Error(), "read private input: ") {
+			t.Fatalf("private read at limit %d must return no bytes and a contextual error: %v", limit, err)
+		}
+	}
+	if _, err := netutil.ReadPrivateFile(filepath.Join(dir.Name(), "missing"), 100); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("private read of missing file = %v; want os.ErrNotExist", err)
 	}
 	file, err := netutil.OpenPrivateInput(path)
 	if err != nil {
-		t.Fatal("private open bridge differs", err)
+		t.Fatal("private open failed", err)
 	}
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
@@ -84,7 +93,11 @@ func TestPrivateFileCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	if file, err := netutil.OpenPrivateInput(path); err == nil {
-		_ = file.Close()
+		if closeErr := file.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
 		t.Fatal("private open accepted public input")
+	} else if !strings.HasPrefix(err.Error(), "open private input: ") {
+		t.Fatalf("private open returned an error without context: %v", err)
 	}
 }

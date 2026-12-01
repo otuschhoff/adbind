@@ -63,6 +63,7 @@ func TestSDKPublicNamespaceLayoutAndRetiredImports(t *testing.T) {
 		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/dns/ad"),
 		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/ldapclient"),
 		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/discovery/dnsad"),
+		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/compat/keytab"),
 	} {
 		importPath := command.Args[len(command.Args)-1]
 		leaf := strings.TrimPrefix(importPath, sdkModule+"/")
