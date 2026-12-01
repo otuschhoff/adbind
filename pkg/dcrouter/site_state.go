@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	routeadapter "github.com/otuschhoff/adbind/ad/compat/router"
+	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -170,7 +170,7 @@ func lookupSite(ctx context.Context, domain, site string, resolver DiscoveryReso
 			hosts = append(hosts, host)
 		}
 	}
-	results := routeadapter.ResolveHosts(ctx, hosts, resolver.LookupHost)
+	results := discovery.ResolveHosts(ctx, hosts, resolver.LookupHost)
 	if err := ctx.Err(); err != nil {
 		return siteAnswer{}, fmt.Errorf("resolve site srv targets: %w", err)
 	}

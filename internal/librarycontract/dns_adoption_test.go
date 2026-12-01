@@ -107,9 +107,8 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			}
 			digest := sha256.Sum256(body)
 			got := hex.EncodeToString(digest[:])
-			// Includes the application-owned router, loop guard and logger
-			// surfaces (1d4fbafd, be43dafc, da7db33a). The SDK is unchanged.
-			const want = "14b5e61c78f826b51993000edede7d0d1becba853a5e49cf8547b4eaf645a20f"
+			// Includes the daemon-owned router aliases and the SDK host resolution API.
+			const want = "0d3949965571952ab0791909208efee57c74b86acf25450eced750e1f8129dcf"
 			if got != want {
 				t.Fatalf("frozen DNS/discovery exported inventory: got %s, want %s", got, want)
 			}

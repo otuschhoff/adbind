@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	routeadapter "github.com/otuschhoff/adbind/ad/compat/router"
+	routeadapter "github.com/otuschhoff/adbind/internal/dcroute"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 

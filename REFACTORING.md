@@ -1099,7 +1099,12 @@ The SDK still owns its credential exchange; the daemon still owns its
 listener and credential transports, route feedback, and generation drain.
 Neither path depends on `ad/compat/kdc`.
 
-The other three daemon service bridges need different seams:
+The daemon router owns snapshot restore, generation forks, role callbacks,
+and route health in `internal/dcroute`. SDK discovery retains its own
+candidate and attempt state. Both use `ad/discovery.ResolveHosts` for bounded
+host resolution; `ad/compat/router` is no longer needed.
+
+The other daemon service bridges need different seams:
 
 - `credential`: `ad/kerberos.Credentials` owns acquisition and client caching,
   while `NewBorrowedSecurityContext` copies supplied credentials into a new
@@ -1109,12 +1114,9 @@ The other three daemon service bridges need different seams:
   negative errors without the raw response. The forwarding path needs the
   response (including negative authority records) and its own tier feedback,
   wire-cache persistence, and invalidation.
-- `router`: `ad/discovery.Locator` owns a discovery inventory and takes health
-  feedback for its endpoints; it does not restore daemon snapshots, seed the
-  daemon's topology, or provide its role callbacks and protection revisions.
 
 The remaining production bridges are `credential`, `dns`,
-`ldaptransport`, `router`, and `sspi`. Move each
+`ldaptransport`, and `sspi`. Move each
 caller to a supported SDK API or a daemon-owned implementation, preserving
 protected connection, request bounds, and generation/drain behavior. Migrate
 the opsctl fixtures on its intended release branch before upgrading its

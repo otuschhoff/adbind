@@ -15,7 +15,6 @@ import (
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
-	"github.com/otuschhoff/adbind/ad/internal/route"
 )
 
 func srvName(domain, site string) string {
@@ -290,7 +289,7 @@ func (owner *Owner) resolveAddresses(ctx context.Context, found, oldHosts map[st
 	}
 	owner.resolver.mu.Unlock()
 	slices.Sort(unresolved)
-	route.ResolveHosts(ctx, unresolved, owner.resolver.LookupHost)
+	discovery.ResolveHosts(ctx, unresolved, owner.resolver.LookupHost)
 	owner.resolver.mu.Lock()
 	addresses := maps.Clone(owner.resolver.addresses)
 	owner.resolver.mu.Unlock()

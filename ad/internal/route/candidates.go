@@ -40,7 +40,6 @@ func (r *Router) ReplaceCandidates(role DCRole, candidates []Candidate) {
 	r.retireCandidateMembershipLocked(role, members)
 	r.reorderCandidatesLocked(candidates)
 	r.mu.Unlock()
-	r.publishTopology()
 }
 
 func (r *Router) retireCandidateMembershipLocked(role DCRole, members map[string]bool) {

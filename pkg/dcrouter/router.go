@@ -1,95 +1,95 @@
 package dcrouter
 
 import (
-	"github.com/otuschhoff/adbind/ad/compat/router"
+	"github.com/otuschhoff/adbind/internal/dcroute"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 type (
 	// DCRole identifies a capability advertised by a domain controller.
-	DCRole = router.DCRole
+	DCRole = dcroute.DCRole
 	// OnDcAdd is called when a router discovers a new domain controller.
-	OnDcAdd = router.OnDcAdd
+	OnDcAdd = dcroute.OnDcAdd
 	// OnDcRemove is called when a router removes a domain controller.
-	OnDcRemove = router.OnDcRemove
+	OnDcRemove = dcroute.OnDcRemove
 	// OnDcRoleAddLDAP is called when a controller becomes LDAP-capable.
-	OnDcRoleAddLDAP = router.OnDcRoleAddLDAP
+	OnDcRoleAddLDAP = dcroute.OnDcRoleAddLDAP
 	// OnDcRoleRemoveLDAP is called when a controller loses LDAP capability.
-	OnDcRoleRemoveLDAP = router.OnDcRoleRemoveLDAP
+	OnDcRoleRemoveLDAP = dcroute.OnDcRoleRemoveLDAP
 	// OnDcRoleAddKRB is called when a controller becomes Kerberos-capable.
-	OnDcRoleAddKRB = router.OnDcRoleAddKRB
+	OnDcRoleAddKRB = dcroute.OnDcRoleAddKRB
 	// OnDcRoleRemoveKRB is called when a controller loses Kerberos capability.
-	OnDcRoleRemoveKRB = router.OnDcRoleRemoveKRB
+	OnDcRoleRemoveKRB = dcroute.OnDcRoleRemoveKRB
 	// OnDcRoleAddDNS is called when a controller becomes DNS-capable.
-	OnDcRoleAddDNS = router.OnDcRoleAddDNS
+	OnDcRoleAddDNS = dcroute.OnDcRoleAddDNS
 	// OnDcRoleRemoveDNS is called when a controller loses DNS capability.
-	OnDcRoleRemoveDNS = router.OnDcRoleRemoveDNS
+	OnDcRoleRemoveDNS = dcroute.OnDcRoleRemoveDNS
 	// DC describes a discovered domain controller and its capabilities.
-	DC = router.DC
+	DC = dcroute.DC
 	// TopologySnapshot is an immutable view of the discovered topology.
-	TopologySnapshot = router.TopologySnapshot
+	TopologySnapshot = dcroute.TopologySnapshot
 	// Router selects healthy domain controllers for a domain.
-	Router = router.Router
+	Router = dcroute.Router
 	// HealthStatus summarizes the observed health of a controller.
-	HealthStatus = router.HealthStatus
+	HealthStatus = dcroute.HealthStatus
 	// HealthSnapshot records a controller health observation.
-	HealthSnapshot = router.HealthSnapshot
+	HealthSnapshot = dcroute.HealthSnapshot
 	// Attempt tracks an in-flight operation against a controller.
-	Attempt = router.Attempt
+	Attempt = dcroute.Attempt
 	// FailureKind classifies routing failures by retry behavior and cause.
-	FailureKind = router.FailureKind
+	FailureKind = dcroute.FailureKind
 )
 
 const (
 	// DCRoleLDAP marks LDAP service capability.
-	DCRoleLDAP = router.DCRoleLDAP
+	DCRoleLDAP = dcroute.DCRoleLDAP
 	// DCRoleKRB marks Kerberos service capability.
-	DCRoleKRB = router.DCRoleKRB
+	DCRoleKRB = dcroute.DCRoleKRB
 	// DCRoleDNS marks DNS service capability.
-	DCRoleDNS = router.DCRoleDNS
+	DCRoleDNS = dcroute.DCRoleDNS
 	// DCRoleNTP marks NTP service capability.
-	DCRoleNTP = router.DCRoleNTP
+	DCRoleNTP = dcroute.DCRoleNTP
 	// DCRoleReadOnly marks a read-only domain controller.
-	DCRoleReadOnly = router.DCRoleReadOnly
+	DCRoleReadOnly = dcroute.DCRoleReadOnly
 	// DCRoleFSMO marks a flexible single-master operation role holder.
-	DCRoleFSMO = router.DCRoleFSMO
+	DCRoleFSMO = dcroute.DCRoleFSMO
 	// HealthUnknown indicates that no usable health result exists.
-	HealthUnknown = router.HealthUnknown
+	HealthUnknown = dcroute.HealthUnknown
 	// HealthHealthy indicates that the controller accepted recent operations.
-	HealthHealthy = router.HealthHealthy
+	HealthHealthy = dcroute.HealthHealthy
 	// HealthDegraded indicates reduced controller health.
-	HealthDegraded = router.HealthDegraded
+	HealthDegraded = dcroute.HealthDegraded
 	// HealthUnavailable indicates that the controller is unavailable.
-	HealthUnavailable = router.HealthUnavailable
+	HealthUnavailable = dcroute.HealthUnavailable
 	// HealthStopped indicates that health monitoring has stopped.
-	HealthStopped = router.HealthStopped
+	HealthStopped = dcroute.HealthStopped
 	// FailureNone indicates no failure.
-	FailureNone = router.FailureNone
+	FailureNone = dcroute.FailureNone
 	// FailureCanceled indicates request cancellation.
-	FailureCanceled = router.FailureCanceled
+	FailureCanceled = dcroute.FailureCanceled
 	// FailureTransport indicates a transport failure.
-	FailureTransport = router.FailureTransport
+	FailureTransport = dcroute.FailureTransport
 	// FailureTimeout indicates an operation timeout.
-	FailureTimeout = router.FailureTimeout
+	FailureTimeout = dcroute.FailureTimeout
 	// FailureUnavailable indicates a temporarily unavailable service.
-	FailureUnavailable = router.FailureUnavailable
+	FailureUnavailable = dcroute.FailureUnavailable
 	// FailureAuthorization indicates an authorization failure.
-	FailureAuthorization = router.FailureAuthorization
+	FailureAuthorization = dcroute.FailureAuthorization
 	// FailureCredentials indicates invalid credentials.
-	FailureCredentials = router.FailureCredentials
+	FailureCredentials = dcroute.FailureCredentials
 	// FailureNotFound indicates that the requested principal or record was absent.
-	FailureNotFound = router.FailureNotFound
+	FailureNotFound = dcroute.FailureNotFound
 	// FailureOther indicates an unclassified failure.
-	FailureOther = router.FailureOther
+	FailureOther = dcroute.FailureOther
 	// FailureProtection indicates a protocol protection failure.
-	FailureProtection = router.FailureProtection
+	FailureProtection = dcroute.FailureProtection
 )
 
-// NewRouter creates an empty domain-controller router.
+// NewRouter creates an empty domain-controller dcroute.
 func NewRouter(appLogger *logging.Logger) *Router { return newRouter(appLogger, "", false, nil) }
 
 func newRouter(appLogger *logging.Logger, domain string, enabled bool, owner *Owner) *Router {
-	opts := router.Options{
+	opts := dcroute.Options{
 		Domain: domain, Debug: enabled, Classify: ClassifyError,
 		Resolve: func(host string) ([]string, error) { return ResolveDCIPs(appLogger, host) }, Log: func(level, format string, args ...any) {
 			switch level {
@@ -106,7 +106,7 @@ func newRouter(appLogger *logging.Logger, domain string, enabled bool, owner *Ow
 		opts.Persist = owner.PersistStateToPersistStore
 		opts.LogPrefix = owner.domainLogPrefix
 	}
-	return router.NewRouter(opts)
+	return dcroute.NewRouter(opts)
 }
 
 func roleName(role DCRole) string {
