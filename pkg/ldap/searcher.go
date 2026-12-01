@@ -8,8 +8,8 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/otuschhoff/adbind/ad/compat/ldapread"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
@@ -56,7 +56,7 @@ func (s *DirectorySearcher) SearchWithContext(req *ldap.SearchRequest, timeout t
 	if conn == nil {
 		return nil, errors.New("LDAP connection not available")
 	}
-	sr, err := ldapread.SearchWithTimeout(context.Background(), conn, req, timeout)
+	sr, err := ldaputil.SearchWithTimeout(context.Background(), conn, req, timeout)
 	if err != nil {
 		if s.debug {
 			s.logger.Infof("[LDAP-SEARCH] Search failed: %v", err)

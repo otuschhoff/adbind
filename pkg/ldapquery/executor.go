@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
-	ldapread "github.com/otuschhoff/adbind/ad/compat/ldapread"
+	sdkldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -172,10 +172,8 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 	queryType := "search.paged"
 	var err error
 	defer func() { qe.observe(queryType, method, start, err) }()
-	entries, err := ldapread.Paging(ctx, func(_ context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-		return qe.searcher.Search(request)
-	}, searchRequest, ldapread.PagingOptions{PageSize: qe.pageSize, MaxEntries: qe.maxEntries, MaxBytes: qe.maxBytes, Strict: qe.strictPaging})
-	if errors.Is(err, ldapread.ErrMalformed) {
+	entries, err := qe.collectPages(ctx, searchRequest)
+	if errors.Is(err, sdkldap.ErrMalformed) {
 		err = &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 		return nil, err
 	}
