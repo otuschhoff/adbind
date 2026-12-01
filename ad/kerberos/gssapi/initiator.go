@@ -50,10 +50,13 @@ func NewInitiator(value *client.Client, ticket messages.Ticket, key types.Encryp
 	return &Initiator{krbClient: value, ticket: ticket, ekey: key, releaseClient: releaseClient}
 }
 
+// InitSecContext advances the handshake without additional GSS flags.
 func (c *Initiator) InitSecContext(target string, input []byte) ([]byte, bool, error) {
 	return c.InitSecContextWithOptions(target, input, nil)
 }
 
+// InitSecContextWithOptions sends the initial token or verifies the peer reply.
+// The second result reports whether a further handshake step is required.
 func (c *Initiator) InitSecContextWithOptions(target string, input []byte, options []int) ([]byte, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -161,6 +164,7 @@ func (c *Initiator) acceptContextReply(input []byte) error {
 	return nil
 }
 
+// NegotiateSaslAuth verifies the server's layer offer and encodes the client's selection.
 func (c *Initiator) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -247,6 +251,7 @@ func (c *Initiator) releaseSealSetup() {
 	c.releaseSetupClient()
 }
 
+// DeleteSecContext clears the context's key material and releases its setup state.
 func (c *Initiator) DeleteSecContext() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

@@ -1062,12 +1062,11 @@ and bounded CFX records. The daemon still owns Windows domain identity
 decoding. `ad/compat/sspi` is no longer needed. Offline Windows compilation
 does not qualify execution under the native service token.
 
-`ad/compat/ldaptransport` remains behind `pkg/ldaptransport`. Callers need
-the raw verified socket or `*ldap.Conn`, injected loop checks, session
-ownership, and distinct proxy and provisioning frame rules. The SDK's
-high-level client supplies none of those raw session contracts. Its
-private dial and frame implementations also host mutation tracking;
-copying those implementations wholesale is not a retirement path.
+`pkg/ldaptransport` uses `ad/ldap.SocketDialer` for the shared protected
+dial, bind, and frame handling. The daemon still owns routing, loop checks,
+and the returned socket and LDAP session. Proxy and provisioning frames
+retain distinct bounds. Mutation tracking remains SDK-private, and
+`ad/compat/ldaptransport` has been removed.
 
 `DecodeMachineAccount` was not adopted. Besides the optioned-attribute
 difference above, the SDK rejects control characters in SAM and DN text
@@ -1088,8 +1087,7 @@ are the same underlying types and error values. With the daemon pin at
 also use the public SDK constructors. The adapter retains the daemon's warning
 callbacks and error context. On the candidate SDK, standalone policy
 validation uses `ad/ldap.ValidateTrustPolicy` without loading trust or
-dialing. Raw dialing, binding, and frame handling still use the transport
-bridge; the daemon has not adopted the SDK session owner.
+dialing. The daemon has not adopted the high-level SDK session owner.
 
 The daemon's shared-work coalescer now lives in `pkg/netutil`; domain
 refresh and the LDAP proxy cache no longer use `ad/compat/flight`.
@@ -1112,18 +1110,16 @@ TTL evidence. Unlike `Client.Query`, `Exchange` returns negative replies with
 their authority records without owning endpoint selection or cache policy.
 `ad/compat/dns` is no longer needed.
 
-`ad/kerberos.Credentials` owns acquisition and client caching, while
-`NewBorrowedSecurityContext` copies supplied credentials into a new scoped
-owner. Neither replaces the daemon's generation-bound client leases, ticket
-snapshots, and ticket-backed GSSAPI without changing ownership.
+The daemon owns generation-bound client leases, ticket snapshots, runtime
+KDC routing, and credential drain. It shares the ticket-backed initiator
+with the SDK through `ad/kerberos/gssapi`, without exporting daemon
+credentials. `ad/compat/credential` has been removed.
 
-The remaining production bridges are `credential` and `ldaptransport`.
-Move each caller to a supported SDK API or a daemon-owned implementation, preserving
-protected connection, request bounds, and generation/drain behavior. Migrate
-the opsctl fixtures on its intended release branch before upgrading its
-SDK pin. Before publishing the final removal, verify that both applications
-have no remaining bridge imports and build against a replacement-free SDK
-archive.
+The candidate source has no `ad/compat` packages or imports. The import
+contract checks tracked and nonignored untracked Go files, including
+platform-specific files. Published tags are unchanged. Before upgrading
+opsctl's SDK pin, verify its intended release branch against a
+replacement-free candidate archive; the adbind checks do not qualify opsctl.
 
 ### F6 / P1: Offline checks do not close release qualification
 

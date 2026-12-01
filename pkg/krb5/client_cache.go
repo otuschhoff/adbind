@@ -157,8 +157,11 @@ type MemoryClientCache struct {
 
 // NewMemoryClientCache creates a Kerberos client cache with default limits.
 func NewMemoryClientCache() *MemoryClientCache {
-	cache, _ := NewMemoryClientCacheWithOptions(ClientCacheOptions{})
-	return cache
+	return newMemoryClientCache(ClientCacheOptions{
+		MaxClients: defaultMaxClients,
+		TTL:        defaultClientTTL,
+		Now:        time.Now,
+	})
 }
 
 // NewMemoryClientCacheWithOptions creates an in-memory cache with validated limits.
@@ -666,6 +669,7 @@ func (lease *ClientLease) ReserveSPN(identity string, limit int) error {
 	lease.entry.spns[identity] = true
 	return nil
 }
+
 func (c *MemoryClientCache) acquire(ctx context.Context, key string, creator func(context.Context) (*client.Client, *clientControl, error)) (*ClientLease, error) {
 	lease, _, err := c.acquireControlled(ctx, key, creator)
 	if err != nil {
