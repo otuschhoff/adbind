@@ -17,6 +17,7 @@ const (
 	sealedOverhead = 60 // CFX header, AES confounder, encrypted header, SHA1-96.
 )
 
+// RequireConfidentiality selects the sealed SASL layer before starting the handshake.
 func (c *Initiator) RequireConfidentiality() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -52,6 +53,7 @@ func (c *Initiator) sealFailure(message string) error {
 	return fmt.Errorf("GSSAPI sealed context: %s", message)
 }
 
+// Wrap seals the next outbound record using the negotiated sequence and size limit.
 func (c *Initiator) Wrap(message []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
