@@ -321,6 +321,48 @@ func TestBoundedDeletionBatchRollsBackRecordsAndIndexes(t *testing.T) {
 	}
 }
 
+func TestLoadObjectRecordByDNKeyValidation(t *testing.T) {
+	t.Parallel()
+
+	const dn = "CN=Alice,DC=example,DC=test"
+	for _, tt := range []struct {
+		name     string
+		storedDN string
+		corrupt  bool
+	}{
+		{name: "exact DN after trimming", storedDN: "  " + dn + "  "},
+		{name: "same key with different case", storedDN: "cn=alice,dc=EXAMPLE,dc=TEST"},
+		{name: "different DN under the requested key", storedDN: "CN=Bob,DC=example,DC=test", corrupt: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := new(persist.Owner)
+			store, err := owner.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := owner.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			state := NewState(nil, owner)
+			now := time.Now()
+			record := ObjectRecord{Version: 2, DN: tt.storedDN, UpdatedAt: now, ExpiresAt: now.Add(time.Minute)}
+			if err := store.SetJSON(keyForDN(dn), record); err != nil {
+				t.Fatal(err)
+			}
+			got, found, err := state.LoadObjectRecordByDN(" " + dn + " ")
+			if tt.corrupt {
+				if found || !errors.Is(err, persist.ErrCorrupt) {
+					t.Fatalf("mismatched DN accepted: found=%t err=%v", found, err)
+				}
+			} else if err != nil || !found || got.DN != tt.storedDN {
+				t.Fatalf("record not preserved: DN=%q found=%t err=%v", got.DN, found, err)
+			}
+		})
+	}
+}
+
 func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 	stores := new(persist.Owner)
 	store, err := stores.Open(t.TempDir())
