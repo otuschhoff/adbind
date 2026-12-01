@@ -1036,8 +1036,10 @@ The adbind contract tests now use the daemon's synthetic LDAP peer and
 test-local wire encoders. The daemon's Kerberos fixtures use
 [`internal/kdctest`](internal/kdctest); `ad/compat/testkdc` has no remaining
 known callers and has been removed. SDK tests still use SDK-owned fixtures.
-`ad/compat/testldap` stays until opsctl's test fixtures migrate. Unknown
-private downstream consumers were not audited.
+`ad/compat/testldap` has been removed from the candidate source. The
+opsctl working tree had already moved to its own fixture; its intended
+release branch still needs qualification against the candidate SDK.
+Unknown private downstream consumers were not audited.
 
 The unused `ad/compat/berwire` shim has been removed. The SDK's private
 BER validator and the daemon's supported framing paths are unchanged.
@@ -1059,13 +1061,18 @@ callbacks and error context. Raw dialing, binding, frame handling, and
 standalone policy validation still use the transport bridge; the daemon
 has not adopted the SDK session owner.
 
-The remaining production bridges are `credential`, `dns`, `flight`, `kdc`,
+The daemon's shared-work coalescer now lives in `pkg/netutil`; domain
+refresh and the LDAP proxy cache no longer use `ad/compat/flight`.
+The SDK retains its own coalescer for profile-aware shared work.
+
+The remaining production bridges are `credential`, `dns`, `kdc`,
 `keytab`, `ldapread`, `ldaptransport`, `router`, and `sspi`. Move each
 caller to a supported SDK API or a daemon-owned implementation, preserving
 protected connection, request bounds, and generation/drain behavior. Migrate
-the opsctl fixtures separately before deleting `testldap`. Before publishing
-the final removal, verify that both applications have no remaining bridge
-imports and build against a replacement-free SDK archive.
+the opsctl fixtures on its intended release branch before upgrading its
+SDK pin. Before publishing the final removal, verify that both applications
+have no remaining bridge imports and build against a replacement-free SDK
+archive.
 
 ### F6 / P1: Offline checks do not close release qualification
 
