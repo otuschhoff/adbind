@@ -1039,6 +1039,10 @@ known callers and has been removed. SDK tests still use SDK-owned fixtures.
 `ad/compat/testldap` stays until opsctl's test fixtures migrate. Unknown
 private downstream consumers were not audited.
 
+The unused `ad/compat/berwire` shim has been removed. The SDK's private
+BER validator and the daemon's supported framing paths are unchanged.
+These removals do not change any published SDK tag.
+
 The daemon's keytab principal matching, parsing, and selection use
 [`ad/kerberos/keytab`](ad/kerberos/keytab) from the existing SDK pin. The
 daemon wrappers retain their types and error context. The public SDK
@@ -1054,6 +1058,14 @@ also use the public SDK constructors. The adapter retains the daemon's warning
 callbacks and error context. Raw dialing, binding, frame handling, and
 standalone policy validation still use the transport bridge; the daemon
 has not adopted the SDK session owner.
+
+The remaining production bridges are `credential`, `dns`, `flight`, `kdc`,
+`keytab`, `ldapread`, `ldaptransport`, `router`, and `sspi`. Move each
+caller to a supported SDK API or a daemon-owned implementation, preserving
+protected connection, request bounds, and generation/drain behavior. Migrate
+the opsctl fixtures separately before deleting `testldap`. Before publishing
+the final removal, verify that both applications have no remaining bridge
+imports and build against a replacement-free SDK archive.
 
 ### F6 / P1: Offline checks do not close release qualification
 
