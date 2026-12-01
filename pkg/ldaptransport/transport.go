@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
-	core "github.com/otuschhoff/adbind/ad/compat/ldaptransport"
 	sdkldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -24,19 +23,19 @@ type (
 	Dialer = sdkldap.Dialer
 	// SealedBind specifies the GSSAPI context and exact service principal for
 	// a sealed connection, optionally with proxy frame bounds.
-	SealedBind = core.SealedBind
+	SealedBind = sdkldap.SealedBind
 	// SealingClient negotiates the GSSAPI security layer and wraps and unwraps
 	// LDAP records within the negotiated limits.
-	SealingClient = core.SealingClient
+	SealingClient = sdkldap.SealingClient
 	// MachineBind selects protection, the exact service principal, and the
 	// context factory for a machine bind.
-	MachineBind = core.MachineBind
+	MachineBind = sdkldap.MachineBind
 	// MachineClient owns a machine SASL security context and confirms bind
 	// completion before the LDAP session is handed to the caller.
-	MachineClient = core.MachineClient
+	MachineClient = sdkldap.MachineClient
 	// SASLResultError reports a bind negotiation response with an unexpected
 	// LDAP result code.
-	SASLResultError = core.SASLResultError
+	SASLResultError = sdkldap.SASLResultError
 	// ProtectionError identifies a protection failure and retains its LDAP
 	// host and underlying error.
 	ProtectionError = sdkldap.ProtectionError
@@ -49,7 +48,7 @@ type (
 )
 
 // ProxyFrameLimit is the default maximum size in bytes for a bounded LDAP frame.
-const ProxyFrameLimit = core.ProxyFrameLimit
+const ProxyFrameLimit = sdkldap.ProxyFrameLimit
 
 var (
 	// ErrProtection classifies LDAP connection protection failures.
@@ -57,7 +56,7 @@ var (
 	// ErrUnsupportedProtection identifies unsupported protection modes.
 	ErrUnsupportedProtection = sdkldap.ErrUnsupportedProtection
 	// ErrProxyProtocol identifies an invalid frame or operation in bounded LDAP.
-	ErrProxyProtocol = core.ErrProxyProtocol
+	ErrProxyProtocol = sdkldap.ErrProxyProtocol
 )
 
 // Transport applies a runtime's loop guard to protected LDAP dials. Its zero
@@ -66,9 +65,13 @@ type Transport struct {
 	LoopGuard *netutil.LoopGuard
 }
 
-func (t Transport) dialContext(ctx context.Context) context.Context {
-	return core.WithOptions(ctx, core.Options{
-		DefaultDialer: &net.Dialer{Timeout: 2 * time.Second, Control: t.LoopGuard.Control},
+func (t Transport) socketDialer(dialer Dialer, wrap func(net.Conn) net.Conn) sdkldap.SocketDialer {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 2 * time.Second, Control: t.LoopGuard.Control}
+	}
+	return sdkldap.SocketDialer{
+		Dialer: dialer,
+		Wrap:   wrap,
 		CheckRemote: func(conn net.Conn) error {
 			if remote, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 				return t.LoopGuard.Control("tcp", remote.String(), nil)
@@ -78,14 +81,14 @@ func (t Transport) dialContext(ctx context.Context) context.Context {
 		WrapWrite: func(conn net.Conn) net.Conn {
 			return &netutil.WriteDeadlineConn{Conn: conn, Timeout: 2 * time.Second}
 		},
-	})
+	}
 }
 
 // Endpoint parses an LDAP or LDAPS URL with a required host and optional
 // port. It rejects credentials, query, fragment, and non-root paths without
 // opening a connection.
 func Endpoint(server string) (*url.URL, error) {
-	endpoint, err := core.Endpoint(server)
+	endpoint, err := sdkldap.ParseEndpoint(server)
 	if err != nil {
 		return endpoint, fmt.Errorf("parse LDAP endpoint: %w", err)
 	}
@@ -100,7 +103,7 @@ func Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, 
 
 // Dial opens a TLS-protected LDAP connection with this transport's policy.
 func (t Transport) Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
-	conn, raw, err := core.Dial(t.dialContext(ctx), server, trust, dialer, wrap)
+	conn, raw, err := t.socketDialer(dialer, wrap).DialTLS(ctx, server, trust, sdkldap.TLSUnbounded)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open TLS-protected LDAP connection: %w", err)
 	}
@@ -115,8 +118,8 @@ func DialSealed(ctx context.Context, server string, trust *tls.Config, dialer Di
 }
 
 // DialSealed opens a GSSAPI-sealed LDAP connection with this transport's policy.
-func (t Transport) DialSealed(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind SealedBind) (*ldap.Conn, net.Conn, error) {
-	conn, raw, err := core.DialSealed(t.dialContext(ctx), server, trust, dialer, wrap, bind)
+func (t Transport) DialSealed(ctx context.Context, server string, _ *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind SealedBind) (*ldap.Conn, net.Conn, error) {
+	conn, raw, err := t.socketDialer(dialer, wrap).DialSealed(ctx, server, bind)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open GSSAPI-sealed LDAP connection: %w", err)
 	}
@@ -126,7 +129,7 @@ func (t Transport) DialSealed(ctx context.Context, server string, trust *tls.Con
 // DialMachine completes a machine bind before starting the LDAP reader. The
 // bind must explicitly select native SASL over verified TLS or GSS-only sealing.
 func DialMachine(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind MachineBind) (*ldap.Conn, net.Conn, error) {
-	conn, raw, err := core.DialMachine((Transport{}).dialContext(ctx), server, trust, dialer, wrap, bind)
+	conn, raw, err := (Transport{}).socketDialer(dialer, wrap).DialMachine(ctx, server, trust, bind)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open authenticated machine LDAP connection: %w", err)
 	}
@@ -141,7 +144,7 @@ func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 
 // DialProxy opens a bounded LDAP proxy connection with this transport's policy.
 func (t Transport) DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
-	conn, raw, err := core.DialProxy(t.dialContext(ctx), server, trust, dialer, wrap)
+	conn, raw, err := t.socketDialer(dialer, wrap).DialTLS(ctx, server, trust, sdkldap.TLSProxy)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open LDAP proxy connection: %w", err)
 	}
@@ -156,7 +159,7 @@ func DialAdministrative(ctx context.Context, server string, trust *tls.Config, d
 
 // DialAdministrative opens a bounded provisioning connection with this transport's policy.
 func (t Transport) DialAdministrative(ctx context.Context, server string, trust *tls.Config, dialer Dialer) (*ldap.Conn, net.Conn, error) {
-	conn, raw, err := core.DialAdministrative(t.dialContext(ctx), server, trust, dialer)
+	conn, raw, err := t.socketDialer(dialer, nil).DialTLS(ctx, server, trust, sdkldap.TLSAdministrative)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open administrative LDAP connection: %w", err)
 	}
@@ -196,20 +199,3 @@ func NewTrustFromPEM(appLogger *logging.Logger, policy Policy, body []byte) (*Tr
 	}
 	return trust, nil
 }
-
-// ValidateBER checks size and structure before decoding a complete BER
-// snapshot, which may contain concatenated LDAP messages.
-func ValidateBER(frame []byte) error {
-	if err := core.ValidateBER(frame); err != nil {
-		return fmt.Errorf("validate LDAP BER snapshot: %w", err)
-	}
-	return nil
-}
-
-// ProxyFrames checks incoming LDAP frames for protocol and size violations
-// before handing their bytes to the LDAP decoder.
-func ProxyFrames(conn net.Conn) net.Conn { return core.ProxyFrames(conn) }
-
-// AdministrativeFrames applies the proxy's BER bounds while also allowing
-// Add and Modify result messages used for host provisioning.
-func AdministrativeFrames(conn net.Conn) net.Conn { return core.AdministrativeFrames(conn) }

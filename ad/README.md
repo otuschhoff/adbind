@@ -65,6 +65,15 @@ the SDK client. The DNS-to-discovery adapter may be imported as `dnsdiscovery`
 from `github.com/otuschhoff/adbind/ad/discovery/addns` when composing leaves
 manually; the combined client wires it without an extra application import.
 
+Use `adldap.SocketDialer` only when your application owns an LDAP session and
+needs to supply its own TCP dialer or physical-peer check. It verifies TLS or
+completes the selected SASL bind before handing off `*ldapwire.Conn`. Close
+that connection to release the session; the returned TCP socket is for peer
+provenance and I/O control, not LDAP traffic. Select `TLSProxy` for bounded
+proxy responses or `TLSAdministrative` when the caller also needs Add and
+Modify responses. This boundary does not provide the SDK client's mutation
+tracking or operation policy.
+
 ### Breaking import migration (before the first SDK tag)
 
 The public paths were deliberately migrated, not retained as deprecated aliases:
