@@ -39,10 +39,10 @@ func TestOwnerIsolatesAndRetiresStores(t *testing.T) {
 	if err != nil || next == old {
 		t.Fatalf("replacement Open() = %p, %v", next, err)
 	}
-	if err := old.SetJSON("retired", true); !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
+	if err := old.SetCBOR("retired", true); !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
 		t.Fatalf("retired store write: %v", err)
 	}
-	if err := other.SetJSON("retained", true); err != nil {
+	if err := other.SetCBOR("retained", true); err != nil {
 		t.Fatalf("unrelated owner lost its store: %v", err)
 	}
 }

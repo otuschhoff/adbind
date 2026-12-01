@@ -57,7 +57,7 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 				}
 				expiry = time.Now().Add(500 * time.Millisecond)
 				record.AttributeExpiry["uidnumber"] = expiry
-				if err := d.identityStore().SetJSONWithExpiry("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", &record, record.ExpiresAt); err != nil {
+				if err := d.identityStore().SetCBORWithExpiry("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", &record, record.ExpiresAt); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -102,7 +102,7 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 					_, err = stores.Open(t.TempDir())
 				}
 			case "raw-write":
-				err = d.identityStore().SetJSON("source-revision-control", true)
+				err = d.identityStore().SetCBOR("source-revision-control", true)
 			}
 			if err != nil {
 				t.Fatal(err)

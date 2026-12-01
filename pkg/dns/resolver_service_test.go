@@ -141,7 +141,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 		{Version: 1, Packet: packet, StoredAt: now, ExpiresAt: now.Add(time.Hour)},
 		{Version: 0, Packet: packet, StoredAt: now, ExpiresAt: now.Add(30 * time.Second)},
 	} {
-		if err := store.SetJSON(wirePrefix+key, invalid); err != nil {
+		if err := store.SetCBOR(wirePrefix+key, invalid); err != nil {
 			t.Fatal(err)
 		}
 		if _, found := cache.get(key); found {

@@ -26,7 +26,7 @@ func TestPersistentSRVCache_HydratesEntries(t *testing.T) {
 	cache.Set("_ldap._tcp.dc._msdcs.example.com", records, 5*time.Minute)
 
 	var saved persistedDNSEntry
-	found, err := store.GetJSON(dnsSRVPrefix+"_ldap._tcp.dc._msdcs.example.com", &saved)
+	found, err := store.GetCBOR(dnsSRVPrefix+"_ldap._tcp.dc._msdcs.example.com", &saved)
 	if err != nil {
 		t.Fatalf("get saved dns entry: %v", err)
 	}

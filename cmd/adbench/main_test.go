@@ -82,7 +82,7 @@ func TestBenchmarkFixtureOperations(t *testing.T) {
 				t.Fatal("benchmark rejected expected operation outcome")
 			}
 			var value uint64
-			found, err := store.GetJSON(key, &value)
+			found, err := store.GetCBOR(key, &value)
 			if err != nil || !found || value != tc.value {
 				t.Fatalf("fixture lookup = (%t, %d, %v); want (true, %d, nil)", found, value, err, tc.value)
 			}

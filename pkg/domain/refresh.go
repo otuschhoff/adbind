@@ -27,7 +27,7 @@ func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("refresh requires durable cache persistence")
 	}
 	var checkpoint refreshCheckpoint
-	found, err := store.GetJSON(checkpointPrefix+d.dnsDomain+":"+strings.ToLower(host)+":"+strings.ToLower(d.baseDN), &checkpoint)
+	found, err := store.GetCBOR(checkpointPrefix+d.dnsDomain+":"+strings.ToLower(host)+":"+strings.ToLower(d.baseDN), &checkpoint)
 	if err != nil {
 		store.ReportFailure(persist.DomainIndex, persist.Read, err)
 		return time.Time{}, fmt.Errorf("read last full refresh checkpoint: %w", err)
@@ -281,7 +281,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	}
 	key := checkpointPrefix + d.dnsDomain + ":" + strings.ToLower(host) + ":" + strings.ToLower(d.baseDN)
 	var previous refreshCheckpoint
-	found, err := store.GetJSON(key, &previous)
+	found, err := store.GetCBOR(key, &previous)
 	if err != nil {
 		store.ReportFailure(persist.DomainIndex, persist.Read, err)
 		return fmt.Errorf("read previous ldap refresh checkpoint: %w", err)
@@ -510,7 +510,7 @@ func (d *Domain) saveRefreshCheckpoint(ctx context.Context, store *persist.Store
 	if full {
 		checkpoint.LastFullAt = time.Now().UTC()
 	}
-	if err := store.SetJSONBounded(key, checkpointPrefix, checkpoint, time.Now().Add(24*time.Hour), 256, 1<<20); err != nil {
+	if err := store.SetCBORBounded(key, checkpointPrefix, checkpoint, time.Now().Add(24*time.Hour), 256, 1<<20); err != nil {
 		store.ReportFailure(persist.DomainIndex, persist.Write, err)
 		return fmt.Errorf("store completed ldap refresh checkpoint: %w", err)
 	}

@@ -2217,7 +2217,7 @@ that an unsuccessfully invalidated disk entry was removed.
 
 LDAP live-search results do not depend on successful optional cache admission.
 Authoritative cached identity/list scans fail explicitly on store errors, invalid
-JSON, record/key mismatch, or invalid freshness metadata; partial scan results
+CBOR, record/key mismatch, or invalid freshness metadata; partial scan results
 are discarded. Expired records/attributes and unsupported legacy versions remain
 ordinary misses, not usable identities. Cache inventory remains TTL/capacity/
 domain scoped, not a complete AD inventory. Refresh writes, tombstone resolution,
@@ -2230,7 +2230,7 @@ space, and the closed-store lifecycle first. `other` is deliberately nonspecific
 use the affected operation's returned error in a private diagnostic context,
 not a public metric label. After repairing availability, normal operations can
 succeed again; historical counters remain. For corrupt/stale persistent state,
-stop the daemon, make a private backup, move only `adbind.db` out of the configured
+stop the daemon, make a private backup, move only `adbind-cbor-v1.db` out of the configured
 persistence directory, and restart with reachable bootstrap DNS and AD to rebuild.
 Do not restore old identity snapshots to regain offline authorization. Rebuild
 also removes cached discovery and ticket-display metadata. See the README's

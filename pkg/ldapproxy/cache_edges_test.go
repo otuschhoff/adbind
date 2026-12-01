@@ -214,7 +214,7 @@ func TestCacheUserSnapshotsNeverEnterPersistentObjectOrIndexes(t *testing.T) {
 	b, _, options := cachingBackend(t)
 	b.cacheState = ldapcache.NewState(nil, stores)
 	cacheRead(t, b, backendQuery(), &authorization{identity: "alice", sessions: []readSession{session}}, options)
-	err = store.IterateJSONPrefix("ldap:", func() any { return &map[string]any{} }, func(string, any) error { return errors.New("authorization-scoped data persisted") })
+	err = store.IterateCBORPrefix("ldap:", func() any { return &map[string]any{} }, func(string, any) error { return errors.New("authorization-scoped data persisted") })
 	if err != nil {
 		t.Fatal(err)
 	}

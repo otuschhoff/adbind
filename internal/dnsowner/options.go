@@ -45,9 +45,9 @@ func NegativeCacheable(err error) bool {
 
 // Store is the optional persistence boundary for wire cache entries.
 type Store interface {
-	GetJSON(string, any) (bool, error)
+	GetCBOR(string, any) (bool, error)
 	DeletePrefix(string) error
-	SetJSONBounded(string, string, any, time.Time, int, int) error
+	SetCBORBounded(string, string, any, time.Time, int, int) error
 }
 
 // CacheOptions sets retention bounds, clock, and error reporting.

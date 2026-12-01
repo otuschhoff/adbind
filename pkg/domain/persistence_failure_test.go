@@ -35,7 +35,7 @@ func TestDomainListsRejectPartialCorruptCache(t *testing.T) {
 			if err := (ldapcache.Writer{State: ldapcache.NewState(nil, stores)}).SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.SetJSON("ldap:obj:v2:example.test:cn=zzz,"+domain.baseDN, "corrupt shape"); err != nil {
+			if err := store.SetCBOR("ldap:obj:v2:example.test:cn=zzz,"+domain.baseDN, "corrupt shape"); err != nil {
 				t.Fatal(err)
 			}
 			if list == "users" {
@@ -103,7 +103,7 @@ func TestFutureIndexTimestampIsNotACompletedRefresh(t *testing.T) {
 		}
 	}()
 	index := newIndex(nil, "example.test", store)
-	if err := store.SetJSON(index.metaKey(idxListUsersMetaKey), indexTimestampValue{Unix: time.Now().Add(time.Hour).Unix()}); err != nil {
+	if err := store.SetCBOR(index.metaKey(idxListUsersMetaKey), indexTimestampValue{Unix: time.Now().Add(time.Hour).Unix()}); err != nil {
 		t.Fatal(err)
 	}
 	if !index.GetListUsersRefreshedAt().IsZero() {

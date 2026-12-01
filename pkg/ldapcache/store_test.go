@@ -160,7 +160,7 @@ func TestLDAPCache_PersistsVariantAttrsPerDC(t *testing.T) {
 	}
 
 	var rec ObjectRecord
-	found, err := store.GetJSON(keyForDN(entry.DN), &rec)
+	found, err := store.GetCBOR(keyForDN(entry.DN), &rec)
 	if err != nil {
 		t.Fatalf("get record: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 		t.Fatal("deleted identity indexed")
 	}
 	legacy := ObjectRecord{DN: dn, Attributes: map[string][]string{"samaccountname": {"legacy"}}}
-	if err := store.SetJSON("ldap:obj:v1:"+dn, legacy); err != nil {
+	if err := store.SetCBOR("ldap:obj:v1:"+dn, legacy); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := NewState(nil, stores).LoadObjectRecordByDN(dn); err != nil || found {
@@ -245,7 +245,7 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 	}
 	legacy.Version = 2
 	legacy.ExpiresAt = time.Now().Add(-time.Second)
-	if err := store.SetJSON(keyForDN(dn), legacy); err != nil {
+	if err := store.SetCBOR(keyForDN(dn), legacy); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := NewState(nil, stores).LoadObjectRecordByDN(dn); !errors.Is(err, persist.ErrCorrupt) || found {
@@ -287,11 +287,11 @@ func TestBoundedDeletionBatchRollsBackRecordsAndIndexes(t *testing.T) {
 		t.Fatal("oversized batch accepted")
 	}
 	var last ObjectRecord
-	if _, err := store.GetJSON(keyForDN(dns[127]), &last); err != nil {
+	if _, err := store.GetCBOR(keyForDN(dns[127]), &last); err != nil {
 		t.Fatal(err)
 	}
-	// A valid JSON value of the wrong type fails decoding after earlier deletions.
-	if err := store.SetJSON(keyForDN(dns[127]), "corrupt-record"); err != nil {
+	// A valid CBOR value of the wrong type fails decoding after earlier deletions.
+	if err := store.SetCBOR(keyForDN(dns[127]), "corrupt-record"); err != nil {
 		t.Fatal(err)
 	}
 	if err := (Writer{State: NewState(nil, stores)}).DeleteRecords(dns); err == nil {
@@ -303,7 +303,7 @@ func TestBoundedDeletionBatchRollsBackRecordsAndIndexes(t *testing.T) {
 			t.Fatal("failed batch partially removed record/index", index)
 		}
 	}
-	if err := store.SetJSON(keyForDN(dns[127]), last); err != nil {
+	if err := store.SetCBOR(keyForDN(dns[127]), last); err != nil {
 		t.Fatal(err)
 	}
 	if err := (Writer{State: NewState(nil, stores)}).DeleteRecords(dns); err != nil {
@@ -315,7 +315,7 @@ func TestBoundedDeletionBatchRollsBackRecordsAndIndexes(t *testing.T) {
 		}
 		var indexed string
 		key := ldapIndexPrefix + "example.test:samaccountname:" + fmt.Sprintf("user%03d", index)
-		if found, err := store.GetJSON(key, &indexed); err != nil || found {
+		if found, err := store.GetCBOR(key, &indexed); err != nil || found {
 			t.Fatal("deleted index retained", index, err)
 		}
 	}
@@ -348,8 +348,8 @@ func TestLoadObjectRecordByDNKeyValidation(t *testing.T) {
 			state := NewState(nil, owner)
 			now := time.Now()
 			record := ObjectRecord{Version: 2, DN: tt.storedDN, UpdatedAt: now, ExpiresAt: now.Add(time.Minute)}
-			if err := store.SetJSON(keyForDN(dn), record); err != nil {
-				t.Fatal(err)
+			if writeErr := store.SetCBOR(keyForDN(dn), record); writeErr != nil {
+				t.Fatal(writeErr)
 			}
 			got, found, err := state.LoadObjectRecordByDN(" " + dn + " ")
 			if tt.corrupt {
@@ -396,7 +396,7 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 		case "attribute-expiry":
 			record.AttributeExpiry["member"] = record.ExpiresAt.Add(time.Hour)
 		}
-		if writeErr := store.SetJSON(keyForDN(dn), record); writeErr != nil {
+		if writeErr := store.SetCBOR(keyForDN(dn), record); writeErr != nil {
 			t.Fatal(writeErr)
 		}
 		actual, found, err := NewState(nil, stores).LoadObjectRecordByDN(dn)
@@ -466,7 +466,7 @@ func TestCacheCapsAndPartialUpdateDoesNotRenewMembership(t *testing.T) {
 		t.Fatalf("load group record: found = %t, error = %v", found, readErr)
 	}
 	record.AttributeExpiry["member"] = time.Now().Add(-time.Second)
-	if err := store.SetJSONWithExpiry(keyForDN(dn), record, record.ExpiresAt); err != nil {
+	if err := store.SetCBORWithExpiry(keyForDN(dn), record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := writer.SaveProjectedEntry("dc1", ldap.NewEntry(dn, map[string][]string{"displayName": {"new"}}), []string{"displayName"}); err != nil {

@@ -111,7 +111,7 @@ func (c *PersistentSRVCache) Set(key string, records []*net.SRV, ttl time.Durati
 			Weight:   rec.Weight,
 		})
 	}
-	c.store.ReportFailure(persist.DNSSRV, persist.Write, c.store.SetJSONWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt))
+	c.store.ReportFailure(persist.DNSSRV, persist.Write, c.store.SetCBORWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt))
 }
 
 // SetNegative stores a negative SRV answer and attempts to persist it.
@@ -122,7 +122,7 @@ func (c *PersistentSRVCache) SetNegative(key string, ttl time.Duration) {
 	}
 	now := time.Now()
 	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: true}
-	c.store.ReportFailure(persist.DNSSRV, persist.Write, c.store.SetJSONWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt))
+	c.store.ReportFailure(persist.DNSSRV, persist.Write, c.store.SetCBORWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt))
 }
 
 // Remove evicts the SRV answer and attempts to delete its persisted copy.
@@ -145,7 +145,7 @@ func (c *PersistentSRVCache) hydrate() {
 	if c.store == nil {
 		return
 	}
-	err := c.store.IterateJSONPrefix(dnsSRVPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
+	err := c.store.IterateCBORPrefix(dnsSRVPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
 		entry, ok := value.(*persistedDNSEntry)
 		if !ok || entry == nil || !validPersistedDNSEntry(*entry) {
 			return persist.ErrCorrupt
@@ -187,7 +187,7 @@ func (c *PersistentHostCache) Set(hostname string, addresses []string, ttl time.
 	}
 	now := time.Now()
 	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: false, Addresses: append([]string(nil), addresses...)}
-	c.store.ReportFailure(persist.DNSHost, persist.Write, c.store.SetJSONWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt))
+	c.store.ReportFailure(persist.DNSHost, persist.Write, c.store.SetCBORWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt))
 }
 
 // SetNegative stores a negative address answer and attempts to persist it.
@@ -198,7 +198,7 @@ func (c *PersistentHostCache) SetNegative(hostname string, ttl time.Duration) {
 	}
 	now := time.Now()
 	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: true}
-	c.store.ReportFailure(persist.DNSHost, persist.Write, c.store.SetJSONWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt))
+	c.store.ReportFailure(persist.DNSHost, persist.Write, c.store.SetCBORWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt))
 }
 
 // Remove evicts the address answer and attempts to delete its persisted copy.
@@ -221,7 +221,7 @@ func (c *PersistentHostCache) hydrate() {
 	if c.store == nil {
 		return
 	}
-	err := c.store.IterateJSONPrefix(dnsHostPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
+	err := c.store.IterateCBORPrefix(dnsHostPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
 		entry, ok := value.(*persistedDNSEntry)
 		if !ok || entry == nil || !validPersistedDNSEntry(*entry) {
 			return persist.ErrCorrupt

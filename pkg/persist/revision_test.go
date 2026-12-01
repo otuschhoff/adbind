@@ -13,19 +13,19 @@ func TestRevisionFencesEveryMutationAndClose(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	if err := store.Update(func(tx *Transaction) error {
-		return tx.SetJSONWithExpiry("expired", "value", time.Now().Add(-time.Hour))
+		return tx.SetCBORWithExpiry("expired", "value", time.Now().Add(-time.Hour))
 	}); err != nil {
 		t.Fatal(err)
 	}
 	rollback := errors.New("rollback")
 	writes := []func() error{
-		func() error { return store.SetJSON("key", "value") },
-		func() error { return store.SetJSONWithExpiry("key", "value", time.Now().Add(time.Hour)) },
+		func() error { return store.SetCBOR("key", "value") },
+		func() error { return store.SetCBORWithExpiry("key", "value", time.Now().Add(time.Hour)) },
 		func() error { return store.Delete("key") },
 		func() error { return store.DeletePrefix("key") },
 		func() error { return store.Update(func(*Transaction) error { return nil }) },
 		func() error { _, err := store.PruneExpired(1); return err },
-		func() error { return store.SetJSONBounded("key", "key", "value", time.Now().Add(time.Hour), 1, 4096) },
+		func() error { return store.SetCBORBounded("key", "key", "value", time.Now().Add(time.Hour), 1, 4096) },
 		func() error {
 			err := store.Update(func(*Transaction) error { return rollback })
 			if !errors.Is(err, rollback) {
@@ -80,7 +80,7 @@ func TestPruneWithoutExpiredRecordsKeepsRevision(t *testing.T) {
 	}
 
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SetJSON("alive", "value"); err != nil {
+	if err := store.SetCBOR("alive", "value"); err != nil {
 		t.Fatal(err)
 	}
 	before := store.Revision()
@@ -88,7 +88,7 @@ func TestPruneWithoutExpiredRecordsKeepsRevision(t *testing.T) {
 		t.Fatalf("no-op pruning invalidated readers: removed=%d error=%v before=%d after=%d", removed, err, before, store.Revision())
 	}
 	if err := store.Update(func(tx *Transaction) error {
-		return tx.SetJSONWithExpiry("expired", "value", time.Now().Add(-time.Hour))
+		return tx.SetCBORWithExpiry("expired", "value", time.Now().Add(-time.Hour))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -110,13 +110,13 @@ func TestPruneResumesAfterLastExaminedKey(t *testing.T) {
 	})
 	expired := time.Unix(1, 0)
 	if err := store.Update(func(tx *Transaction) error {
-		if err := tx.SetJSONWithExpiry("a", "expired", expired); err != nil {
+		if err := tx.SetCBORWithExpiry("a", "expired", expired); err != nil {
 			return err
 		}
-		if err := tx.SetJSONWithExpiry("b", "live", time.Time{}); err != nil {
+		if err := tx.SetCBORWithExpiry("b", "live", time.Time{}); err != nil {
 			return err
 		}
-		return tx.SetJSONWithExpiry("c", "expired", expired)
+		return tx.SetCBORWithExpiry("c", "expired", expired)
 	}); err != nil {
 		t.Fatal(err)
 	}

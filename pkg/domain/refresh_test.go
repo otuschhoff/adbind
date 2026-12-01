@@ -37,7 +37,7 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 	key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
 	initialFull := time.Now().UTC().Add(-ldapcache.DefaultPolicy().TTL / 2)
 	checkpoint := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv")), 1, initialFull}
-	if checkpointErr := store.SetJSON(key, checkpoint); checkpointErr != nil {
+	if checkpointErr := store.SetCBOR(key, checkpoint); checkpointErr != nil {
 		t.Fatal(checkpointErr)
 	}
 	highest, fullExpected := 2, false
@@ -53,21 +53,21 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 	if err := domain.refreshWithSearcher(context.Background(), host, search, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.GetJSON(key, &checkpoint); err != nil {
+	if _, err := store.GetCBOR(key, &checkpoint); err != nil {
 		t.Fatal(err)
 	}
 	if !checkpoint.LastFullAt.Equal(initialFull) || checkpoint.USN != 2 {
 		t.Fatal("delta renewed full snapshot age")
 	}
 	checkpoint.LastFullAt = time.Now().UTC().Add(-2 * ldapcache.DefaultPolicy().TTL)
-	if checkpointErr := store.SetJSON(key, checkpoint); checkpointErr != nil {
+	if checkpointErr := store.SetCBOR(key, checkpoint); checkpointErr != nil {
 		t.Fatal(checkpointErr)
 	}
 	highest, fullExpected = 3, true
 	if err := domain.refreshWithSearcher(context.Background(), host, search, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.GetJSON(key, &checkpoint); err != nil {
+	if _, err := store.GetCBOR(key, &checkpoint); err != nil {
 		t.Fatal(err)
 	}
 	if checkpoint.USN != 3 || !checkpoint.LastFullAt.After(initialFull) {
@@ -160,7 +160,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			host := "dc.example.test"
 			key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
 			checkpoint := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv-a")), 1, time.Now()}
-			if checkpointErr := store.SetJSON(key, checkpoint); checkpointErr != nil {
+			if checkpointErr := store.SetCBOR(key, checkpoint); checkpointErr != nil {
 				t.Fatal(checkpointErr)
 			}
 			oldDN := "CN=old," + domain.baseDN
@@ -168,7 +168,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				t.Fatal(saveErr)
 			}
 			if scenario == corruptTombstoneIndex {
-				if corruptErr := store.SetJSON("ldap:idx:v2:example.test:objectguid:"+hex.EncodeToString([]byte("guid")), 42); corruptErr != nil {
+				if corruptErr := store.SetCBOR("ldap:idx:v2:example.test:objectguid:"+hex.EncodeToString([]byte("guid")), 42); corruptErr != nil {
 					t.Fatal(corruptErr)
 				}
 			}
@@ -224,7 +224,7 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 				}
 			}
 			var actual refreshCheckpoint
-			if _, readErr := store.GetJSON(key, &actual); readErr != nil {
+			if _, readErr := store.GetCBOR(key, &actual); readErr != nil {
 				t.Fatal(readErr)
 			}
 			switch scenario {
@@ -549,7 +549,7 @@ func checkInvalidRefreshPage(t *testing.T, d *Domain, search refreshSearch, want
 	}
 	key := checkpointPrefix + d.dnsDomain + ":" + host + ":" + strings.ToLower(d.baseDN)
 	var checkpoint refreshCheckpoint
-	if found, err := d.identityStore().GetJSON(key, &checkpoint); err != nil || found {
+	if found, err := d.identityStore().GetCBOR(key, &checkpoint); err != nil || found {
 		t.Errorf("checkpoint found = %t, error = %v; want no checkpoint", found, err)
 	}
 }
@@ -601,7 +601,7 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 	host := "dc1.example.test"
 	key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
 	initial := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv-a")), 50, time.Now()}
-	if err := store.SetJSON(key, initial); err != nil {
+	if err := store.SetCBOR(key, initial); err != nil {
 		t.Fatal(err)
 	}
 	domain.lastUSN[host] = 50
@@ -640,7 +640,7 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 		t.Fatalf("error=%v", err)
 	}
 	var checkpoint refreshCheckpoint
-	if _, err := store.GetJSON(key, &checkpoint); err != nil || checkpoint.USN != 50 || domain.lastUSN[host] != 50 {
+	if _, err := store.GetCBOR(key, &checkpoint); err != nil || checkpoint.USN != 50 || domain.lastUSN[host] != 50 {
 		t.Fatal("failed page advanced checkpoint")
 	}
 	failSecond, pages = false, 0

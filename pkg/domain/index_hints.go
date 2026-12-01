@@ -385,7 +385,7 @@ func (i *index) persistHint(store *persist.Store, key string, value any) error {
 	if !strings.HasPrefix(key, idxListUsersMetaKey) && !strings.HasPrefix(key, idxListGroupsMetaKey) {
 		return nil
 	}
-	err := store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(i.cacheState.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
+	err := store.SetCBORBounded(key, "domain:idx:", value, time.Now().Add(i.cacheState.CurrentPolicy().TTL), maxIndexMetaEntries, maxIndexMetaBytes)
 	store.ReportFailure(persist.DomainIndex, persist.Write, err)
 	if err != nil {
 		return fmt.Errorf("persist index freshness hint: %w", err)

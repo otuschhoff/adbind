@@ -39,7 +39,7 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 		}
 		copyFixtureRecordWithDN(t, store, entry.DN, paddedDN)
 	}
-	if corruptErr := store.SetJSON(ldapObjectPrefix+"other.test:broken", "malformed foreign payload"); corruptErr != nil {
+	if corruptErr := store.SetCBOR(ldapObjectPrefix+"other.test:broken", "malformed foreign payload"); corruptErr != nil {
 		t.Fatal(corruptErr)
 	}
 	calls := 0
@@ -75,7 +75,7 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 	if _, found, err := NewState(nil, stores).LoadObjectRecordByDNFromStoreContext(t.Context(), store, entry.DN); !found || err != nil {
 		t.Fatalf("valid point read: %t %v", found, err)
 	}
-	if err := store.SetJSON(keyForDN(neighbor.DN), "corrupt prefix neighbor"); err != nil {
+	if err := store.SetCBOR(keyForDN(neighbor.DN), "corrupt prefix neighbor"); err != nil {
 		t.Fatal(err)
 	}
 	if scanErr := state.IterateDomainObjectRecordsContext(t.Context(), store, "example.test", read); !errors.Is(scanErr, persist.ErrCorrupt) {
@@ -86,11 +86,11 @@ func TestDomainRecordReadsAreScopedAndCancellable(t *testing.T) {
 func copyFixtureRecordWithDN(t *testing.T, store *persist.Store, sourceDN, dn string) {
 	t.Helper()
 	var row ObjectRecord
-	if found, err := store.GetJSON(keyForDN(sourceDN), &row); !found || err != nil {
+	if found, err := store.GetCBOR(keyForDN(sourceDN), &row); !found || err != nil {
 		t.Fatalf("read fixture row: found=%t err=%v", found, err)
 	}
 	row.DN = dn
-	if err := store.SetJSON(keyForDN(dn), row); err != nil {
+	if err := store.SetCBOR(keyForDN(dn), row); err != nil {
 		t.Fatal(err)
 	}
 }

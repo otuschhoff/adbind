@@ -81,7 +81,7 @@ func persistDisplayExpiry(store *persist.Store, identity string, entry TicketInf
 		return
 	}
 	record := persistedKrbExpiry{Version: 2, CredentialID: identity, StoredAt: now, ExpiresAt: entry.EndTime, Ticket: entry}
-	_ = store.SetJSONBounded(displayExpiryKey(identity, entry.SPN, entry.Realm), krbDisplayPrefix, record, entry.EndTime, 512, 2048)
+	_ = store.SetCBORBounded(displayExpiryKey(identity, entry.SPN, entry.Realm), krbDisplayPrefix, record, entry.EndTime, 512, 2048)
 }
 
 func getDisplayExpiry(store *persist.Store, identity, spn, realm string) bool {
@@ -89,7 +89,7 @@ func getDisplayExpiry(store *persist.Store, identity, spn, realm string) bool {
 		return false
 	}
 	var record persistedKrbExpiry
-	found, err := store.GetJSON(displayExpiryKey(identity, spn, realm), &record)
+	found, err := store.GetCBOR(displayExpiryKey(identity, spn, realm), &record)
 	now := time.Now().UTC()
 	if err != nil || !found || record.Version != 2 || record.CredentialID != identity || record.Ticket.SPN != spn || record.Ticket.Realm != realm || record.StoredAt.IsZero() || record.StoredAt.After(now) || !record.ExpiresAt.Equal(record.Ticket.EndTime) || !now.Before(record.ExpiresAt) || record.ExpiresAt.Sub(record.StoredAt) <= 0 || record.ExpiresAt.Sub(record.StoredAt) > 24*time.Hour {
 		return false

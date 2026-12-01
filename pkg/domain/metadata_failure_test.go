@@ -40,7 +40,7 @@ func TestCachedMetadataRejectsIncompleteScan(t *testing.T) {
 			if deleteErr := store.DeletePrefix("ldap:idx:v2:"); deleteErr != nil {
 				t.Fatal(deleteErr)
 			}
-			if corruptErr := store.SetJSON("ldap:obj:v2:metadata.test:cn=zzz,"+d.baseDN, "corrupt shape"); corruptErr != nil {
+			if corruptErr := store.SetCBOR("ldap:obj:v2:metadata.test:cn=zzz,"+d.baseDN, "corrupt shape"); corruptErr != nil {
 				t.Fatal(corruptErr)
 			}
 			var value string

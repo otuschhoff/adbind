@@ -154,7 +154,7 @@ func seedBenchmarkStore(store *persist.Store, entries int) ([]string, error) {
 		end := min(first+500, len(keys))
 		if storeUpdateErr := store.Update(func(transaction *persist.Transaction) error {
 			for _, key := range keys[first:end] {
-				if writeErr := transaction.SetJSONWithExpiry(key, uint64(1), time.Time{}); writeErr != nil {
+				if writeErr := transaction.SetCBORWithExpiry(key, uint64(1), time.Time{}); writeErr != nil {
 					return fmt.Errorf("write benchmark fixture record: %w", writeErr)
 				}
 			}
@@ -216,13 +216,13 @@ func (c *benchmarkCounters) runWorker(
 
 func benchmarkRequestOK(store *persist.Store, key string, index uint64) bool {
 	if index%20 == 0 {
-		return store.SetJSON(key, index) == nil
+		return store.SetCBOR(key, index) == nil
 	}
 	if index%10 == 1 {
 		key = "absent"
 	}
 	var record uint64
-	found, err := store.GetJSON(key, &record)
+	found, err := store.GetCBOR(key, &record)
 	return err == nil && found == (key != "absent")
 }
 

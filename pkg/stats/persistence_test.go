@@ -52,7 +52,7 @@ func TestPersistenceEntryCountsDistinguishUnknownDisabledAndZero(t *testing.T) {
 		t.Fatal("empty healthy storage misreported", got)
 	}
 	for _, key := range []string{"ldap:obj:v2:record", "dns:wire:v1:record", dnsSRVPrefix + "record", dnsHostPrefix + "record"} {
-		if err := store.SetJSON(key, 1); err != nil {
+		if err := store.SetCBOR(key, 1); err != nil {
 			t.Fatal(err)
 		}
 	}

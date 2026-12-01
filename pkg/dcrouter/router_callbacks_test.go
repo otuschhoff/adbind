@@ -45,7 +45,7 @@ func TestRouterRestoreInheritsOwnerDebug(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := store.SetJSON(dcrouterRoutersKey, []persistedRouter{{Domain: "restore.invalid"}}); err != nil {
+	if err := store.SetCBOR(dcrouterRoutersKey, []persistedRouter{{Domain: "restore.invalid"}}); err != nil {
 		t.Fatal(err)
 	}
 	routing.SetDCRouterDebug(true)

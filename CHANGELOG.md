@@ -6,6 +6,10 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+- Store daemon bbolt cache payloads as CBOR in `adbind-cbor-v1.db`. The
+  daemon leaves existing JSON caches untouched and rebuilds from an empty
+  cache; it does not migrate or read the old format.
+
 - Isolate the native Windows certificate-chain handle probe in its own copy of
   the race-instrumented test binary with one scheduler processor for its
   already-sequential workload. Preserve all trust/revocation checks, ten

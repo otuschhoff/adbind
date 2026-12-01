@@ -68,7 +68,7 @@ func TestComposedQueryFenceRejectsElapsedAttributeExpiryWithoutAWrite(t *testing
 		}
 		expiry := time.Now().Add(300 * time.Millisecond)
 		record.AttributeExpiry["uidnumber"] = expiry
-		if err := d.identityStore().SetJSONWithExpiry("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", &record, record.ExpiresAt); err != nil {
+		if err := d.identityStore().SetCBORWithExpiry("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", &record, record.ExpiresAt); err != nil {
 			t.Fatal(err)
 		}
 		fence := d.QueryFence()

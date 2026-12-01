@@ -139,7 +139,7 @@ func TestIdentityCandidatesFenceRawWritesAndClosedStore(t *testing.T) {
 	revision := d.LDAPCacheState().QueryRevision()
 	record.Attributes["samaccountname"] = []string{"missing"}
 	key := "ldap:obj:v2:example.test:" + strings.ToLower(record.DN)
-	if err := d.identityStore().SetJSONWithExpiry(key, record, record.ExpiresAt); err != nil {
+	if err := d.identityStore().SetCBORWithExpiry(key, record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if d.LDAPCacheState().QueryRevision() != revision {
@@ -297,7 +297,7 @@ func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	record.AttributeExpiry["objectclass"] = time.Now().Add(time.Minute)
-	if err := d.identityStore().SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
+	if err := d.identityStore().SetCBORWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry == nil || !found || err != nil {
@@ -309,7 +309,7 @@ func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
 		t.Fatal("candidate expiry does not enforce the earliest attribute boundary")
 	}
 	record.AttributeExpiry["objectclass"] = time.Now().Add(-time.Second)
-	if err := d.identityStore().SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
+	if err := d.identityStore().SetCBORWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry != nil || found || err != nil {
@@ -346,7 +346,7 @@ func TestIdentityCandidatesUnicodeAndDomainIsolation(t *testing.T) {
 	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "I"); entry != nil || found || err != nil {
 		t.Fatalf("non-equivalent Unicode name collision: %v %t %v", entry, found, err)
 	}
-	if err := d.identityStore().SetJSON("ldap:obj:v2:other.test:invalid", "foreign corrupt payload"); err != nil {
+	if err := d.identityStore().SetCBOR("ldap:obj:v2:other.test:invalid", "foreign corrupt payload"); err != nil {
 		t.Fatal(err)
 	}
 	if user, err := d.GetUser("SAM"); user == nil || err != nil {
@@ -358,7 +358,7 @@ func TestIdentityRebuildDoesNotPublishAfterScopedCorruption(t *testing.T) {
 	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
 	store := d.identityStore()
 	const badKey = "ldap:obj:v2:example.test:zz"
-	if err := store.SetJSON(badKey, map[string]string{"dn": "not-a-dn"}); err != nil {
+	if err := store.SetCBOR(badKey, map[string]string{"dn": "not-a-dn"}); err != nil {
 		t.Fatal(err)
 	}
 	entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice")

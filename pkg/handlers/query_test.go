@@ -155,7 +155,7 @@ func TestProductionQueryFailuresCannotBecomeReplayAbsenceOrPartialSIDSuccess(t *
 	if sids != nil || identityquery.CodeOf(err) != identityquery.Unavailable {
 		t.Fatalf("token failure became POSIX-derived partial success: %v %v", sids, err)
 	}
-	if err := h.domainObj.LDAPCacheState().ActiveStore().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
+	if err := h.domainObj.LDAPCacheState().ActiveStore().SetCBOR("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	if user, _, _, err := h.getUserByNameTimed("alice"); user != nil || !errors.Is(err, persist.ErrCorrupt) {

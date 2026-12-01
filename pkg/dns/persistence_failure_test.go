@@ -116,7 +116,7 @@ func TestFailedWireInvalidationCannotResurrectAfterDiskRecovery(t *testing.T) {
 		}
 	}()
 	var stale wireEntry
-	if found, err := recovered.GetJSON(wirePrefix+key, &stale); err != nil || !found {
+	if found, err := recovered.GetCBOR(wirePrefix+key, &stale); err != nil || !found {
 		t.Fatal("test did not retain stale disk answer after failed deletion", err)
 	}
 	cache.store = recovered
@@ -141,8 +141,8 @@ func TestWireCorruptDiskReadIsObservable(t *testing.T) {
 		}
 	}()
 	key := core.Key("example.test", dnsmessage.TypeA)
-	for _, value := range []any{"invalid JSON shape", wireEntry{Version: 1, Packet: []byte{1}, StoredAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute)}} {
-		if err := store.SetJSON(wirePrefix+key, value); err != nil {
+	for _, value := range []any{"invalid record shape", wireEntry{Version: 1, Packet: []byte{1}, StoredAt: time.Now(), ExpiresAt: time.Now().Add(time.Minute)}} {
+		if err := store.SetCBOR(wirePrefix+key, value); err != nil {
 			t.Fatal(err)
 		}
 		assertPersistenceFailure(t, health, "dns_wire", "read", func() {
@@ -166,7 +166,7 @@ func TestCorruptDNSHydrationIsObservable(t *testing.T) {
 		}
 	}()
 	for _, prefix := range []string{dnsSRVPrefix, dnsHostPrefix} {
-		if err := store.SetJSON(prefix+"private-key", "wrong shape"); err != nil {
+		if err := store.SetCBOR(prefix+"private-key", "wrong shape"); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -61,8 +61,8 @@ type wireCache struct {
 
 type wireStore struct{ db *persist.Store }
 
-func (store wireStore) GetJSON(key string, value any) (bool, error) {
-	found, err := store.db.GetJSON(key, value)
+func (store wireStore) GetCBOR(key string, value any) (bool, error) {
+	found, err := store.db.GetCBOR(key, value)
 	if err != nil {
 		return found, fmt.Errorf("read persisted DNS wire entry: %w", err)
 	}
@@ -76,8 +76,8 @@ func (store wireStore) DeletePrefix(prefix string) error {
 	return nil
 }
 
-func (store wireStore) SetJSONBounded(key, prefix string, value any, expiry time.Time, entries, bytes int) error {
-	if err := store.db.SetJSONBounded(key, prefix, value, expiry, entries, bytes); err != nil {
+func (store wireStore) SetCBORBounded(key, prefix string, value any, expiry time.Time, entries, bytes int) error {
+	if err := store.db.SetCBORBounded(key, prefix, value, expiry, entries, bytes); err != nil {
 		return fmt.Errorf("write bounded DNS wire entry: %w", err)
 	}
 	return nil

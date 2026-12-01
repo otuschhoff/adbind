@@ -256,8 +256,9 @@ func (engine *linuxEngine) openPersistentCache() error {
 	if privateLinuxDirectoryErr := privateLinuxDirectory(cacheDirectory); privateLinuxDirectoryErr != nil {
 		return privateLinuxDirectoryErr
 	}
-	if _, lstatErr := os.Lstat(filepath.Join(cacheDirectory, "adbind.db")); lstatErr == nil {
-		file, openErr := netutil.OpenPrivateInput(filepath.Join(cacheDirectory, "adbind.db"))
+	cachePath := filepath.Join(cacheDirectory, persist.CacheFilename)
+	if _, lstatErr := os.Lstat(cachePath); lstatErr == nil {
+		file, openErr := netutil.OpenPrivateInput(cachePath)
 		if openErr != nil {
 			return fmt.Errorf("verify existing persistent cache file: %w", openErr)
 		}

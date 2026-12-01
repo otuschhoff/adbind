@@ -25,7 +25,7 @@ func TestProductionMetadataCannotPublishStaleSummaries(t *testing.T) {
 			t.Fatalf("warm metadata: result=%d err=%v", response.Result, err)
 		}
 	}
-	if err := h.domainObj.LDAPCacheState().ActiveStore().SetJSON("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "corrupt"); err != nil {
+	if err := h.domainObj.LDAPCacheState().ActiveStore().SetCBOR("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range []func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error){h.handleDomainName, h.handleDomainInfo} {
