@@ -45,6 +45,34 @@ func TestIdentityResultAndComparisonContract(t *testing.T) {
 	}
 }
 
+func TestSameIdentityWithIdenticalDNs(t *testing.T) {
+	t.Parallel()
+
+	const dn = `CN=Alice\, Example+UID=1001,DC=example,DC=test`
+	const sid = "S-1-5-21-5-7-6-1001"
+	for _, tt := range []struct {
+		name        string
+		dn          string
+		left, right []string
+		want        error
+	}{
+		{name: "both SIDs match", dn: dn, left: []string{sid}, right: []string{sid}},
+		{name: "SID missing on one side", dn: dn, left: []string{sid}},
+		{name: "SID mismatch", dn: dn, left: []string{sid}, right: []string{"S-1-5-21-5-7-6-1002"}, want: ErrAmbiguousMapping},
+		{name: "malformed SID", dn: dn, right: []string{"invalid"}, want: ErrInvalidMapping},
+		{name: "malformed DN", dn: "not-a-dn", want: ErrAmbiguousMapping},
+		{name: "empty DN", want: ErrAmbiguousMapping},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			left := ldap.NewEntry(tt.dn, map[string][]string{"objectSid": tt.left})
+			right := ldap.NewEntry(tt.dn, map[string][]string{"objectSid": tt.right})
+			if err := SameIdentity(left, right, "uidNumber"); !errors.Is(err, tt.want) {
+				t.Fatalf("SameIdentity error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestEntryFromResultDoesNotTreatReferenceAsAbsence(t *testing.T) {
 	t.Parallel()
 	result := &ldap.SearchResult{Entries: nil, Referrals: []string{"ldap://other.example.test"}, Controls: nil}
