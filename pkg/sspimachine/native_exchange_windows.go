@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"unicode/utf16"
+	"unsafe"
 
-	core "github.com/otuschhoff/adbind/ad/compat/sspi"
+	"github.com/otuschhoff/adbind/ad/kerberos"
 )
 
-type nativeSession struct{ owned *core.Session }
+type nativeSession struct{ owned *kerberos.SSPIExchange }
 
 func acquireNativeSession(ctx context.Context) (*nativeSession, error) {
-	owned, err := core.Acquire(ctx)
+	owned, err := kerberos.OpenSSPIExchange(ctx)
 	if err != nil {
 		if owned != nil {
 			err = errors.Join(err, owned.Close())
@@ -22,18 +24,36 @@ func acquireNativeSession(ctx context.Context) (*nativeSession, error) {
 }
 
 func nativeString(pointer *uint16) (string, error) {
-	value, err := core.NativeString(pointer)
-	if err != nil {
-		return value, fmt.Errorf("decode native SSPI string: %w", err)
+	if pointer == nil {
+		return "", errors.New("decode native SSPI string: SSPI native identity is absent")
 	}
-	return value, nil
+	var units []uint16
+	for offset := range 4096 {
+		// #nosec G103 -- The domain API owns this buffer until its caller releases it.
+		unit := *(*uint16)(unsafe.Add(unsafe.Pointer(pointer), uintptr(offset)*unsafe.Sizeof(*pointer)))
+		if unit == 0 {
+			return string(utf16.Decode(units)), nil
+		}
+		units = append(units, unit)
+	}
+	return "", errors.New("decode native SSPI string: SSPI native identity exceeds its bound")
+}
+
+type nativeDomainError struct {
+	stage  string
+	status uint32
+}
+
+func (e *nativeDomainError) Error() string {
+	return fmt.Sprintf("native SSPI operation: SSPI native operation failed: stage=%s status=0x%08x", e.stage, e.status)
 }
 
 func nativeStatus(stage string, status uintptr) error {
-	if err := core.Status(stage, status); err != nil {
-		return fmt.Errorf("native SSPI operation: %w", err)
+	if status == 0 {
+		return nil
 	}
-	return nil
+	// #nosec G115 -- The Windows status occupies only the low 32 bits.
+	return &nativeDomainError{stage: stage, status: uint32(status & 0xffffffff)}
 }
 
 func (s *nativeSession) initialize(ctx context.Context, target string, input, bindings []byte, confidential bool) ([]byte, bool, error) {
@@ -45,7 +65,7 @@ func (s *nativeSession) initialize(ctx context.Context, target string, input, bi
 }
 
 func (s *nativeSession) attributes(ctx context.Context) (attributes, error) {
-	value, err := s.owned.Attributes(ctx)
+	value, err := s.owned.Protection(ctx)
 	if err != nil {
 		err = fmt.Errorf("query native SSPI context attributes: %w", err)
 	}
@@ -80,5 +100,11 @@ func (s *nativeSession) close() error {
 	return nil
 }
 
-func (s *nativeSession) closed() bool                { return s.owned.Closed() }
-func nativeFailure(err error) (string, uint32, bool) { return core.NativeFailure(err) }
+func (s *nativeSession) closed() bool { return s.owned.Closed() }
+
+func nativeFailure(err error) (string, uint32, bool) {
+	if failure, ok := errors.AsType[*nativeDomainError](err); ok {
+		return failure.stage, failure.status, true
+	}
+	return kerberos.SSPIStatus(err)
+}
