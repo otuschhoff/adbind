@@ -84,7 +84,7 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 					record.AttributeExpiry[name] = record.ExpiresAt
 				}
 				key := "ldap:obj:v2:" + ldapcache.DomainForDN(entry.DN) + ":" + strings.ToLower(entry.DN)
-				if recordErr := tx.SetJSONWithExpiry(key, record, record.ExpiresAt); recordErr != nil {
+				if recordErr := tx.SetCBORWithExpiry(key, record, record.ExpiresAt); recordErr != nil {
 					return recordErr
 				}
 			}

@@ -68,7 +68,7 @@ func (o *Owner) RestoreStateFromPersist(stores *persist.Owner, resolver Discover
 	}
 
 	var routersSnapshot []persistedRouter
-	found, err := store.GetJSON(dcrouterRoutersKey, &routersSnapshot)
+	found, err := store.GetCBOR(dcrouterRoutersKey, &routersSnapshot)
 	if err != nil {
 		return fmt.Errorf("read persisted domain site state: %w", err)
 	}
@@ -77,7 +77,7 @@ func (o *Owner) RestoreStateFromPersist(stores *persist.Owner, resolver Discover
 	}
 
 	var siteSnap persistedSiteState
-	siteFound, err := store.GetJSON(dcrouterSiteKey, &siteSnap)
+	siteFound, err := store.GetCBOR(dcrouterSiteKey, &siteSnap)
 	if err != nil {
 		return fmt.Errorf("read persisted controller router state: %w", err)
 	}
@@ -242,7 +242,7 @@ func (o *Owner) PersistStateToPersistStore() {
 		snaps = append(snaps, p)
 	}
 	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Domain < snaps[j].Domain })
-	_ = store.SetJSON(dcrouterRoutersKey, snaps)
+	_ = store.SetCBOR(dcrouterRoutersKey, snaps)
 
 	sites := &o.sites
 	sites.mu.RLock()
@@ -262,5 +262,5 @@ func (o *Owner) PersistStateToPersistStore() {
 		siteSnap.SiteDNSServers[k] = append([]string(nil), v...)
 	}
 	sites.mu.RUnlock()
-	_ = store.SetJSON(dcrouterSiteKey, siteSnap)
+	_ = store.SetCBOR(dcrouterSiteKey, siteSnap)
 }

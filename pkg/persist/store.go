@@ -1,4 +1,4 @@
-// Package persist stores cached JSON values in bbolt, with optional expiry,
+// Package persist stores cached CBOR values in bbolt, with optional expiry,
 // transactional updates, and runtime-owned failure counters.
 package persist
 
@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,9 +25,13 @@ import (
 // logs. The bbolt-backed store will create/open a DB file under this directory.
 const DefaultBadgerDir = "/var/lib/adbind/db"
 
-const defaultBoltFilename = "adbind.db"
+// CacheFilename is the CBOR cache file created when opening a directory.
+const CacheFilename = "adbind-cbor-v1.db"
 
-const bucketKV = "kv"
+const bucketKV = "kv-cbor-v1"
+
+// ErrIncompatibleFormat indicates that an explicit path names a legacy cache.
+var ErrIncompatibleFormat = errors.New("incompatible persistent cache format")
 
 // Store is a bbolt-backed cache with expiry-aware reads and background pruning.
 type Store struct {
@@ -141,7 +145,7 @@ func Open(appLogger *logging.Logger, dir string, opts ...OpenOption) (*Store, er
 	if ext := strings.ToLower(filepath.Ext(pathOrDir)); ext == ".db" || ext == ".bolt" {
 		dbPath = pathOrDir
 	} else {
-		dbPath = filepath.Join(pathOrDir, defaultBoltFilename)
+		dbPath = filepath.Join(pathOrDir, CacheFilename)
 	}
 
 	absPath, err := filepath.Abs(dbPath)
@@ -157,8 +161,7 @@ func Open(appLogger *logging.Logger, dir string, opts ...OpenOption) (*Store, er
 		return nil, fmt.Errorf("failed to open bbolt db %s: %w", absPath, err)
 	}
 	if err := db.Update(initRecordBucket); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("failed to initialize bbolt buckets: %w", err)
+		return nil, errors.Join(fmt.Errorf("failed to initialize bbolt cache: %w", err), db.Close())
 	}
 
 	store := &Store{db: db, path: absPath, stop: make(chan struct{})}
@@ -189,6 +192,9 @@ func (s *Store) pruneLoop() {
 }
 
 func initRecordBucket(tx *bolt.Tx) error {
+	if tx.Bucket([]byte("kv")) != nil {
+		return ErrIncompatibleFormat
+	}
 	if _, err := tx.CreateBucketIfNotExists([]byte(bucketKV)); err != nil {
 		return fmt.Errorf("create cache record bucket: %w", err)
 	}
@@ -276,13 +282,13 @@ func isExpired(expiry time.Time) bool {
 	return !expiry.IsZero() && time.Now().UTC().After(expiry)
 }
 
-// SetJSON replaces key with a JSON value that does not expire.
+// SetCBOR replaces key with a CBOR value that does not expire.
 // It does nothing on a nil or uninitialized Store.
-func (s *Store) SetJSON(key string, value any) error {
+func (s *Store) SetCBOR(key string, value any) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	body, err := json.Marshal(value)
+	body, err := marshalCacheRecord(value)
 	if err != nil {
 		return fmt.Errorf("encode cache record: %w", err)
 	}
@@ -295,14 +301,14 @@ func (s *Store) SetJSON(key string, value any) error {
 	})
 }
 
-// SetJSONWithExpiry marshals value and replaces key with an expiring record.
+// SetCBORWithExpiry marshals value and replaces key with an expiring record.
 // A zero expiry means no expiration; an elapsed expiry causes deletion instead.
 // It does nothing on a nil or uninitialized Store.
-func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error {
+func (s *Store) SetCBORWithExpiry(key string, value any, expiry time.Time) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	body, err := json.Marshal(value)
+	body, err := marshalCacheRecord(value)
 	if err != nil {
 		return fmt.Errorf("encode expiring cache record: %w", err)
 	}
@@ -318,9 +324,9 @@ func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error
 	})
 }
 
-// GetJSON decodes a live record into out. It returns false and no error for a
+// GetCBOR decodes a live record into out. It returns false and no error for a
 // missing or expired key or an uninitialized Store, and wraps ErrCorrupt on decode failure.
-func (s *Store) GetJSON(key string, out any) (bool, error) {
+func (s *Store) GetCBOR(key string, out any) (bool, error) {
 	if s == nil || s.db == nil {
 		return false, nil
 	}
@@ -349,7 +355,7 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 	if !found {
 		return false, nil
 	}
-	if err := json.Unmarshal(payload, out); err != nil {
+	if err := cacheDecoder.Unmarshal(payload, out); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 	return true, nil
@@ -391,11 +397,11 @@ func (s *Store) DeletePrefix(prefix string) error {
 	})
 }
 
-// IterateJSONPrefix returns errors for corruption and failed callbacks.
+// IterateCBORPrefix returns errors for corruption and failed callbacks.
 // Callbacks run outside read transactions and may precede a later failure;
 // callers promising complete results must discard them when an error is returned.
-func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
-	return s.IterateJSONPrefixContext(context.Background(), prefix, dstFactory, onItem)
+func (s *Store) IterateCBORPrefix(prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
+	return s.IterateCBORPrefixContext(context.Background(), prefix, dstFactory, onItem)
 }
 
 func scanContextErr(ctx context.Context) error {
@@ -453,7 +459,7 @@ func deliverCachePage(ctx context.Context, items []cacheScanItem, dstFactory fun
 			return err
 		}
 		obj := dstFactory()
-		if err := json.Unmarshal(item.body, obj); err != nil {
+		if err := cacheDecoder.Unmarshal(item.body, obj); err != nil {
 			return fmt.Errorf("%w: %w", ErrCorrupt, err)
 		}
 		if err := onItem(item.key, obj); err != nil {
@@ -466,8 +472,8 @@ func deliverCachePage(ctx context.Context, items []cacheScanItem, dstFactory fun
 	return nil
 }
 
-// IterateJSONPrefixContext checks cancellation between transactions and records.
-func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
+// IterateCBORPrefixContext checks cancellation between transactions and records.
+func (s *Store) IterateCBORPrefixContext(ctx context.Context, prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
 	if err := scanContextErr(ctx); err != nil {
 		return err
 	}
@@ -499,7 +505,7 @@ func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dst
 }
 
 // CountPrefix counts unexpired records whose keys have the given byte prefix,
-// without decoding their JSON payloads.
+// without decoding their CBOR payloads.
 func (s *Store) CountPrefix(prefix string) (int, error) {
 	if s == nil || s.db == nil {
 		return 0, nil
@@ -545,9 +551,9 @@ func (s *Store) Update(update func(*Transaction) error) error {
 	})
 }
 
-// GetJSON decodes a live record from the transaction's view, including changes
+// GetCBOR decodes a live record from the transaction's view, including changes
 // made in the same transaction. Missing and expired records are cache misses.
-func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
+func (tx *Transaction) GetCBOR(key string, out any) (bool, error) {
 	value := tx.tx.Bucket([]byte(bucketKV)).Get([]byte(key))
 	if value == nil {
 		return false, nil
@@ -556,18 +562,31 @@ func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
 	if isExpired(expiry) {
 		return false, nil
 	}
-	if err := json.Unmarshal(body, out); err != nil {
+	if err := cacheDecoder.Unmarshal(body, out); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 	return true, nil
 }
 
-// SetJSONWithExpiry replaces key in the transaction. Zero expiry means no
+// SetCBORWithExpiry replaces key in the transaction. Zero expiry means no
 // expiration; an already-expired record is stored but hidden from reads.
-func (tx *Transaction) SetJSONWithExpiry(key string, value any, expiry time.Time) error {
-	body, err := json.Marshal(value)
+func (tx *Transaction) SetCBORWithExpiry(key string, value any, expiry time.Time) error {
+	return tx.setCBORWithExpiry(key, value, expiry, 0)
+}
+
+// SetCBORWithPayloadLimit rejects values larger than maxBytes after encoding,
+// excluding the expiry envelope. A zero limit disables the check.
+func (tx *Transaction) SetCBORWithPayloadLimit(key string, value any, expiry time.Time, maxBytes int) error {
+	return tx.setCBORWithExpiry(key, value, expiry, maxBytes)
+}
+
+func (tx *Transaction) setCBORWithExpiry(key string, value any, expiry time.Time, maxBytes int) error {
+	body, err := marshalCacheRecord(value)
 	if err != nil {
 		return fmt.Errorf("encode transactional cache record: %w", err)
+	}
+	if maxBytes > 0 && len(body) > maxBytes {
+		return fmt.Errorf("encoded cache record exceeds %d-byte payload limit", maxBytes)
 	}
 	if err := tx.tx.Bucket([]byte(bucketKV)).Put([]byte(key), encodeValue(expiry, body)); err != nil {
 		return fmt.Errorf("write transactional cache record: %w", err)
@@ -631,11 +650,11 @@ func (tx *Transaction) evictOldest(entries []cacheEntry, total, maxEntries, maxB
 	return nil
 }
 
-// SetJSONBounded writes key and enforces limits on prefix in a single transaction.
+// SetCBORBounded writes key and enforces limits on prefix in a single transaction.
 // Use a prefix matching key to include the new record in the limits.
-func (s *Store) SetJSONBounded(key, prefix string, value any, expiry time.Time, maxEntries, maxBytes int) error {
+func (s *Store) SetCBORBounded(key, prefix string, value any, expiry time.Time, maxEntries, maxBytes int) error {
 	return s.Update(func(tx *Transaction) error {
-		if err := tx.SetJSONWithExpiry(key, value, expiry); err != nil {
+		if err := tx.SetCBORWithExpiry(key, value, expiry); err != nil {
 			return err
 		}
 		return tx.EnforceLimits(prefix, maxEntries, maxBytes)

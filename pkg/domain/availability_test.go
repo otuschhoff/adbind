@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -198,7 +199,7 @@ func (f *availabilityFixture) seedCheckpoints(t testing.TB) {
 	for _, d := range f.domains {
 		host := "dc." + d.dnsDomain
 		value := refreshCheckpoint{2, host, d.baseDN, hex.EncodeToString([]byte("availability")), 1, time.Now().UTC()}
-		if err := d.identityStore().SetJSON(checkpointPrefix+d.dnsDomain+":"+host+":"+strings.ToLower(d.baseDN), value); err != nil {
+		if err := d.identityStore().SetCBOR(checkpointPrefix+d.dnsDomain+":"+host+":"+strings.ToLower(d.baseDN), value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -234,13 +235,13 @@ func (f *availabilityFixture) usage(t testing.TB) availabilityUsage {
 	}
 	for _, prefix := range []string{"ldap:obj:v2:", "ldap:idx:v2:"} {
 		count, size := 0, 0
-		err := store.IterateJSONPrefix(prefix, func() any { return new(json.RawMessage) }, func(key string, value any) error {
-			body, ok := value.(*json.RawMessage)
+		err := store.IterateCBORPrefix(prefix, func() any { return new(cbor.RawMessage) }, func(key string, value any) error {
+			body, ok := value.(*cbor.RawMessage)
 			if !ok {
 				return errors.New("unexpected persisted accounting value")
 			}
 			count++
-			// Persistence accounts the key, uint64 expiry header and JSON bytes.
+			// Persistence accounts the key, uint64 expiry header and CBOR bytes.
 			size += len(key) + binary.Size(uint64(0)) + len(*body)
 			return nil
 		})
@@ -365,7 +366,7 @@ func (f *availabilityFixture) refresh(ctx context.Context, domainIndex, count in
 		}
 	}
 	var checkpoint refreshCheckpoint
-	found, err := d.identityStore().GetJSON(key, &checkpoint)
+	found, err := d.identityStore().GetCBOR(key, &checkpoint)
 	if err != nil {
 		return result, err
 	}
@@ -714,12 +715,12 @@ func prepareFullRecoveryCheckpoint(t *testing.T, d *Domain, key string, ttl time
 		return
 	}
 	var checkpoint refreshCheckpoint
-	found, err := d.identityStore().GetJSON(key, &checkpoint)
+	found, err := d.identityStore().GetCBOR(key, &checkpoint)
 	if err != nil || !found {
 		t.Fatal("missing initial checkpoint", err)
 	}
 	checkpoint.LastFullAt = time.Now().Add(-ttl)
-	if err := d.identityStore().SetJSON(key, checkpoint); err != nil {
+	if err := d.identityStore().SetCBOR(key, checkpoint); err != nil {
 		t.Fatal(err)
 	}
 }

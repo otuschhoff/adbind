@@ -105,7 +105,7 @@ func TestProductionSIDAdaptersPreserveCorruptionAndDoNotCopyReplayTails(t *testi
 			t.Fatalf("typed SID projection/replay isolation: %+v %v", response, err)
 		}
 	}
-	if err := h.domainObj.LDAPCacheState().ActiveStore().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
+	if err := h.domainObj.LDAPCacheState().ActiveStore().SetCBOR("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	ridReq := &protocol.WinbinddRequest{CommandData: make([]byte, 256)}

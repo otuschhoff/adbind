@@ -115,7 +115,7 @@ func (cache *Cache) GetWithExpiry(key string, negativeLimits ...time.Duration) (
 	fromDisk := !found && cache.store != nil && !cache.diskReadDisabled
 	if fromDisk {
 		var err error
-		found, err = cache.store.GetJSON(Prefix+key, &entry)
+		found, err = cache.store.GetCBOR(Prefix+key, &entry)
 		if err != nil {
 			cache.reportError("read", err)
 			return nil, time.Time{}, false
@@ -224,7 +224,7 @@ func (cache *Cache) Put(key string, message *dnsmessage.Message, ttl time.Durati
 	cache.entries[key] = entry
 	cache.bytes += len(packet) + len(key)
 	if cache.store != nil {
-		err := cache.store.SetJSONBounded(Prefix+key, Prefix, entry, entry.ExpiresAt, cache.maxEntries, cache.maxBytes)
+		err := cache.store.SetCBORBounded(Prefix+key, Prefix, entry, entry.ExpiresAt, cache.maxEntries, cache.maxBytes)
 		if err != nil {
 			cache.diskReadDisabled = true
 			cache.reportError("write", err)

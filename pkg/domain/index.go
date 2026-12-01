@@ -530,7 +530,7 @@ func (i *index) getMetaTimestamp(prefix string) time.Time {
 	}
 
 	var v indexTimestampValue
-	found, err := store.GetJSON(key, &v)
+	found, err := store.GetCBOR(key, &v)
 	store.ReportFailure(persist.DomainIndex, persist.Read, err)
 	if !found || err != nil {
 		return time.Time{}

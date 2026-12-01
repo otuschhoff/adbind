@@ -79,7 +79,7 @@ func TestQueryFenceAndMetadataDoNotPromoteStaleMemory(t *testing.T) {
 			t.Fatalf("cached metadata ignored cancellation: %v", err)
 		}
 	}
-	if err := d.identityStore().SetJSON("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "broken"); err != nil {
+	if err := d.identityStore().SetCBOR("ldap:obj:v2:example.test:cn=broken,dc=example,dc=test", "broken"); err != nil {
 		t.Fatal(err)
 	}
 	if value, err := d.GetNetbiosName(); value != "" || !errors.Is(err, persist.ErrCorrupt) {
@@ -152,7 +152,7 @@ func TestStrictMemberResolutionRejectsHintsClassesForeignAndCorruptRecords(t *te
 	if _, err := d.WithContext(ctx).ResolveMemberName(user.DN); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled member accepted: %v", err)
 	}
-	if err := d.identityStore().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
+	if err := d.identityStore().SetCBOR("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
 		t.Fatal(err)
 	}
 	if name, err := d.ResolveMemberName(user.DN); name != "" || !errors.Is(err, persist.ErrCorrupt) {

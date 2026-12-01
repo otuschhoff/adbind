@@ -102,7 +102,7 @@ func TestLDAPCorruptionAndCallbackErrorsAreExplicit(t *testing.T) {
 	})
 	dn := "CN=private,DC=example,DC=test"
 	for _, value := range []any{"invalid record shape", nil, ObjectRecord{DN: "CN=other,DC=example,DC=test"}} {
-		if err := store.SetJSON(keyForDN(dn), value); err != nil {
+		if err := store.SetCBOR(keyForDN(dn), value); err != nil {
 			t.Fatal(err)
 		}
 		if record, found, err := NewState(nil, stores).LoadObjectRecordByDN(dn); found || record.DN != "" || !errors.Is(err, persist.ErrCorrupt) {

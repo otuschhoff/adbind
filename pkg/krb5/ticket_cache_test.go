@@ -142,7 +142,7 @@ func TestTicketDisplayMetadataVersionIdentityAndBounds(t *testing.T) {
 		case "spn":
 			record.Ticket.SPN = "ldap/other"
 		}
-		if err := store.SetJSONWithExpiry(key, record, entry.EndTime); err != nil {
+		if err := store.SetCBORWithExpiry(key, record, entry.EndTime); err != nil {
 			t.Fatal(err)
 		}
 		if getDisplayExpiry(store, identity, entry.SPN, entry.Realm) {

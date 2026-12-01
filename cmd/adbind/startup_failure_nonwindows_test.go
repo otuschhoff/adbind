@@ -138,7 +138,7 @@ func TestLinuxRejectedStartupPreservesForeignPersistenceOwner(t *testing.T) {
 	if engine != nil || err == nil || candidateStore == nil || candidateStore == store || stores.Active() != store {
 		t.Fatalf("foreign owner displaced: %v %v", engine, err)
 	}
-	if err := store.SetJSON("synthetic", "still usable"); err != nil {
+	if err := store.SetCBOR("synthetic", "still usable"); err != nil {
 		t.Fatalf("foreign store closed: %v", err)
 	}
 }

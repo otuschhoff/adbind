@@ -20,7 +20,7 @@ func TestContextIterationStopsAtRecordAndPageBoundaries(t *testing.T) {
 		}
 	})
 	for index := range 257 {
-		if err := store.SetJSON(fmt.Sprintf("scan:%03d", index), index); err != nil {
+		if err := store.SetCBOR(fmt.Sprintf("scan:%03d", index), index); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -30,12 +30,12 @@ func TestContextIterationStopsAtRecordAndPageBoundaries(t *testing.T) {
 			cancel()
 		}
 		calls := 0
-		err := store.IterateJSONPrefixContext(ctx, "scan:", func() any { return new(int) }, func(string, any) error {
+		err := store.IterateCBORPrefixContext(ctx, "scan:", func() any { return new(int) }, func(string, any) error {
 			calls++
 			if calls == count {
 				cancel()
 			}
-			return store.SetJSON("outside-scan", calls)
+			return store.SetCBOR("outside-scan", calls)
 		})
 		cancel()
 		if !errors.Is(err, context.Canceled) || calls != count {
@@ -45,7 +45,7 @@ func TestContextIterationStopsAtRecordAndPageBoundaries(t *testing.T) {
 	var nilStore *Store
 	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(1, 0))
 	defer cancel()
-	if err := nilStore.IterateJSONPrefixContext(ctx, "", func() any { return new(int) }, func(string, any) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
+	if err := nilStore.IterateCBORPrefixContext(ctx, "", func() any { return new(int) }, func(string, any) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("nil-store path hid deadline: %v", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestContextIterationStopsWithinExpiredPage(t *testing.T) {
 	if updateErr := store.Update(func(tx *Transaction) error {
 		for index := range 257 {
 			key := []byte(fmt.Sprintf("expired:%03d", index))
-			value := encodeValue(time.Unix(1, 0), []byte("1"))
+			value := encodeValue(time.Unix(1, 0), []byte{0x01})
 			if putErr := tx.tx.Bucket([]byte(bucketKV)).Put(key, value); putErr != nil {
 				return putErr
 			}
@@ -89,7 +89,7 @@ func TestContextIterationStopsWithinExpiredPage(t *testing.T) {
 	defer cancel()
 	ctx := &cancellingStoreContext{Context: parent, cancel: cancel}
 	ctx.checks.Store(4)
-	err = store.IterateJSONPrefixContext(ctx, "expired:", func() any { return new(int) }, func(string, any) error { t.Fatal("expired record reached callback"); return nil })
+	err = store.IterateCBORPrefixContext(ctx, "expired:", func() any { return new(int) }, func(string, any) error { t.Fatal("expired record reached callback"); return nil })
 	if !errors.Is(err, context.Canceled) || ctx.checks.Load() != 0 {
 		t.Fatalf("expired cursor scan ignored cancellation: %v checks=%d", err, ctx.checks.Load())
 	}
@@ -105,12 +105,12 @@ func TestContextIterationPreservesCallbackDeadline(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	if setErr := store.SetJSON("deadline:1", 1); setErr != nil {
+	if setErr := store.SetCBOR("deadline:1", 1); setErr != nil {
 		t.Fatal(setErr)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err = store.IterateJSONPrefixContext(ctx, "deadline:", func() any { return new(int) }, func(string, any) error {
+	err = store.IterateCBORPrefixContext(ctx, "deadline:", func() any { return new(int) }, func(string, any) error {
 		deadline, stop := context.WithTimeout(ctx, time.Millisecond)
 		defer stop()
 		<-deadline.Done()

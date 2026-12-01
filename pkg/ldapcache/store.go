@@ -5,7 +5,6 @@ package ldapcache
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -162,14 +161,14 @@ func (s *State) debugf(format string, args ...any) {
 // ObjectRecord is the persisted state of a directory object, including
 // attribute expiry and values that vary by domain controller.
 type ObjectRecord struct {
-	AttributeExpiry map[string]time.Time           `json:"attribute_expiry,omitempty"`
-	Version         int                            `json:"version"`
-	ExpiresAt       time.Time                      `json:"expires_at"`
-	DN              string                         `json:"dn"`
-	UpdatedAt       time.Time                      `json:"updated_at"`
-	Attributes      map[string][]string            `json:"attributes,omitempty"`
-	PerDCVariant    map[string]map[string][]string `json:"per_dc_variant,omitempty"`
-	SeenByDC        map[string]time.Time           `json:"seen_by_dc,omitempty"`
+	AttributeExpiry map[string]time.Time           `json:"attribute_expiry,omitempty" cbor:"5,keyasint,omitempty"`
+	Version         int                            `json:"version" cbor:"1,keyasint"`
+	ExpiresAt       time.Time                      `json:"expires_at" cbor:"4,keyasint"`
+	DN              string                         `json:"dn" cbor:"2,keyasint"`
+	UpdatedAt       time.Time                      `json:"updated_at" cbor:"3,keyasint"`
+	Attributes      map[string][]string            `json:"attributes,omitempty" cbor:"6,keyasint,omitempty"`
+	PerDCVariant    map[string]map[string][]string `json:"per_dc_variant,omitempty" cbor:"7,keyasint,omitempty"`
+	SeenByDC        map[string]time.Time           `json:"seen_by_dc,omitempty" cbor:"8,keyasint,omitempty"`
 }
 
 func keyForDN(dn string) string {
@@ -214,7 +213,7 @@ func (s *State) LoadObjectRecordByDNFromStoreContext(ctx context.Context, store 
 		return ObjectRecord{}, false, nil
 	}
 	var record ObjectRecord
-	found, err := store.GetJSON(key, &record)
+	found, err := store.GetCBOR(key, &record)
 	if err != nil {
 		store.ReportFailure(persist.LDAPObject, persist.Read, err)
 		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", err)
@@ -424,14 +423,12 @@ func (s *State) saveProjectedEntry(tx *persist.Transaction, dc string, entry *ld
 	if err := writeProjectedIndexes(tx, record); err != nil {
 		return err
 	}
-	body, err := json.Marshal(record)
-	if err != nil {
-		return fmt.Errorf("measure encoded LDAP object: %w", err)
-	}
-	if len(body) > s.CurrentPolicy().MaxRecordBytes {
-		return fmt.Errorf("LDAP record exceeds byte limit")
-	}
-	if err := tx.SetJSONWithExpiry(key, &record, record.ExpiresAt); err != nil {
+	if err := tx.SetCBORWithPayloadLimit(
+		key,
+		&record,
+		record.ExpiresAt,
+		s.CurrentPolicy().MaxRecordBytes,
+	); err != nil {
 		return fmt.Errorf("store merged LDAP object: %w", err)
 	}
 	s.debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
@@ -446,7 +443,7 @@ func (s *State) loadProjectedRecord(tx *persist.Transaction, key, dn string) (Ob
 		PerDCVariant: map[string]map[string][]string{},
 		SeenByDC:     map[string]time.Time{},
 	}
-	foundExisting, err := tx.GetJSON(key, &record)
+	foundExisting, err := tx.GetCBOR(key, &record)
 	if err != nil {
 		return ObjectRecord{}, false, fmt.Errorf("load existing LDAP object for merge: %w", err)
 	}
@@ -584,7 +581,7 @@ func writeProjectedIndexes(tx *persist.Transaction, record ObjectRecord) error {
 				return removeErr
 			}
 		}
-		if setIndexErr := tx.SetJSONWithExpiry(index, record.DN, record.ExpiresAt); setIndexErr != nil {
+		if setIndexErr := tx.SetCBORWithExpiry(index, record.DN, record.ExpiresAt); setIndexErr != nil {
 			return fmt.Errorf("write LDAP object index: %w", setIndexErr)
 		}
 	}
@@ -616,7 +613,7 @@ func canonicalSIDs(rawValues [][]byte) []string {
 
 func removeDisplacedObject(tx *persist.Transaction, index, dn string) error {
 	var oldDN string
-	found, err := tx.GetJSON(index, &oldDN)
+	found, err := tx.GetCBOR(index, &oldDN)
 	if err != nil {
 		return fmt.Errorf("look up LDAP object GUID index: %w", err)
 	}
@@ -625,7 +622,7 @@ func removeDisplacedObject(tx *persist.Transaction, index, dn string) error {
 	}
 	oldKey := keyForDN(oldDN)
 	var old ObjectRecord
-	if _, err := tx.GetJSON(oldKey, &old); err != nil {
+	if _, err := tx.GetCBOR(oldKey, &old); err != nil {
 		return fmt.Errorf("load displaced LDAP object: %w", err)
 	}
 	if err := deleteRecordIndexes(tx, old); err != nil {
@@ -640,7 +637,7 @@ func removeDisplacedObject(tx *persist.Transaction, index, dn string) error {
 func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {
 	for _, key := range recordIndexes(record) {
 		var dn string
-		if found, err := tx.GetJSON(key, &dn); err != nil {
+		if found, err := tx.GetCBOR(key, &dn); err != nil {
 			return fmt.Errorf("check LDAP index ownership: %w", err)
 		} else if found && strings.EqualFold(dn, record.DN) {
 			if err := tx.Delete(key); err != nil {
@@ -671,7 +668,7 @@ func (w Writer) DeleteRecords(dns []string) (err error) {
 	updateErr := store.Update(func(tx *persist.Transaction) error {
 		for _, dn := range dns {
 			var record ObjectRecord
-			if _, err := tx.GetJSON(keyForDN(dn), &record); err != nil {
+			if _, err := tx.GetCBOR(keyForDN(dn), &record); err != nil {
 				return fmt.Errorf("load LDAP object for deletion: %w", err)
 			}
 			if err := deleteRecordIndexes(tx, record); err != nil {
@@ -713,7 +710,7 @@ func (s *State) findDN(store *persist.Store, domain, attribute, value string, me
 		return "", nil
 	}
 	var dn string
-	found, err := store.GetJSON(ldapIndexPrefix+strings.ToLower(domain)+":"+strings.ToLower(attribute)+":"+strings.ToLower(value), &dn)
+	found, err := store.GetCBOR(ldapIndexPrefix+strings.ToLower(domain)+":"+strings.ToLower(attribute)+":"+strings.ToLower(value), &dn)
 	if err != nil {
 		return "", fmt.Errorf("look up LDAP index hint: %w", err)
 	}
@@ -755,7 +752,7 @@ func (s *State) iterateObjectRecords(
 	s.debugf("iterate start prefix=%q", prefix)
 	var callbackErr error
 	newRecord := func() any { return new(ObjectRecord) }
-	err := store.IterateJSONPrefixContext(ctx, prefix, newRecord, func(key string, value any) error {
+	err := store.IterateCBORPrefixContext(ctx, prefix, newRecord, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return persist.ErrCorrupt
