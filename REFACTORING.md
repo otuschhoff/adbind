@@ -1045,6 +1045,15 @@ The unused `ad/compat/berwire` shim has been removed. The SDK's private
 BER validator and the daemon's supported framing paths are unchanged.
 These removals do not change any published SDK tag.
 
+The daemon no longer imports `ad/compat/ldapread`. Reads on already-bound
+go-ldap sessions stay with the daemon: `pkg/ldaputil` collects and drains
+borrowed responses, and `pkg/ldapquery` manages complete inventory paging.
+The SDK client owns its own fixed-endpoint session and returns projected
+entries, so it cannot substitute for these calls without changing connection
+ownership or response representation. Both implementations use the public
+SDK malformed-response and referral sentinel identities. SDK read profiles
+and controlled mutations remain SDK-owned.
+
 The daemon's keytab principal matching, parsing, and selection use
 [`ad/kerberos/keytab`](ad/kerberos/keytab) from the existing SDK pin. The
 daemon wrappers retain their types and error context. The daemon owns

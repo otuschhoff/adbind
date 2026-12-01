@@ -2,19 +2,112 @@ package ldaputil
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 
-	core "github.com/otuschhoff/adbind/ad/compat/ldapread"
+	sdkldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 // OperationTimeout is the default search response budget.
-const OperationTimeout = core.OperationTimeout
+const OperationTimeout = 5 * time.Second
 
 // AsyncSearcher starts an LDAP response producer.
-type AsyncSearcher = core.AsyncSearcher
+type AsyncSearcher interface {
+	SearchAsync(context.Context, *ldap.SearchRequest, int) ldap.Response
+}
 
 // SearchContext runs an LDAP search within the default response budget.
 func SearchContext(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return core.SearchContext(ctx, conn, request) //nolint:wrapcheck // Preserve the original LDAP or context error across the compatibility boundary.
+	return searchWithTimeout(ctx, conn, request, OperationTimeout, 0)
+}
+
+// SearchWithTimeout reads from a borrowed connection without changing its timeout.
+func SearchWithTimeout(
+	ctx context.Context,
+	conn AsyncSearcher,
+	request *ldap.SearchRequest,
+	timeout time.Duration,
+) (*ldap.SearchResult, error) {
+	var limit int
+	if request != nil && request.EnforceSizeLimit {
+		limit = request.SizeLimit
+	}
+	result, err := searchWithTimeout(ctx, conn, request, timeout, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read ldap search response: %w", err)
+	}
+	return result, nil
+}
+
+func searchWithTimeout(
+	ctx context.Context,
+	conn AsyncSearcher,
+	request *ldap.SearchRequest,
+	timeout time.Duration,
+	limit int,
+) (*ldap.SearchResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the original cancellation sentinel.
+	}
+	if request == nil {
+		return nil, missingSearchRequest()
+	}
+	response := conn.SearchAsync(ctx, request, 0)
+	if response == nil {
+		return nil, sdkldap.ErrMalformed
+	}
+	defer cancelAndDrain(cancel, response)
+	result, err := collectSearchResponse(response, limit)
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return nil, cancelErr //nolint:wrapcheck // Preserve the original cancellation sentinel.
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := searchConnectionError(conn); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func cancelAndDrain(cancel context.CancelFunc, response ldap.Response) {
+	cancel()
+	for response.Next() {
+	}
+}
+
+func collectSearchResponse(response ldap.Response, limit int) (*ldap.SearchResult, error) {
+	result := &ldap.SearchResult{}
+	for response.Next() {
+		if entry := response.Entry(); entry != nil {
+			if limit > 0 && len(result.Entries) >= limit {
+				return nil, ldap.ErrSizeLimitExceeded
+			}
+			result.Entries = append(result.Entries, entry)
+		}
+		if referral := response.Referral(); referral != "" {
+			result.Referrals = append(result.Referrals, referral)
+		}
+		result.Controls = append(result.Controls, response.Controls()...)
+	}
+	if err := response.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the original producer error.
+	}
+	return result, nil
+}
+
+func searchConnectionError(conn AsyncSearcher) error {
+	if state, ok := conn.(interface{ IsClosing() bool }); ok && state.IsClosing() {
+		return ldapResultError(ldap.ErrorNetwork, errors.New("LDAP session closed before complete search selection"))
+	}
+	return nil
+}
+
+func missingSearchRequest() error {
+	return ldapResultError(ldap.LDAPResultProtocolError, errors.New("LDAP search request is required"))
 }
