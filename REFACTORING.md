@@ -1054,12 +1054,13 @@ ownership or response representation. Both implementations use the public
 SDK malformed-response and referral sentinel identities. SDK read profiles
 and controlled mutations remain SDK-owned.
 
-The SSPI daemon gate encodes its own TLS endpoint channel binding. Native
-CFX validation is still owned and tested by the SDK code that validates
-Windows records. The remaining `ad/compat/sspi` import is Windows-only:
-the daemon gate needs the native context owner, negotiated attributes,
-per-record sequence and confidentiality calls, and typed status extraction.
-The supported SDK LDAP binder does not expose that session interface.
+The SSPI daemon gate encodes its own TLS endpoint channel binding and
+retains service-token checks, thread locking, same-socket directory proof,
+and record sequencing. The Windows-only `ad/kerberos.OpenSSPIExchange`
+owns native handles and provides the handshake steps, negotiated protection,
+and bounded CFX records. The daemon still owns Windows domain identity
+decoding. `ad/compat/sspi` is no longer needed. Offline Windows compilation
+does not qualify execution under the native service token.
 
 `ad/compat/ldaptransport` remains behind `pkg/ldaptransport`. Callers need
 the raw verified socket or `*ldap.Conn`, injected loop checks, session
@@ -1116,9 +1117,8 @@ their authority records without owning endpoint selection or cache policy.
 owner. Neither replaces the daemon's generation-bound client leases, ticket
 snapshots, and ticket-backed GSSAPI without changing ownership.
 
-The remaining production bridges are `credential`, `ldaptransport`, and
-`sspi`. Move each
-caller to a supported SDK API or a daemon-owned implementation, preserving
+The remaining production bridges are `credential` and `ldaptransport`.
+Move each caller to a supported SDK API or a daemon-owned implementation, preserving
 protected connection, request bounds, and generation/drain behavior. Migrate
 the opsctl fixtures on its intended release branch before upgrading its
 SDK pin. Before publishing the final removal, verify that both applications
