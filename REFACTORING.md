@@ -718,6 +718,25 @@ full root-suite or native Windows qualification.
 Rollback is a single revert; no wire format, configuration, or data
 migration is needed.
 
+#### Winbind request-copy follow-up
+
+The legacy socket recorder writes request length and an omitted-payload
+marker. Pass the length, including any accepted optional sideband, rather
+than cloning the request frame. The decoder still owns its parsed payload;
+frame limits, read deadlines and reply serialization are unchanged.
+
+Ten paired `BenchmarkWinbindSocketReply` samples per binary on Linux amd64
+(QEMU Virtual CPU 2.5+, Go 1.26.11, one pinned CPU) saved 2,048 B and one heap
+allocation per round trip in each of the 0-, 100-, 2,185- and 10,000-member
+fixtures. Allocation count fell from 9 to 8, and median round-trip time fell
+1.8-2.3% in this local benchmark. This measures allocation churn, not retained
+heap or end-to-end directory latency.
+
+DNS memory-cache hits already measured zero allocations. The synthetic LDAP
+group listing measured 13 allocations for one row and 2,021 for 1,000 rows.
+Keep the independently owned group records and SID strings rather than
+pooling them or letting a retained row pin an entire result batch.
+
 ### RP7: Close one reproduced backlog item
 
 Open only the selected ID. For R11/R7, show the exact uncovered command or

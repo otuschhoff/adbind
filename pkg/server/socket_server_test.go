@@ -701,6 +701,44 @@ func TestRequestSummaryWithProtocol_Cmd9Proto31UsesGetPwEnt(t *testing.T) {
 	}
 }
 
+func TestParseSocketRequestWireLength(t *testing.T) {
+	t.Parallel()
+
+	const frameSize = 1824
+	payload := []byte("G7001\n\x00")
+	for _, mode := range []string{"fixed", "inline", "sideband"} {
+		t.Run(mode, func(t *testing.T) {
+			frame := make([]byte, frameSize)
+			binary.LittleEndian.PutUint32(frame[:4], frameSize)
+			binary.LittleEndian.PutUint32(frame[4:8], protocol.WinbindCmdUnixIDsToSIDs)
+			var conn net.Conn
+			var reader *bufio.Reader
+			want := []byte(nil)
+			switch mode {
+			case "inline":
+				want = payload
+				binary.LittleEndian.PutUint32(frame[20:24], uint32(len(payload)))
+				frame = append(frame, payload...)
+			case "sideband":
+				want = payload
+				serverConn, clientConn := net.Pipe()
+				defer closeSocketFixture(t, serverConn)
+				defer closeSocketFixture(t, clientConn)
+				conn = serverConn
+				reader = preloadSideband(t, serverConn, clientConn, payload)
+			}
+
+			req, wireLen := parseSocketRequest(nil, conn, reader, frame)
+			if wireLen != frameSize+len(want) {
+				t.Fatalf("wire length = %d, want %d", wireLen, frameSize+len(want))
+			}
+			if req == nil || !bytes.Equal(req.ExtraData, want) || int(req.ExtraLen) != len(want) {
+				t.Fatalf("decoded request did not preserve %s payload", mode)
+			}
+		})
+	}
+}
+
 func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer closeSocketFixture(t, serverConn)
@@ -913,7 +951,7 @@ func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 		t.Fatalf("Serialize() error: %v", err)
 	}
 
-	if recordRequestErr := recorder.RecordRequest(1, req, []byte{0x01, 0x02, 0x03}); recordRequestErr != nil {
+	if recordRequestErr := recorder.RecordRequest(1, req, 3); recordRequestErr != nil {
 		t.Fatalf("RecordRequest() error: %v", recordRequestErr)
 	}
 	if recordResponseErr := recorder.RecordResponse(1, resp, respRaw); recordResponseErr != nil {
@@ -972,7 +1010,7 @@ func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 				t.Fatalf("command %d leaked payload in summary", command)
 			}
 		}
-		if recordSecretRequestErr := recorder.RecordRequest(int(command), req, secret); recordSecretRequestErr != nil {
+		if recordSecretRequestErr := recorder.RecordRequest(int(command), req, len(secret)); recordSecretRequestErr != nil {
 			t.Fatal(recordSecretRequestErr)
 		}
 		if recordSecretResponseErr := recorder.RecordResponse(int(command), resp, secret); recordSecretResponseErr != nil {
