@@ -139,9 +139,8 @@ func TestRequestedAnalyzerConfiguration(t *testing.T) {
 		"golangci: lint-plugin-tool-check",
 		"sdk-golangci: lint-plugin-tool-check",
 		"lint-report-tool-check: lint-plugin-tool-check",
-		"check: quality resources query-support build test vet race shuffle " +
-			"sdk-check sdk-dns-consumer-check sdk-combined-consumer-check lint-report",
-		"sdk-check: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle sdk-lint-report",
+		"check: check-core lint-report",
+		"sdk-check: sdk-check-core sdk-lint-report",
 		"lint-report: root-lint-report sdk-lint-report",
 		"$(MAKE) lint-report-tools",
 	} {

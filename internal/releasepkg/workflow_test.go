@@ -146,8 +146,13 @@ func TestWindowsRepeatedRaceBudgetPerIteration(t *testing.T) {
 	if err := yaml.Unmarshal(body, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	if workflow.Jobs["windows-offline"].TimeoutMinutes != 60 || workflow.Jobs["check"].TimeoutMinutes != 40 {
+	if workflow.Jobs["windows-offline"].TimeoutMinutes != 60 || workflow.Jobs["check"].TimeoutMinutes != 60 {
 		t.Fatal("complete Linux/native qualification job budgets lost")
+	}
+	if !slices.ContainsFunc(workflow.Jobs["check"].Steps, func(step workflowStep) bool {
+		return strings.TrimSpace(step.Run) == "GOPROXY=off make check-core" && !step.ContinueOnError && step.If == ""
+	}) {
+		t.Fatal("Linux job must run the blocking offline gate without duplicating the analyzer report matrix")
 	}
 	checked := 0
 	for _, step := range workflow.Jobs["windows-offline"].Steps {
