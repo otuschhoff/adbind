@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.9.0**, tagged **ad/v0.9.0**. Consumers can pin:
+Release: **v0.12.0**, tagged **ad/v0.12.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.9.0
+require github.com/otuschhoff/adbind/ad v0.12.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -1309,8 +1309,8 @@ independently published LDAP fork rather than removing it opportunistically.
 [Recorded SDK CI](https://github.com/otuschhoff/adbind/actions/runs/43251780674)
 passes on Linux and native Windows 2022/2025 at
 `ce9c8dc0674004b8cd44a570a264fcb7b41f0f0c`, including the reachable vulnerability
-gate. Production SDK code is unchanged from v0.9.0; main-only toolchain and test
-fixture corrections do not alter its immutable archive. The separate downstream
+gate. The later toolchain and test fixture corrections did not alter the
+immutable v0.9.0 archive. The separate downstream
 gate passed all shipped SDK normal/race tests with opsctl's selected graph and
 exercised its central broker against synthetic protected peers. Neither gate
 certifies live AD writes, production-deployment broker interoperability or
@@ -2294,6 +2294,23 @@ formatting. Synthetic software-KDC/GSSAPI and mocked-SSPI tests plus Windows
 cross-builds are not live AD/native Windows certification.
 
 ## Versioning and compatibility
+
+### Migrating to v0.12.0
+
+This pre-v1 minor release removes the entire `ad/compat` import tree,
+including its test fixtures. Check application and test imports on each
+target platform before upgrading. Keep test peers and application policy
+in the consumer. Use the supported [DNS](dns), [discovery](discovery),
+[keytab](kerberos/keytab), and [LDAP](ldap) packages for shared operations.
+Applications that own the wire protocol can use `ldap.SocketDialer`,
+the ticket-backed [GSSAPI initiator](kerberos/gssapi), or the Windows-only
+`kerberos.OpenSSPIExchange` as applicable. These APIs do not take over
+the application's routing, credential rotation, or identity checks.
+
+If migration is not ready, keep the previous SDK pin (for example
+`v0.11.0`, if it contains all bridges you use). Roll back the consumer
+code and dependency manifests together. Do not move an SDK tag or use a
+local replacement to bridge the upgrade.
 
 The SDK starts pre-v1: tags are `ad/v0.x.y`, while root application tags remain
 `v...`. The first SDK tag is `ad/v0.3.0`, intentionally aligned with application

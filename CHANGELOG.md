@@ -45,6 +45,20 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.12.0 - 2026-12-01
+
+Tag: `ad/v0.12.0` (SDK only).
+
+- **Breaking:** remove every `ad/compat` package, including test fixtures.
+  Update both application and test imports before upgrading. See the
+  [SDK migration guide](ad/README.md#migrating-to-v0120).
+- Add caller-owned protocol building blocks for protected LDAP sockets,
+  ticket-backed GSSAPI, and Windows SSPI exchanges. Share bounded DNS exchange
+  and host resolution without moving daemon routing or credential lifecycle
+  into the SDK.
+- Includes typed RootDSE and machine-account reads and public LDAP trust
+  constructors from the intervening SDK releases.
+
 ## SDK 0.9.0 - 2026-11-12
 
 Tag: `ad/v0.9.0` (SDK only; Phase 6a mutation prerequisite).
