@@ -168,7 +168,7 @@ func New(options Options) (*Client, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &Client{
-		options: options, host: endpoint.Hostname(), server: endpointAddress(endpoint),
+		options: options, host: endpoint.Hostname(), server: transport.EndpointAddress(endpoint),
 		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{}),
 	}
 	if options.EnableMutations {
@@ -222,17 +222,6 @@ func legacyReadProfile(options Options) (ReadProfile, error) {
 		return ReadProfile{}, fmt.Errorf("%w: legacy page/entry bounds are invalid", ErrInvalidReadProfile)
 	}
 	return ReadProfile{PageSize: min(size, entries), MaxEntries: entries, MaxBytes: options.MaxBytes}, nil
-}
-
-func endpointAddress(endpoint *url.URL) string {
-	port := endpoint.Port()
-	if port == "" {
-		port = "389"
-		if endpoint.Scheme == "ldaps" {
-			port = "636"
-		}
-	}
-	return net.JoinHostPort(endpoint.Hostname(), port)
 }
 
 func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {

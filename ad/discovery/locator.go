@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/dnscache"
 	"github.com/otuschhoff/adbind/ad/internal/dnsclient"
 	"github.com/otuschhoff/adbind/ad/internal/dnsname"
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/internal/route"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -155,7 +156,7 @@ func dnsServers(input []string) ([]string, error) {
 	result := make([]string, 0, len(input))
 	seen := make(map[string]bool)
 	for _, server := range input {
-		endpoint := dnsclient.Endpoint(server, "53")
+		endpoint := dnsclient.Endpoint(server, dnswire.DefaultPort)
 		host, port, err := net.SplitHostPort(endpoint)
 		if err != nil {
 			return nil, fmt.Errorf("%w: DNS server: %v", ErrInvalidOptions, err) //nolint:errorlint // Expose only the discovery options classification.

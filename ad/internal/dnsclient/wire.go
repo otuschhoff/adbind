@@ -447,7 +447,7 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 			return exchangeOnce(ctx, server, q, dial)
 		}
 		started := time.Now()
-		endpoint := Endpoint(server, "53")
+		endpoint := Endpoint(server, dnswire.DefaultPort)
 		message, peer, err := dnswire.ExchangeWithPeer(ctx, endpoint, q, dnswire.Dial(dial), dnswire.Limits{})
 		if err != nil {
 			return nil, err //nolint:wrapcheck // Admission feedback receives the original wire error.
@@ -461,7 +461,7 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 }
 
 func exchangeOnce(ctx context.Context, server string, question dnsmessage.Question, dial Dial) (*dnsmessage.Message, error) {
-	return dnswire.Exchange(ctx, Endpoint(server, "53"), question, dnswire.Dial(dial), dnswire.Limits{}) //nolint:wrapcheck // Keep the same wire error as the peer-aware path.
+	return dnswire.Exchange(ctx, Endpoint(server, dnswire.DefaultPort), question, dnswire.Dial(dial), dnswire.Limits{}) //nolint:wrapcheck // Keep the same wire error as the peer-aware path.
 }
 
 // LookupSRV returns the canonical name and SRV records in priority order.
