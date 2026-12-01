@@ -8,7 +8,6 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	"github.com/otuschhoff/adbind/ad/internal/dnsclient"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
@@ -22,7 +21,10 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 	if ctx == nil || server == "" {
 		return nil, errors.New("dns exchange requires a context and server")
 	}
-	return dnsclient.Exchange(ctx, server, question, dial) //nolint:wrapcheck // Preserve the wire error for endpoint feedback.
+	endpoint := dnswire.Endpoint(server, "53")
+	return dnswire.WalkAliases(question, func(q dnsmessage.Question) (*dnsmessage.Message, error) { //nolint:wrapcheck // Preserve the wire error for endpoint feedback.
+		return dnswire.Exchange(ctx, endpoint, q, dial, dnswire.Limits{})
+	})
 }
 
 // AnswerTTL returns the lifetime supported by a DNS answer. Negative answers
