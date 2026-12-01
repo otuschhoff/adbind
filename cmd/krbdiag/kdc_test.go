@@ -15,7 +15,7 @@ import (
 
 	"github.com/jcmturner/gofork/encoding/asn1"
 
-	"github.com/otuschhoff/adbind/ad/compat/kdc"
+	kdc "github.com/otuschhoff/adbind/internal/kdcforward"
 	"github.com/otuschhoff/adbind/internal/kdctest"
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/gokrb5/v8/client"

@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/compat/kdc"
+	kdc "github.com/otuschhoff/adbind/internal/kdcforward"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -428,7 +428,7 @@ func writeTCPFrame(w io.Writer, payload []byte) error {
 }
 
 func (t topology) raceForward(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string) ([]byte, string, string, error) {
-	reply, realm, reqType, err := kdc.Race(ctx, payload, candidates, realm, reqType, transport, t.transportOptions())
+	reply, err := kdc.Race(ctx, payload, candidates, realm, transport, t.transportOptions())
 	if err != nil {
 		return reply, realm, reqType, fmt.Errorf("forward Kerberos request to candidate KDCs: %w", err)
 	}
