@@ -799,6 +799,15 @@ per lookup in this fixture, including client and server overhead. The
 measurements did not justify changing deadline handling, decoder ownership,
 or socket buffer lifetimes.
 
+A second pass profiled the same fixture after the point-read optimization.
+Reverse identity checks now parse identical DN strings once, while still
+rejecting invalid DNs and checking both SIDs. Differently spelled DNs still
+use parsed equality. Eight counterbalanced pairs on the same setup measured
+5.2–9.7% fewer allocations and 1.4–3.6% fewer allocated bytes across all six
+cases. Median latency fell 3.8% for persistent `GETPWNAM` and 3.6%/2.8% for
+persistent/one-shot `GETGRGID` (`p < 0.05`); no significant latency change
+was detected in the other cases.
+
 ### RP7: Close one reproduced backlog item
 
 Open only the selected ID. For R11/R7, show the exact uncovered command or

@@ -220,10 +220,19 @@ func SameIdentity(entry, other *ldap.Entry, attribute string) error {
 	if entry == nil || other == nil {
 		return &MappingError{attribute, ErrInvalidMapping}
 	}
-	dn, err := ldap.ParseDN(entry.DN)
-	reverse, otherErr := ldap.ParseDN(other.DN)
-	if err != nil || otherErr != nil || entry.DN == "" || other.DN == "" || !dn.EqualFold(reverse) {
+	if entry.DN == "" || other.DN == "" {
 		return &MappingError{attribute, ErrAmbiguousMapping}
+	}
+	dn, err := ldap.ParseDN(entry.DN)
+	if err != nil {
+		return &MappingError{attribute, ErrAmbiguousMapping}
+	}
+	// Identical DN strings need only one parse, but must still be valid.
+	if entry.DN != other.DN {
+		reverse, err := ldap.ParseDN(other.DN)
+		if err != nil || !dn.EqualFold(reverse) {
+			return &MappingError{attribute, ErrAmbiguousMapping}
+		}
 	}
 	sid, sidErr := EntrySID(entry)
 	otherSID, otherSIDErr := EntrySID(other)
