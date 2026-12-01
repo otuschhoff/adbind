@@ -214,10 +214,13 @@ func TestSDKMaintainedGateWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, required := range []string{
-		"check: quality resources query-support build test vet race shuffle sdk-check",
+		"check: check-core lint-report",
+		"check-core: quality resources query-support build test vet race shuffle sdk-check-core " +
+			"sdk-dns-consumer-check sdk-combined-consumer-check",
 		"quality: format tidy lint golangci sdk-quality",
 		"SDK_GO := env GOWORK=off $(GO) -C ad",
-		"sdk-check: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle",
+		"sdk-check: sdk-check-core sdk-lint-report",
+		"sdk-check-core: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle",
 		"sdk-quality: sdk-format sdk-tidy sdk-lint sdk-golangci",
 		"sdk-combined-consumer-check: sdk-quality",
 		"-C integration/library-consumers/combined mod tidy -diff",
