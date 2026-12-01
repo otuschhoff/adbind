@@ -206,7 +206,8 @@ func (s *State) LoadObjectRecordByDNFromStoreContext(ctx context.Context, store 
 		metrics.IncLDAPCacheMiss()
 		return ObjectRecord{}, false, nil
 	}
-	key := keyForDN(dn)
+	lookupDN := strings.TrimSpace(dn)
+	key := keyForDN(lookupDN)
 	if key == "" {
 		s.debugf("read miss dn=%q reason=empty-dn", dn)
 		metrics.IncLDAPCacheMiss()
@@ -226,9 +227,11 @@ func (s *State) LoadObjectRecordByDNFromStoreContext(ctx context.Context, store 
 		metrics.IncLDAPCacheMiss()
 		return record, false, nil
 	}
-	if _, validationErr := s.validatePersistedRecord(record, key); validationErr != nil {
+	// Identical trimmed DNs necessarily produce the same key. Other spellings
+	// still require normal key validation, not just a case-insensitive comparison.
+	if (strings.TrimSpace(record.DN) != lookupDN && keyForDN(record.DN) != key) || !s.validRecordMetadata(record) {
 		store.ReportFailure(persist.LDAPObject, persist.Read, persist.ErrCorrupt)
-		return ObjectRecord{}, false, validationErr
+		return ObjectRecord{}, false, persist.ErrCorrupt
 	}
 	if !s.freshRecord(record) {
 		return ObjectRecord{}, false, nil
@@ -801,20 +804,24 @@ func (s *State) freshRecord(record ObjectRecord) bool {
 
 func (s *State) validatePersistedRecord(record ObjectRecord, key string) (string, error) {
 	expectedKey, domain := keyAndDomainForDN(record.DN)
-	if expectedKey != key {
+	if expectedKey != key || !s.validRecordMetadata(record) {
 		return "", persist.ErrCorrupt
 	}
+	return domain, nil
+}
+
+func (s *State) validRecordMetadata(record ObjectRecord) bool {
 	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(time.Now()) ||
 		record.ExpiresAt.IsZero() || !record.ExpiresAt.After(record.UpdatedAt) ||
 		record.ExpiresAt.After(record.UpdatedAt.Add(s.CurrentPolicy().TTL))) {
-		return "", persist.ErrCorrupt
+		return false
 	}
 	for _, expiry := range record.AttributeExpiry {
 		if expiry.After(record.ExpiresAt) {
-			return "", persist.ErrCorrupt
+			return false
 		}
 	}
-	return domain, nil
+	return true
 }
 
 func pruneStaleAttributes(record *ObjectRecord) {

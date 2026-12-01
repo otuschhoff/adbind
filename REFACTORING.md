@@ -769,6 +769,36 @@ because they increased median latency by 5.8-16.1%.
 These persistent-connection fixtures measure churn, not retained heap or
 live directory latency.
 
+#### Winbind cached lookup follow-up
+
+`go test ./pkg/server -run '^$' -bench '^BenchmarkWinbindCachedLookup$' -benchmem`
+exercises the production domain handler with a seeded offline LDAP cache over
+a Unix socket. It compares a persistent client with a client that dials and
+closes once per request. It does not start the domain lifecycle, contact AD,
+or measure retained heap or production concurrency.
+
+The persistent-client heap profile put request decoding at about 8% of
+allocated bytes and deadline setup below 1% of allocated objects. LDAP DN
+parsing accounted for about 43% of allocated objects (cumulative). A point
+read now uses the already computed storage key when the stored and requested
+DN are identical after trimming. Other spellings still go through normal
+key validation; metadata validation and scan behavior are unchanged.
+
+Eight counterbalanced samples on a pinned Linux amd64 QEMU CPU with Go
+1.26.11 showed the following reductions versus the same fixture before the
+change (benchstat, all `p < 0.001`):
+
+| Lookup | Median time, persistent / one-shot | B/op, persistent / one-shot | Allocs/op, persistent / one-shot |
+|---|---:|---:|---:|
+| `GETPWNAM` | 5.3% / 4.6% | 6.2% / 5.6% | 14.3% / 14.0% |
+| `GETGRGID` | 5.8% / 5.3% | 7.1% / 6.6% | 14.0% / 13.9% |
+| `LOOKUPSID` | 4.5% / 2.2% | 4.0% / 3.6% | 10.9% / 10.6% |
+
+Opening and closing a connection added about 5.5 KiB and 21–22 allocations
+per lookup in this fixture, including client and server overhead. The
+measurements did not justify changing deadline handling, decoder ownership,
+or socket buffer lifetimes.
+
 ### RP7: Close one reproduced backlog item
 
 Open only the selected ID. For R11/R7, show the exact uncovered command or
