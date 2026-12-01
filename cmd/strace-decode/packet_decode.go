@@ -11,6 +11,7 @@ import (
 
 	"github.com/fatih/color"
 
+	"github.com/otuschhoff/adbind/internal/winbindxid"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -269,7 +270,7 @@ func (r *reportOutput) printRequestXIDs(req *protocol.WinbinddRequest, raw []byt
 	if len(xids) != 1 {
 		return
 	}
-	kind, id, ok := parseXIDToken(xids[0])
+	kind, id, ok := winbindxid.ParseToken(xids[0])
 	if !ok {
 		return
 	}
@@ -352,7 +353,7 @@ func parseXIDList(data []byte) []string {
 		if part == "" {
 			continue
 		}
-		if _, _, ok := parseXIDToken(part); !ok {
+		if _, _, ok := winbindxid.ParseToken(part); !ok {
 			continue
 		}
 		out = append(out, strings.ToUpper(part))
@@ -361,29 +362,6 @@ func parseXIDList(data []byte) []string {
 		return nil
 	}
 	return out
-}
-
-func parseXIDToken(token string) (byte, uint32, bool) {
-	if len(token) < 2 {
-		return 0, 0, false
-	}
-	kind := token[0]
-	if kind >= 'a' && kind <= 'z' {
-		kind = kind - 'a' + 'A'
-	}
-	if kind != 'U' && kind != 'G' && kind != 'B' {
-		return 0, 0, false
-	}
-	for i := 1; i < len(token); i++ {
-		if token[i] < '0' || token[i] > '9' {
-			return 0, 0, false
-		}
-	}
-	v, err := strconv.ParseUint(token[1:], 10, 32)
-	if err != nil {
-		return 0, 0, false
-	}
-	return kind, uint32(v), true
 }
 
 func appendRequestSideband(meta traceMetadata, packets []stracePacket, start int, data []byte, req *protocol.WinbinddRequest) ([]byte, int) {

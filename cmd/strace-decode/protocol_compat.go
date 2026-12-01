@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"strings"
 
+	"github.com/otuschhoff/adbind/internal/winbindxid"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -334,7 +335,7 @@ func parseSID2XIDExtra(extra []byte) (byte, uint32, bool) {
 	if token == "" {
 		return 0, 0, false
 	}
-	return parseXIDToken(token)
+	return winbindxid.ParseToken(token)
 }
 
 func commandNameForRequest(meta traceMetadata, req *protocol.WinbinddRequest, raw []byte) string {

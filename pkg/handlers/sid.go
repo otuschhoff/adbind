@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/otuschhoff/adbind/internal/winbindxid"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -830,29 +831,8 @@ func parseXIDTokens(payload []byte) []xidToken {
 }
 
 func parseXIDToken(token string) (xidToken, bool) {
-	if len(token) < 2 {
-		return xidToken{}, false
-	}
-	kind := token[0]
-	if kind >= 'a' && kind <= 'z' {
-		kind = kind - 'a' + 'A'
-	}
-	if kind != 'U' && kind != 'G' && kind != 'B' {
-		return xidToken{}, false
-	}
-
-	for i := 1; i < len(token); i++ {
-		if token[i] < '0' || token[i] > '9' {
-			return xidToken{}, false
-		}
-	}
-
-	v, err := strconv.ParseUint(token[1:], 10, 32)
-	if err != nil {
-		return xidToken{}, false
-	}
-
-	return xidToken{kind: kind, id: uint32(v)}, true
+	kind, id, ok := winbindxid.ParseToken(token)
+	return xidToken{kind: kind, id: id}, ok
 }
 
 func parseCmd23RIDList(req *protocol.WinbinddRequest) []uint32 {
