@@ -7,6 +7,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/otuschhoff/adbind/internal/serviceport"
 )
 
 type optionSources struct {
@@ -192,7 +194,7 @@ func discoverServer(ctx context.Context, domain string, lookup func(context.Cont
 			continue
 		}
 		target := strings.ToLower(strings.TrimSuffix(record.Target, "."))
-		if record.Port != 389 || !dnsName(target) || !strings.HasSuffix(target, "."+domain) {
+		if record.Port != serviceport.LDAP || !dnsName(target) || !strings.HasSuffix(target, "."+domain) {
 			continue
 		}
 		if chosen == nil || record.Priority < chosen.Priority {

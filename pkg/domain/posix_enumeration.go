@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -73,7 +74,7 @@ func rememberPOSIXEntrySID(entry *ldap.Entry, seen map[string]struct{}) error {
 		return fmt.Errorf("read SID during cache enumeration: %w", err)
 	}
 	if _, duplicate := seen[sid]; duplicate {
-		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+		return &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrAmbiguousMapping}
 	}
 	seen[sid] = struct{}{}
 	return nil

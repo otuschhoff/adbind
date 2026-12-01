@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -21,7 +22,7 @@ func (d *Domain) cachedDomainMetadata(attribute string) (string, bool, error) {
 		entry := recordToEntry(record)
 		var current string
 		var err error
-		if attribute == "objectSid" {
+		if attribute == schema.AttrObjectSID {
 			current, err = ldapattr.EntrySID(entry)
 		} else {
 			current, err = ldapattr.SingleAttribute(entry, attribute)
@@ -50,7 +51,7 @@ func (d *Domain) cachedDomainMetadata(attribute string) (string, bool, error) {
 
 func (d *Domain) isDomainMetadataCandidate(record ldapcache.ObjectRecord, attribute string) bool {
 	switch attribute {
-	case "objectSid":
+	case schema.AttrObjectSID:
 		return containsFold(record.Attributes["objectclass"], "domainDNS")
 	case "netBIOSName":
 		dns := firstNonEmpty(record.Attributes["dnsroot"])
@@ -98,7 +99,7 @@ func (d *Domain) GetDomainSID() (SID, error) {
 	if err := ldapContextError(d.queryContext()); err != nil {
 		return "", err
 	}
-	sid, found, err := d.cachedDomainMetadata("objectSid")
+	sid, found, err := d.cachedDomainMetadata(schema.AttrObjectSID)
 	if err != nil {
 		return "", fmt.Errorf("cached domain SID: %w", err)
 	}
@@ -146,7 +147,7 @@ func (d *Domain) CheckMachineAccount(hostnameFallback string) (string, string, e
 		return domainSID, "", fmt.Errorf("computer SID unavailable: %w", err)
 	}
 	if computerSID == "" {
-		return domainSID, "", &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrMissingMapping}
+		return domainSID, "", &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrMissingMapping}
 	}
 	return domainSID, computerSID, nil
 }

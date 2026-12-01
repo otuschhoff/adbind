@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
 
 // MaxPOSIXID excludes the reserved all-ones UID or GID.
@@ -245,14 +246,14 @@ func CanonicalSID(raw string) (string, error) {
 	}
 	parts := strings.Split(raw, "-")
 	if len(parts) < 3 || len(parts) > 18 || parts[0] != "S" || parts[1] != "1" {
-		return "", &MappingError{"objectSid", ErrInvalidMapping}
+		return "", &MappingError{schema.AttrObjectSID, ErrInvalidMapping}
 	}
 	if !canonicalSIDComponent(parts[2], 48) {
-		return "", &MappingError{"objectSid", ErrInvalidMapping}
+		return "", &MappingError{schema.AttrObjectSID, ErrInvalidMapping}
 	}
 	for _, part := range parts[3:] {
 		if !canonicalSIDComponent(part, 32) {
-			return "", &MappingError{"objectSid", ErrInvalidMapping}
+			return "", &MappingError{schema.AttrObjectSID, ErrInvalidMapping}
 		}
 	}
 	return raw, nil
@@ -265,7 +266,7 @@ func canonicalSIDComponent(part string, bits int) bool {
 
 // EntrySID reads exactly one objectSid and returns its canonical text form.
 func EntrySID(entry *ldap.Entry) (string, error) {
-	raw, err := SingleAttribute(entry, "objectSid")
+	raw, err := SingleAttribute(entry, schema.AttrObjectSID)
 	if err != nil {
 		return "", err
 	}

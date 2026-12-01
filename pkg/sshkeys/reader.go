@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -26,7 +27,7 @@ func auxiliaryProfile() directoryquery.Profile {
 func userProfile() directoryquery.Profile {
 	return directoryquery.Profile{
 		Class: "user", ClassOID: "1.2.840.113556.1.5.9",
-		Attributes: map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "sshPublicKey": publicKeyOID},
+		Attributes: map[string]string{schema.AttrSAMAccountName: "1.2.840.113556.1.4.221", "sshPublicKey": publicKeyOID},
 	}
 }
 
@@ -69,7 +70,7 @@ func read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 	if !session.Current() || session.DC() != dc || session.Identity() != identity {
 		return nil, errors.New("SSH schema source changed")
 	}
-	profile, nameAttribute, validate := userProfile(), "sAMAccountName", Validate
+	profile, nameAttribute, validate := userProfile(), schema.AttrSAMAccountName, Validate
 	if host {
 		profile, nameAttribute, validate = hostProfile(), "dNSHostName", ValidateHosts
 	}

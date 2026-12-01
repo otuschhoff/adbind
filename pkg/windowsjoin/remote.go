@@ -50,7 +50,7 @@ func (r *ldapRemote) bounded(ctx context.Context, operation func() error) error 
 
 func objectAttributes() []string {
 	return []string{
-		"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl",
+		"objectClass", schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrSAMAccountName, schema.AttrUserAccountControl,
 		"uSNChanged", "msDS-KeyVersionNumber", "msDS-SupportedEncryptionTypes", "description",
 	}
 }
@@ -141,8 +141,8 @@ func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
 	if entry == nil {
 		return i, errors.New("computer object is missing")
 	}
-	guid := entry.GetEqualFoldRawAttributeValues("objectGUID")
-	sid := entry.GetEqualFoldRawAttributeValues("objectSid")
+	guid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
+	sid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectSID)
 	if len(guid) != 1 || len(guid[0]) != 16 || len(sid) != 1 || len(sid[0]) != 28 {
 		return i, errors.New("computer GUID/SID proof is invalid")
 	}
@@ -159,9 +159,9 @@ func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
 	if !validSID(i.SID) {
 		return Identity{}, errors.New("computer object has an invalid domain SID")
 	}
-	account, accountErr := oneValue(entry, "sAMAccountName")
+	account, accountErr := oneValue(entry, schema.AttrSAMAccountName)
 	usn, usnErr := oneValue(entry, "uSNChanged")
-	uac, uacErr := oneValue(entry, "userAccountControl")
+	uac, uacErr := oneValue(entry, schema.AttrUserAccountControl)
 	flags, flagErr := strconv.ParseUint(uac, 10, 32)
 	computer := false
 	for _, class := range entry.GetEqualFoldAttributeValues("objectClass") {
@@ -251,9 +251,9 @@ func (r *ldapRemote) Create(ctx context.Context, p Plan, id string) (Identity, e
 		request := ldap.NewAddRequest("CN="+ldap.EscapeDN(strings.TrimSuffix(p.Account, "$"))+","+p.OU, nil)
 		request.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
 		request.Attribute("cn", []string{strings.TrimSuffix(p.Account, "$")})
-		request.Attribute("sAMAccountName", []string{p.Account})
+		request.Attribute(schema.AttrSAMAccountName, []string{p.Account})
 		request.Attribute("userPrincipalName", []string{p.Principal})
-		request.Attribute("userAccountControl", []string{"4098"})
+		request.Attribute(schema.AttrUserAccountControl, []string{"4098"})
 		request.Attribute("msDS-SupportedEncryptionTypes", []string{"24"})
 		request.Attribute("description", []string{"adbind-operation:" + id})
 		if err := r.conn.Add(request); err != nil {
@@ -307,7 +307,7 @@ func (r *ldapRemote) SetPassword(ctx context.Context, p Plan, i Identity, passwo
 		request := ldap.NewModifyRequest("<GUID="+i.GUID+">", nil)
 		request.Replace("unicodePwd", []string{string(encoded)})
 		if p.Mode == "create" && r.createdGUID == i.GUID {
-			request.Replace("userAccountControl", []string{"4096"})
+			request.Replace(schema.AttrUserAccountControl, []string{"4096"})
 		}
 		if err := r.conn.Modify(request); err != nil {
 			return errors.New("single-attempt dedicated password write failed or is ambiguous")

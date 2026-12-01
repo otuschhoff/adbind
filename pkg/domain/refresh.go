@@ -48,7 +48,7 @@ type refreshCheckpoint struct {
 type refreshSearch func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
 
 const (
-	refreshSIDAttribute          = "objectSid"
+	refreshSIDAttribute          = schema.AttrObjectSID
 	refreshGroupTypeAttribute    = "groupType"
 	refreshDisplayNameAttribute  = "displayName"
 	refreshHomeAttribute         = "homeDirectory"
@@ -67,7 +67,7 @@ func refreshProjection() []string {
 		dnVerifyUIDAttribute, dnVerifyGIDAttribute, refreshGroupTypeAttribute, "cn", refreshDisplayNameAttribute,
 		"gecos", refreshHomeAttribute, refreshUnixHomeAttribute, refreshShellAttribute,
 		refreshMemberAttribute, "memberUid", "msSFU30MemberUid", "memberOf",
-		refreshPrimaryGroupAttribute, "userAccountControl", refreshWhenChangedAttribute,
+		refreshPrimaryGroupAttribute, schema.AttrUserAccountControl, refreshWhenChangedAttribute,
 		refreshChangedUSNAttribute, refreshCreatedUSNAttribute, "isDeleted", "lastKnownParent",
 	}
 }
@@ -448,7 +448,7 @@ func (d *Domain) applyRefreshPage(scan refreshScan, entries []*ldap.Entry) error
 }
 
 func (d *Domain) deleteRefreshTombstone(store *persist.Store, entry *ldap.Entry) error {
-	guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))
+	guid := hex.EncodeToString(entry.GetRawAttributeValue(schema.AttrObjectGUID))
 	dn, err := d.LDAPCacheState().FindDNFromStore(store, d.dnsDomain, "objectguid", guid, d.cfg.Metrics)
 	if err != nil {
 		return fmt.Errorf("resolve cached dn for refresh tombstone: %w", err)

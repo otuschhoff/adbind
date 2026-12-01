@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
@@ -79,7 +81,7 @@ func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Rou
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			d := net.Dialer{Timeout: 2 * time.Second}
-			return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), "53"))
+			return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), strconv.Itoa(serviceport.DNS)))
 		},
 	}
 	directCtx, directCancel := context.WithTimeout(ctx, 3*time.Second)

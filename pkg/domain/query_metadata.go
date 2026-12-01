@@ -62,7 +62,7 @@ func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, 
 	if !ad {
 		return nil, nil, identityquery.DomainProperties{}, errors.New("rootDSE does not advertise Active Directory capability")
 	}
-	entry, err := queryMetadataEntry(client, base, []string{"objectClass", "nTMixedDomain", "objectGUID"})
+	entry, err := queryMetadataEntry(client, base, []string{"objectClass", "nTMixedDomain", schema.AttrObjectGUID})
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, err
 	}
@@ -105,7 +105,7 @@ func (d *Domain) GetQueryController() (identityquery.ControllerInfo, error) {
 		if err != nil {
 			return identityquery.ControllerInfo{}, err
 		}
-		guids := entry.GetRawAttributeValues("objectGUID")
+		guids := entry.GetRawAttributeValues(schema.AttrObjectGUID)
 		if len(guids) != 1 || len(guids[0]) != 16 {
 			return identityquery.ControllerInfo{}, errors.New("domain GUID is missing, ambiguous or malformed")
 		}

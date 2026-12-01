@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -19,7 +20,7 @@ func verifyJoinedIdentity(ctx context.Context, conn *ldap.Conn, identity keytabu
 	result, err := ldaputil.SearchBounded(ctx, conn, ldap.NewSearchRequest(
 		"<GUID="+identity.ObjectGUID+">", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		2, 5, false, "(objectClass=computer)",
-		[]string{"objectSid", "objectGUID", "sAMAccountName", "dNSHostName", "msDS-KeyVersionNumber"}, nil), ldaptransport.ProxyFrameLimit)
+		[]string{schema.AttrObjectSID, schema.AttrObjectGUID, schema.AttrSAMAccountName, "dNSHostName", "msDS-KeyVersionNumber"}, nil), ldaptransport.ProxyFrameLimit)
 	if err != nil {
 		return fmt.Errorf("verify root-controlled joined identity over protected LDAP: %w", err)
 	}
@@ -30,7 +31,7 @@ func verifyJoinedIdentity(ctx context.Context, conn *ldap.Conn, identity keytabu
 	if entry == nil {
 		return errors.New("joined machine identity is missing")
 	}
-	for _, attribute := range []string{"objectSid", "objectGUID", "sAMAccountName", "dNSHostName", "msDS-KeyVersionNumber"} {
+	for _, attribute := range []string{schema.AttrObjectSID, schema.AttrObjectGUID, schema.AttrSAMAccountName, "dNSHostName", "msDS-KeyVersionNumber"} {
 		if len(entry.GetAttributeValues(attribute)) != 1 {
 			return errors.New("joined machine identity lacks unique authoritative attributes")
 		}
@@ -40,9 +41,9 @@ func verifyJoinedIdentity(ctx context.Context, conn *ldap.Conn, identity keytabu
 	dn, dnErr := ldap.ParseDN(entry.DN)
 	expectedDN, expectedErr := ldap.ParseDN(identity.ObjectDN)
 	if dnErr != nil || expectedErr != nil || !dn.EqualFold(expectedDN) || kvnoErr != nil || uint32(kvno) != identity.KVNO ||
-		ldapattr.ExtractSID(entry.GetAttributeValue("objectSid")) != identity.ObjectSID ||
-		!strings.EqualFold(ldapattr.FormatGUID(entry.GetRawAttributeValue("objectGUID")), identity.ObjectGUID) ||
-		!strings.EqualFold(entry.GetAttributeValue("sAMAccountName"), account) ||
+		ldapattr.ExtractSID(entry.GetAttributeValue(schema.AttrObjectSID)) != identity.ObjectSID ||
+		!strings.EqualFold(ldapattr.FormatGUID(entry.GetRawAttributeValue(schema.AttrObjectGUID)), identity.ObjectGUID) ||
+		!strings.EqualFold(entry.GetAttributeValue(schema.AttrSAMAccountName), account) ||
 		!strings.EqualFold(entry.GetAttributeValue("dNSHostName"), identity.FQDN) {
 		return errors.New("protected machine SID/GUID/account/DNS identity differs from join ownership metadata")
 	}

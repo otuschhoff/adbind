@@ -9,12 +9,14 @@ import (
 	"net"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -239,11 +241,11 @@ func (g reloadGeneration) prepareLDAP(cfg *config.Config) (ldapclient.Config, do
 func routeReloadLDAP(ctx context.Context, logger *logging.Logger, ldapConfig *ldapclient.Config, router *dcrouter.Router, dnsDomain string) (dcrouter.DC, error) {
 	if ldapConfig.Server == "" {
 		if dc, found := router.GetDCWithRole(dcrouter.DCRoleLDAP); found && len(dc.IPs) > 0 {
-			ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), "389")
+			ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), serviceport.LDAPText())
 			ldapConfig.Dialer = domain.LDAPDialerWithLoopGuard(dc, ldapConfig.LoopGuard)
 			return dc, nil
 		}
-		ldapConfig.Server = "ldap://" + net.JoinHostPort(dnsDomain, "389")
+		ldapConfig.Server = "ldap://" + net.JoinHostPort(dnsDomain, serviceport.LDAPText())
 	} else {
 		if dc, found := findReloadLDAPController(router, ldaputil.ExtractHostFromURL(ldapConfig.Server)); found {
 			ldapConfig.Dialer = domain.LDAPDialerWithLoopGuard(dc, ldapConfig.LoopGuard)
@@ -378,7 +380,7 @@ func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Co
 		for _, dc := range g.options.Routing.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB) {
 			for _, address := range dc.IPs {
 				if len(candidates) < 64 {
-					candidates = append(candidates, net.JoinHostPort(address.String(), "88"))
+					candidates = append(candidates, net.JoinHostPort(address.String(), strconv.Itoa(serviceport.Kerberos)))
 				}
 			}
 		}

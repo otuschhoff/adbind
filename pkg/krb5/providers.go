@@ -3,8 +3,10 @@ package krb5
 import (
 	"context"
 	"net"
+	"strconv"
 	"strings"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
@@ -37,7 +39,7 @@ func (p RoutingTopology) LoopGuard() *netutil.LoopGuard { return p.Routing.LoopG
 func (p RoutingTopology) BeginKRBAttempt(domain, endpoint string) (func(error), bool) {
 	router := p.Routing.GetDomainRouter(domain)
 	host := endpoint
-	if address, port, err := net.SplitHostPort(endpoint); err == nil && port == "88" {
+	if address, port, err := net.SplitHostPort(endpoint); err == nil && port == strconv.Itoa(serviceport.Kerberos) {
 		host = address
 	}
 	attempt, ok := router.BeginAttempt(strings.ToLower(host), dcrouter.DCRoleKRB)

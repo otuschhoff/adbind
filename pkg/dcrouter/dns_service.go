@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/domainname"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -162,7 +163,7 @@ func (o *Owner) markLDAPCandidates(ctx context.Context, router *Router, addrs []
 			continue
 		}
 
-		port := uint16(389)
+		port := uint16(serviceport.LDAP)
 		if addr.Port != 0 {
 			port = addr.Port
 		}
@@ -241,7 +242,7 @@ func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain
 			continue
 		}
 
-		port := uint16(88)
+		port := uint16(serviceport.Kerberos)
 		if addr.Port != 0 {
 			port = addr.Port
 		}
@@ -260,7 +261,7 @@ func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain
 	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
 
 	// Use port from SRV record, default to 88 if not specified
-	port := uint16(88)
+	port := uint16(serviceport.Kerberos)
 	if kdc.Port != 0 {
 		port = kdc.Port
 	}

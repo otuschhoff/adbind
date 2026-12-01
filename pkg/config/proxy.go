@@ -15,6 +15,8 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"gopkg.in/yaml.v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
@@ -418,7 +420,11 @@ func (c *Config) resolveProxyListeners(settings *ProxySettings) error {
 		port int
 		raw  *ListenerConfig
 		out  *EffectiveListener
-	}{{"dns", 53, listeners.DNS, &settings.DNS}, {"kerberos", 88, listeners.Kerberos, &settings.Kerberos}, {"ldap", 389, listeners.LDAP, &settings.LDAP}} {
+	}{
+		{"dns", serviceport.DNS, listeners.DNS, &settings.DNS},
+		{"kerberos", serviceport.Kerberos, listeners.Kerberos, &settings.Kerberos},
+		{"ldap", serviceport.LDAP, listeners.LDAP, &settings.LDAP},
+	} {
 		enabled := settings.Profile == WindowsProxyProfile || item.name != "ldap"
 		listener, err := effectiveListenerWithDefault(item.name, item.port, item.raw, enabled)
 		if err != nil {
@@ -465,7 +471,7 @@ func (c *Config) resolveLDAPProxy(domain string) (EffectiveLDAPProxy, error) {
 		settings.SearchBases = []string{defaultString(c.LDAP.BaseDN, domainToBaseDN(domain))}
 	}
 	if settings.AllowedAttributes == nil {
-		settings.AllowedAttributes = []string{"objectClass", "objectGUID", "objectSid", "distinguishedName", "cn", "name", "sAMAccountName", "userPrincipalName", "member", "memberOf", "primaryGroupID"}
+		settings.AllowedAttributes = []string{"objectClass", schema.AttrObjectGUID, schema.AttrObjectSID, "distinguishedName", "cn", "name", schema.AttrSAMAccountName, "userPrincipalName", "member", "memberOf", "primaryGroupID"}
 	}
 	return settings, validateLDAPProxy(c, settings, domain)
 }

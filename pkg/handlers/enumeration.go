@@ -3,12 +3,13 @@ package handlers
 import (
 	"strings"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
 func validateEnumerationName(name string) error {
 	if strings.TrimSpace(name) == "" {
-		return &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		return &ldapattr.MappingError{Attribute: schema.AttrSAMAccountName, Kind: ldapattr.ErrInvalidMapping}
 	}
 	return nil
 }

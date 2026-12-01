@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -82,11 +83,11 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(&(objectClass=user)(!(objectClass=computer))(objectSid="+ldap.EscapeFilter(sid)+"))",
-		[]string{"objectSid", "objectClass"}, nil))
+		[]string{schema.AttrObjectSID, "objectClass"}, nil))
 	if err != nil {
 		return nil, err
 	}
-	user, err := ldapattr.EntryFromResult(result, "objectSid")
+	user, err := ldapattr.EntryFromResult(result, schema.AttrObjectSID)
 	if err != nil {
 		return nil, fmt.Errorf("select user for token lookup: %w", err)
 	}
@@ -98,7 +99,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	}
 	result, err = search(ldap.NewSearchRequest(user.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(objectClass=*)",
-		[]string{"objectSid", "objectClass", "primaryGroupID", "tokenGroups"}, nil))
+		[]string{schema.AttrObjectSID, "objectClass", "primaryGroupID", "tokenGroups"}, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +201,7 @@ func nativeTokenIdentity(entry *ldap.Entry, sid, base string) error {
 	if actualSID != sid || dnErr != nil || ownerErr != nil || !owner.AncestorOfFold(dn) ||
 		!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
 		containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
-		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+		return &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	return nil
 }

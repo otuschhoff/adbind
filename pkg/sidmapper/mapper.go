@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -29,7 +30,7 @@ func NewMapper(searcher Searcher, baseDN string) *Mapper {
 func (m *Mapper) search(filter, attribute string) (*ldap.Entry, error) {
 	result, err := m.searcher.Search(ldap.NewSearchRequest(
 		m.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		filter, []string{attribute, "objectSid"}, nil,
+		filter, []string{attribute, schema.AttrObjectSID}, nil,
 	))
 	if err != nil {
 		return nil, fmt.Errorf("identity mapping search: %w", err)
@@ -104,7 +105,7 @@ func (m *Mapper) ValidateSID(entry *ldap.Entry, class, attribute string) error {
 		return fmt.Errorf("read sid from inverse lookup: %w", err)
 	}
 	if actualSID != sid {
-		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+		return &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrAmbiguousMapping}
 	}
 	if err := ldapattr.SameIdentity(entry, forward, attribute); err != nil {
 		return fmt.Errorf("verify inverse sid lookup identity: %w", err)
@@ -126,7 +127,7 @@ func (m *Mapper) fromSID(sid, class, attribute string) (uint32, error) {
 		return 0, fmt.Errorf("read sid from mapped entry: %w", err)
 	}
 	if actual != canonical {
-		return 0, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+		return 0, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err = m.ValidateID(entry, class, attribute); err != nil {
 		return 0, err

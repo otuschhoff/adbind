@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -100,7 +101,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("validate user lookup SID: %w", err)
 	}
-	if user, found, err := d.cachedUser("objectSid", canonical); found || err != nil {
+	if user, found, err := d.cachedUser(schema.AttrObjectSID, canonical); found || err != nil {
 		return user, err
 	}
 	read, readErr := withLDAPFailoverTimed(d, "user SID lookup", canonical, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
@@ -141,7 +142,7 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 	}
 	host := strings.TrimSuffix(strings.TrimSpace(hostname), "$")
 	if host == "" {
-		return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: schema.AttrSAMAccountName, Kind: ldapattr.ErrInvalidMapping}
 	}
 	check := d.QueryFence()
 	entries, err := d.cachedComputerCandidates(host)
@@ -154,7 +155,7 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 		})
 		return read.value, readErr
 	}
-	entry, err := ldapattr.SingleEntry(entries, "sAMAccountName")
+	entry, err := ldapattr.SingleEntry(entries, schema.AttrSAMAccountName)
 	if err != nil {
 		return "", fmt.Errorf("select cached computer account: %w", err)
 	}
@@ -207,10 +208,10 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 	if err != nil {
 		return nil, true, fmt.Errorf("select cached account: %w", err)
 	}
-	name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
+	name, err := ldapattr.SingleAttribute(entry, schema.AttrSAMAccountName)
 	if err != nil || strings.TrimSpace(name) == "" {
 		if err == nil {
-			err = &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+			err = &ldapattr.MappingError{Attribute: schema.AttrSAMAccountName, Kind: ldapattr.ErrInvalidMapping}
 		}
 		return nil, true, err
 	}
@@ -218,9 +219,9 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 	if err != nil {
 		return nil, true, fmt.Errorf("decode cached account SID: %w", err)
 	}
-	reverseAttribute, reverseValue := "objectSid", sid
-	if attribute == "objectSid" {
-		reverseAttribute, reverseValue = "sAMAccountName", name
+	reverseAttribute, reverseValue := schema.AttrObjectSID, sid
+	if attribute == schema.AttrObjectSID {
+		reverseAttribute, reverseValue = schema.AttrSAMAccountName, name
 	}
 	reverseEntries, err := d.cachedAccountCandidates(reverseAttribute, reverseValue)
 	if err != nil {
@@ -273,10 +274,10 @@ func (d *Domain) LookupSID(sid string) (string, int, error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("validate SID for account name lookup: %w", err)
 	}
-	if entry, found, cacheErr := d.cachedAccount("objectSid", canonical); cacheErr != nil {
+	if entry, found, cacheErr := d.cachedAccount(schema.AttrObjectSID, canonical); cacheErr != nil {
 		return "", 0, cacheErr
 	} else if found {
-		return strings.TrimSpace(entry.GetEqualFoldAttributeValue("sAMAccountName")), accountKind(entry), nil
+		return strings.TrimSpace(entry.GetEqualFoldAttributeValue(schema.AttrSAMAccountName)), accountKind(entry), nil
 	}
 	read, err := withLDAPFailoverTimed(d, "SID metadata lookup", canonical, func(client *ldapclient.ADClient) (accountResult, error) {
 		name, kind, lookupErr := client.LookupSID(canonical)
@@ -297,9 +298,9 @@ func (d *Domain) LookupName(name string) (string, int, error) {
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", 0, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		return "", 0, &ldapattr.MappingError{Attribute: schema.AttrSAMAccountName, Kind: ldapattr.ErrInvalidMapping}
 	}
-	if entry, found, err := d.cachedAccount("sAMAccountName", name); err != nil {
+	if entry, found, err := d.cachedAccount(schema.AttrSAMAccountName, name); err != nil {
 		return "", 0, err
 	} else if found {
 		sid, err := ldapattr.EntrySID(entry)
@@ -330,7 +331,7 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("validate SID for UID mapping: %w", err)
 	}
-	entry, found, err := d.cachedMappedEntry("user", "objectSid", canonical)
+	entry, found, err := d.cachedMappedEntry("user", schema.AttrObjectSID, canonical)
 	if err != nil {
 		return 0, err
 	}
@@ -353,7 +354,7 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("validate SID for GID mapping: %w", err)
 	}
-	entry, found, err := d.cachedMappedEntry("group", "objectSid", canonical)
+	entry, found, err := d.cachedMappedEntry("group", schema.AttrObjectSID, canonical)
 	if err != nil {
 		return 0, err
 	}

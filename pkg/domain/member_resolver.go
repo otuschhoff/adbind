@@ -10,6 +10,7 @@ import (
 
 	gldap "github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -24,8 +25,8 @@ const (
 	dnIndexVerifyMaxPending  = 1024
 	dnVerifyUIDAttribute     = "uidNumber"
 	dnVerifyGIDAttribute     = "gidNumber"
-	dnVerifyGUIDAttribute    = "objectGUID"
-	dnSAMAttribute           = "sAMAccountName"
+	dnVerifyGUIDAttribute    = schema.AttrObjectGUID
+	dnSAMAttribute           = schema.AttrSAMAccountName
 	dnClassAttribute         = "objectClass"
 )
 

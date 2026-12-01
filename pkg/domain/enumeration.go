@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -135,7 +136,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		TimeLimit:    inventoryQuerySeconds,
 		TypesOnly:    false,
 		Filter:       "(&(objectClass=user)(objectCategory=person))",
-		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
+		Attributes:   []string{schema.AttrSAMAccountName, "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", schema.AttrObjectSID, "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
 	entries, err := client.SearchWithPaging(req)
@@ -476,7 +477,7 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 		TimeLimit:    inventoryQuerySeconds,
 		TypesOnly:    false,
 		Filter:       "(objectClass=group)",
-		Attributes:   []string{"sAMAccountName", "gidNumber", "groupType", "member", "objectSid", "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
+		Attributes:   []string{schema.AttrSAMAccountName, "gidNumber", "groupType", "member", schema.AttrObjectSID, "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
 	entries, err := client.SearchWithPaging(req)

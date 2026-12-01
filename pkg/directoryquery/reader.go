@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
@@ -275,7 +276,7 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 	if !matchesEntryProfile(entry, profile) {
 		return invalid()
 	}
-	guid := entry.GetEqualFoldRawAttributeValues("objectGUID")
+	guid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
 	if len(guid) != 1 || len(guid[0]) != 16 || bytes.Equal(guid[0], make([]byte, 16)) {
 		return invalid()
 	}
@@ -388,7 +389,7 @@ func verifyCensusBase(search searcher, baseDN string, base *ldap.DN) error {
 }
 
 func censusRequest(baseDN string, profile Profile) func() *ldap.SearchRequest {
-	attributes := []string{"objectClass", "objectGUID", "uSNChanged", "cn"}
+	attributes := []string{"objectClass", schema.AttrObjectGUID, "uSNChanged", "cn"}
 	for name := range profile.Attributes {
 		if profile.BinaryAttributes[strings.ToLower(name)] {
 			name += ";binary"

@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	kdc "github.com/otuschhoff/adbind/internal/kdcforward"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -178,7 +180,7 @@ func snapshotKDCRoutes(routes map[string][]string) (map[string][]string, error) 
 		for _, candidate := range candidates {
 			host, port, err := net.SplitHostPort(candidate)
 			ip := net.ParseIP(host)
-			if err != nil || ip == nil || ip.IsUnspecified() || (ip.IsLoopback() && port == "88") {
+			if err != nil || ip == nil || ip.IsUnspecified() || (ip.IsLoopback() && port == strconv.Itoa(serviceport.Kerberos)) {
 				return nil, fmt.Errorf("kerberos snapshot requires non-recursive explicit KDC endpoints")
 			}
 		}

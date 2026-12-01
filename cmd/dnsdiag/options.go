@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -187,7 +188,7 @@ func diagnosticEndpoint(raw string) (string, bool) {
 		if ipErr != nil {
 			return "", false
 		}
-		endpoint = netip.AddrPortFrom(ip, 53)
+		endpoint = netip.AddrPortFrom(ip, serviceport.DNS)
 	}
 	ip := endpoint.Addr().Unmap()
 	validIP := !ip.IsUnspecified() && !ip.IsMulticast() && ip != netip.AddrFrom4([4]byte{255, 255, 255, 255})

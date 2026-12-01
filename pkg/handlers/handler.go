@@ -12,6 +12,7 @@ import (
 
 	gldap "github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -317,7 +318,7 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 		5,
 		false,
 		"(objectClass=*)",
-		[]string{"sAMAccountName"},
+		[]string{schema.AttrSAMAccountName},
 		nil,
 	)
 
@@ -326,7 +327,7 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 		return ""
 	}
 
-	return strings.TrimSpace(sr.Entries[0].GetAttributeValue("sAMAccountName"))
+	return strings.TrimSpace(sr.Entries[0].GetAttributeValue(schema.AttrSAMAccountName))
 }
 
 type handlerBackend interface {
