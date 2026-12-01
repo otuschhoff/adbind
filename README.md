@@ -1124,8 +1124,9 @@ make sdk-lint-report                  # offline: SDK only
 ```
 
 `make check` automatically includes root/SDK reports; `make sdk-check`
-includes the SDK report. The independent push/PR analyzer-report CI matrix
-also runs Linux and Windows selections even if another check fails, uploading
+includes the SDK report. The push/PR Linux gate uses `make check-core` for
+the same blocking checks without duplicating report generation. The independent
+analyzer-report CI matrix runs Linux and Windows selections, uploading
 the complete JSON/text diagnostics and enabled-analyzer manifest from
 `lint-reports/`. `LINT_REPORT_DIR` changes that ignored output directory.
 Per the adoption policy, findings are **report-only**, not a passing
