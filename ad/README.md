@@ -33,6 +33,7 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [discovery/addns](discovery/addns) | Borrowed AD DNS-to-discovery adapter; bounded memory reuse in `NewCached` and `adclient.NewAD`; `New` stays cache-free |
 | [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
 | [kerberos/keytab](kerberos/keytab) | Read-only principal inspection and selection |
+| [kerberos/gssapi](kerberos/gssapi) | LDAP SASL initiator when the caller already owns a service ticket and session key |
 | [kerberos/discovery](kerberos/discovery) | Optional locator-to-KDC-provider adapter |
 | [ldap/gssapi](ldap/gssapi) | Optional borrowed Kerberos binder |
 | [observe](observe) | Instance hooks and redacted operation outcomes |

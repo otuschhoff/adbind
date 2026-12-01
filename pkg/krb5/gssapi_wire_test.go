@@ -121,11 +121,29 @@ func (r *serverSealedReader) readRecord() ([]byte, error) {
 
 func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 	value := client.NewWithKeytab("machine$", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
-	defer value.Destroy()
+	cache := NewMemoryClientCache()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := cache.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	lease, _, err := cache.Acquire(t.Context(), "sealed", func(context.Context) (*client.Client, error) {
+		return value, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.Release)
 	key := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{42}, 32)}
 	ticket := messages.Ticket{TktVNO: 5, Realm: "EXAMPLE.TEST", SName: types.PrincipalName{NameType: 2, NameString: []string{"ldap", "dc.example.test"}}, EncPart: types.EncryptedData{EType: 18, KVNO: 263, Cipher: []byte{1, 2, 3}}}
-	adapter := NewGSSAPIClient(value, ticket, key, false)
+	adapter := newLeasedGSSAPIClient(lease, ticket, key)
 	defer func() { _ = adapter.DeleteSecContext() }()
+	cache.Clear()
+	if lease.Released() || value.Credentials.UserName() == "" {
+		t.Fatal("retiring the generation destroyed its leased GSSAPI setup client")
+	}
 	if err := adapter.RequireConfidentiality(); err != nil {
 		t.Fatal(err)
 	}
@@ -250,6 +268,11 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 		t.Fatal(setupErr)
 	}
 	defer closeProxyFixture(t, conn)
+	drain, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := cache.Close(drain); err != nil || !lease.Released() || value.Credentials.UserName() != "" {
+		t.Fatalf("sealed connection retained the retired setup client: %v", err)
+	}
 	request := ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, "(cn="+string(bytes.Repeat([]byte("private-marker-"), 30))+")", []string{"cn"}, nil)
 	if _, err := conn.SearchWithPaging(request, 1); err != nil {
 		t.Fatal("sealed paging", err)
