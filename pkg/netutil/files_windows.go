@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/otuschhoff/adbind/ad/compat/keytab"
+	"github.com/otuschhoff/adbind/internal/fileguard"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 )
 
@@ -21,7 +21,7 @@ func openRegularInput(path string) (*os.File, error) {
 // points and enforcing Windows owner and access-control rules. The caller
 // must close the returned file.
 func OpenPrivateInput(path string) (*os.File, error) {
-	file, err := keytab.OpenPrivateInput(path)
+	file, err := fileguard.OpenPrivateInput(path)
 	if err != nil {
 		return nil, fmt.Errorf("open private input: %w", err)
 	}

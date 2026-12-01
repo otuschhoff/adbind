@@ -13,7 +13,6 @@ import (
 	"time"
 
 	credential "github.com/otuschhoff/adbind/ad/compat/credential"
-	keytabcompat "github.com/otuschhoff/adbind/ad/compat/keytab"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
@@ -261,14 +260,14 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 }
 
 func clientKeytabDigest(path string) ([32]byte, error) {
-	kt, err := keytabcompat.Load(path)
+	kt, err := loadClientKeytab(path)
 	if err != nil {
 		return [32]byte{}, fmt.Errorf("failed to load keytab: %w", err)
 	}
 	if kt == nil {
 		return [32]byte{}, fmt.Errorf("missing loaded keytab")
 	}
-	defer keytabcompat.Erase(kt)
+	defer eraseClientKeytab(kt)
 	encoded, err := kt.Marshal()
 	if err != nil {
 		return [32]byte{}, fmt.Errorf("failed to fingerprint keytab")
@@ -279,11 +278,11 @@ func clientKeytabDigest(path string) ([32]byte, error) {
 }
 
 func (t topology) authenticateCachedClient(ctx context.Context, path, username, realm, override string, digest [32]byte, krbconf *krbconfig.Config) (*client.Client, *clientControl, error) {
-	ownedKeytab, err := keytabcompat.Load(path)
+	ownedKeytab, err := loadClientKeytab(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to load owned keytab: %w", err)
 	}
-	defer keytabcompat.Erase(ownedKeytab)
+	defer eraseClientKeytab(ownedKeytab)
 	body, err := ownedKeytab.Marshal()
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", err)

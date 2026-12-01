@@ -7,7 +7,7 @@ import (
 	"math"
 	"os"
 
-	"github.com/otuschhoff/adbind/ad/compat/keytab"
+	"github.com/otuschhoff/adbind/internal/fileguard"
 )
 
 // ReadRegularFile reads at most maxBytes from a regular file without checking
@@ -20,7 +20,7 @@ func ReadRegularFile(path string, maxBytes int64) ([]byte, error) {
 // ReadPrivateFile reads at most maxBytes under the platform policy used by
 // [OpenPrivateInput]. It discards the bytes on any error, including a close error.
 func ReadPrivateFile(path string, maxBytes int64) ([]byte, error) {
-	body, err := keytab.ReadPrivateFile(path, maxBytes)
+	body, err := fileguard.ReadPrivateFile(path, maxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read private input: %w", err)
 	}

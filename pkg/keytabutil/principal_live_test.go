@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/gokrb5/v8/crypto"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -14,6 +15,7 @@ func TestLiveSelectedPrincipalHasUsableExactKeytabIdentity(t *testing.T) {
 	if path == "" || realm == "" {
 		t.Skip("explicit consenting keytab metadata fixture required")
 	}
+
 	kt, err := keytab.Load(path)
 	if err != nil {
 		t.Fatal("cannot read designated keytab")
@@ -41,4 +43,14 @@ func TestLiveSelectedPrincipalHasUsableExactKeytabIdentity(t *testing.T) {
 		}
 	}
 	t.Fatal("selected principal cannot retrieve an AES key using the runtime keytab API")
+}
+
+func usableKey(entry EntryMetadata) bool {
+	switch entry.Enctype {
+	case 17, 18, 19, 20:
+	default:
+		return false
+	}
+	etype, err := crypto.GetEtype(entry.Enctype)
+	return err == nil && etype != nil && entry.KeyLength == etype.GetKeyByteSize()
 }

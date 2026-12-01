@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/otuschhoff/adbind/ad/compat/keytab"
+	"github.com/otuschhoff/adbind/internal/fileguard"
 )
 
 // ValidateOwnedParents rejects writable or redirected ancestors. A trusted
@@ -140,7 +140,7 @@ func openRegularInput(path string) (*os.File, error) {
 // user, rejects a final symlink or any group or other permission bits, and
 // leaves closing the read-only file to the caller.
 func OpenPrivateInput(path string) (*os.File, error) {
-	file, err := keytab.OpenPrivateInput(path)
+	file, err := fileguard.OpenPrivateInput(path)
 	if err != nil {
 		return nil, fmt.Errorf("open private input: %w", err)
 	}
