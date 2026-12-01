@@ -78,8 +78,8 @@ func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 }
 
 // DialAdministrative opens a verified TLS session restricted to administrative LDAP frames.
-func DialAdministrative(ctx context.Context, server string, trust *tls.Config, dialer Dialer) (*ldap.Conn, net.Conn, error) {
-	return dialBounded(ctx, server, trust, dialer, nil, nil, true, true, nil)
+func DialAdministrative(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
+	return dialBounded(ctx, server, trust, dialer, wrap, nil, true, true, nil)
 }
 
 func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy bool, machine *MachineBind) (*ldap.Conn, net.Conn, error) {
