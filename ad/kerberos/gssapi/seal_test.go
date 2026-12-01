@@ -1,4 +1,4 @@
-package credential
+package gssapi
 
 import (
 	"bytes"
@@ -9,13 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
 	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
-func negotiatedSeal(t *testing.T, enctype int32, acceptor bool, limit uint32) (*gssapiClient, *krb5gssapi.SecurityContext) {
+func negotiatedSeal(t *testing.T, enctype int32, acceptor bool, limit uint32) (*Initiator, *krb5gssapi.SecurityContext) {
 	t.Helper()
 	adapter, key := testGSSContext(t)
 	// testGSSContext already constructs AP-REQ; set the test-only mode directly.
@@ -168,7 +169,7 @@ func TestGSSAPISealNegotiationLimits(t *testing.T) {
 func TestGSSAPISealDoesNotRetainSetupLease(t *testing.T) {
 	adapter, key := testGSSContext(t)
 	adapter.confidential = true
-	cache, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{})
+	cache, err := credential.NewMemoryClientCacheWithOptions(credential.ClientCacheOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestGSSAPISealDoesNotRetainSetupLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter.lease = lease
+	adapter.releaseClient = lease.Release
 	if _, _, initErr := adapter.InitSecContext("ldap/dc.example.test", testAPReply(t, adapter, key, types.EncryptionKey{}, 0)); initErr != nil {
 		t.Fatal(initErr)
 	}

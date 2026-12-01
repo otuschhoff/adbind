@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
+	"github.com/otuschhoff/adbind/ad/kerberos/gssapi"
 )
 
 // SecurityContext is a scoped, opaque GSSAPI operation. It retains setup
@@ -72,8 +73,7 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (ans
 	if err != nil {
 		return nil, err
 	}
-	value := credential.NewGSSAPIClient(held.Client, ticket, key, false)
-	value.AttachLease(held)
+	value := gssapi.NewInitiator(held.Client, ticket, key, held.Release)
 	transfer = true
 	return &metadataContext{SecurityContext: value, metadata: softwareTicketMetadata(ticket, key, details)}, nil
 }

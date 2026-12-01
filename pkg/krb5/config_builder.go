@@ -5,11 +5,32 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
-	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
+
+func configureClientProfile(cfg *krbconfig.Config) {
+	if cfg == nil {
+		return
+	}
+	cfg.LibDefaults.AllowWeakCrypto = false
+	cfg.LibDefaults.DefaultTGSEnctypes = []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
+	cfg.LibDefaults.DefaultTktEnctypes = slices.Clone(cfg.LibDefaults.DefaultTGSEnctypes)
+	cfg.LibDefaults.PermittedEnctypes = slices.Clone(cfg.LibDefaults.DefaultTGSEnctypes)
+	cfg.LibDefaults.DefaultTGSEnctypeIDs = []int32{18, 17}
+	cfg.LibDefaults.DefaultTktEnctypeIDs = []int32{18, 17}
+	cfg.LibDefaults.PermittedEnctypeIDs = []int32{18, 17}
+	cfg.LibDefaults.Canonicalize = true
+	if cfg.LibDefaults.RenewLifetime == 0 {
+		cfg.LibDefaults.RenewLifetime = cfg.LibDefaults.TicketLifetime
+		if cfg.LibDefaults.RenewLifetime == 0 {
+			cfg.LibDefaults.RenewLifetime = 24 * time.Hour
+		}
+	}
+	cfg.LibDefaults.DNSLookupKDC = false
+}
 
 // MemoryConfigBuilder implements ConfigBuilder for Kerberos configuration management.
 type MemoryConfigBuilder struct {
@@ -74,7 +95,7 @@ func (cb *MemoryConfigBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 		return
 	}
 	wasDNS := cfg.LibDefaults.DNSLookupKDC
-	credential.Configure(cfg)
+	configureClientProfile(cfg)
 	if wasDNS && cb.debug.Load() {
 		cb.logger.Info("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
 	}

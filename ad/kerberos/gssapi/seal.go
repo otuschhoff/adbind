@@ -1,4 +1,4 @@
-package credential
+package gssapi
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ const (
 	sealedOverhead = 60 // CFX header, AES confounder, encrypted header, SHA1-96.
 )
 
-func (c *gssapiClient) RequireConfidentiality() error {
+func (c *Initiator) RequireConfidentiality() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != gssNew {
@@ -28,7 +28,7 @@ func (c *gssapiClient) RequireConfidentiality() error {
 }
 
 // SealLimits returns the send plaintext limit and the receive token limit, in bytes.
-func (c *gssapiClient) SealLimits() (int, int, error) {
+func (c *Initiator) SealLimits() (int, int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != gssNegotiated || !c.confidential || c.sendLimit <= sealedOverhead {
@@ -37,7 +37,7 @@ func (c *gssapiClient) SealLimits() (int, int, error) {
 	return c.sendLimit - sealedOverhead, MaxSASLToken, nil
 }
 
-func (c *gssapiClient) messageKey() (types.EncryptionKey, byte) {
+func (c *Initiator) messageKey() (types.EncryptionKey, byte) {
 	if len(c.subkey.KeyValue) != 0 {
 		return c.subkey, 4
 	}
@@ -47,12 +47,12 @@ func (c *gssapiClient) messageKey() (types.EncryptionKey, byte) {
 	return c.ekey, 0
 }
 
-func (c *gssapiClient) sealFailure(message string) error {
+func (c *Initiator) sealFailure(message string) error {
 	c.dispose()
 	return fmt.Errorf("GSSAPI sealed context: %s", message)
 }
 
-func (c *gssapiClient) Wrap(message []byte) ([]byte, error) {
+func (c *Initiator) Wrap(message []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != gssNegotiated || !c.confidential || len(message) == 0 || len(message) > c.sendLimit-sealedOverhead || c.sender == math.MaxUint64 {
@@ -78,7 +78,7 @@ func (c *gssapiClient) Wrap(message []byte) ([]byte, error) {
 	return append(header, ciphertext...), nil
 }
 
-func (c *gssapiClient) Unwrap(encoded []byte) ([]byte, error) {
+func (c *Initiator) Unwrap(encoded []byte) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != gssNegotiated || !c.confidential || len(encoded) < sealedOverhead+1 || len(encoded) > MaxSASLToken || c.receiver == math.MaxUint64 {

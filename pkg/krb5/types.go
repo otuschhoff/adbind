@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/client"
@@ -117,6 +116,3 @@ type Config struct {
 
 // LoadKeytabFunc defines a function that loads a Kerberos keytab file.
 type LoadKeytabFunc func(path string) (*keytab.Keytab, error)
-
-// TicketInfo holds information about a cached Kerberos ticket.
-type TicketInfo = credential.TicketInfo

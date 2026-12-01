@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
@@ -149,14 +148,10 @@ func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string)
 		lease.Release()
 		return nil, err
 	}
-	s.mu.Lock()
-	debug := s.debugGSSAPI
-	s.mu.Unlock()
-	value := NewGSSAPIClient(lease.Client, ticket, key, debug)
+	value := newLeasedGSSAPIClient(lease, ticket, key)
 	for index := range key.KeyValue {
 		key.KeyValue[index] = 0
 	}
-	value.AttachLease(lease)
 	s.setActiveClientWithCacheKey(lease.Client, lease.Identity())
 	return value, nil
 }
@@ -293,14 +288,11 @@ func (t topology) authenticateCachedClient(ctx context.Context, path, username, 
 		return nil, nil, fmt.Errorf("keytab replaced during client creation: %w", context.Canceled)
 	}
 	transport := &leasedKDCTransport{ctx: ctx, override: override, homeRealm: realm, topology: t}
-	value, control, authErr := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
+	value, control, authErr := authenticateKeytab(username, realm, ownedKeytab, krbconf, transport)
 	if authErr != nil {
 		authErr = fmt.Errorf("authenticate managed Kerberos client: %w", authErr)
 	}
-	if control == nil {
-		return value, nil, authErr
-	}
-	return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, authErr
+	return value, control, authErr
 }
 
 func (s *Service) publishClientCacheKey(principal, cacheKey string, generation uint64) bool {
@@ -423,7 +415,7 @@ func (s *Service) serviceTicket(ctx context.Context, lease *ClientLease, spn str
 	defer finish()
 	metrics := s.metrics()
 	metrics.IncKRB()
-	ticket, key, cached, err := credential.ServiceTicketObserved(ctx, lease, spn, func(cached bool) {
+	ticket, key, cached, err := selectLeasedTicket(ctx, lease, spn, func(cached bool) {
 		if cached {
 			metrics.IncKRBCacheHit()
 		} else {
@@ -439,10 +431,6 @@ func (s *Service) serviceTicket(ctx context.Context, lease *ClientLease, spn str
 func (s *Service) metrics() *stats.Collector {
 	cfg, _ := s.getClientConfig()
 	return cfg.Metrics
-}
-
-func splitSPNRealm(spn string) (string, string) {
-	return credential.SplitSPNRealm(spn)
 }
 
 func (s *Service) setActiveClientWithCacheKey(value *client.Client, key string) {
@@ -552,10 +540,6 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 		return 0
 	}
 	return 1
-}
-
-func ensureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string) {
-	credential.EnsureRealmKDCs(cfg, realm, kdcs, true)
 }
 
 type clientIdentityPolicy struct {

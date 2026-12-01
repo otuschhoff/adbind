@@ -1,4 +1,4 @@
-package credential
+package gssapi
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
@@ -20,13 +21,19 @@ import (
 
 const testAcceptorSequence = 23
 
-func testGSSContext(t *testing.T) (*gssapiClient, types.EncryptionKey) {
+func testGSSInputs(t *testing.T) (*client.Client, messages.Ticket, types.EncryptionKey) {
 	t.Helper()
 	value := client.NewWithKeytab("machine$", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
 	t.Cleanup(value.Destroy)
 	key := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{42}, 32)}
 	ticket := messages.Ticket{TktVNO: 5, Realm: "EXAMPLE.TEST", SName: types.PrincipalName{NameType: 2, NameString: []string{"ldap", "dc.example.test"}}, EncPart: types.EncryptedData{EType: 18, KVNO: 263, Cipher: []byte{1, 2, 3}}}
-	adapter := NewGSSAPIClient(value, ticket, key, false)
+	return value, ticket, key
+}
+
+func testGSSContext(t *testing.T) (*Initiator, types.EncryptionKey) {
+	t.Helper()
+	value, ticket, key := testGSSInputs(t)
+	adapter := NewInitiator(value, ticket, key, nil)
 	t.Cleanup(func() { _ = adapter.DeleteSecContext() })
 	if _, more, err := adapter.InitSecContext("ldap/dc.example.test", nil); err != nil || !more {
 		t.Fatalf("AP-REQ: %v", err)
@@ -34,7 +41,7 @@ func testGSSContext(t *testing.T) (*gssapiClient, types.EncryptionKey) {
 	return adapter, key
 }
 
-func testAPReply(t *testing.T, adapter *gssapiClient, key, subkey types.EncryptionKey, offset time.Duration) []byte {
+func testAPReply(t *testing.T, adapter *Initiator, key, subkey types.EncryptionKey, offset time.Duration) []byte {
 	t.Helper()
 	auth := adapter.auth
 	auth.CTime = auth.CTime.Add(offset)
@@ -171,7 +178,7 @@ func TestGSSAPIRejectsUntrustedTokens(t *testing.T) {
 func TestGSSAPILeaseReleaseOnDeleteAndFailure(t *testing.T) {
 	for _, failure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "delete", true: "unexpected-AP-REQ"}[failure], func(t *testing.T) {
-			cache := NewMemoryClientCache()
+			cache := credential.NewMemoryClientCache()
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
@@ -179,18 +186,17 @@ func TestGSSAPILeaseReleaseOnDeleteAndFailure(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			value, _ := testCredentialClient(t, "leased$", time.Now().Add(time.Hour))
+			value, ticket, key := testGSSInputs(t)
 			lease, _, err := cache.Acquire(context.Background(), "leased", func(context.Context) (*client.Client, error) { return value, nil })
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(lease.Release)
-			ticket, key, hit := value.GetCachedTicket("ldap/dc.example.test")
-			if !hit {
-				t.Fatal("fixture ticket missing")
-			}
-			adapter := NewGSSAPIClient(value, ticket, key, false)
-			adapter.lease = lease
+			releases := 0
+			adapter := NewInitiator(value, ticket, key, func() {
+				releases++
+				lease.Release()
+			})
 			request, _, err := adapter.InitSecContext("ldap/dc.example.test", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -220,6 +226,9 @@ func TestGSSAPILeaseReleaseOnDeleteAndFailure(t *testing.T) {
 			}
 			if err := adapter.DeleteSecContext(); err != nil {
 				t.Fatal("deletion not idempotent", err)
+			}
+			if releases != 1 {
+				t.Fatalf("release callback called %d times, want 1", releases)
 			}
 		})
 	}

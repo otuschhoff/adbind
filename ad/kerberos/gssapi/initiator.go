@@ -1,4 +1,5 @@
-package credential
+// Package gssapi implements the Kerberos GSSAPI initiator protocol for LDAP SASL.
+package gssapi
 
 import (
 	"encoding/binary"
@@ -17,7 +18,8 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
-type gssapiClient struct {
+// Initiator negotiates and protects an LDAP SASL security context.
+type Initiator struct {
 	mu               sync.Mutex
 	krbClient        *client.Client
 	ticket           messages.Ticket
@@ -25,7 +27,7 @@ type gssapiClient struct {
 	auth             types.Authenticator
 	sender, receiver uint64
 	state            uint8
-	lease            *Lease
+	releaseClient    func()
 	confidential     bool
 	sendLimit        int
 }
@@ -38,21 +40,21 @@ const (
 	gssDeleted
 )
 
-// GSSAPIClient implements the credential-backed Kerberos initiator context.
-type GSSAPIClient = gssapiClient
-
-// NewGSSAPIClient creates a context with its own copy of the ticket's session key.
-// The final argument is retained for compatibility and is ignored.
-func NewGSSAPIClient(value *client.Client, ticket messages.Ticket, key types.EncryptionKey, _ bool) *gssapiClient { //nolint:revive // Preserve the compatibility constructor's concrete return declaration.
+// NewInitiator takes an already selected service ticket and copies its session
+// key. It performs no KDC exchange and exposes no client or key. The caller
+// must keep the client and ticket valid until releaseClient is
+// called: on deletion, terminal failure, or completed confidentiality setup.
+// releaseClient may be nil and must not call back into the initiator.
+func NewInitiator(value *client.Client, ticket messages.Ticket, key types.EncryptionKey, releaseClient func()) *Initiator {
 	key.KeyValue = append([]byte(nil), key.KeyValue...)
-	return &gssapiClient{krbClient: value, ticket: ticket, ekey: key}
+	return &Initiator{krbClient: value, ticket: ticket, ekey: key, releaseClient: releaseClient}
 }
 
-func (c *gssapiClient) InitSecContext(target string, input []byte) ([]byte, bool, error) {
+func (c *Initiator) InitSecContext(target string, input []byte) ([]byte, bool, error) {
 	return c.InitSecContextWithOptions(target, input, nil)
 }
 
-func (c *gssapiClient) InitSecContextWithOptions(target string, input []byte, options []int) ([]byte, bool, error) {
+func (c *Initiator) InitSecContextWithOptions(target string, input []byte, options []int) ([]byte, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state == gssNew && input == nil {
@@ -72,8 +74,8 @@ func (c *gssapiClient) InitSecContextWithOptions(target string, input []byte, op
 	return []byte{}, false, nil
 }
 
-func (c *gssapiClient) startContext(target string, options []int) ([]byte, error) {
-	request, realm := SplitSPNRealm(target)
+func (c *Initiator) startContext(target string, options []int) ([]byte, error) {
+	request, realm := splitTarget(target)
 	if c.ekey.KeyType != 17 && c.ekey.KeyType != 18 {
 		return nil, errors.New("GSSAPI: unsupported context enctype")
 	}
@@ -111,7 +113,7 @@ func (c *gssapiClient) startContext(target string, options []int) ([]byte, error
 }
 
 // The vendor SPNEGO constructor does not apply the client's KDC offset.
-func (c *gssapiClient) adjustAPRequestTime(token *spnego.KRB5Token) error {
+func (c *Initiator) adjustAPRequestTime(token *spnego.KRB5Token) error {
 	offset := c.krbClient.KDCTimeOffset()
 	if offset == 0 {
 		return nil
@@ -130,7 +132,7 @@ func (c *gssapiClient) adjustAPRequestTime(token *spnego.KRB5Token) error {
 	return nil
 }
 
-func (c *gssapiClient) acceptContextReply(input []byte) error {
+func (c *Initiator) acceptContextReply(input []byte) error {
 	if c.state != gssAwaitReply || len(input) == 0 || len(input) > (1<<20) {
 		return errors.New("GSSAPI: unexpected context token")
 	}
@@ -159,7 +161,7 @@ func (c *gssapiClient) acceptContextReply(input []byte) error {
 	return nil
 }
 
-func (c *gssapiClient) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
+func (c *Initiator) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	encoded, err := c.saslResponse(input, authzid)
@@ -176,7 +178,7 @@ func (c *gssapiClient) NegotiateSaslAuth(input []byte, authzid string) ([]byte, 
 	return encoded, nil
 }
 
-func (c *gssapiClient) saslResponse(input []byte, authzid string) ([]byte, error) {
+func (c *Initiator) saslResponse(input []byte, authzid string) ([]byte, error) {
 	if c.state != gssEstablished || len(input) > (1<<20) || len(authzid) > 1024 || strings.ContainsRune(authzid, 0) {
 		return nil, errors.New("GSSAPI: unexpected SASL negotiation")
 	}
@@ -211,7 +213,7 @@ func (c *gssapiClient) saslResponse(input []byte, authzid string) ([]byte, error
 	return encoded, nil
 }
 
-func (c *gssapiClient) selectSASLLayer(offer []byte) ([]byte, error) {
+func (c *Initiator) selectSASLLayer(offer []byte) ([]byte, error) {
 	layer := byte(1)
 	if c.confidential {
 		layer = 4
@@ -231,7 +233,7 @@ func (c *gssapiClient) selectSASLLayer(offer []byte) ([]byte, error) {
 	return selection, nil
 }
 
-func (c *gssapiClient) releaseSealSetup() {
+func (c *Initiator) releaseSealSetup() {
 	c.krbClient = nil
 	c.ticket = messages.Ticket{}
 	if len(c.subkey.KeyValue) != 0 {
@@ -242,20 +244,17 @@ func (c *gssapiClient) releaseSealSetup() {
 		clear(c.ekey.KeyValue)
 		c.ekey = types.EncryptionKey{}
 	}
-	if c.lease != nil {
-		c.lease.Release()
-		c.lease = nil
-	}
+	c.releaseSetupClient()
 }
 
-func (c *gssapiClient) DeleteSecContext() error {
+func (c *Initiator) DeleteSecContext() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.dispose()
 	return nil
 }
 
-func (c *gssapiClient) dispose() {
+func (c *Initiator) dispose() {
 	for _, secret := range [][]byte{c.ekey.KeyValue, c.subkey.KeyValue, c.auth.SubKey.KeyValue} {
 		for index := range secret {
 			secret[index] = 0
@@ -269,10 +268,22 @@ func (c *gssapiClient) dispose() {
 	c.sendLimit = 0
 	c.sender, c.receiver = 0, 0
 	c.confidential = false
-	if c.lease != nil {
-		c.lease.Release()
-		c.lease = nil
+	c.releaseSetupClient()
+}
+
+func (c *Initiator) releaseSetupClient() {
+	if release := c.releaseClient; release != nil {
+		c.releaseClient = nil
+		release()
 	}
+}
+
+func splitTarget(target string) (string, string) {
+	target = strings.TrimSpace(target)
+	if index := strings.LastIndex(target, "@"); index >= 0 {
+		return strings.TrimSpace(target[:index]), strings.ToUpper(strings.TrimSpace(target[index+1:]))
+	}
+	return target, ""
 }
 
 func unmarshalWrapToken(token *krb5gssapi.WrapToken, input []byte, acceptor bool) error {
@@ -296,8 +307,8 @@ func unmarshalWrapToken(token *krb5gssapi.WrapToken, input []byte, acceptor bool
 	return nil
 }
 
-func (c *gssapiClient) AttachLease(lease *Lease) { c.lease = lease }
-func (c *gssapiClient) Deleted() bool {
+// Deleted reports whether the context was deleted explicitly or by a terminal failure.
+func (c *Initiator) Deleted() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.state == gssDeleted

@@ -7,10 +7,8 @@ import (
 	"strings"
 	"time"
 
-	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
 )
 
 const krbDisplayPrefix = "krb5:display:v2:"
@@ -130,13 +128,9 @@ func ticketMetadata(value *client.Client) ([]TicketInfo, error) {
 }
 
 func ticketMetadataSnapshot(value *client.Client) ([]TicketInfo, string, error) {
-	entries, realm, err := credential.Metadata(value)
+	entries, realm, err := readTicketMetadata(value)
 	if err != nil {
 		return entries, realm, fmt.Errorf("read Kerberos ticket metadata: %w", err)
 	}
 	return entries, realm, nil
-}
-
-func eraseCredentialExport(snapshot *credentials.CCache) {
-	credential.EraseCredentialExport(snapshot)
 }
