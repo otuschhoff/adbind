@@ -1,4 +1,4 @@
-package dnsclient
+package dnsowner
 
 import (
 	"strings"

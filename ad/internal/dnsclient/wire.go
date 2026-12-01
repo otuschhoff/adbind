@@ -19,9 +19,6 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
-// Prefix namespaces persisted wire cache entries.
-const Prefix = "dns:wire:v1:"
-
 const (
 	queryTimeout      = 5 * time.Second
 	attemptTimeout    = 2 * time.Second
@@ -56,14 +53,11 @@ type Cache struct {
 	bytes                int
 	maxEntries, maxBytes int
 	now                  func() time.Time
-	store                Store
-	diskReadDisabled     bool
 	flights              flight.Group
-	report               func(string, error)
 }
 
-// NewCache creates an in-memory cache with optional persistent storage.
-func NewCache(store Store, opts CacheOptions) *Cache {
+// NewCache creates an in-memory cache.
+func NewCache(opts CacheOptions) *Cache {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -73,7 +67,7 @@ func NewCache(store Store, opts CacheOptions) *Cache {
 	if opts.MaxBytes == 0 {
 		opts.MaxBytes = DefaultCacheMaxBytes
 	}
-	return &Cache{entries: make(map[string]Entry), maxEntries: opts.MaxEntries, maxBytes: opts.MaxBytes, now: opts.Now, store: store, report: opts.Report}
+	return &Cache{entries: make(map[string]Entry), maxEntries: opts.MaxEntries, maxBytes: opts.MaxBytes, now: opts.Now}
 }
 
 // Key identifies a question by its canonical name and record type.
@@ -92,15 +86,23 @@ func (cache *Cache) Invalidate(name string) {
 			delete(cache.entries, key)
 		}
 	}
+	cache.mu.Unlock()
+}
+
+// Snapshot reports the current entry count and retained bytes.
+func (cache *Cache) Snapshot() (int, int) {
+	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if cache.store != nil {
-		err := cache.store.DeletePrefix(Prefix + prefix)
-		if err != nil {
-			// Failed invalidation cannot resurrect old disk entries in this cache.
-			cache.diskReadDisabled = true
-			cache.reportError("delete", err)
-		}
-	}
+	return len(cache.entries), cache.bytes
+}
+
+// Clear removes all entries and fences older producers.
+func (cache *Cache) Clear() {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cache.epoch++
+	clear(cache.entries)
+	cache.bytes = 0
 }
 
 // Get returns an owned response with its resource TTLs aged to the time of the hit.
@@ -114,38 +116,20 @@ func (cache *Cache) GetWithExpiry(key string, negativeLimits ...time.Duration) (
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	entry, found := cache.entries[key]
-	fromDisk := !found && cache.store != nil && !cache.diskReadDisabled
-	if fromDisk {
-		var err error
-		found, err = cache.store.GetJSON(Prefix+key, &entry)
-		if err != nil {
-			cache.reportError("read", err)
-			return nil, time.Time{}, false
-		}
-	}
-	corruptMiss := func() (*dnsmessage.Message, time.Time, bool) {
-		if fromDisk {
-			cache.reportError("read", ErrCorrupt)
-		}
-		return nil, time.Time{}, false
-	}
-	if found && (entry.Version != 1 || entry.StoredAt.IsZero() || entry.ExpiresAt.IsZero()) {
-		return corruptMiss()
-	}
 	if !found || len(entry.Packet)+len(key) > cache.maxBytes || !cache.now().Before(entry.ExpiresAt) {
 		cache.removeEntry(key)
 		return nil, time.Time{}, false
 	}
 	var message dnsmessage.Message
 	if err := message.Unpack(entry.Packet); err != nil {
-		return corruptMiss()
+		return nil, time.Time{}, false
 	}
 	negativeLimit := math.MaxUint32 * time.Second
 	if len(negativeLimits) > 0 {
 		negativeLimit = negativeLimits[0]
 	}
 	if !cache.validResponse(&message, key, entry, negativeLimit) {
-		return corruptMiss()
+		return nil, time.Time{}, false
 	}
 	ageResourceTTLs(&message, cache.now().Sub(entry.StoredAt))
 	return &message, entry.ExpiresAt, true
@@ -225,13 +209,6 @@ func (cache *Cache) Put(key string, message *dnsmessage.Message, ttl time.Durati
 	entry := Entry{1, packet, now, now.Add(ttl)}
 	cache.entries[key] = entry
 	cache.bytes += len(packet) + len(key)
-	if cache.store != nil {
-		err := cache.store.SetJSONBounded(Prefix+key, Prefix, entry, entry.ExpiresAt, cache.maxEntries, cache.maxBytes)
-		if err != nil {
-			cache.diskReadDisabled = true
-			cache.reportError("write", err)
-		}
-	}
 }
 
 // removeEntry requires cache.mu to be held.

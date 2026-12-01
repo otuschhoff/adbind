@@ -117,21 +117,16 @@ func (locator *Locator) configureOwnedResolver(options Options) error {
 	if entries < dnsclient.MinCacheEntries || entries > dnsclient.MaxCacheEntries || bytes < dnsclient.MinCacheBytes || bytes > dnsclient.MaxCacheBytes {
 		return fmt.Errorf("%w: DNS cache limits outside supported bounds", ErrInvalidOptions)
 	}
-	locator.cache = dnsclient.NewCache(nil, dnsclient.CacheOptions{MaxEntries: entries, MaxBytes: bytes})
+	locator.cache = dnsclient.NewCache(dnsclient.CacheOptions{MaxEntries: entries, MaxBytes: bytes})
 	locator.invalidate = locator.cache.Invalidate
-	tiers := dnsclient.NewTiers(options.FallbackDelay, nil)
-	tiers.SetDomainServers(locator.domain, primary)
-	tiers.SetOSServers(fallback)
-	tiers.SetDefaultLookupDomain(locator.domain)
 	locator.resolver = &dnsclient.Resolver{
 		Cache: locator.cache, Dial: options.DialContext, Fallback: options.FallbackDelay, NegativeTTL: time.Minute,
 		Hooks: options.Hooks,
-		Plan: func(name string) ([]string, []string) {
-			preferred, _ := tiers.LookupPlan(name)
+		Plan: func(string) ([]string, []string) {
 			if len(primary) == 0 {
-				return preferred, nil
+				return fallback, nil
 			}
-			return preferred, append([]string(nil), fallback...)
+			return primary, fallback
 		},
 		Begin: func(_ string, server string) (func(error), bool) {
 			token, admitted := locator.dnsHealth.BeginAttempt(server, route.DCRoleDNS)

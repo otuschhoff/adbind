@@ -107,8 +107,8 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			}
 			digest := sha256.Sum256(body)
 			got := hex.EncodeToString(digest[:])
-			// Includes the daemon-owned router aliases and the SDK host resolution API.
-			const want = "0d3949965571952ab0791909208efee57c74b86acf25450eced750e1f8129dcf"
+			// Includes the SDK's single-endpoint DNS exchange and answer TTL APIs.
+			const want = "863af7802f5a812120e20f8e526099a4dd6ea33f076e1ca3c2365839c0ac162e"
 			if got != want {
 				t.Fatalf("frozen DNS/discovery exported inventory: got %s, want %s", got, want)
 			}

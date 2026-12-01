@@ -17,7 +17,7 @@ func TestLegacyDNSExchangeAttributesAliasWireRequestsButNotCacheHits(t *testing.
 	var workers sync.WaitGroup
 	var calls atomic.Int32
 	var events []observe.ExchangeEvent
-	cache := NewCache(nil, CacheOptions{})
+	cache := NewCache(CacheOptions{})
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()

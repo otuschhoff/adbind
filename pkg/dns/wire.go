@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	core "github.com/otuschhoff/adbind/ad/compat/dns"
+	core "github.com/otuschhoff/adbind/internal/dnsowner"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
