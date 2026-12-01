@@ -737,6 +737,38 @@ group listing measured 13 allocations for one row and 2,021 for 1,000 rows.
 Keep the independently owned group records and SID strings rather than
 pooling them or letting a retained row pin an entire result batch.
 
+#### Winbind framing and small-reply follow-up
+
+The legacy socket decoder now borrows fixed request bytes from its existing
+buffered reader and copies decoded fields before probing for sideband.
+Native extra data is read into its final bounded frame, without an
+intermediate tail buffer. The public parser still returns owned data.
+
+On the ordinary Unix stream socket, small replies use a vectored write with
+three descriptors reused per connection. The descriptors are cleared after
+every write and do not retain reply payloads. Recording, debug output and
+other connection types keep the existing write paths. The public serializer
+still returns an owned frame.
+
+Eight paired samples per variant of `BenchmarkWinbindSocketReply`, on one
+pinned Linux amd64 CPU with Go 1.26.11, showed:
+
+| Members | Before B/op | After B/op (approx.) | Allocs/op |
+|---|---:|---:|---:|
+| 0 | 8,468 | 2,320 | 8 to 5 |
+| 100 | 10,516 | 2,320 | 8 to 5 |
+| 2,185 and 10,000 | 4,384 | 2,328 | 8 to 6 |
+
+Relative to the framing-only variant, reused vectors cut small-reply median
+latency by 5.3-5.6%; the 2,185-member control was 1.3% slower and the
+10,000-member control had no significant change. Against the starting
+baseline, the combined change reduced median small-reply time by 9.5-10.0%
+and the 2,185-member fixture by 2.9%; the 10,000-member fixture had no
+significant change. Separate writes for small replies were discarded
+because they increased median latency by 5.8-16.1%.
+These persistent-connection fixtures measure churn, not retained heap or
+live directory latency.
+
 ### RP7: Close one reproduced backlog item
 
 Open only the selected ID. For R11/R7, show the exact uncovered command or
