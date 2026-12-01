@@ -220,11 +220,11 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 			return
 		}
 
-		req, requestOnWire := parseSocketRequest(s.logger, conn, reader, requestData)
+		req, requestWireLen := parseSocketRequest(s.logger, conn, reader, requestData)
 		if req == nil {
 			return
 		}
-		if err := recorder.RecordRequest(responseCounter, req, requestOnWire); err != nil {
+		if err := recorder.RecordRequest(responseCounter, req, requestWireLen); err != nil {
 			s.logger.Infof("Socket recorder write request failed, disabling recorder: %v", err)
 			closeSocketRecorder(s.logger, recorder)
 		}
@@ -236,28 +236,23 @@ func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
 	}
 }
 
-func appendRequestSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader, req *protocol.WinbinddRequest, requestOnWire []byte) []byte {
-	sideband := readRequestSideband(appLogger, conn, reader, req.Cmd)
-	size := len(sideband)
-	if size == 0 || size > maxSidebandBytes {
-		return requestOnWire
-	}
-	req.ExtraData = sideband
-	req.ExtraLen = uint32(size)
-	return append(requestOnWire, sideband...)
-}
-
-func parseSocketRequest(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader, data []byte) (*protocol.WinbinddRequest, []byte) {
+func parseSocketRequest(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader, data []byte) (*protocol.WinbinddRequest, int) {
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
 		appLogger.Infof("Error parsing request: %v", err)
-		return nil, nil
+		return nil, 0
 	}
-	wire := append([]byte(nil), data...)
+	// Recording uses only the length; do not make a second copy of the frame.
+	wireLen := len(data)
 	if req.ExtraLen == 0 {
-		wire = appendRequestSideband(appLogger, conn, reader, req, wire)
+		sideband := readRequestSideband(appLogger, conn, reader, req.Cmd)
+		if size := len(sideband); size > 0 && size <= maxSidebandBytes {
+			req.ExtraData = sideband
+			req.ExtraLen = uint32(size)
+			wireLen += size
+		}
 	}
-	return req, wire
+	return req, wireLen
 }
 
 func (s *Server) startSocketRecording(conn net.Conn) *socketConversationRecorder {

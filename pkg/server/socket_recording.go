@@ -58,7 +58,7 @@ func (r *socketConversationRecorder) writeHeader(conn net.Conn) error {
 	return nil
 }
 
-func (r *socketConversationRecorder) RecordRequest(seq int, req *protocol.WinbinddRequest, raw []byte) error {
+func (r *socketConversationRecorder) RecordRequest(seq int, req *protocol.WinbinddRequest, wireLen int) error {
 	if r == nil || r.file == nil {
 		return nil
 	}
@@ -72,7 +72,7 @@ func (r *socketConversationRecorder) RecordRequest(seq int, req *protocol.Winbin
 	if _, err := fmt.Fprintln(r.file, summary); err != nil {
 		return fmt.Errorf("write conversation request summary: %w", err)
 	}
-	if _, err := fmt.Fprintf(r.file, "raw_len=%d\npayload=omitted\n\n", len(raw)); err != nil {
+	if _, err := fmt.Fprintf(r.file, "raw_len=%d\npayload=omitted\n\n", wireLen); err != nil {
 		return fmt.Errorf("write conversation request length: %w", err)
 	}
 	return nil
