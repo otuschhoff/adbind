@@ -1047,10 +1047,10 @@ These removals do not change any published SDK tag.
 
 The daemon's keytab principal matching, parsing, and selection use
 [`ad/kerberos/keytab`](ad/kerberos/keytab) from the existing SDK pin. The
-daemon wrappers retain their types and error context. The public SDK
-inspects keytabs by path; it does not replace metadata extraction from
-an already loaded keytab, raw-key ownership, or private file access.
-Those callers still use the keytab bridge.
+daemon wrappers retain their types and error context. The daemon owns
+metadata extraction from already loaded keytabs, raw-key ownership, and
+private-file access. `ad/compat/keytab` has been removed without adding
+a public raw-key API.
 
 The daemon LDAP transport adapter sources its trust, policy, dialer, and
 protection error types and sentinels from [`ad/ldap`](ad/ldap). These
@@ -1066,7 +1066,7 @@ refresh and the LDAP proxy cache no longer use `ad/compat/flight`.
 The SDK retains its own coalescer for profile-aware shared work.
 
 The remaining production bridges are `credential`, `dns`, `kdc`,
-`keytab`, `ldapread`, `ldaptransport`, `router`, and `sspi`. Move each
+`ldapread`, `ldaptransport`, `router`, and `sspi`. Move each
 caller to a supported SDK API or a daemon-owned implementation, preserving
 protected connection, request bounds, and generation/drain behavior. Migrate
 the opsctl fixtures on its intended release branch before upgrading its
