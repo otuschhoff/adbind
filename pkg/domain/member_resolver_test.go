@@ -22,6 +22,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
+func TestSearchMatchingDNWithoutLDAPSession(t *testing.T) {
+	t.Parallel()
+	var domain Domain
+	entry, err := domain.searchMatchingDN(t.Context(), &ldapclient.ADClient{}, &goLDAP.SearchRequest{}, "distinguishedName")
+	if entry != nil || !goLDAP.IsErrorWithCode(err, goLDAP.ErrorNetwork) {
+		t.Fatalf("entry = %v, error = %v; want network failure and no entry", entry, err)
+	}
+}
+
 func TestPOSIXIDByDNCancellation(t *testing.T) {
 	user := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
 	group := posixEntry("devs", "group", "", "2001", "S-1-5-21-5-7-6-2001")

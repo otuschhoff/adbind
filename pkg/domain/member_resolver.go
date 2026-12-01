@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -430,9 +431,14 @@ func (d *Domain) searchMatchingDN(
 	req *gldap.SearchRequest,
 	attribute string,
 ) (*gldap.Entry, error) {
+	conn := client.LDAPConn()
+	if conn == nil {
+		err := gldap.NewError(gldap.ErrorNetwork, errors.New("LDAP session is not available"))
+		return nil, fmt.Errorf("DN mapping search: %w", withIdentityStoreContextCause(ctx, err))
+	}
 	// The general searcher caches entries before the caller can validate them.
 	d.cfg.Metrics.IncLDAP()
-	sr, err := ldaputil.SearchContext(ctx, client.LDAPConn(), req)
+	sr, err := ldaputil.SearchContext(ctx, conn, req)
 	if err != nil {
 		return nil, fmt.Errorf("DN mapping search: %w", withIdentityStoreContextCause(ctx, err))
 	}
