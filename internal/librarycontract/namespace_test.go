@@ -59,6 +59,7 @@ func TestSDKPublicNamespaceLayoutAndRetiredImports(t *testing.T) {
 		}
 	}
 	for _, command := range []*exec.Cmd{
+		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/compat/kdc"),
 		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/client"),
 		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/dns/ad"),
 		exec.CommandContext(ctx, "go", "list", "-mod=readonly", sdkModule+"/ldapclient"),

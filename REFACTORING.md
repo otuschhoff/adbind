@@ -1065,8 +1065,27 @@ The daemon's shared-work coalescer now lives in `pkg/netutil`; domain
 refresh and the LDAP proxy cache no longer use `ad/compat/flight`.
 The SDK retains its own coalescer for profile-aware shared work.
 
-The remaining production bridges are `credential`, `dns`, `kdc`,
-`ldapread`, `ldaptransport`, `router`, and `sspi`. Move each
+The daemon's bounded KDC forwarding now lives in `internal/kdcforward`.
+The SDK still owns its credential exchange; the daemon still owns its
+listener and credential transports, route feedback, and generation drain.
+Neither path depends on `ad/compat/kdc`.
+
+The other three daemon service bridges need different seams:
+
+- `credential`: `ad/kerberos.Credentials` owns acquisition and client caching,
+  while `NewBorrowedSecurityContext` copies supplied credentials into a new
+  scoped owner. Neither replaces the daemon's generation-bound client leases,
+  ticket snapshots, and ticket-backed GSSAPI without changing ownership.
+- `dns`: `ad/dns.Client.Query` owns endpoint scheduling and returns classified
+  negative errors without the raw response. The forwarding path needs the
+  response (including negative authority records) and its own tier feedback,
+  wire-cache persistence, and invalidation.
+- `router`: `ad/discovery.Locator` owns a discovery inventory and takes health
+  feedback for its endpoints; it does not restore daemon snapshots, seed the
+  daemon's topology, or provide its role callbacks and protection revisions.
+
+The remaining production bridges are `credential`, `dns`, `ldapread`,
+`ldaptransport`, `router`, and `sspi`. Move each
 caller to a supported SDK API or a daemon-owned implementation, preserving
 protected connection, request bounds, and generation/drain behavior. Migrate
 the opsctl fixtures on its intended release branch before upgrading its

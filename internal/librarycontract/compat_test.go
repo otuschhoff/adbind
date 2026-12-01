@@ -13,7 +13,6 @@ import (
 func TestNoNewCompatImports(t *testing.T) {
 	const prefix = "github.com/otuschhoff/adbind/ad/compat"
 	allowed := map[string]string{
-		"cmd/krbdiag/kdc_test.go":                  "kdc",
 		"pkg/dcrouter/persist.go":                  "router",
 		"pkg/dcrouter/router.go":                   "router",
 		"pkg/dcrouter/site_state.go":               "router",
@@ -26,9 +25,7 @@ func TestNoNewCompatImports(t *testing.T) {
 		"pkg/dns/wire.go":                          "dns",
 		"pkg/krb5/client_cache.go":                 "credential",
 		"pkg/krb5/config_builder.go":               "credential",
-		"pkg/krb5/context.go":                      "kdc",
 		"pkg/krb5/gssapi_client.go":                "credential",
-		"pkg/krb5/proxy_service.go":                "kdc",
 		"pkg/krb5/service.go":                      "credential",
 		"pkg/krb5/ticket_cache.go":                 "credential",
 		"pkg/krb5/types.go":                        "credential",

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/compat/kdc"
+	kdc "github.com/otuschhoff/adbind/internal/kdcforward"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
