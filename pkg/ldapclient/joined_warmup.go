@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/krb5"
@@ -15,7 +16,7 @@ import (
 // prefetch for LDAP-capable controllers in the joined domain. It skips
 // prefetch when the domain, keytab, or principal is missing.
 func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
-	joinedDomain := normalizeDomain(c.dnsDomain)
+	joinedDomain := domainname.Normalize(c.dnsDomain)
 	if joinedDomain == "" {
 		return
 	}

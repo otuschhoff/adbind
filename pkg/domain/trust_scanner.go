@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
@@ -91,23 +92,23 @@ func (d *Domain) NormalizeDomainForLookup(domainRequested, netbiosName string) s
 		if d == nil {
 			return ""
 		}
-		return normalizeDomainKey(d.dnsDomain)
+		return domainname.Normalize(d.dnsDomain)
 	}
 
 	if d == nil || strings.Contains(trimmed, ".") {
-		return normalizeDomainKey(trimmed)
+		return domainname.Normalize(trimmed)
 	}
 	if strings.EqualFold(trimmed, d.dnsDomain) || netbiosName != "" && strings.EqualFold(trimmed, netbiosName) {
-		return normalizeDomainKey(d.dnsDomain)
+		return domainname.Normalize(d.dnsDomain)
 	}
 	for _, td := range d.TrustedDomainsSnapshot() {
 		netbiosMatch := strings.EqualFold(trimmed, td.Domain) && td.DNSDomain != ""
 		if netbiosMatch || strings.EqualFold(trimmed, td.DNSDomain) {
-			return normalizeDomainKey(td.DNSDomain)
+			return domainname.Normalize(td.DNSDomain)
 		}
 	}
 
-	return normalizeDomainKey(trimmed)
+	return domainname.Normalize(trimmed)
 }
 
 func (d *Domain) localTrustSID(hostname, override string) string {
@@ -184,7 +185,7 @@ func (d *Domain) warmupNewTrustedDomains(client *ldapclient.ADClient, previous, 
 
 	known := make(map[string]struct{}, len(previous))
 	for _, td := range previous {
-		key := normalizeDomainKey(td.DNSDomain)
+		key := domainname.Normalize(td.DNSDomain)
 		if key == "" {
 			continue
 		}
@@ -192,7 +193,7 @@ func (d *Domain) warmupNewTrustedDomains(client *ldapclient.ADClient, previous, 
 	}
 
 	for _, td := range current {
-		domain := normalizeDomainKey(td.DNSDomain)
+		domain := domainname.Normalize(td.DNSDomain)
 		if domain == "" {
 			continue
 		}
@@ -307,10 +308,6 @@ func normalizeRoutedTrustType(trustType string, netbiosName string) string {
 		return fmt.Sprintf("Routed (via %s)", netbiosName)
 	}
 	return trustType
-}
-
-func normalizeDomainKey(domain string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 }
 
 func isDomainOnline(dnsDomain string) bool {

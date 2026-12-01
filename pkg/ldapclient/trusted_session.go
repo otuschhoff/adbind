@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -33,7 +34,7 @@ func (s *trustedDomainSession) sites() ([]string, error) {
 
 // waitForTrustedLDAPDC requires a concrete LDAP-enabled DC, never a bare domain.
 func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
-	domain := normalizeDomain(dnsDomain)
+	domain := domainname.Normalize(dnsDomain)
 	if domain == "" {
 		return dcrouter.DC{}, fmt.Errorf("trusted domain DNS name is empty")
 	}
@@ -94,7 +95,7 @@ func lookupTrustedLDAPDC(ctx context.Context, domain string, resolver *dns.Cachi
 }
 
 func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSession, error) {
-	domain := normalizeDomain(dnsDomain)
+	domain := domainname.Normalize(dnsDomain)
 	if domain == "" {
 		return nil, fmt.Errorf("trusted domain DNS name is empty")
 	}

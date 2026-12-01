@@ -8,6 +8,7 @@ import (
 	"time"
 
 	routeadapter "github.com/otuschhoff/adbind/internal/dcroute"
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -131,7 +132,7 @@ func (o *Owner) restorePersistedSite(siteSnap persistedSiteState, resolver Disco
 func (o *Owner) restorePersistedRouters(snapshots []persistedRouter) {
 	restored := make(map[string]*Router, len(snapshots))
 	for _, snap := range snapshots {
-		domain := normalizeDomain(snap.Domain)
+		domain := domainname.Normalize(snap.Domain)
 		if domain == "" {
 			continue
 		}

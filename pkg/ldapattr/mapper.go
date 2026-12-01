@@ -8,9 +8,8 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/homepath"
 )
-
-const defaultHomeDirBasePath = "/home"
 
 // UserInfo represents POSIX user information from Active Directory.
 type UserInfo struct {
@@ -40,7 +39,7 @@ type GroupInfo struct {
 // Maps POSIX and AD attributes to application-level user information.
 // Requires explicit, valid POSIX UID/GID attributes.
 func EntryToUserInfo(entry *ldap.Entry) (*UserInfo, error) {
-	return EntryToUserInfoWithHomeDirBase(entry, defaultHomeDirBasePath)
+	return EntryToUserInfoWithHomeDirBase(entry, homepath.DefaultBase)
 }
 
 // EntryToUserInfoWithHomeDirBase converts an LDAP entry to UserInfo with a configurable fallback home directory base path.
@@ -95,7 +94,7 @@ func EntryToUserInfoWithHomeDirBase(entry *ldap.Entry, homeDirBasePath string) (
 
 // DeriveHomeDirectory builds a fallback home directory from username and base path.
 func DeriveHomeDirectory(username string, homeDirBasePath string) string {
-	base := normalizeHomeDirBasePath(homeDirBasePath)
+	base := homepath.NormalizeBase(homeDirBasePath)
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return base
@@ -104,21 +103,6 @@ func DeriveHomeDirectory(username string, homeDirBasePath string) string {
 		return "/" + username
 	}
 	return base + "/" + username
-}
-
-func normalizeHomeDirBasePath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return defaultHomeDirBasePath
-	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	path = strings.TrimRight(path, "/")
-	if path == "" {
-		return "/"
-	}
-	return path
 }
 
 // EntryToGroupInfo maps a POSIX group and rejects repeated or ranged membership descriptions.

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
@@ -168,7 +169,7 @@ func (d *Domain) ListSites() ([]string, error) {
 // GetTrustedDomainGUID resolves a trusted domain's GUID by DNS name, preferring
 // a non-empty scanned value and falling back to LDAP.
 func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
-	key := normalizeDomainKey(dnsDomain)
+	key := domainname.Normalize(dnsDomain)
 	if key == "" {
 		return "", fmt.Errorf("trusted domain is required")
 	}
@@ -196,7 +197,7 @@ func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 // GetTrustedDomainSites returns the named trusted domain's scanned site names,
 // or queries LDAP when no scan is recorded.
 func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
-	key := normalizeDomainKey(dnsDomain)
+	key := domainname.Normalize(dnsDomain)
 	if key == "" {
 		return nil, fmt.Errorf("trusted domain is required")
 	}
@@ -222,13 +223,13 @@ func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 // GetDomainInfo reads a metadata snapshot and tries to fill missing GUID,
 // forest, and site data. Lookup failures can leave the result incomplete.
 func (d *Domain) GetDomainInfo(dnsDomain string) Info {
-	key := normalizeDomainKey(dnsDomain)
+	key := domainname.Normalize(dnsDomain)
 	if key == "" {
 		return Info{}
 	}
 
 	info, _ := d.DomainInfoSnapshot(key)
-	joined := key == normalizeDomainKey(d.dnsDomain)
+	joined := key == domainname.Normalize(d.dnsDomain)
 
 	if !info.GUIDFetched || strings.TrimSpace(info.GUID) == "" {
 		guid, err := d.domainInfoGUID(key, joined)
