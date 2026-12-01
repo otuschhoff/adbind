@@ -1081,16 +1081,6 @@ func TestAppendRequestSidebandCmd13AuthenticateWithPasswordPrefix(t *testing.T) 
 	}
 }
 
-func TestParseXIDToken(t *testing.T) {
-	kind, id, ok := parseXIDToken("g7001")
-	if !ok {
-		t.Fatalf("parseXIDToken returned ok=false")
-	}
-	if kind != 'G' || id != 7001 {
-		t.Fatalf("parseXIDToken = (%c,%d), want (G,7001)", kind, id)
-	}
-}
-
 func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
 	resp := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(resp[0:4], fixtureUint32(t, len(resp)))

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/otuschhoff/adbind/internal/winbindxid"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -133,7 +134,7 @@ func addXIDRequestAttributes(attrs map[string]string, sideband []byte) {
 	if len(xids) != 1 {
 		return
 	}
-	kind, id, ok := parseXIDToken(xids[0])
+	kind, id, ok := winbindxid.ParseToken(xids[0])
 	if !ok {
 		return
 	}

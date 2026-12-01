@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/winbindxid"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -39,7 +40,7 @@ func readRequestSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio
 	var valid func([]byte) bool
 	switch cmd {
 	case protocol.WinbindCmdUnixIDsToSIDs:
-		hasPrefix, valid = isXIDPrefix, isValidXIDsToSIDsSideband
+		hasPrefix, valid = winbindxid.IsPrefix, isValidXIDsToSIDsSideband
 	case protocol.WinbindCmdCheckMachineAccount:
 		hasPrefix, valid = isRIDPrefix, isValidLookupRIDSSideband
 	case protocol.WinbindCmdPing, compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
@@ -100,15 +101,6 @@ func sidToUIDSideband(data []byte) string {
 	return ""
 }
 
-func isXIDPrefix(b byte) bool {
-	switch b {
-	case 'U', 'u', 'G', 'g', 'B', 'b':
-		return true
-	default:
-		return false
-	}
-}
-
 func isRIDPrefix(b byte) bool {
 	return b >= '0' && b <= '9'
 }
@@ -124,7 +116,7 @@ func isValidXIDsToSIDsSideband(data []byte) bool {
 		if token == "" {
 			continue
 		}
-		if _, ok := parseSocketXIDToken(token); !ok {
+		if _, _, ok := winbindxid.ParseToken(token); !ok {
 			return false
 		}
 	}
@@ -154,23 +146,4 @@ func isValidLookupRIDSSideband(data []byte) bool {
 		}
 	}
 	return true
-}
-
-func parseSocketXIDToken(token string) (uint32, bool) {
-	if len(token) < 2 {
-		return 0, false
-	}
-	if !isXIDPrefix(token[0]) {
-		return 0, false
-	}
-	for i := 1; i < len(token); i++ {
-		if token[i] < '0' || token[i] > '9' {
-			return 0, false
-		}
-	}
-	v, err := strconv.ParseUint(token[1:], 10, 32)
-	if err != nil {
-		return 0, false
-	}
-	return uint32(v), true
 }
