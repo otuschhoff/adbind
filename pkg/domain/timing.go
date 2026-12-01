@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -43,7 +44,7 @@ func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations,
 	if name == "" {
 		return nil, CallDurations{}, fmt.Errorf("group name is required")
 	}
-	group, found, err := d.cachedGroup("sAMAccountName", name)
+	group, found, err := d.cachedGroup(schema.AttrSAMAccountName, name)
 	dur := CallDurations{Cache: time.Since(start)}
 	if found || err != nil {
 		return group, dur, err
@@ -73,7 +74,7 @@ func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, e
 	if name == "" {
 		return nil, CallDurations{}, fmt.Errorf("username is required")
 	}
-	user, found, err := d.cachedUser("sAMAccountName", name)
+	user, found, err := d.cachedUser(schema.AttrSAMAccountName, name)
 	dur := CallDurations{Cache: time.Since(start)}
 	if found || err != nil {
 		return user, dur, err
@@ -182,11 +183,11 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	const memberAttribute = "memberOf"
 	ctx := d.queryContext()
 	revision := d.LDAPCacheState().QueryRevision()
-	users, err := d.cachedIdentityEntries("user", "sAMAccountName", strings.TrimSpace(username))
+	users, err := d.cachedIdentityEntries("user", schema.AttrSAMAccountName, strings.TrimSpace(username))
 	if err != nil || len(users) == 0 {
 		return nil, false, err
 	}
-	user, entryErr := ldapattr.SingleEntry(users, "sAMAccountName")
+	user, entryErr := ldapattr.SingleEntry(users, schema.AttrSAMAccountName)
 	if entryErr != nil {
 		return nil, true, fmt.Errorf("select cached user for group lookup: %w", entryErr)
 	}

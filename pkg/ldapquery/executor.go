@@ -12,6 +12,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	sdkldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -189,8 +190,8 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
 		[]string{
-			"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName",
+			schema.AttrSAMAccountName, "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
+			"loginShell", schema.AttrObjectSID, "cn", "displayName", "distinguishedName",
 		},
 		nil,
 	)
@@ -201,7 +202,7 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
-	entry, err := ldapattr.EntryFromResult(sr, "sAMAccountName")
+	entry, err := ldapattr.EntryFromResult(sr, schema.AttrSAMAccountName)
 	if err != nil {
 		return nil, fmt.Errorf("select user by account name: %w", err)
 	}
@@ -210,7 +211,7 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 		return nil, fmt.Errorf("map user by account name: %w", err)
 	}
 	if !strings.EqualFold(strings.TrimSpace(user.Username), strings.TrimSpace(username)) {
-		return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: schema.AttrSAMAccountName, Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateID(entry, "user", "uidNumber"); err != nil {
 		return nil, fmt.Errorf("verify account UID: %w", err)
@@ -230,8 +231,8 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(uidNumber=%d))", uid),
 		[]string{
-			"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName",
+			schema.AttrSAMAccountName, "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
+			"loginShell", schema.AttrObjectSID, "cn", "displayName", "distinguishedName",
 		},
 		nil,
 	)
@@ -267,7 +268,7 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=group)(sAMAccountName=%s))", ldap.EscapeFilter(groupname)),
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
+		[]string{schema.AttrSAMAccountName, "gidNumber", schema.AttrObjectSID, "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
 
@@ -277,7 +278,7 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
-	entry, err := ldapattr.EntryFromResult(sr, "sAMAccountName")
+	entry, err := ldapattr.EntryFromResult(sr, schema.AttrSAMAccountName)
 	if err != nil {
 		return nil, fmt.Errorf("select group by account name: %w", err)
 	}
@@ -286,7 +287,7 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 		return nil, fmt.Errorf("map group by account name: %w", err)
 	}
 	if !strings.EqualFold(strings.TrimSpace(group.Name), strings.TrimSpace(groupname)) {
-		return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: schema.AttrSAMAccountName, Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateID(entry, "group", "gidNumber"); err != nil {
 		return nil, fmt.Errorf("verify account GID: %w", err)
@@ -305,7 +306,7 @@ func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) 
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=group)(gidNumber=%d))", gid),
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
+		[]string{schema.AttrSAMAccountName, "gidNumber", schema.AttrObjectSID, "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
 
@@ -341,8 +342,8 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		"(&(objectClass=user)(uidNumber=*))",
 		[]string{
-			"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName", "objectClass", "objectCategory",
+			schema.AttrSAMAccountName, "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
+			"loginShell", schema.AttrObjectSID, "cn", "displayName", "distinguishedName", "objectClass", "objectCategory",
 		},
 		nil,
 	)
@@ -397,7 +398,7 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		"(&(objectClass=group)(gidNumber=*))",
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
+		[]string{schema.AttrSAMAccountName, "gidNumber", schema.AttrObjectSID, "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
 
@@ -462,7 +463,7 @@ func recordEnumerationSID(sid string, seen map[string]struct{}) error {
 		return nil
 	}
 	if _, duplicate := seen[sid]; duplicate {
-		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+		return &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrAmbiguousMapping}
 	}
 	seen[sid] = struct{}{}
 	return nil
@@ -496,7 +497,7 @@ func (qe *QueryExecutor) UserDNByName(username string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("bind target search: %w", err)
 	}
-	entry, err := ldapattr.EntryFromResult(result, "sAMAccountName")
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrSAMAccountName)
 	if err != nil {
 		return "", fmt.Errorf("select bind target: %w", err)
 	}

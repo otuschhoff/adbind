@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
@@ -498,7 +500,7 @@ func normalizeKDCAddress(kdc string) string {
 	if _, _, err := net.SplitHostPort(kdc); err == nil {
 		return kdc
 	}
-	return net.JoinHostPort(strings.Trim(kdc, "[]"), "88")
+	return net.JoinHostPort(strings.Trim(kdc, "[]"), strconv.Itoa(serviceport.Kerberos))
 }
 
 // EnsureRealmKDC configures the active client for a realm's proxy endpoint.

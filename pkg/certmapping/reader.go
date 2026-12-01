@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -16,7 +17,7 @@ import (
 func certificateProfile() directoryquery.Profile {
 	return directoryquery.Profile{
 		Class: "user", ClassOID: "1.2.840.113556.1.5.9",
-		Attributes:         map[string]string{"sAMAccountName": "1.2.840.113556.1.4.221", "userCertificate": "2.5.4.36"},
+		Attributes:         map[string]string{schema.AttrSAMAccountName: "1.2.840.113556.1.4.221", "userCertificate": "2.5.4.36"},
 		Types:              map[string]directoryquery.AttributeType{"userCertificate": {Syntax: "2.5.5.10", OMSyntax: "4", Single: false}},
 		PublishedAttribute: "userCertificate", BinaryAttributes: map[string]bool{"usercertificate": true},
 	}
@@ -33,7 +34,7 @@ func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 		if !hasClass("user") || hasClass("computer") {
 			return Record{}, ErrInvalid
 		}
-		name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
+		name, err := ldapattr.SingleAttribute(entry, schema.AttrSAMAccountName)
 		if err != nil {
 			return Record{}, fmt.Errorf("read certificate mapping account name: %w", err)
 		}

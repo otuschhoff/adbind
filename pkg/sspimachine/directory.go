@@ -139,7 +139,7 @@ func searchDirectory(ctx context.Context, conn *ldap.Conn, dc string, request *l
 func machineAccountSearch(base, computer string) *ldap.SearchRequest {
 	return ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, 2, false,
 		"(&(objectClass=computer)(sAMAccountName="+ldap.EscapeFilter(computer+"$")+"))",
-		[]string{"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl"},
+		[]string{"objectClass", schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrSAMAccountName, schema.AttrUserAccountControl},
 		[]ldap.Control{ldap.NewControlString("1.2.840.113556.1.4.1339", true, "")})
 }
 
@@ -175,10 +175,10 @@ func (c *Client) confirmDirectory(entry *ldap.Entry) error {
 }
 
 func confirmedMachineIDs(entry *ldap.Entry, computerName string) (string, string, bool) {
-	accounts := entry.GetEqualFoldAttributeValues("sAMAccountName")
-	uac := entry.GetEqualFoldAttributeValues("userAccountControl")
-	guids := entry.GetEqualFoldRawAttributeValues("objectGUID")
-	sids := entry.GetEqualFoldRawAttributeValues("objectSid")
+	accounts := entry.GetEqualFoldAttributeValues(schema.AttrSAMAccountName)
+	uac := entry.GetEqualFoldAttributeValues(schema.AttrUserAccountControl)
+	guids := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
+	sids := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectSID)
 	if len(accounts) != 1 || !strings.EqualFold(accounts[0], computerName+"$") || len(uac) != 1 || len(uac[0]) > 10 ||
 		len(guids) != 1 || len(guids[0]) != 16 || bytes.Equal(guids[0], make([]byte, 16)) || len(sids) != 1 || len(sids[0]) != 28 {
 		return "", "", false

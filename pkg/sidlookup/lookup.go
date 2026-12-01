@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
@@ -73,7 +74,7 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 		0,
 		false,
 		filter,
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "cn", "displayName"},
+		[]string{schema.AttrSAMAccountName, "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory", "loginShell", schema.AttrObjectSID, "cn", "displayName"},
 		nil,
 	)
 
@@ -82,7 +83,7 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 		return nil, fmt.Errorf("user SID search failed: %w", err)
 	}
 
-	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrObjectSID)
 	if err != nil {
 		return nil, fmt.Errorf("select user by SID: %w", err)
 	}
@@ -91,7 +92,7 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 		return nil, fmt.Errorf("convert account selected by SID: %w", err)
 	}
 	if user.SID != canonical {
-		return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(l.searcher, l.baseDN).ValidateID(entry, "user", "uidNumber"); err != nil {
 		return nil, fmt.Errorf("verify UID for SID lookup: %w", err)
@@ -120,7 +121,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 		0,
 		false,
 		filter,
-		[]string{"objectSid", dnAttr},
+		[]string{schema.AttrObjectSID, dnAttr},
 		nil,
 	)
 
@@ -128,7 +129,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("user SID expansion failed: %w", err)
 	}
-	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrObjectSID)
 	if err != nil {
 		return nil, fmt.Errorf("select user for membership expansion: %w", err)
 	}
@@ -137,7 +138,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 		return nil, err
 	}
 	if foundSID != sid {
-		return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	userDN, err := membershipTargetDN(entry, dnAttr)
 	if err != nil {
@@ -159,7 +160,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 		0,
 		false,
 		"(objectClass=*)",
-		[]string{"objectSid", "tokenGroups"},
+		[]string{schema.AttrObjectSID, "tokenGroups"},
 		nil,
 	)
 
@@ -180,7 +181,7 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 		return nil, err
 	}
 	if objectSID != sid {
-		return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	return expandedTokenSIDs(entry, objectSID)
 }
@@ -300,7 +301,7 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 		0,
 		false,
 		filter,
-		[]string{"objectSid", "groupType"},
+		[]string{schema.AttrObjectSID, "groupType"},
 		nil,
 	)
 
@@ -309,14 +310,14 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 		return nil, fmt.Errorf("alias SID expansion failed: %w", err)
 	}
 	if result == nil || len(result.Referrals) != 0 {
-		return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 
 	return collectAliasSIDs(result.Entries, allowed)
 }
 
 func collectAliasSIDs(entries []*ldap.Entry, allowed map[string]bool) ([]string, error) {
-	const objectSID = "objectSid"
+	const objectSID = schema.AttrObjectSID
 	seen := make(map[string]*ldap.Entry, len(entries))
 	aliases := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -354,7 +355,7 @@ func isDomainLocalSecurityGroup(entry *ldap.Entry) (bool, error) {
 		groupTypeDomainLocal     = 0x00000004
 	)
 	if entry == nil {
-		return false, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+		return false, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := ldapattr.RejectRangedAttributes(entry, "groupType"); err != nil {
 		return false, fmt.Errorf("validate complete alias group type: %w", err)
@@ -373,7 +374,7 @@ func isDomainLocalSecurityGroup(entry *ldap.Entry) (bool, error) {
 }
 
 func membershipEntrySID(entry *ldap.Entry) (string, error) {
-	if err := ldapattr.RejectRangedAttributes(entry, "objectSid"); err != nil {
+	if err := ldapattr.RejectRangedAttributes(entry, schema.AttrObjectSID); err != nil {
 		return "", fmt.Errorf("validate complete membership object SID: %w", err)
 	}
 	sid, err := ldapattr.EntrySID(entry)
@@ -399,7 +400,7 @@ func (l *Lookup) LookupSID(sid string) (string, int, error) {
 		0,
 		false,
 		filter,
-		[]string{"sAMAccountName", "objectClass"},
+		[]string{schema.AttrSAMAccountName, "objectClass"},
 		nil,
 	)
 
@@ -407,11 +408,11 @@ func (l *Lookup) LookupSID(sid string) (string, int, error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("SID lookup failed: %w", err)
 	}
-	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrObjectSID)
 	if err != nil {
 		return "", 0, fmt.Errorf("select account by SID: %w", err)
 	}
-	name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
+	name, err := ldapattr.SingleAttribute(entry, schema.AttrSAMAccountName)
 	if err != nil {
 		return "", 0, fmt.Errorf("read account name for SID: %w", err)
 	}
@@ -430,7 +431,7 @@ func (l *Lookup) LookupName(name string) (string, int, error) {
 		0,
 		false,
 		filter,
-		[]string{"objectSid", "objectClass"},
+		[]string{schema.AttrObjectSID, "objectClass"},
 		nil,
 	)
 
@@ -438,7 +439,7 @@ func (l *Lookup) LookupName(name string) (string, int, error) {
 	if err != nil {
 		return "", 0, fmt.Errorf("name lookup failed: %w", err)
 	}
-	entry, err := ldapattr.EntryFromResult(result, "sAMAccountName")
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrSAMAccountName)
 	if err != nil {
 		return "", 0, fmt.Errorf("select account by name: %w", err)
 	}
@@ -485,7 +486,7 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		return nil, fmt.Errorf("group search failed: %w", err)
 	}
 
-	user, err := ldapattr.EntryFromResult(result, "sAMAccountName")
+	user, err := ldapattr.EntryFromResult(result, schema.AttrSAMAccountName)
 	if err != nil {
 		return nil, fmt.Errorf("select user for POSIX group lookup: %w", err)
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -30,7 +31,7 @@ func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr
 		return nil, fmt.Errorf("username is required")
 	}
 
-	if user, found, err := d.cachedUser("sAMAccountName", username); found || err != nil {
+	if user, found, err := d.cachedUser(schema.AttrSAMAccountName, username); found || err != nil {
 		return user, err
 	}
 
@@ -65,7 +66,7 @@ func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.Gr
 		return nil, fmt.Errorf("group name is required")
 	}
 
-	if group, found, err := d.cachedGroup("sAMAccountName", name); found || err != nil {
+	if group, found, err := d.cachedGroup(schema.AttrSAMAccountName, name); found || err != nil {
 		return group, err
 	}
 
@@ -146,7 +147,7 @@ func canonicalLDAPAttrName(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
 	case "samaccountname":
-		return "sAMAccountName"
+		return schema.AttrSAMAccountName
 	case "uidnumber":
 		return "uidNumber"
 	case "gidnumber":
@@ -160,7 +161,7 @@ func canonicalLDAPAttrName(name string) string {
 	case "loginshell":
 		return "loginShell"
 	case "objectsid":
-		return "objectSid"
+		return schema.AttrObjectSID
 	case "memberuid":
 		return "memberUid"
 	case "mssfu30memberuid":

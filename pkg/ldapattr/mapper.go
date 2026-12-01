@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/internal/homepath"
 )
 
@@ -52,12 +53,12 @@ func EntryToUserInfoWithHomeDirBase(entry *ldap.Entry, homeDirBasePath string) (
 	if err != nil {
 		return nil, err
 	}
-	username, err := SingleAttribute(entry, "sAMAccountName")
+	username, err := SingleAttribute(entry, schema.AttrSAMAccountName)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(username) == "" {
-		return nil, &MappingError{Attribute: "sAMAccountName", Kind: ErrInvalidMapping}
+		return nil, &MappingError{Attribute: schema.AttrSAMAccountName, Kind: ErrInvalidMapping}
 	}
 	userInfo := &UserInfo{
 		Username: username,
@@ -115,12 +116,12 @@ func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	name, err := SingleAttribute(entry, "sAMAccountName")
+	name, err := SingleAttribute(entry, schema.AttrSAMAccountName)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(name) == "" {
-		return nil, &MappingError{Attribute: "sAMAccountName", Kind: ErrInvalidMapping}
+		return nil, &MappingError{Attribute: schema.AttrSAMAccountName, Kind: ErrInvalidMapping}
 	}
 	groupInfo := &GroupInfo{
 		Name: name,

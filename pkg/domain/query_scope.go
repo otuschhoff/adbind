@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -74,7 +75,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	}
 	read, readErr := withLDAPFailoverTimed(d, "member name lookup", "", func(client *ldapclient.ADClient) (string, error) {
 		result, err := client.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-			0, 0, false, "(objectClass=*)", []string{"objectClass", "sAMAccountName"}, nil))
+			0, 0, false, "(objectClass=*)", []string{"objectClass", schema.AttrSAMAccountName}, nil))
 		if err != nil {
 			return "", fmt.Errorf("query group member by DN: %w", err)
 		}
@@ -100,12 +101,12 @@ func validatedMemberName(ctx context.Context, parsed *ldap.DN, entry *ldap.Entry
 		containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
 		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
 	}
-	name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
+	name, err := ldapattr.SingleAttribute(entry, schema.AttrSAMAccountName)
 	if err != nil {
 		return "", fmt.Errorf("read member account name: %w", err)
 	}
 	if strings.TrimSpace(name) == "" {
-		return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: schema.AttrSAMAccountName, Kind: ldapattr.ErrInvalidMapping}
 	}
 	name = strings.ToLower(name)
 	if err := ldapContextError(ctx); err != nil {

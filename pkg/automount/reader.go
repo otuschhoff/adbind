@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
@@ -171,7 +172,7 @@ func (r *Reader) readStable(ctx context.Context, session Session, sequence uint6
 
 func snapshotAttributes() []string {
 	return []string{
-		"objectClass", "objectGUID", "uSNChanged", "automountMapName", "automountKey",
+		"objectClass", schema.AttrObjectGUID, "uSNChanged", "automountMapName", "automountKey",
 		"automountInformation", "ou", "cn", "nisMapName", "nisMapEntry",
 	}
 }
@@ -222,7 +223,7 @@ func (s snapshotSearch) search(ctx context.Context, request *ldap.SearchRequest)
 
 func (r *Reader) readSnapshotBase(ctx context.Context, search snapshotSearch, budget *int) (*ldap.Entry, error) {
 	root, err := search.search(ctx, ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
-		"(objectClass=*)", []string{"objectClass", "objectGUID", "uSNChanged"}, nil))
+		"(objectClass=*)", []string{"objectClass", schema.AttrObjectGUID, "uSNChanged"}, nil))
 	if err != nil {
 		return nil, err
 	}

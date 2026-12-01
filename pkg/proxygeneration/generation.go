@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -104,7 +106,7 @@ func kerberosForwarder(
 		var addresses []string
 		for _, controller := range controllers {
 			for _, address := range controller.IPs {
-				addresses = append(addresses, net.JoinHostPort(address.String(), "88"))
+				addresses = append(addresses, net.JoinHostPort(address.String(), strconv.Itoa(serviceport.Kerberos)))
 			}
 		}
 		forward, err := kerberos.SnapshotForwarder(map[string][]string{strings.ToUpper(cfg.Domain.DNSDomain): addresses})

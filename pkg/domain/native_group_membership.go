@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -52,7 +53,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 	}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")",
-		[]string{"objectSid", "objectClass", "groupType"}, nil))
+		[]string{schema.AttrObjectSID, "objectClass", "groupType"}, nil))
 	if err != nil {
 		return 0, err
 	}
@@ -61,7 +62,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 		return 0, err
 	}
 	if actualSID != sid {
-		return 0, membershipFailure("objectSid")
+		return 0, membershipFailure(schema.AttrObjectSID)
 	}
 	classes := entry.GetEqualFoldAttributeValues("objectClass")
 	user, group := containsFold(classes, "user"), containsFold(classes, "group")
@@ -180,7 +181,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 	if err != nil {
 		return nil, err
 	}
-	attributes := []string{"objectSid", "objectClass", "groupType", "member"}
+	attributes := []string{schema.AttrObjectSID, "objectClass", "groupType", "member"}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(&(objectClass=group)(objectSid="+ldap.EscapeFilter(sid)+"))", attributes, nil))
 	if err != nil {
@@ -263,7 +264,7 @@ func (w *nativeGroupWalk) visit(ctx context.Context, node nativeGroupNode) (stri
 	}
 	if other, exists := w.seen[sid]; exists {
 		if !other.EqualFold(dn) {
-			return "", &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+			return "", &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		return "", nil
 	}
@@ -349,7 +350,7 @@ func (w *nativeGroupWalk) enqueue(node nativeGroupNode) error {
 
 func readNativeMembershipDomainSID(base string, search nativeMembershipSearch) (string, error) {
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2,
-		nativeMembershipSeconds, false, "(objectClass=*)", []string{"objectSid", "objectClass"}, nil))
+		nativeMembershipSeconds, false, "(objectClass=*)", []string{schema.AttrObjectSID, "objectClass"}, nil))
 	if err != nil {
 		return "", err
 	}
@@ -382,7 +383,7 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 		paging := ldap.NewControlPaging(256)
 		paging.SetCookie(cookie)
 		result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0,
-			nativeMembershipSeconds, false, filter, []string{"objectSid", "objectClass", "primaryGroupID", "uidNumber"}, []ldap.Control{paging}))
+			nativeMembershipSeconds, false, filter, []string{schema.AttrObjectSID, "objectClass", "primaryGroupID", "uidNumber"}, []ldap.Control{paging}))
 		if err != nil {
 			return err
 		}
@@ -561,7 +562,7 @@ func resolveAliasMemberFilter(ctx context.Context, base string, members []string
 
 func resolveAliasMember(base, sid string, search nativeMembershipSearch) (*ldap.Entry, error) {
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2,
-		nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")", []string{"objectSid", "objectClass"}, nil))
+		nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")", []string{schema.AttrObjectSID, "objectClass"}, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -597,7 +598,7 @@ func (w *nativeAliasWalk) read(ctx context.Context) ([]string, error) {
 		paging := ldap.NewControlPaging(256)
 		paging.SetCookie(cookie)
 		result, err := w.search(ldap.NewSearchRequest(w.base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0,
-			nativeMembershipSeconds, false, w.filter, []string{"objectSid", "objectClass", "groupType", "member"}, []ldap.Control{paging}))
+			nativeMembershipSeconds, false, w.filter, []string{schema.AttrObjectSID, "objectClass", "groupType", "member"}, []ldap.Control{paging}))
 		if err != nil {
 			return nil, err
 		}
@@ -672,7 +673,7 @@ func (w *nativeAliasWalk) recordAlias(entry *ldap.Entry) error {
 		first, _ := ldap.ParseDN(other)
 		current, _ := ldap.ParseDN(entry.DN)
 		if !first.EqualFold(current) {
-			return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+			return &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		return nil
 	}

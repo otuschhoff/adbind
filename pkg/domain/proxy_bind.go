@@ -113,7 +113,7 @@ func (d *Domain) ResolveProxyBindIdentity(ctx context.Context, name string) (str
 	if !d.ProxyReadsEnabled() {
 		return "", "", &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("protected identity lookup requires LDAPProxyReads")}
 	}
-	request := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 2, 2, false, filter, []string{"objectSid"}, nil)
+	request := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 2, 2, false, filter, []string{schema.AttrObjectSID}, nil)
 	read, err := withLDAPFailoverTimedContext(ctx, d, "proxy Bind identity", "redacted",
 		func(ctx context.Context, client *ldapclient.ADClient) (*ldap.SearchResult, error) {
 			return client.ProxyReadContext(ctx, request)
@@ -140,7 +140,7 @@ func (d *Domain) proxyBindIdentityResult(result *ldap.SearchResult) (string, str
 	}
 	dn, err := ldap.ParseDN(entry.DN)
 	root, rootErr := ldap.ParseDN(d.baseDN)
-	sid := singleProxyAttribute(entry, "objectSid")
+	sid := singleProxyAttribute(entry, schema.AttrObjectSID)
 	if err != nil || rootErr != nil || !root.EqualFold(dn) && !root.AncestorOfFold(dn) || len(sid) < 8 ||
 		sid[0] != 1 || sid[1] > 15 || len(sid) != 8+4*int(sid[1]) {
 		return "", "", &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("invalid authoritative identity")}
@@ -169,7 +169,7 @@ func singleProxyAttribute(entry *ldap.Entry, name string) []byte {
 
 func (d *Domain) confirmProxyUserIdentity(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error), identity, dn string) error {
 	result, err := search(ctx, ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		1, 2, false, "(objectClass=user)", []string{"objectSid"}, nil))
+		1, 2, false, "(objectClass=user)", []string{schema.AttrObjectSID}, nil))
 	confirmed, returnedDN, identityErr := d.proxyBindIdentityResult(result)
 	requested, dnErr := ldap.ParseDN(dn)
 	returned, returnedErr := ldap.ParseDN(returnedDN)
@@ -201,14 +201,14 @@ func probeProxyWritable(ctx context.Context, search func(context.Context, *ldap.
 		return "", unavailable()
 	}
 	result, err = search(ctx, ldap.NewSearchRequest(service, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		1, 2, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", "objectGUID"}, nil))
+		1, 2, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", schema.AttrObjectGUID}, nil))
 	if err != nil {
 		return "", err
 	}
 	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || !strings.EqualFold(string(singleProxyAttribute(result.Entries[0], "msDS-isRODC")), "FALSE") {
 		return "", unavailable()
 	}
-	guid := singleProxyAttribute(result.Entries[0], "objectGUID")
+	guid := singleProxyAttribute(result.Entries[0], schema.AttrObjectGUID)
 	if len(guid) != 16 {
 		return "", unavailable()
 	}
@@ -230,7 +230,7 @@ func proxyIdentityQuery(name, domain, base string) (string, int, string, error) 
 		}
 		return name, ldap.ScopeBaseObject, "(objectClass=user)", nil
 	}
-	attribute := "sAMAccountName"
+	attribute := schema.AttrSAMAccountName
 	if strings.Contains(name, "\\") {
 		parts := strings.Split(name, "\\")
 		// Only a DNS-qualified domain is accepted here; unverified NetBIOS

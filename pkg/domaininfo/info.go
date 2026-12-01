@@ -113,7 +113,7 @@ func (d *DomainInfo) GetDomainGUID(baseDNOverride string) (string, error) {
 		0,
 		false,
 		"(objectClass=*)",
-		[]string{"objectGUID"},
+		[]string{schema.AttrObjectGUID},
 		nil,
 	)
 
@@ -121,17 +121,17 @@ func (d *DomainInfo) GetDomainGUID(baseDNOverride string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("domain GUID search failed: %w", err)
 	}
-	entry, err := ldapattr.EntryFromResult(result, "objectGUID")
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrObjectGUID)
 	if err != nil {
 		return "", fmt.Errorf("read domain GUID search result: %w", err)
 	}
-	guidRaw, err := ldapattr.SingleAttribute(entry, "objectGUID")
+	guidRaw, err := ldapattr.SingleAttribute(entry, schema.AttrObjectGUID)
 	if err != nil {
 		return "", fmt.Errorf("read domain GUID attribute: %w", err)
 	}
 	guid := ldapattr.FormatGUID([]byte(guidRaw))
 	if guid == "" {
-		return "", &ldapattr.MappingError{Attribute: "objectGUID", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: schema.AttrObjectGUID, Kind: ldapattr.ErrInvalidMapping}
 	}
 
 	return guid, nil

@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -972,7 +973,7 @@ func (c *ADClient) openAuthBindConnContext(ctx context.Context) (*authBindConn, 
 	}
 	server := c.serverURL
 	if server == "" {
-		server = "ldap://" + net.JoinHostPort(host, "389")
+		server = "ldap://" + net.JoinHostPort(host, serviceport.LDAPText())
 	}
 	return dialAuthBindConnContext(ctx, server, trust, c.dialer, c.loopGuard)
 }

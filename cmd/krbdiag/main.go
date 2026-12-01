@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/adbind/internal/diagoutput"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -792,7 +793,7 @@ func discoverKDCWithLookup(
 
 	kdc := addrs[0]
 	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
-	port := uint16(88)
+	port := uint16(serviceport.Kerberos)
 	if kdc.Port != 0 {
 		port = kdc.Port
 	}
@@ -818,17 +819,17 @@ func discoverDCWithLookup(
 		return "", err
 	}
 	if err != nil || len(addrs) == 0 {
-		port := "389"
+		port := serviceport.LDAPText()
 		if useTLS {
-			port = "636"
+			port = serviceport.LDAPSText()
 		}
 		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
 	}
 
 	dc := addrs[0]
-	port := "389"
+	port := serviceport.LDAPText()
 	if useTLS {
-		port = "636"
+		port = serviceport.LDAPSText()
 	}
 	if dc.Port != 0 {
 		port = fmt.Sprintf("%d", dc.Port)

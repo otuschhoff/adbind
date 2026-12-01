@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
@@ -39,7 +40,7 @@ func (d *Domain) cachedIdentityEntries(class, attribute, value string) ([]*ldap.
 
 func matchesCachedIdentityValue(attribute, raw, value string) bool {
 	switch attribute {
-	case "sAMAccountName":
+	case schema.AttrSAMAccountName:
 		return strings.EqualFold(strings.TrimSpace(raw), strings.TrimSpace(value))
 	case "uidNumber", "gidNumber":
 		id, err := ldapattr.ParsePOSIXID(raw, attribute)
@@ -120,11 +121,11 @@ func (d *Domain) verifyCachedSIDMapping(entry *ldap.Entry, class, idAttribute st
 	if err != nil {
 		return fmt.Errorf("read cached identity's SID: %w", err)
 	}
-	sidMatches, err := d.cachedIdentityEntries(class, "objectSid", sid)
+	sidMatches, err := d.cachedIdentityEntries(class, schema.AttrObjectSID, sid)
 	if err != nil {
 		return err
 	}
-	forward, err := ldapattr.SingleEntry(sidMatches, "objectSid")
+	forward, err := ldapattr.SingleEntry(sidMatches, schema.AttrObjectSID)
 	if err != nil {
 		return fmt.Errorf("select cached SID mapping: %w", err)
 	}

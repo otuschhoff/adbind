@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -65,7 +66,7 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 		request.Attributes = []string{"*"}
 	}
 	if !noAttributes {
-		request.Attributes = append(request.Attributes, "objectClass", "objectGUID")
+		request.Attributes = append(request.Attributes, "objectClass", schema.AttrObjectGUID)
 	}
 	searchRequest = &request
 	s.metrics.IncLDAP()

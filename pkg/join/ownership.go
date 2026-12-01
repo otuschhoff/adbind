@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -20,8 +21,8 @@ import (
 
 func computerIdentityAttributes() []string {
 	return []string{
-		"objectClass", "sAMAccountName", "objectSid", "objectGUID",
-		"dNSHostName", "servicePrincipalName", "userAccountControl", "msDS-KeyVersionNumber",
+		"objectClass", schema.AttrSAMAccountName, schema.AttrObjectSID, schema.AttrObjectGUID,
+		"dNSHostName", "servicePrincipalName", schema.AttrUserAccountControl, "msDS-KeyVersionNumber",
 		"description",
 	}
 }
@@ -52,11 +53,11 @@ func (searcher exactMetadataSearcher) Search(request *ldap.SearchRequest) (*ldap
 }
 
 func computerIdentityValues(entry *ldap.Entry) (string, string, error) {
-	if entry == nil || len(entry.GetAttributeValues("objectSid")) != 1 || len(entry.GetAttributeValues("objectGUID")) != 1 {
+	if entry == nil || len(entry.GetAttributeValues(schema.AttrObjectSID)) != 1 || len(entry.GetAttributeValues(schema.AttrObjectGUID)) != 1 {
 		return "", "", errors.New("computer readback requires unique SID and GUID")
 	}
-	sid := ldapattr.ExtractSID(entry.GetAttributeValue("objectSid"))
-	guid := entry.GetRawAttributeValue("objectGUID")
+	sid := ldapattr.ExtractSID(entry.GetAttributeValue(schema.AttrObjectSID))
+	guid := entry.GetRawAttributeValue(schema.AttrObjectGUID)
 	if sid == "" || len(guid) != 16 {
 		return "", "", errors.New("computer readback has invalid SID or GUID")
 	}
@@ -64,15 +65,15 @@ func computerIdentityValues(entry *ldap.Entry) (string, string, error) {
 }
 
 func validateComputerObject(entry *ldap.Entry, account string) error {
-	if entry == nil || len(entry.GetAttributeValues("sAMAccountName")) != 1 ||
-		!strings.EqualFold(entry.GetAttributeValue("sAMAccountName"), account) {
+	if entry == nil || len(entry.GetAttributeValues(schema.AttrSAMAccountName)) != 1 ||
+		!strings.EqualFold(entry.GetAttributeValue(schema.AttrSAMAccountName), account) {
 		return errors.New("computer readback does not match the selected account")
 	}
 	computer := false
 	for _, class := range entry.GetAttributeValues("objectClass") {
 		computer = computer || strings.EqualFold(class, "computer")
 	}
-	uac, err := strconv.Atoi(entry.GetAttributeValue("userAccountControl"))
+	uac, err := strconv.Atoi(entry.GetAttributeValue(schema.AttrUserAccountControl))
 	if !computer || err != nil || uac&workstationTrustAccountUAC == 0 || uac&(0x2000|0x800|2) != 0 {
 		return errors.New("same-name object is not a workstation computer account; refuse modification")
 	}
@@ -102,7 +103,7 @@ func sameComputerIdentity(expected, observed *ldap.Entry) error {
 	}
 	otherDN, err := ldap.ParseDN(observed.DN)
 	if err != nil || !dn.EqualFold(otherDN) || sid != otherSID || guid != otherGUID ||
-		!strings.EqualFold(expected.GetAttributeValue("sAMAccountName"), observed.GetAttributeValue("sAMAccountName")) {
+		!strings.EqualFold(expected.GetAttributeValue(schema.AttrSAMAccountName), observed.GetAttributeValue(schema.AttrSAMAccountName)) {
 		return errors.New("protected machine identity does not match the selected object SID/GUID/DN; refuse reset or publication")
 	}
 	return nil
@@ -199,7 +200,7 @@ func refuseForeignSPNs(conn computerDirectory, baseDN string, own *ldap.Entry, s
 	}
 	for _, spn := range uniqueSPNsCaseInsensitive(spns) {
 		result, err := conn.Search(ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
-			2, 5, false, "(servicePrincipalName="+ldap.EscapeFilter(spn)+")", []string{"objectGUID"}, domainOnlyControls()))
+			2, 5, false, "(servicePrincipalName="+ldap.EscapeFilter(spn)+")", []string{schema.AttrObjectGUID}, domainOnlyControls()))
 		if err != nil {
 			return fmt.Errorf("verify SPN ownership before mutation: %w", err)
 		}
@@ -228,7 +229,7 @@ func sameSPNOwner(entry, own *ldap.Entry) bool {
 	}
 	ownDN, err := ldap.ParseDN(own.DN)
 	return err == nil && dn.EqualFold(ownDN) &&
-		strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue("objectGUID")), hex.EncodeToString(own.GetRawAttributeValue("objectGUID")))
+		strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue(schema.AttrObjectGUID)), hex.EncodeToString(own.GetRawAttributeValue(schema.AttrObjectGUID)))
 }
 
 func verifyProtectedComputerIdentity(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {

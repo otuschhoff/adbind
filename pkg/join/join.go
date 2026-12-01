@@ -23,6 +23,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/internal/domainname"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -629,9 +630,9 @@ func normalizeLDAPURL(raw string) (string, string, error) {
 	}
 	if parsed.Port() == "" {
 		if strings.EqualFold(parsed.Scheme, "ldaps") {
-			parsed.Host = net.JoinHostPort(host, "636")
+			parsed.Host = net.JoinHostPort(host, serviceport.LDAPSText())
 		} else {
-			parsed.Host = net.JoinHostPort(host, "389")
+			parsed.Host = net.JoinHostPort(host, serviceport.LDAPText())
 		}
 	}
 	if parsed.Scheme == "" {
@@ -708,13 +709,13 @@ func discoverDomainMetadata(conn interface {
 		return "", "", errors.New("verified LDAP rootDSE lacks a valid controller identity")
 	}
 	controller, err := conn.Search(ldap.NewSearchRequest(ntdsDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		2, 5, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", "objectGUID"}, nil))
+		2, 5, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", schema.AttrObjectGUID}, nil))
 	if err != nil {
 		return "", "", fmt.Errorf("verify writable join controller: %w", err)
 	}
 	if controller == nil || len(controller.Entries) != 1 || controller.Entries[0] == nil || len(controller.Referrals) != 0 ||
-		len(controller.Entries[0].GetAttributeValues("objectGUID")) != 1 ||
-		len(controller.Entries[0].GetRawAttributeValue("objectGUID")) != 16 ||
+		len(controller.Entries[0].GetAttributeValues(schema.AttrObjectGUID)) != 1 ||
+		len(controller.Entries[0].GetRawAttributeValue(schema.AttrObjectGUID)) != 16 ||
 		len(controller.Entries[0].GetAttributeValues("msDS-isRODC")) != 1 ||
 		!strings.EqualFold(controller.Entries[0].GetAttributeValue("msDS-isRODC"), "FALSE") {
 		return "", "", errors.New("join controller is read-only or its writable identity is unproven")
@@ -789,14 +790,14 @@ func finalizeComputerAccount(conn computerDirectory, opts *resolvedOptions, base
 		modReq.Add("servicePrincipalName", missingSPNs)
 	}
 	uac := workstationTrustAccountUAC
-	if value := entry.GetAttributeValue("userAccountControl"); value != "" {
+	if value := entry.GetAttributeValue(schema.AttrUserAccountControl); value != "" {
 		current, err := strconv.Atoi(value)
 		if err != nil || current&workstationTrustAccountUAC == 0 {
 			return errors.New("existing object is not a valid workstation trust account")
 		}
 		uac |= current
 	}
-	modReq.Replace("userAccountControl", []string{strconv.Itoa(uac)})
+	modReq.Replace(schema.AttrUserAccountControl, []string{strconv.Itoa(uac)})
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	verbosef(opts.Verbose, "setting SPNs and finalizing attributes (phase 2)")
 	if err := conn.Modify(modReq); err != nil {
@@ -815,11 +816,11 @@ func createComputerAccount(conn computerDirectory, opts *resolvedOptions, baseDN
 	addReq := ldap.NewAddRequest(computerDN, nil)
 	addReq.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
 	addReq.Attribute("cn", []string{strings.ToUpper(opts.ComputerShort)})
-	addReq.Attribute("sAMAccountName", []string{opts.ComputerAccount})
+	addReq.Attribute(schema.AttrSAMAccountName, []string{opts.ComputerAccount})
 	addReq.Attribute("userPrincipalName", []string{opts.ComputerPrincipal})
 	addReq.Attribute("dNSHostName", []string{opts.FQDN})
 	addReq.Attribute("description", []string{marker})
-	addReq.Attribute("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
+	addReq.Attribute(schema.AttrUserAccountControl, []string{strconv.Itoa(workstationTrustAccountUAC)})
 	addReq.Attribute("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	if netbiosName != "" {
 		addReq.Attribute("displayName", []string{strings.ToUpper(opts.ComputerShort) + " computer account"})

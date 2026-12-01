@@ -6,6 +6,7 @@ import (
 
 	goaldap "github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
@@ -199,7 +200,7 @@ func (e *LDAPEntryBuilder) AddGIDNumber(gid uint32) *LDAPEntryBuilder {
 
 // AddObjectSID sets objectSid to the supplied text, not a binary SID, and returns e.
 func (e *LDAPEntryBuilder) AddObjectSID(sid string) *LDAPEntryBuilder {
-	return e.AddAttribute("objectSid", sid)
+	return e.AddAttribute(schema.AttrObjectSID, sid)
 }
 
 // Build creates an entry with attributes in unspecified order. The attributes

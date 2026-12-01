@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -46,7 +47,7 @@ func (ds *DomainSID) GetDomainSID() (string, error) {
 		0,
 		false,
 		"(objectClass=*)",
-		[]string{"objectSid"},
+		[]string{schema.AttrObjectSID},
 		nil,
 	)
 
@@ -87,7 +88,7 @@ func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
 		0,
 		false,
 		filter,
-		[]string{"objectSid"},
+		[]string{schema.AttrObjectSID},
 		nil,
 	)
 
@@ -107,11 +108,11 @@ func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
 }
 
 func sidFromResult(result *ldap.SearchResult) (string, error) {
-	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrObjectSID)
 	if err != nil {
 		return "", err //nolint:wrapcheck // Preserve the LDAP mapping error as returned, including referral context.
 	}
-	raw, err := ldapattr.SingleAttribute(entry, "objectSid")
+	raw, err := ldapattr.SingleAttribute(entry, schema.AttrObjectSID)
 	if err != nil {
 		return "", err //nolint:wrapcheck // Preserve the original *ldapattr.MappingError for the SID query caller.
 	}

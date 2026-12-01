@@ -11,11 +11,13 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/otuschhoff/adbind/internal/homepath"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
@@ -409,7 +411,7 @@ func (c *Config) validateKDCOverrides() error {
 		}
 		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
 		ip := net.ParseIP(host)
-		if (host == "localhost" || (ip != nil && ip.IsLoopback())) && (endpoint.Port() == "" || endpoint.Port() == "88") {
+		if (host == "localhost" || (ip != nil && ip.IsLoopback())) && (endpoint.Port() == "" || endpoint.Port() == strconv.Itoa(serviceport.Kerberos)) {
 			return fmt.Errorf("the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
 		}
 	}

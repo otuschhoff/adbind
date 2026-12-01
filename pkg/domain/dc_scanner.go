@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/domainname"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
@@ -242,7 +243,7 @@ func (d *Domain) updateDCRouters(oldCache, newCache map[string][]CachedDC, domai
 		router := d.cfg.Routing.GetDomainRouter(domain)
 		srvAddrs := make([]*net.SRV, 0, len(newDCs))
 		for _, dc := range newDCs {
-			srvAddrs = append(srvAddrs, &net.SRV{Target: dc.Name + ".", Port: 389})
+			srvAddrs = append(srvAddrs, &net.SRV{Target: dc.Name + ".", Port: serviceport.LDAP})
 		}
 
 		dcrouter.UpdateDomainSRV(d.logger, router, srvAddrs, func(host string) ([]string, error) {

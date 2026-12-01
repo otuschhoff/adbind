@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/internal/domainname"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -121,7 +122,7 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSes
 	client, err := NewADClientContext(ctx, c.logger, Config{
 		Routing: c.routing,
 		Metrics: c.metrics,
-		Server:  "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN,
+		Server:  "ldap://" + net.JoinHostPort(dc.FQDN, serviceport.LDAPText()), BaseDN: baseDN,
 		DNSDomain: domain, Domain: c.domain, UseTLS: true, Trust: c.trust, Dialer: c.dialer,
 		Protection: policy.Protection, TLSCAFile: policy.CAFile, TLSRevocation: policy.Revocation,
 		KerberosKeytab: c.kerberosKeytab, KerberosPrincipal: c.kerberosPrincipal,

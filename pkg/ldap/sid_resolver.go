@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
@@ -38,7 +39,7 @@ func (s *DirectorySIDResolver) LookupSID(sid string) (string, int, error) {
 		s.conn.GetBaseDN(),
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(objectSid=%s)", ldap.EscapeFilter(sid)),
-		[]string{"sAMAccountName", "objectClass"},
+		[]string{schema.AttrSAMAccountName, "objectClass"},
 		nil,
 	)
 
@@ -52,7 +53,7 @@ func (s *DirectorySIDResolver) LookupSID(sid string) (string, int, error) {
 	}
 
 	entry := entries[0]
-	name := entry.GetAttributeValue("sAMAccountName")
+	name := entry.GetAttributeValue(schema.AttrSAMAccountName)
 	objClasses := entry.GetAttributeValues("objectClass")
 
 	// Determine account type (1=user, 2=group, 3=domain)
@@ -84,7 +85,7 @@ func (s *DirectorySIDResolver) LookupName(name string) (string, int, error) {
 		s.conn.GetBaseDN(),
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(sAMAccountName=%s)", ldap.EscapeFilter(name)),
-		[]string{"objectSid", "objectClass"},
+		[]string{schema.AttrObjectSID, "objectClass"},
 		nil,
 	)
 
@@ -98,7 +99,7 @@ func (s *DirectorySIDResolver) LookupName(name string) (string, int, error) {
 	}
 
 	entry := entries[0]
-	sid := entry.GetAttributeValue("objectSid")
+	sid := entry.GetAttributeValue(schema.AttrObjectSID)
 	objClasses := entry.GetAttributeValues("objectClass")
 
 	// Determine account type (1=user, 2=group, 3=domain)
