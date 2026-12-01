@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -224,7 +225,7 @@ func New(appLogger *logging.Logger, cfg Config) (*Domain, error) {
 		return nil, fmt.Errorf("select available machine credential backend: %w", err)
 	}
 	cfg.CredentialBackend = backend
-	dnsDomain := normalizeDomain(cfg.DNSDomain)
+	dnsDomain := domainname.Normalize(cfg.DNSDomain)
 	if dnsDomain == "" {
 		return nil, fmt.Errorf("domain dns name is required")
 	}
@@ -1254,7 +1255,7 @@ func (d *Domain) rebuildIndexesFromCache() {
 
 func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) error) error {
 	visit := callback
-	if normalizeDomain(d.dnsDomain) != d.dnsDomain {
+	if domainname.Normalize(d.dnsDomain) != d.dnsDomain {
 		// Preserve the caller's original scope for legacy, noncanonical domains.
 		visit = func(record ldapcache.ObjectRecord) error {
 			if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
@@ -1268,8 +1269,4 @@ func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) erro
 		return fmt.Errorf("iterate cached domain objects: %w", err)
 	}
 	return nil
-}
-
-func normalizeDomain(domain string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 }

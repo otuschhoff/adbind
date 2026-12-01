@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -107,7 +108,7 @@ func (d *Domain) DomainInfoSnapshot(domain string) (Info, bool) {
 	if d == nil {
 		return Info{}, false
 	}
-	key := normalizeDomainKey(domain)
+	key := domainname.Normalize(domain)
 	if key == "" {
 		return Info{}, false
 	}
@@ -129,7 +130,7 @@ func (d *Domain) UpsertDomainInfo(domain string, info Info) {
 	if d == nil {
 		return
 	}
-	key := normalizeDomainKey(domain)
+	key := domainname.Normalize(domain)
 	if key == "" {
 		return
 	}
@@ -225,7 +226,7 @@ func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapcli
 	if ctx.Err() != nil {
 		return
 	}
-	key := normalizeDomainKey(target.domain)
+	key := domainname.Normalize(target.domain)
 	if key == "" {
 		return
 	}
@@ -310,7 +311,7 @@ func (d *Domain) refreshDomainInfoSites(ctx context.Context, client *ldapclient.
 func (d *Domain) getDomainsForInfoLookup() []domainInfoTarget {
 	seen := make(map[string]domainInfoTarget)
 	if d.dnsDomain != "" {
-		key := normalizeDomainKey(d.dnsDomain)
+		key := domainname.Normalize(d.dnsDomain)
 		seen[key] = domainInfoTarget{domain: d.dnsDomain, online: true, joined: true}
 	}
 
@@ -318,7 +319,7 @@ func (d *Domain) getDomainsForInfoLookup() []domainInfoTarget {
 		if td.DNSDomain == "" {
 			continue
 		}
-		key := normalizeDomainKey(td.DNSDomain)
+		key := domainname.Normalize(td.DNSDomain)
 		if existing, ok := seen[key]; ok {
 			existing.online = existing.online || td.Online
 			seen[key] = existing

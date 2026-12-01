@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -140,7 +141,7 @@ func (o *Owner) updateLDAPDiscoverySite(ctx context.Context, domain string, reso
 
 func setPrimaryLookupDomain(resolver DiscoveryResolver, domain string) {
 	configured, ok := resolver.(interface{ PrimaryDomain() string })
-	if !ok || normalizeDomain(domain) != normalizeDomain(configured.PrimaryDomain()) {
+	if !ok || domainname.Normalize(domain) != domainname.Normalize(configured.PrimaryDomain()) {
 		return
 	}
 	if setter, ok := resolver.(interface{ SetDefaultLookupDomain(string) }); ok {
@@ -313,7 +314,7 @@ func (o *Owner) DiscoverDomain(dnsDomain string, resolver *dns.CachingResolver) 
 
 // DiscoverDomainContext refreshes the LDAP and Kerberos topology for a domain.
 func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolver *dns.CachingResolver) error {
-	domain = normalizeDomain(domain)
+	domain = domainname.Normalize(domain)
 	if domain == "" {
 		return fmt.Errorf("domain name required for discovery")
 	}

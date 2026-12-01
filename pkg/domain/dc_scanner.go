@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
@@ -110,7 +111,7 @@ func (d *Domain) DCSnapshot(domain string) []CachedDC {
 	if d == nil {
 		return nil
 	}
-	domain = normalizeDomainKey(domain)
+	domain = domainname.Normalize(domain)
 	if domain == "" {
 		return nil
 	}
@@ -139,7 +140,7 @@ func (d *Domain) GetDCs(domainRequested, netbiosName string) []CachedDC {
 		return dcs
 	}
 
-	primaryDomain := normalizeDomainKey(d.dnsDomain)
+	primaryDomain := domainname.Normalize(d.dnsDomain)
 	if primaryDomain != "" && primaryDomain != lookupDomain {
 		dcs := d.DCSnapshot(primaryDomain)
 		sortCachedDCsByRating(dcs, d.cfg.Metrics)
@@ -181,7 +182,7 @@ func (d *Domain) UpsertDomainDCs(domain string, entries []CachedDC) {
 	if d == nil {
 		return
 	}
-	key := normalizeDomainKey(domain)
+	key := domainname.Normalize(domain)
 	if key == "" {
 		return
 	}
@@ -198,13 +199,13 @@ func (d *Domain) UpsertDomainDCs(domain string, entries []CachedDC) {
 func (d *Domain) getDomainsForDCLookup() []string {
 	domainSet := make(map[string]struct{})
 	if d.dnsDomain != "" {
-		domainSet[normalizeDomainKey(d.dnsDomain)] = struct{}{}
+		domainSet[domainname.Normalize(d.dnsDomain)] = struct{}{}
 	}
 	for _, td := range d.TrustedDomainsSnapshot() {
 		if td.DNSDomain == "" {
 			continue
 		}
-		domainSet[normalizeDomainKey(td.DNSDomain)] = struct{}{}
+		domainSet[domainname.Normalize(td.DNSDomain)] = struct{}{}
 	}
 	result := make([]string, 0, len(domainSet))
 	for domain := range domainSet {

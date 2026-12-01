@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
@@ -388,9 +389,9 @@ func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, 
 		return nil, fmt.Errorf("selected SPN machine identity: %w", err)
 	}
 
-	domain := normalizeDomain(cfg.Domain.DNSDomain)
+	domain := domainname.Normalize(cfg.Domain.DNSDomain)
 	if domain == "" {
-		domain = normalizeDomain(strings.ToLower(realm))
+		domain = domainname.Normalize(strings.ToLower(realm))
 	}
 	if domain == "" {
 		return nil, fmt.Errorf("host is not joined: could not determine AD domain from config or principal")

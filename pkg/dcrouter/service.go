@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
@@ -21,7 +22,7 @@ type RouterDNSProvider struct {
 func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
 	domain := p.primaryDomain
 	matchedLength := 0
-	query = normalizeDomain(query)
+	query = domainname.Normalize(query)
 	for _, candidate := range p.owner.GetKnownDomains() {
 		if (query == candidate || strings.HasSuffix(query, "."+candidate)) && len(candidate) > matchedLength {
 			domain, matchedLength = candidate, len(candidate)
@@ -86,12 +87,8 @@ func (o *Owner) LoopGuard() *netutil.LoopGuard {
 	return o.guard
 }
 
-func normalizeDomain(d string) string {
-	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
-}
-
 func (o *Owner) domainLogPrefix(domain string) string {
-	normalized := normalizeDomain(domain)
+	normalized := domainname.Normalize(domain)
 	if normalized == "" {
 		return "[DCROUTER]"
 	}
@@ -109,7 +106,7 @@ func (o *Owner) domainLogPrefix(domain string) string {
 // SetPrimaryDomain configures the primary AD DNS domain used for log-prefix differentiation.
 // Routers for non-primary domains (trusted domains) use [DCROUTER:<domain>] log prefix.
 func (o *Owner) SetPrimaryDomain(dnsDomain string) {
-	normalized := normalizeDomain(dnsDomain)
+	normalized := domainname.Normalize(dnsDomain)
 	if normalized == "" {
 		return
 	}
@@ -122,7 +119,7 @@ func (o *Owner) SetPrimaryDomain(dnsDomain string) {
 
 // DNSProvider returns the router-backed DNS topology provider.
 func (o *Owner) DNSProvider(primaryDomain string) RouterDNSProvider {
-	return RouterDNSProvider{owner: o, primaryDomain: normalizeDomain(primaryDomain)}
+	return RouterDNSProvider{owner: o, primaryDomain: domainname.Normalize(primaryDomain)}
 }
 
 // Domains returns the normalized domains with registered routers.
@@ -172,7 +169,7 @@ func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 		}
 		return router
 	}
-	key := normalizeDomain(dnsDomain)
+	key := domainname.Normalize(dnsDomain)
 	o.mu.Lock()
 	if router, ok := o.routers[key]; ok {
 		o.mu.Unlock()

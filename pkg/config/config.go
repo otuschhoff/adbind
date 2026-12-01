@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/otuschhoff/adbind/internal/homepath"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
@@ -222,7 +223,7 @@ func (c *Config) applyPlanDefaults(logger *logging.Logger, discoverDomain, resol
 		c.ldapPageSizeDefaulted = true
 	}
 	if c.WinbindEnabled() || c.ReadOnlyQueriesEnabled() {
-		c.LDAP.HomeDirBase = normalizeHomeDirBasePath(c.LDAP.HomeDirBase)
+		c.LDAP.HomeDirBase = homepath.NormalizeBase(c.LDAP.HomeDirBase)
 	}
 	if err := c.applyKerberosDefaults(resolveIdentity); err != nil {
 		return err
@@ -642,19 +643,4 @@ func defaultMachinePrincipal(dnsDomain string, domainName string) string {
 	}
 
 	return short + "$@" + realm
-}
-
-func normalizeHomeDirBasePath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return "/home"
-	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	path = strings.TrimRight(path, "/")
-	if path == "" {
-		return "/"
-	}
-	return path
 }

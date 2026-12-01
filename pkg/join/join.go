@@ -22,6 +22,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -494,7 +495,7 @@ func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts 
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("resolve join options: %w", ctxErr)
 	}
-	domain := normalizeDomain(opts.Domain)
+	domain := domainname.Normalize(opts.Domain)
 	hostname, err := readHostname()
 	if err != nil {
 		return nil, fmt.Errorf("read hostname: %w", err)
@@ -1093,7 +1094,7 @@ func detectDomainFromHostname(hostname string) string {
 	if len(parts) < 2 {
 		return ""
 	}
-	return normalizeDomain(strings.Join(parts[1:], "."))
+	return domainname.Normalize(strings.Join(parts[1:], "."))
 }
 
 func detectDomainFromReverseDNSContext(ctx context.Context, resolver *dns.CachingResolver) string {
@@ -1116,10 +1117,6 @@ func detectDomainFromReverseDNSContext(ctx context.Context, resolver *dns.Cachin
 		}
 	}
 	return ""
-}
-
-func normalizeDomain(domain string) string {
-	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
 }
 
 func normalizeAdminBindUser(user string, domain string) string {
