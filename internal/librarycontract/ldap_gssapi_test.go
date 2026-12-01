@@ -11,7 +11,6 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/otuschhoff/adbind/ad/compat/testldap"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/ldap/gssapi"
@@ -43,12 +42,12 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 				if principal == "" {
 					t.Error("search before machine authentication")
 				}
-				id, requestErr := testldap.RequestID(request)
+				id, requestErr := ldapRequestID(request)
 				if requestErr != nil {
 					t.Error(requestErr)
 					return nil
 				}
-				entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": {"alice@example.test"}})
+				entry := ldapEntry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": {"alice@example.test"}})
 				done := ldaptest.Result(request, ldap.ApplicationSearchResultDone, 0)
 				packet, decodeErr := ber.DecodePacketErr(done)
 				if decodeErr != nil {

@@ -17,7 +17,6 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
-	"github.com/otuschhoff/adbind/ad/compat/testldap"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
@@ -68,7 +67,7 @@ func scopedADFixtureWithPartialDNS(t *testing.T, protection string, handler func
 
 func policyRequest(t *testing.T, request *ber.Packet) (int64, bool, *ldap.ControlPaging) {
 	t.Helper()
-	id, err := testldap.RequestID(request)
+	id, err := ldapRequestID(request)
 	if err != nil {
 		t.Error(err)
 		return 0, false, nil
@@ -102,11 +101,11 @@ func policyDone(id int64, cookie string) []byte {
 	page := ldap.NewControlPaging(0)
 	page.SetCookie([]byte(cookie))
 	controls.AppendChild(page.Encode())
-	return testldap.Done(id, 0, controls)
+	return ldapDone(id, 0, controls)
 }
 
 func policyEntry(id int64, name string) []byte {
-	return testldap.Entry(id, "CN="+name+",DC=example,DC=test", map[string][]string{
+	return ldapEntry(id, "CN="+name+",DC=example,DC=test", map[string][]string{
 		"objectClass": {"top", "person", "user"}, "sAMAccountName": {"primary"},
 		"proxyAddresses": {"smtp:alias@example.test", "SMTP:Primary@example.test"},
 	})
@@ -134,11 +133,11 @@ func TestSDKSingleNamingContextCanonicalPagingAndConcurrentReuse(t *testing.T) {
 					if page != nil {
 						t.Error("base object requested paging")
 					}
-					return append(policyEntry(id, "primary"), testldap.Done(id, 0, nil)...)
+					return append(policyEntry(id, "primary"), ldapDone(id, 0, nil)...)
 				}
 				if page == nil {
 					t.Error("scoped subtree lost SDK paging")
-					return testldap.Done(id, ldap.LDAPResultProtocolError, nil)
+					return ldapDone(id, ldap.LDAPResultProtocolError, nil)
 				}
 				if len(page.Cookie) == 0 {
 					return append(policyEntry(id, "primary"), policyDone(id, "next")...)
@@ -244,24 +243,24 @@ func TestSDKSingleNamingContextRefusalsAndCompleteness(t *testing.T) {
 				case "default-referral", "scoped-referral":
 					referral := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultReference, nil, "reference")
 					referral.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "ldap://foreign.example.test/private", "uri"))
-					return append(testldap.Message(id, referral, nil), policyDone(id, "")...)
+					return append(ldapMessage(id, referral, nil), policyDone(id, "")...)
 				case "critical-refused":
-					return testldap.Done(id, ldap.LDAPResultUnavailableCriticalExtension, nil)
+					return ldapDone(id, ldap.LDAPResultUnavailableCriticalExtension, nil)
 				case "server-refusal":
-					return testldap.Done(id, ldap.LDAPResultUnwillingToPerform, nil)
+					return ldapDone(id, ldap.LDAPResultUnwillingToPerform, nil)
 				case "size-limit":
-					return append(policyEntry(id, "partial"), testldap.Done(id, ldap.LDAPResultSizeLimitExceeded, nil)...)
+					return append(policyEntry(id, "partial"), ldapDone(id, ldap.LDAPResultSizeLimitExceeded, nil)...)
 				case "missing-receipt":
-					return append(policyEntry(id, "primary"), testldap.Done(id, 0, nil)...)
+					return append(policyEntry(id, "primary"), ldapDone(id, 0, nil)...)
 				case "duplicate-receipt":
 					controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
 					controls.AppendChild(ldap.NewControlPaging(0).Encode())
 					controls.AppendChild(ldap.NewControlPaging(0).Encode())
-					return testldap.Done(id, 0, controls)
+					return ldapDone(id, 0, controls)
 				case "malformed-receipt":
 					controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
 					controls.AppendChild(ldap.NewControlString(ldap.ControlTypePaging, false, "not BER").Encode())
-					return testldap.Done(id, 0, controls)
+					return ldapDone(id, 0, controls)
 				case "oversized-page":
 					var body []byte
 					for range int(page.PagingSize) + 1 {

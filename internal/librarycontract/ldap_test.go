@@ -13,7 +13,7 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/otuschhoff/adbind/ad/compat/testldap"
+	"github.com/otuschhoff/adbind/internal/ldaptest"
 )
 
 func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
@@ -69,8 +69,8 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 	}
 	run(runtime.GOOS, exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../consumer-native.exe", "."))
 	run("windows", exec.CommandContext(ctx, "go", "build", "-trimpath", "-mod=readonly", "-o", "../consumer-windows.exe", "."))
-	fixture := testldap.New(t, func(request *ber.Packet) ([][]byte, error) {
-		id, err := testldap.RequestID(request)
+	fixture := ldaptest.StartLDAPS(t, "dc.example.test", func(request *ber.Packet) ([][]byte, error) {
+		id, err := ldapRequestID(request)
 		if err != nil {
 			return nil, err
 		}
@@ -78,25 +78,24 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 		attributes := map[string][]string{"mail": {"alice@example.test"}}
 		controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
 		controls.AppendChild(ldap.NewControlPaging(0).Encode())
-		entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", attributes)
+		entry := ldapEntry(id, "CN=alice,DC=example,DC=test", attributes)
 		rows := [][]byte{entry}
 		switch {
 		case strings.Contains(filter, "missingmail"):
-			rows = [][]byte{testldap.Entry(id, "CN=alice,DC=example,DC=test", nil)}
+			rows = [][]byte{ldapEntry(id, "CN=alice,DC=example,DC=test", nil)}
 		case strings.Contains(filter, "missing"):
 			rows = nil
 		case strings.Contains(filter, "duplicate"):
 			rows = append(rows, entry)
 		case strings.Contains(filter, "multimail"):
-			rows = [][]byte{testldap.Entry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": {"one@example.test", "two@example.test"}})}
+			rows = [][]byte{ldapEntry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": {"one@example.test", "two@example.test"}})}
 		case strings.Contains(filter, "interrupted"):
-			return [][]byte{entry, testldap.Done(id, ldap.LDAPResultUnavailable, controls)}, nil
+			return [][]byte{entry, ldapDone(id, ldap.LDAPResultUnavailable, controls)}, nil
 		}
-		return append(rows, testldap.Done(id, 0, controls)), nil
+		return append(rows, ldapDone(id, 0, controls)), nil
 	})
-	address := fixture.Listen()
 	ca := filepath.Join(directory, "ca.pem")
-	if err := os.WriteFile(ca, fixture.CA, 0o600); err != nil {
+	if err := os.WriteFile(ca, fixture.CAPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	readonly := filepath.Join(directory, "readonly")
@@ -104,7 +103,7 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(ctx, "../consumer-native.exe")
-	command.Args = append(command.Args, ca, address)
+	command.Args = append(command.Args, ca, fixture.Address)
 	command.Dir = readonly
 	command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "GOWORK": "off"})
 	output, err := command.CombinedOutput()

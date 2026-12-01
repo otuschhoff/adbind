@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -64,6 +65,54 @@ func Start(appLogger *logging.Logger, t testing.TB, host string, handler func(*b
 		}
 		serveLDAPRequests(secure, handler)
 	})
+}
+
+// StartLDAPS starts a direct-TLS peer on loopback. A handler can send several
+// wire messages per request. Errors end the connection; cancellation does not
+// fail the test.
+func StartLDAPS(t testing.TB, host string, handler func(*ber.Packet) ([][]byte, error)) *Server {
+	t.Helper()
+	server := startProtocolServer(nil, t, host, func(_ *Server, raw net.Conn, certificate tls.Certificate) {
+		secure := tls.Server(raw, &tls.Config{
+			Certificates: []tls.Certificate{certificate},
+			MinVersion:   tls.VersionTLS12,
+		})
+		if err := secure.Handshake(); err != nil {
+			return
+		}
+		for serveLDAPSRequest(t, secure, handler) {
+		}
+	})
+	server.URL = "ldaps:" + strings.TrimPrefix(server.URL, "ldap:")
+	return server
+}
+
+func serveLDAPSRequest(t testing.TB, secure *tls.Conn, handler func(*ber.Packet) ([][]byte, error)) bool {
+	t.Helper()
+	request, err := ber.ReadPacket(secure)
+	if err != nil {
+		return false
+	}
+	if len(request.Children) < 2 || len(request.Children) > 3 {
+		t.Error("invalid LDAP fixture request")
+		return false
+	}
+	if request.Children[1].Tag == ldap.ApplicationUnbindRequest {
+		return false
+	}
+	responses, err := handler(request)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+		return false
+	}
+	for _, response := range responses {
+		if _, err := secure.Write(response); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func serveLDAPRequests(secure *tls.Conn, handler func(*ber.Packet) []byte) {

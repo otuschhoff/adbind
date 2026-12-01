@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/compat/testkdc"
+	"github.com/otuschhoff/adbind/internal/kdctest"
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/types"
@@ -54,7 +54,12 @@ func consumerKDC(t *testing.T, path, realm string) string {
 				}
 				return
 			}
-			reply, err := testkdc.Reply(buffer[:count], key, types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)}, time.Hour)
+			reply, err := kdctest.Reply(
+				buffer[:count],
+				key,
+				types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)},
+				time.Hour,
+			)
 			if err != nil {
 				t.Error(err)
 				return

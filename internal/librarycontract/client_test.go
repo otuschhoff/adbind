@@ -18,7 +18,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
-	"github.com/otuschhoff/adbind/ad/compat/testldap"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/kerberos"
@@ -112,7 +111,7 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		if principal == "" {
 			t.Error("combined query was not authenticated")
 		}
-		id, requestErr := testldap.RequestID(request)
+		id, requestErr := ldapRequestID(request)
 		if requestErr != nil {
 			t.Error(requestErr)
 			return nil
@@ -120,13 +119,13 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		query := request.Children[1]
 		controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
 		controls.AppendChild(ldap.NewControlPaging(0).Encode())
-		done := testldap.Done(id, 0, controls)
+		done := ldapDone(id, 0, controls)
 		if query.Children[0].Data.Len() == 0 {
 			if query.Children[1].Value != int64(ldap.ScopeBaseObject) {
 				t.Error("RootDSE did not use base-object scope")
 			}
 			checkRootDSEControls(t, request)
-			return append(testldap.Entry(id, "", map[string][]string{"defaultNamingContext": {namingContext}}), testldap.Done(id, 0, nil)...)
+			return append(ldapEntry(id, "", map[string][]string{"defaultNamingContext": {namingContext}}), ldapDone(id, 0, nil)...)
 		}
 
 		if handler != nil {
@@ -149,7 +148,7 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		}
 		if filter.Tag != 3 || len(filter.Children) != 2 || filter.Children[0].Data.String() != "sAMAccountName" {
 			t.Error("unsafe combined selector")
-			return testldap.Done(id, 2, controls)
+			return ldapDone(id, 2, controls)
 		}
 		account := filter.Children[1].Data.String()
 		values := []string{"alice@example.test"}
@@ -161,7 +160,7 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		case "missing":
 			return done
 		case "missingmail":
-			return append(testldap.Entry(id, "CN=alice,DC=example,DC=test", data), done...)
+			return append(ldapEntry(id, "CN=alice,DC=example,DC=test", data), done...)
 		case "multimail":
 			values = []string{"one@example.test", "two@example.test"}
 		case "injection":
@@ -177,12 +176,12 @@ func combinedFixtureSearch(t *testing.T, namingContext, host string, handler fun
 		case "rangedproxy":
 			data["proxyAddresses;range=0-1499"] = []string{"SMTP:primary@example.test"}
 		case "outage":
-			return append(testldap.Entry(id, "CN=partial,DC=example,DC=test", map[string][]string{"mail": values}), testldap.Done(id, 52, controls)...)
+			return append(ldapEntry(id, "CN=partial,DC=example,DC=test", map[string][]string{"mail": values}), ldapDone(id, 52, controls)...)
 		}
 		data["mail"] = values
-		entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", data)
+		entry := ldapEntry(id, "CN=alice,DC=example,DC=test", data)
 		if account == "duplicate" {
-			entry = append(entry, testldap.Entry(id, "CN=other,DC=example,DC=test", map[string][]string{"mail": values})...)
+			entry = append(entry, ldapEntry(id, "CN=other,DC=example,DC=test", map[string][]string{"mail": values})...)
 		}
 		return append(entry, done...)
 	})
