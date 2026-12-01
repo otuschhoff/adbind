@@ -338,6 +338,7 @@ func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
 		},
 		".github/workflows/sdk.yml": {
 			"'ad/v0.*'", "'ad/**'", "'internal/librarycontract/**'",
+			"'internal/ldaptest/**'", "'internal/kdctest/**'",
 			"'integration/library-consumers/**'", "contents: read", "make lint-tools sdk-archive-prerequisites",
 			"GOPROXY=off make sdk-check", "make sdk-archive-check", "ADBIND_DNS_QUALIFICATION_OUTPUT", "sdk-dns-consumer-check",
 		},

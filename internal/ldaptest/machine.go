@@ -16,7 +16,7 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/otuschhoff/adbind/ad/compat/testkdc"
+	"github.com/otuschhoff/adbind/internal/kdctest"
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
@@ -187,7 +187,7 @@ func serveMachineKDCTCP(t testing.TB, conn net.Conn, reply func([]byte) ([]byte,
 }
 
 func machineKDCReply(body []byte, clientKey, serviceKey types.EncryptionKey) ([]byte, error) {
-	response, err := testkdc.Reply(body, clientKey, serviceKey, time.Hour)
+	response, err := kdctest.Reply(body, clientKey, serviceKey, time.Hour)
 	if err != nil {
 		return response, fmt.Errorf("build synthetic KDC reply: %w", err)
 	}

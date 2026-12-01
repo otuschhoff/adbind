@@ -1032,6 +1032,13 @@ qualification. No production code or dependency pin changed.
 
 ### Compatibility bridge retirement
 
+The adbind contract tests now use the daemon's synthetic LDAP peer and
+test-local wire encoders. The daemon's Kerberos fixtures use
+[`internal/kdctest`](internal/kdctest); `ad/compat/testkdc` has no remaining
+known callers and has been removed. SDK tests still use SDK-owned fixtures.
+`ad/compat/testldap` stays until opsctl's test fixtures migrate. Unknown
+private downstream consumers were not audited.
+
 The daemon's keytab principal matching, parsing, and selection use
 [`ad/kerberos/keytab`](ad/kerberos/keytab) from the existing SDK pin. The
 daemon wrappers retain their types and error context. The public SDK

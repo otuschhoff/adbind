@@ -16,7 +16,7 @@ import (
 	"github.com/jcmturner/gofork/encoding/asn1"
 
 	"github.com/otuschhoff/adbind/ad/compat/kdc"
-	"github.com/otuschhoff/adbind/ad/compat/testkdc"
+	"github.com/otuschhoff/adbind/internal/kdctest"
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -341,7 +341,7 @@ func serveDiagnosticTickets(
 					return verifyErr
 				}
 			}
-			reply, err := testkdc.Reply(request, key, key, time.Hour)
+			reply, err := kdctest.Reply(request, key, key, time.Hour)
 			if err != nil {
 				return err
 			}
