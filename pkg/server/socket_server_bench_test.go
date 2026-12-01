@@ -58,8 +58,8 @@ func BenchmarkWinbindCachedLookup(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() {
-		if err := owner.Close(); err != nil {
-			b.Error(err)
+		if closeErr := owner.Close(); closeErr != nil {
+			b.Error(closeErr)
 		}
 	})
 	const version = 33
@@ -141,12 +141,6 @@ func benchmarkCachedLookupSocket(b *testing.B, handler RequestHandler, request [
 		}
 		return client
 	}
-	client := dial()
-	defer func() {
-		if client != nil {
-			closeSocketConnection(nil, client)
-		}
-	}()
 	var header [8]byte
 	var body [8192]byte
 	exchange := func(client *net.UnixConn) {
@@ -164,22 +158,25 @@ func benchmarkCachedLookupSocket(b *testing.B, handler RequestHandler, request [
 			b.Fatal(err)
 		}
 	}
-	// Warm directory state and verify that the actual handler succeeds.
-	exchange(client)
-	if oneShot {
-		closeSocketConnection(nil, client)
-		client = nil
-	}
 	b.ReportAllocs()
-	for b.Loop() {
-		if oneShot {
-			client = dial()
-		}
+	if !oneShot {
+		client := dial()
+		defer closeSocketConnection(nil, client)
 		exchange(client)
-		if oneShot {
-			closeSocketConnection(nil, client)
-			client = nil
+		for b.Loop() {
+			exchange(client)
 		}
+		return
+	}
+	exchangeOnce := func() {
+		client := dial()
+		defer closeSocketConnection(nil, client)
+		exchange(client)
+	}
+	// Warm directory state before timing fresh connections.
+	exchangeOnce()
+	for b.Loop() {
+		exchangeOnce()
 	}
 }
 

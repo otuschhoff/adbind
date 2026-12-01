@@ -221,8 +221,10 @@ func readWinbindFixedFrame(reader *bufio.Reader, size int, header []byte) ([]byt
 	data := make([]byte, size)
 	copy(data, header)
 	_, _ = reader.Discard(len(header))
-	_, err := io.ReadFull(reader, data[len(header):])
-	return data, err
+	if _, err := io.ReadFull(reader, data[len(header):]); err != nil {
+		return nil, fmt.Errorf("read fixed winbind frame: %w", err)
+	}
+	return data, nil
 }
 
 func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
