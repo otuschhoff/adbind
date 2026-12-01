@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
@@ -94,12 +95,5 @@ func ensureTrailingDot(name string) string {
 
 // Endpoint applies the default port unless the server supplies its own.
 func Endpoint(server, port string) string {
-	server = strings.TrimSpace(server)
-	if host, actual, err := net.SplitHostPort(server); err == nil {
-		if actual != "" {
-			port = actual
-		}
-		return net.JoinHostPort(strings.Trim(host, "[]"), port)
-	}
-	return net.JoinHostPort(strings.Trim(server, "[]"), port)
+	return dnswire.Endpoint(server, port)
 }

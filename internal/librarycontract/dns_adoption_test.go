@@ -422,7 +422,10 @@ func TestDNSSharedMechanicsDelegation(t *testing.T) {
 		{"ad/dns/lookup.go", "answerData", "dnswire.Answers"},
 		{"ad/internal/dnsclient/wire.go", "lookupWireTiers", "dnswire.Race"},
 		{"ad/internal/dnsclient/wire.go", "Exchange", "exchange"},
-		{"ad/internal/dnsclient/wire.go", "exchange", "dnswire.Answers"},
+		{"ad/internal/dnsclient/wire.go", "exchange", "dnswire.WalkAliases"},
+		{"ad/dns/exchange.go", "Exchange", "dnswire.WalkAliases"},
+		{"ad/dns/exchange.go", "Exchange", "dnswire.Exchange"},
+		{"ad/internal/dnswire/aliases.go", "readResponse", "Answers"},
 		{"ad/internal/dnsclient/wire.go", "exchange", "dnswire.ExchangeWithPeer"},
 		{"ad/internal/dnsclient/wire.go", "exchangeOnce", "dnswire.Exchange"},
 	} {

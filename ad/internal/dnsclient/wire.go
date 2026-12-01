@@ -24,7 +24,6 @@ const (
 	attemptTimeout    = 2 * time.Second
 	maxTierServers    = 32
 	concurrentServers = 4
-	maxAliases        = 8
 )
 
 // Cache capacity defaults and bounds, in entries and bytes.
@@ -443,7 +442,7 @@ type completedExchange struct {
 }
 
 func exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, completed func(completedExchange)) (*dnsmessage.Message, error) {
-	return walkAliases(question, func(q dnsmessage.Question) (*dnsmessage.Message, error) {
+	return dnswire.WalkAliases(question, func(q dnsmessage.Question) (*dnsmessage.Message, error) { //nolint:wrapcheck // Preserve the wire error for endpoint feedback.
 		if completed == nil {
 			return exchangeOnce(ctx, server, q, dial)
 		}
@@ -458,99 +457,7 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 			Server: endpoint, Address: peer.Address, Transport: peer.Transport,
 		}, started: started})
 		return message, nil
-	}, func(message *dnsmessage.Message, owner string) ([]dnsmessage.Resource, []dnsmessage.Resource) {
-		return dnswire.Answers(message, owner, question.Type)
 	})
-}
-
-type aliasChain struct {
-	visited map[string]bool
-	records []dnsmessage.Resource
-}
-
-type selectAnswers func(*dnsmessage.Message, string) ([]dnsmessage.Resource, []dnsmessage.Resource)
-
-func walkAliases(question dnsmessage.Question, query func(dnsmessage.Question) (*dnsmessage.Message, error), answers selectAnswers) (*dnsmessage.Message, error) {
-	original := question
-	chain := aliasChain{visited: make(map[string]bool)}
-	authoritative := true
-	for range maxAliases {
-		owner := strings.ToLower(question.Name.String())
-		if err := chain.visit(owner); err != nil {
-			return nil, err
-		}
-		message, err := query(question)
-		if err != nil {
-			return nil, err
-		}
-		authoritative = authoritative && message.Authoritative
-		message.Authoritative = authoritative
-		message.AuthenticData = false
-		next, err := chain.readResponse(message, owner, original, answers)
-		if err != nil {
-			return nil, err
-		}
-		if next == "" {
-			return message, nil
-		}
-		question.Name, err = dnsmessage.NewName(next)
-		if err != nil {
-			return nil, fmt.Errorf("name CNAME target: %w", err)
-		}
-		// The alias target is already visited; allow the next query for it.
-		delete(chain.visited, next)
-	}
-	return nil, &net.DNSError{Err: "CNAME chain too long", IsTemporary: true}
-}
-
-func (chain *aliasChain) readResponse(message *dnsmessage.Message, owner string, original dnsmessage.Question, answers selectAnswers) (string, error) {
-	current := owner
-	for {
-		records, aliases := answers(message, current)
-		if len(aliases) > 1 {
-			return "", &net.DNSError{Err: "ambiguous CNAME", IsTemporary: true}
-		}
-		if len(records) > 0 || len(aliases) == 0 {
-			assembled := chain.records
-			assembled = append(assembled, records...)
-			message.Answers = assembled
-			message.Questions = []dnsmessage.Question{original}
-			message.Additionals = nil
-			if len(records) == 0 && len(chain.records) > 0 && message.RCode == dnsmessage.RCodeSuccess && current != owner {
-				return current, nil
-			}
-			return "", nil
-		}
-		target, err := chain.follow(aliases[0])
-		if err != nil {
-			return "", err
-		}
-		current = target
-	}
-}
-
-func (chain *aliasChain) follow(alias dnsmessage.Resource) (string, error) {
-	cname, ok := alias.Body.(*dnsmessage.CNAMEResource)
-	if !ok || cname == nil {
-		return "", &net.DNSError{Err: "invalid CNAME data", IsTemporary: true}
-	}
-	chain.records = append(chain.records, alias)
-	target := strings.ToLower(cname.CNAME.String())
-	if err := chain.visit(target); err != nil {
-		return "", err
-	}
-	if len(chain.records) >= maxAliases {
-		return "", &net.DNSError{Err: "CNAME chain too long", IsTemporary: true}
-	}
-	return target, nil
-}
-
-func (chain *aliasChain) visit(owner string) error {
-	if chain.visited[owner] {
-		return &net.DNSError{Err: "CNAME loop", IsTemporary: true}
-	}
-	chain.visited[owner] = true
-	return nil
 }
 
 func exchangeOnce(ctx context.Context, server string, question dnsmessage.Question, dial Dial) (*dnsmessage.Message, error) {

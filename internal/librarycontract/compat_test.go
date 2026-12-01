@@ -13,16 +13,6 @@ import (
 func TestNoNewCompatImports(t *testing.T) {
 	const prefix = "github.com/otuschhoff/adbind/ad/compat"
 	allowed := map[string]string{
-		"pkg/dcrouter/persist.go":                  "router",
-		"pkg/dcrouter/router.go":                   "router",
-		"pkg/dcrouter/site_state.go":               "router",
-		"pkg/dcrouter/site_state_test.go":          "router",
-		"pkg/dns/persistence_failure_test.go":      "dns",
-		"pkg/dns/resolver_service_test.go":         "dns",
-		"pkg/dns/server_tier.go":                   "dns",
-		"pkg/dns/singleflight_test.go":             "dns",
-		"pkg/dns/types.go":                         "dns",
-		"pkg/dns/wire.go":                          "dns",
 		"pkg/krb5/client_cache.go":                 "credential",
 		"pkg/krb5/config_builder.go":               "credential",
 		"pkg/krb5/gssapi_client.go":                "credential",
