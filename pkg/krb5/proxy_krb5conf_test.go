@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -44,21 +45,30 @@ func TestSyncLocalKrb5ConfForProxy_RequiresRunningProxy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	startProxy := func(owner *Owner) *ProxyService {
+		t.Helper()
+		tcp, udp := nettest.ListenPair(t)
+		address := tcp.Addr().String()
+		if err := tcp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := udp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := owner.StartProxyServiceWithLimits(address, netutil.Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { closeProxy(proxy) })
+		return proxy
+	}
 	owner, other := new(Owner), new(Owner)
 	check(owner, stopped)
-	first, err := owner.StartProxyServiceWithLimits("127.0.0.1:0", netutil.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeProxy(first) })
+	first := startProxy(owner)
 	check(owner, running)
 	check(other, stopped)
 
-	second, err := owner.StartProxyServiceWithLimits("127.0.0.1:0", netutil.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeProxy(second) })
+	second := startProxy(owner)
 	closeProxy(first)
 	closeProxy(first)
 	check(owner, running)

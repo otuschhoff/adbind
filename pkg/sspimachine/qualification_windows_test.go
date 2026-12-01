@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -420,6 +421,26 @@ func qualificationProcess(pid uint32, image, sid string) (_ windows.Handle, err 
 }
 
 func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
+	const probeEnv = "ADBIND_NATIVE_PROCESS_OWNERSHIP_PROBE"
+	const measured = "Process ownership handle counts before/after 10 rejection cycles:"
+	if os.Getenv(probeEnv) != "1" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		// Isolate process-wide counters from unrelated tests without losing race instrumentation.
+		//nolint:gosec // Re-exec only the current test binary with test-runner arguments.
+		command := exec.CommandContext(ctx, executable, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v=true", "-test.timeout=30s")
+		command.Env = append(os.Environ(), probeEnv+"=1", "GOMAXPROCS=1")
+		output, err := command.CombinedOutput()
+		if err != nil || !bytes.Contains(output, []byte(measured)) {
+			t.Fatalf("isolated process ownership handle probe: %v\n%s", err, output)
+		}
+		t.Logf("%s", output)
+		return
+	}
 	var path [1024]uint16
 	size := uint32(len(path))
 	if err := windows.QueryFullProcessImageName(windows.CurrentProcess(), 0, &path[0], &size); err != nil {
@@ -463,9 +484,11 @@ func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
 	for range 10 {
 		checkRefusals()
 	}
-	if after := count(); after > before {
+	after := count()
+	if after > before {
 		t.Fatal("refused ownership checks leaked process/token handles", before, after)
 	}
+	t.Logf("%s %d/%d", measured, before, after)
 }
 
 func TestW19NativeMachineQualification(t *testing.T) {

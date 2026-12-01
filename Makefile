@@ -19,8 +19,11 @@ LINT_REPORT_GOOS ?= $(shell $(GO) env GOOS)
 .PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
 .PHONY: sdk-archive-prerequisites sdk-archive-check sdk-dns-consumer-check sdk-combined-consumer-check
 .PHONY: lint-report lint-plugin-tool-check lint-report-tool-check root-lint-report sdk-lint-report lint-report-tools
+.PHONY: check-core sdk-check-core
 
-check: quality resources query-support build test vet race shuffle sdk-check sdk-dns-consumer-check sdk-combined-consumer-check lint-report
+check: check-core lint-report
+
+check-core: quality resources query-support build test vet race shuffle sdk-check-core sdk-dns-consumer-check sdk-combined-consumer-check
 
 quality: format tidy lint golangci sdk-quality
 
@@ -100,7 +103,9 @@ race:
 shuffle:
 	$(call race_pass,on,3)
 
-sdk-check: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle sdk-lint-report
+sdk-check: sdk-check-core sdk-lint-report
+
+sdk-check-core: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
 
 sdk-quality: sdk-format sdk-tidy sdk-lint sdk-golangci
 
