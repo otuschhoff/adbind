@@ -11,6 +11,7 @@ const (
 	LDAPS    = 636
 )
 
+//nolint:gochecknoglobals // Cache the fixed port strings to avoid repeated formatting on endpoint joins.
 var (
 	ldapText  = strconv.Itoa(LDAP)
 	ldapsText = strconv.Itoa(LDAPS)

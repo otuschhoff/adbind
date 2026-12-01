@@ -341,8 +341,8 @@ func TestLoadObjectRecordByDNKeyValidation(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				if err := owner.Close(); err != nil {
-					t.Error(err)
+				if closeErr := owner.Close(); closeErr != nil {
+					t.Error(closeErr)
 				}
 			})
 			state := NewState(nil, owner)

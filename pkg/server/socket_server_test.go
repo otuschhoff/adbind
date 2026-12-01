@@ -47,7 +47,7 @@ func TestReadWinbindFrameOwnershipAndBounds(t *testing.T) {
 	for _, tt := range []struct {
 		name      string
 		buffer    int
-		extra     int
+		extra     uint32
 		truncated bool
 		oversized bool
 	}{
@@ -64,12 +64,12 @@ func TestReadWinbindFrameOwnershipAndBounds(t *testing.T) {
 			binary.LittleEndian.PutUint32(frame[4:], protocol.WinbindCmdInterfaceVersion)
 			commandOffset, extraOffset, _ := protocol.NativeRequestLayout(nativeSize)
 			frame[commandOffset] = 0x7f
-			extraLen := uint32(tt.extra)
+			extraLen := tt.extra
 			if tt.oversized {
 				extraLen = protocol.WinbindMaxExtraData - nativeSize + 1
 			}
 			binary.LittleEndian.PutUint32(frame[extraOffset:], extraLen)
-			copy(frame[nativeSize:], bytes.Repeat([]byte{0xfc}, tt.extra))
+			copy(frame[nativeSize:], bytes.Repeat([]byte{0xfc}, len(frame)-nativeSize))
 			stream := frame
 			switch {
 			case tt.truncated:
@@ -815,7 +815,8 @@ func TestParseSocketRequestWireLength(t *testing.T) {
 	t.Parallel()
 
 	const frameSize = 1824
-	payload := []byte("G7001\n\x00")
+	const payloadText = "G7001\n\x00"
+	payload := []byte(payloadText)
 	for _, mode := range []string{"fixed", "inline", "sideband"} {
 		t.Run(mode, func(t *testing.T) {
 			frame := make([]byte, frameSize)
@@ -827,7 +828,7 @@ func TestParseSocketRequestWireLength(t *testing.T) {
 			switch mode {
 			case "inline":
 				want = payload
-				binary.LittleEndian.PutUint32(frame[20:24], uint32(len(payload)))
+				binary.LittleEndian.PutUint32(frame[20:24], uint32(len(payloadText)))
 				frame = append(frame, payload...)
 			case "sideband":
 				want = payload
