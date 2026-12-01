@@ -34,7 +34,7 @@ func New(entries, bytes int, now func() time.Time, valid func(uint64, time.Time)
 		now = time.Now
 	}
 	return &Cache{
-		wire: dnsclient.NewCache(nil, dnsclient.CacheOptions{MaxEntries: entries, MaxBytes: bytes, Now: now}),
+		wire: dnsclient.NewCache(dnsclient.CacheOptions{MaxEntries: entries, MaxBytes: bytes, Now: now}),
 		now:  now, valid: valid,
 	}
 }

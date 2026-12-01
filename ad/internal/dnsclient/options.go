@@ -43,18 +43,10 @@ func NegativeCacheable(err error) bool {
 	return errors.Is(err, ErrNotFound)
 }
 
-// Store is the optional persistence boundary for wire cache entries.
-type Store interface {
-	GetJSON(string, any) (bool, error)
-	DeletePrefix(string) error
-	SetJSONBounded(string, string, any, time.Time, int, int) error
-}
-
-// CacheOptions sets retention bounds, clock, and error reporting.
+// CacheOptions sets retention bounds and clock.
 type CacheOptions struct {
 	MaxEntries, MaxBytes int
 	Now                  func() time.Time
-	Report               func(string, error)
 }
 
 // Dial opens one connection to the selected DNS endpoint.
@@ -85,45 +77,11 @@ func (r *Resolver) beginAttempt(name, server string) (func(error), bool) {
 	return func(error) {}, true
 }
 
-func (cache *Cache) reportError(operation string, err error) {
-	if cache.report != nil {
-		cache.report(operation, err)
-	}
-}
-
 // Close cancels and waits for outstanding cache producers.
 func (cache *Cache) Close(ctx context.Context) error {
 	if err := cache.flights.Close(ctx); err != nil {
 		return fmt.Errorf("close dns cache producers: %w", err)
 	}
-	return nil
-}
-
-// Snapshot reports the current in-memory entry count and retained bytes.
-func (cache *Cache) Snapshot() (int, int) {
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	return len(cache.entries), cache.bytes
-}
-
-// Clear discards retained memory and prevents older producers publishing it.
-// Memory-only users do not install a Store.
-func (cache *Cache) Clear() {
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	cache.epoch++
-	clear(cache.entries)
-	cache.bytes = 0
-}
-
-// SetLimits replaces the bounds applied to subsequent cache writes.
-func (cache *Cache) SetLimits(entries, bytes int) error {
-	if entries < MinCacheEntries || entries > MaxCacheEntries || bytes < MinCacheBytes || bytes > MaxCacheBytes {
-		return errors.New("invalid DNS cache limits")
-	}
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	cache.maxEntries, cache.maxBytes = entries, bytes
 	return nil
 }
 

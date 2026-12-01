@@ -73,7 +73,7 @@ func adoptionA(question dnsmessage.Question) dnsmessage.Resource {
 
 func adoptionResolver(t *testing.T, dial Dial, servers ...string) *Resolver {
 	t.Helper()
-	cache := NewCache(nil, CacheOptions{})
+	cache := NewCache(CacheOptions{})
 	t.Cleanup(func() {
 		if err := cache.Close(context.Background()); err != nil {
 			t.Error(err)

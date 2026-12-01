@@ -5,7 +5,7 @@ import (
 	"net"
 	"time"
 
-	core "github.com/otuschhoff/adbind/ad/compat/dns"
+	core "github.com/otuschhoff/adbind/internal/dnsowner"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"

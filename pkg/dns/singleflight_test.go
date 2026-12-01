@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 
-	core "github.com/otuschhoff/adbind/ad/compat/dns"
+	core "github.com/otuschhoff/adbind/internal/dnsowner"
 )
 
 func scriptedWireServer(t *testing.T, respond func(dnsmessage.Question) *dnsmessage.Message) (string, *atomic.Int64) {

@@ -13,6 +13,38 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+func TestExchangePreservesNegativeReplyThroughTCPFallback(t *testing.T) {
+	t.Parallel()
+	f := newWireFixture(t, func(_ context.Context, request wireRequest) ([]byte, error) {
+		if request.Network == "udp" {
+			message := reply(request)
+			message.Truncated = true
+			return pack(t, message), nil
+		}
+		return negative(t, request, dnsmessage.RCodeNameError, true), nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	question := dnsmessage.Question{
+		Name: name("missing.test."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET,
+	}
+	const address = "192.0.2.53"
+	message, err := dns.Exchange(ctx, address, question, f.dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message == nil || message.RCode != dnsmessage.RCodeNameError || len(message.Authorities) != 1 {
+		t.Fatalf("exchange = %+v; want raw NXDOMAIN with SOA", message)
+	}
+	if ttl := dns.AnswerTTL(message, 20*time.Second); ttl != 20*time.Second {
+		t.Fatalf("negative TTL = %s, want 20s", ttl)
+	}
+	udp, tcp := nextRequest(t, f), nextRequest(t, f)
+	if udp.Network != "udp" || tcp.Network != "tcp" || udp.Server != tcp.Server || udp.Server.String() != address+":53" {
+		t.Fatalf("exchange changed endpoints: UDP=%+v TCP=%+v", udp, tcp)
+	}
+}
+
 func TestDNSExchangeIdentifiesElectedServerAndTCPFallback(t *testing.T) {
 	f := newWireFixture(t, func(_ context.Context, request wireRequest) ([]byte, error) {
 		// A successful exchange must span a native Windows clock tick.
