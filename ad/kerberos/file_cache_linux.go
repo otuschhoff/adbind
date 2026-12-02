@@ -111,23 +111,35 @@ func explicitDefaultCCache(data []byte) (string, bool) {
 	return value, scanner.Err() == nil && value != ""
 }
 
-func stageFileCCache(ctx context.Context, path string, data []byte, commit func(func() error) error) error {
+func writeLeaseCCache(
+	ctx context.Context, path string, request cacheWrite, commit func(func() error) error,
+) (CCacheWriteResult, error) {
 	if err := ctx.Err(); err != nil {
-		return err //nolint:wrapcheck // Preserve the exact context error.
+		return 0, err //nolint:wrapcheck // Preserve the exact context error.
 	}
 	dir, err := openCCacheParent(filepath.Dir(path))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = unix.Close(dir) }()
 	name := filepath.Base(path)
+	if request.policy != CCacheCreateOnly {
+		return updateFileCCache(ctx, dir, name, request, commit)
+	}
 	var existing unix.Stat_t
 	switch statErr := unix.Fstatat(dir, name, &existing, unix.AT_SYMLINK_NOFOLLOW); {
 	case statErr == nil:
-		return ErrCCacheExists
+		return 0, ErrCCacheExists
 	case !errors.Is(statErr, unix.ENOENT):
-		return ErrCCachePublish
+		return 0, ErrCCachePublish
 	}
+	if err := publishFileCCache(dir, name, request.data, commit, nil); err != nil {
+		return 0, err
+	}
+	return CCacheCreated, nil
+}
+
+func publishFileCCache(dir int, name string, data []byte, commit func(func() error) error, existing *unix.Stat_t) error {
 	temp := ".ad-ccache-" + rand.Text()
 	fd, err := unix.Openat(dir, temp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
@@ -146,7 +158,16 @@ func stageFileCCache(ctx context.Context, path string, data []byte, commit func(
 		return ErrCCachePublish
 	}
 	return commit(func() error {
-		switch err := unix.Renameat2(dir, temp, dir, name, unix.RENAME_NOREPLACE); {
+		if existing != nil {
+			if err := verifyCCacheDestination(dir, name, *existing); err != nil {
+				return err
+			}
+		}
+		var flags uint = unix.RENAME_NOREPLACE
+		if existing != nil {
+			flags = 0
+		}
+		switch err := unix.Renameat2(dir, temp, dir, name, flags); {
 		case err == nil:
 			published = true
 			return nil

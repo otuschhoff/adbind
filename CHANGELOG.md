@@ -6,6 +6,11 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+- Add opt-in Linux FILE cache merge and destructive replacement policies for
+  the original password-acquired TGT. Preserve `Lease.SaveTGT` as create-only,
+  distinguish successful write outcomes from conflicts, and never update
+  caches with a mismatched primary principal.
+
 - Store daemon bbolt cache payloads as CBOR in `adbind-cbor-v1.db`. The
   daemon leaves existing JSON caches untouched and rebuilds from an empty
   cache; it does not migrate or read the old format.
