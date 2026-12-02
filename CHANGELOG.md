@@ -6,11 +6,6 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
-- Add opt-in Linux FILE cache merge and destructive replacement policies for
-  the original password-acquired TGT. Preserve `Lease.SaveTGT` as create-only,
-  distinguish successful write outcomes from conflicts, and never update
-  caches with a mismatched primary principal.
-
 - Store daemon bbolt cache payloads as CBOR in `adbind-cbor-v1.db`. The
   daemon leaves existing JSON caches untouched and rebuilds from an empty
   cache; it does not migrate or read the old format.
@@ -53,6 +48,22 @@ pre-v1; review migration notes when updating a minor version.
   has not run yet. Reject late admission, retry, hedge and winner publication;
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
+
+## SDK 0.14.0 - 2026-12-02
+
+Tag: `ad/v0.14.0` (SDK only).
+
+- Add `(*kerberos.Lease).SaveTGTWithPolicy` for opt-in Linux FILE cache
+  updates. Create-or-merge saves the original password-acquired TGT while
+  preserving unrelated records and retaining a newer usable TGT. Explicit
+  replacement discards unrelated records in a valid same-principal cache.
+  `Lease.SaveTGT` remains create-only.
+- Report whether the cache was created, updated, or left unchanged, and
+  distinguish conflicts from invalid caches, unsafe destinations, and
+  principal mismatches. Updates publish atomically and coordinate SDK
+  writers; callers must exclude non-cooperating Kerberos writers.
+- Verify cache-only reopen in a separate process with synthetic fixtures.
+  Protected LDAP bind against an isolated live realm remains pending.
 
 ## SDK 0.13.0 - 2026-12-02
 
