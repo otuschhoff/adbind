@@ -216,7 +216,7 @@ func TestFileCCachePublicationBoundary(t *testing.T) {
 	path := filepath.Join(dir, "ccache")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err := stageFileCCache(ctx, path, []byte("new"), func(func() error) error {
+	_, err := writeLeaseCCache(ctx, path, cacheWrite{data: []byte("new")}, func(func() error) error {
 		cancel()
 		return ctx.Err()
 	})
@@ -228,7 +228,7 @@ func TestFileCCachePublicationBoundary(t *testing.T) {
 		t.Fatal("pre-publication cancellation left a file", err)
 	}
 	old := []byte("concurrent writer")
-	err = stageFileCCache(t.Context(), path, []byte("new"), func(publish func() error) error {
+	_, err = writeLeaseCCache(t.Context(), path, cacheWrite{data: []byte("new")}, func(publish func() error) error {
 		writeCacheTestFile(t, path, old)
 		return publish()
 	})

@@ -2134,77 +2134,64 @@ later cancellation. Filesystem syscalls are not interruptible by the context.
 A process crash can leave a private staging file. Once published, the cache
 is independent of the lease or process lifetime.
 
-**Existing caches are not updated**, even for the same principal: the SDK
-cannot coordinate a read/modify/write with other Kerberos cache writers.
-Any existing entry, including a symlink, malformed cache, unsafe file or
-wrong-principal cache, is rejected without opening or altering it. Concurrent
-creation is no-clobber; at most one writer publishes while the path remains
-present. Use a fresh path rather than deleting a cache as an automatic retry.
+`SaveTGT` stays **create-only**. It returns `ErrCCacheExists` without opening
+or altering any existing entry. Concurrent creation is no-clobber.
 
 Check `errors.Is` for `ErrCCacheUnsupported` (platform, credential source or
-snapshot), `ErrCCacheExists` (update refused), `ErrCCacheUnsafe` (unsafe
-parent), `ErrCCachePublish` (filesystem failure), `ErrClosed`, `ErrExpired`,
+snapshot), `ErrCCacheExists` (create-only destination exists), `ErrCCacheUnsafe` (unsafe
+destination), `ErrCCachePublish` (filesystem failure), `ErrClosed`, `ErrExpired`,
 `ErrCredentialsChanged` and the standard context errors. Errors redact cache
 contents and filesystem diagnostics. Fresh-process protected bind against an
 isolated test realm remains to be qualified.
 
-#### Proposed: add or replace the TGT in a managed cache
+#### Opt in to updating an existing cache
 
-Keep `SaveTGT` create-only. Add a separate, explicit lease operation for a
-**managed FILE cache**: a cache in a private local directory that the application
-provisions for the SDK and keeps out of use by other writers. The operation
-creates a missing cache, adds the original password-acquired TGT if the existing
-cache has no matching entry, or replaces the matching entry. Cache-only reads
-can use the same path. Resolving a default path does not make that cache managed.
-The proposed API is `lease.UpsertTGT(ctx, managedCache)`, where `managedCache`
-is an opaque SDK handle to a provisioned directory and cache name, not a raw
-path or a flag that disables the existing no-clobber check. Give the handle a
-read-only path accessor for `Options.CCache`. Keep all cache and lock
-administration inside the SDK; idctl still owns the decision to save.
+After a verified bind, use the same password lease and an explicit policy:
 
-- **Coordinate by path, not by cache inode.** All managed mutations, including
-  create and remove, must use the same stable, private sidecar lock. Acquire it
-  before looking up or opening the cache, hold it through publication, and do
-  not unlink it on unlock. Replacement changes the cache inode; locking the
-  cache itself would not serialize writers across the rename. Use a bounded,
-  cancellable wait. Directory ownership and a sidecar lock do not exclude
-  same-user tools that ignore the lock. Do not update a FILE cache shared with
-  independent Kerberos writers or automatically adopt an arbitrary existing
-  path. A deliberate migration can import a quiesced cache into a fresh managed
-  path and leave the original intact.
-- **Merge only the matching TGT.** Read bounded bytes through a verified,
-  no-follow file handle; reject symlinks, non-regular files, multiple hard
-  links, unsafe ownership or permissions, and malformed input. Require the
-  cache's default principal to match the lease's authenticated realm and name
-  components. Match the home-realm TGT by both client and server principals,
-  not by a `krbtgt` prefix. Preserve existing service tickets, cross-realm
-  TGTs, configuration entries, headers, and all other unrelated entries.
-  Refuse an ambiguous match or a replacement that would displace a newer
-  valid TGT. Do not add any service tickets obtained during the new sign-in.
-- **Require lossless backend support.** Use the pure-Go backend's decoder and
-  encoder, not a second FILE parser. Initially restrict updates to v3/v4 input
-  that round-trips without losing data. Refuse an update if preserving the
-  existing header, including any clock offset, would change the meaning of
-  the inserted TGT. Keep decoded credentials and errors inside the SDK; expose
-  only redacted failure categories to callers.
-- **Publish without truncation.** Stage and sync a mode-`0600` file in the same
-  directory. Before rename, recheck cancellation, lease validity, TGT expiry,
-  and whether the destination still matches the file read under the lock.
-  Treat an observed change as a conflict, not a retry or a reason to overwrite.
-  That check is defense in depth, not a compare-and-swap against writers that
-  ignore the lock. Use no-replace rename for creation and atomic replacement
-  for an existing managed cache. Pre-publication failure leaves the existing
-  cache intact. Successful rename wins over cancellation; if directory sync
-  fails after rename, report that publication occurred but crash durability
-  is unconfirmed. Expose that distinction in the result so callers do not
-  retry a committed update as if it had not happened.
+```go
+path, err := kerberos.ResolveFileCCache(override)
+if err == nil {
+    _, err = lease.SaveTGTWithPolicy(ctx, path, kerberos.CCacheCreateOrMerge)
+}
+if err != nil {
+    reportCacheWarning(err) // The successful bind remains valid.
+}
+```
 
-Qualification must cover add and replace with preservation of unrelated
-entries, refusal to overwrite a newer TGT, malformed and wrong-principal input,
-lock contention across processes, destination changes, cancellation and
-publication failures. Verify that save still makes no KDC calls and that a
-fresh cache-only process can perform a protected LDAP bind from a merged cache.
-This managed update path is a design proposal, not current SDK behavior.
+- `CCacheCreateOnly` (zero) is equivalent to `SaveTGT`.
+- `CCacheCreateOrMerge` creates a missing cache or merges the home-realm TGT.
+  It matches both the parsed client and server identities, collapses duplicate
+  matches, and retains an existing usable TGT if its effective start time is
+  later (or, on equal starts, its expiry is at least as late). It preserves
+  unrelated tickets, configuration entries, and the original FILE header,
+  including its clock offset. It does not import post-bind service tickets.
+- `CCacheReplace` is destructive. It requires a valid, existing same-principal
+  cache and replaces it with the original lease snapshot, discarding all
+  other entries even if the existing TGT was newer. A missing file returns
+  `fs.ErrNotExist`. Do not use this policy as a fallback from merge.
+
+The result is `CCacheCreated`, `CCacheUpdated`, or `CCacheUnchanged` (no
+rewrite); on error it is zero and this call did not publish. Both update
+policies require a private, regular, effective-user-owned file with one
+link. They accept only losslessly decoded v3/v4 caches, up to 4 MiB, and
+compare primary realm and principal components exactly. They reject unsafe
+files or paths (`ErrCCacheUnsafe`), malformed or unsupported caches
+(`ErrCCacheInvalid`), different principals (`ErrCCachePrincipalMismatch`),
+and unknown policies (`ErrCCachePolicy`). No rejected cache is recreated.
+
+Use a local filesystem and exclude **non-cooperating writers**, including
+system Kerberos tools, for the duration of the operation. Update calls take
+a nonblocking exclusive `flock` on the parent directory from lookup through
+publication, so even different cache names in that directory can contend.
+Contention or a detected destination change returns `ErrCCacheConflict`.
+The change check is not a compare-and-swap against external writers. Legacy
+create-only calls need no lock because they cannot clobber any entry.
+Updates stage and sync the private file and atomically rename it; they do not
+truncate the old file or sync the parent directory for crash durability.
+Cancellation observed before publication prevents it; a successful rename
+wins over concurrent or later cancellation. Readers can use either complete
+version. Offline tests reopen a merged cache in a separate cache-only
+process; live protected LDAP bind in an isolated realm remains separate.
 
 ### Credential sources and principal discovery
 
