@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.12.0**, tagged **ad/v0.12.0**. Consumers can pin:
+Release: **v0.13.0**, tagged **ad/v0.13.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.12.0
+require github.com/otuschhoff/adbind/ad v0.13.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -2062,6 +2062,149 @@ retained until Close completes; create a new owner to change it. Close drops
 the SDK's password reference, but Go strings cannot guarantee secure erasure
 of the application's or runtime's copies. Passwords must not be logged or
 included when formatting options.
+
+### Explicit Linux FILE credential caches
+
+`kerberos.ResolveFileCCache(override)` selects a cache name without opening or
+creating the cache. Use its result for `kerberos.Options{Source:
+kerberos.SourceCCache, CCache: path, KDCProvider: provider}` on a later sign-in,
+or pass it to `lease.SaveTGT(ctx, path)` after a password sign-in. This is
+opt-in: existing credential discovery, acquire, bind, refresh, release and
+close do not start using this resolver or write a cache implicitly.
+
+Selection is the first nonempty explicit override, then `KRB5CCNAME`, then
+`[libdefaults] default_ccache_name` in the profile selected by `KRB5_CONFIG`
+or `/etc/krb5.conf`. The override and environment are literal. The profile
+must be a single absolute regular file (at most 1 MiB) understood by the
+pure-Go Kerberos parser, with one explicit default setting. Profile lists,
+includes, modules and distro-specific compiled defaults are not inferred.
+The configured name supports `%{uid}`, `%{euid}` and `%{TEMP}` (Go's
+`os.TempDir`); other parameter forms, including `%{username}`, are not
+supported. Only clean absolute paths, bare or prefixed with `FILE:`, are
+accepted. Unsupported selections and missing defaults return
+`ErrCCacheDestination`, with no fallback or guessed `/tmp` location.
+
+For example, with a password-configured `*kerberos.Credentials` owner and a
+trusted LDAP endpoint and service principal supplied by the caller:
+
+```go
+lease, err := owner.Acquire(ctx)
+if err != nil {
+    return err
+}
+defer lease.Release()
+
+security, err := lease.NewSecurityContext(ctx, spn) // e.g. ldap/dc.example.test
+if err != nil {
+    return err
+}
+conn, _, err := (adldap.SocketDialer{}).DialSealed(ctx, endpoint, adldap.SealedBind{
+    Client: security, SPN: spn, // DialSealed consumes the context.
+})
+if err != nil {
+    return err
+}
+defer conn.Close()
+
+if persist {
+    path, saveErr := kerberos.ResolveFileCCache(override)
+    if saveErr == nil {
+        saveErr = lease.SaveTGT(ctx, path)
+    }
+    if saveErr != nil {
+        reportCacheWarning(saveErr) // Application policy: the bind is still valid.
+    }
+}
+// Continue using the bound connection.
+```
+
+`SaveTGT` serializes only the original password-acquired TGT and its reuse
+metadata, not service tickets, even if they were acquired for the bind. It
+does not contact the KDC or renew credentials. It is supported on Linux with
+`CGO_ENABLED=0`. The SDK does not expose ticket or key material through the API.
+
+Publication creates a mode-`0600` file owned by the effective OS user. Parent
+directories must be owned by that user or root, cannot be symlinks, and must
+be sticky if group/other writable. Use a user-controlled local directory.
+The SDK syncs the complete staged file and atomically publishes with Linux
+no-replace rename. The filesystem must support that operation; the parent
+directory is not synced for crash durability. Cancellation observed before
+rename prevents publication; a successful rename wins over concurrent or
+later cancellation. Filesystem syscalls are not interruptible by the context.
+A process crash can leave a private staging file. Once published, the cache
+is independent of the lease or process lifetime.
+
+**Existing caches are not updated**, even for the same principal: the SDK
+cannot coordinate a read/modify/write with other Kerberos cache writers.
+Any existing entry, including a symlink, malformed cache, unsafe file or
+wrong-principal cache, is rejected without opening or altering it. Concurrent
+creation is no-clobber; at most one writer publishes while the path remains
+present. Use a fresh path rather than deleting a cache as an automatic retry.
+
+Check `errors.Is` for `ErrCCacheUnsupported` (platform, credential source or
+snapshot), `ErrCCacheExists` (update refused), `ErrCCacheUnsafe` (unsafe
+parent), `ErrCCachePublish` (filesystem failure), `ErrClosed`, `ErrExpired`,
+`ErrCredentialsChanged` and the standard context errors. Errors redact cache
+contents and filesystem diagnostics. Fresh-process protected bind against an
+isolated test realm remains to be qualified.
+
+#### Proposed: add or replace the TGT in a managed cache
+
+Keep `SaveTGT` create-only. Add a separate, explicit lease operation for a
+**managed FILE cache**: a cache in a private local directory that the application
+provisions for the SDK and keeps out of use by other writers. The operation
+creates a missing cache, adds the original password-acquired TGT if the existing
+cache has no matching entry, or replaces the matching entry. Cache-only reads
+can use the same path. Resolving a default path does not make that cache managed.
+The proposed API is `lease.UpsertTGT(ctx, managedCache)`, where `managedCache`
+is an opaque SDK handle to a provisioned directory and cache name, not a raw
+path or a flag that disables the existing no-clobber check. Give the handle a
+read-only path accessor for `Options.CCache`. Keep all cache and lock
+administration inside the SDK; idctl still owns the decision to save.
+
+- **Coordinate by path, not by cache inode.** All managed mutations, including
+  create and remove, must use the same stable, private sidecar lock. Acquire it
+  before looking up or opening the cache, hold it through publication, and do
+  not unlink it on unlock. Replacement changes the cache inode; locking the
+  cache itself would not serialize writers across the rename. Use a bounded,
+  cancellable wait. Directory ownership and a sidecar lock do not exclude
+  same-user tools that ignore the lock. Do not update a FILE cache shared with
+  independent Kerberos writers or automatically adopt an arbitrary existing
+  path. A deliberate migration can import a quiesced cache into a fresh managed
+  path and leave the original intact.
+- **Merge only the matching TGT.** Read bounded bytes through a verified,
+  no-follow file handle; reject symlinks, non-regular files, multiple hard
+  links, unsafe ownership or permissions, and malformed input. Require the
+  cache's default principal to match the lease's authenticated realm and name
+  components. Match the home-realm TGT by both client and server principals,
+  not by a `krbtgt` prefix. Preserve existing service tickets, cross-realm
+  TGTs, configuration entries, headers, and all other unrelated entries.
+  Refuse an ambiguous match or a replacement that would displace a newer
+  valid TGT. Do not add any service tickets obtained during the new sign-in.
+- **Require lossless backend support.** Use the pure-Go backend's decoder and
+  encoder, not a second FILE parser. Initially restrict updates to v3/v4 input
+  that round-trips without losing data. Refuse an update if preserving the
+  existing header, including any clock offset, would change the meaning of
+  the inserted TGT. Keep decoded credentials and errors inside the SDK; expose
+  only redacted failure categories to callers.
+- **Publish without truncation.** Stage and sync a mode-`0600` file in the same
+  directory. Before rename, recheck cancellation, lease validity, TGT expiry,
+  and whether the destination still matches the file read under the lock.
+  Treat an observed change as a conflict, not a retry or a reason to overwrite.
+  That check is defense in depth, not a compare-and-swap against writers that
+  ignore the lock. Use no-replace rename for creation and atomic replacement
+  for an existing managed cache. Pre-publication failure leaves the existing
+  cache intact. Successful rename wins over cancellation; if directory sync
+  fails after rename, report that publication occurred but crash durability
+  is unconfirmed. Expose that distinction in the result so callers do not
+  retry a committed update as if it had not happened.
+
+Qualification must cover add and replace with preservation of unrelated
+entries, refusal to overwrite a newer TGT, malformed and wrong-principal input,
+lock contention across processes, destination changes, cancellation and
+publication failures. Verify that save still makes no KDC calls and that a
+fresh cache-only process can perform a protected LDAP bind from a merged cache.
+This managed update path is a design proposal, not current SDK behavior.
 
 ### Credential sources and principal discovery
 

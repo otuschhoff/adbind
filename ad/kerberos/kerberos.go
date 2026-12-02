@@ -115,6 +115,8 @@ type Lease struct {
 	generation uint64
 	native     *sspi.Credential
 	nativeRef  *nativeReference
+	password   bool
+	publishMu  sync.Mutex
 	released   atomic.Bool
 	principals []PrincipalAttempt
 }
@@ -416,7 +418,7 @@ func (owner *Credentials) acquireSource(ctx context.Context, source Source, path
 		value.Release()
 		return nil, ErrCredentialsChanged
 	}
-	return &Lease{owner: owner, value: value, generation: generation, principals: principals}, nil
+	return &Lease{owner: owner, value: value, generation: generation, password: source == SourcePassword, principals: principals}, nil
 }
 
 func (owner *Credentials) admitSnapshot(readGeneration uint64, digest [32]byte, identity Identity) (uint64, uint64, error) {
@@ -477,9 +479,11 @@ func (lease *Lease) release() error {
 	if lease == nil {
 		return nil
 	}
+	lease.publishMu.Lock()
+	lease.released.Store(true)
+	lease.publishMu.Unlock()
 	var err error
 	if lease.native != nil {
-		lease.released.Store(true)
 		err = lease.native.Close()
 		lease.nativeRef.release(err)
 	}

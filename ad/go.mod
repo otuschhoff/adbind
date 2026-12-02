@@ -8,7 +8,7 @@ require (
 	github.com/go-asn1-ber/asn1-ber v1.5.8-0.20250403174932-29230038a667
 	github.com/go-ldap/ldap/v3 v3.4.13-0.20260212000640-570560be831a
 	github.com/jcmturner/gofork v1.7.6
-	github.com/otuschhoff/gokrb5/v8 v8.5.3
+	github.com/otuschhoff/gokrb5/v8 v8.5.4
 	golang.org/x/crypto v0.57.0
 	golang.org/x/net v0.60.0
 	golang.org/x/sys v0.48.0
