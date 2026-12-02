@@ -49,6 +49,24 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.13.0 - 2026-12-02
+
+Tag: `ad/v0.13.0` (SDK only).
+
+- Add CGO-free Linux FILE cache persistence through `(*kerberos.Lease).SaveTGT`.
+  It explicitly saves the original password-acquired TGT, without contacting
+  the KDC or storing service tickets. Publication is atomic and create-only;
+  existing entries are never opened or replaced.
+- Add `kerberos.ResolveFileCCache` for selecting an explicit override,
+  `KRB5CCNAME`, or a supported configured Linux default without opening the
+  cache. Existing credential discovery behavior is unchanged.
+- Upgrade the pure-Go Kerberos backend to `gokrb5/v8 v8.5.4` for FILE
+  serialization. Offline tests verify that a reopened cache can obtain an
+  LDAP service ticket without a password or keytab. Fresh-process protected
+  LDAP bind in an isolated realm remains pending.
+- Document coordinated updates of SDK-managed caches as a proposal only;
+  this release does not update existing caches.
+
 ## SDK 0.12.0 - 2026-12-01
 
 Tag: `ad/v0.12.0` (SDK only).

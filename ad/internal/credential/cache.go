@@ -672,6 +672,25 @@ func (lease *Lease) Identity() string { return lease.entry.identity }
 // Released reports whether Release has marked this lease as released.
 func (lease *Lease) Released() bool { return lease.released.Load() }
 
+// MarshalInitialTGT serializes the original AS snapshot on a retained lease.
+// The caller must guarantee password provenance and clear the returned bytes.
+func (lease *Lease) MarshalInitialTGT() ([]byte, time.Time, error) {
+	control := lease.entry.control
+	if control == nil || control.Snapshot == nil || len(control.Snapshot.GetEntries()) != 1 {
+		return nil, time.Time{}, errors.New("original TGT snapshot unavailable")
+	}
+	offset, _ := control.Snapshot.KDCTimeOffset()
+	expires := control.Expires
+	if offset > 0 {
+		expires = expires.Add(-offset)
+	}
+	if !time.Now().Before(expires) {
+		return nil, time.Time{}, ErrClientExpired
+	}
+	data, err := control.Snapshot.Marshal()
+	return data, expires, err //nolint:wrapcheck // Public boundary redacts backend errors.
+}
+
 // Retain takes another reference to the client, which must be released separately.
 func (lease *Lease) Retain() (*Lease, error) {
 	lease.cache.mu.Lock()

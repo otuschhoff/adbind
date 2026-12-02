@@ -1,0 +1,292 @@
+package kerberos
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/otuschhoff/adbind/ad/internal/credential"
+	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v8/types"
+)
+
+func TestResolveFileCCache(t *testing.T) {
+	dir := privateCacheTestDir(t)
+	profile := filepath.Join(dir, "krb5.conf")
+	t.Setenv("KRB5_CONFIG", profile)
+	t.Setenv("KRB5CCNAME", "DIR:/unsupported")
+	override := filepath.Join(dir, "override")
+	if got, err := ResolveFileCCache("FILE:" + override); err != nil || got != override {
+		t.Fatal(got, err)
+	}
+	if _, err := ResolveFileCCache("relative"); !errors.Is(err, ErrCCacheDestination) {
+		t.Fatal(err)
+	}
+	if _, err := ResolveFileCCache(""); !errors.Is(err, ErrCCacheDestination) {
+		t.Fatal(err)
+	}
+	t.Setenv("KRB5CCNAME", override)
+	if got, err := ResolveFileCCache(""); err != nil || got != override {
+		t.Fatal(got, err)
+	}
+	if _, err := os.Stat(override); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("resolving created a cache", err)
+	}
+	t.Setenv("KRB5CCNAME", "")
+	for _, profileText := range []string{
+		"[libdefaults]\n default_realm = EXAMPLE.TEST\n",
+		"[libdefaults]\n default_ccache_name = KEYRING:persistent:%{uid}\n",
+		"[libdefaults]\n default_ccache_name = FILE:/tmp/%{unknown}\n",
+		"[libdefaults]\n default_ccache_name = FILE:relative\n",
+		"include /some/profile\n[libdefaults]\n default_ccache_name = FILE:/override\n",
+		"[libdefaults]\n default_ccache_name = FILE:/a\n default_ccache_name = FILE:/b\n",
+	} {
+		writeCacheTestFile(t, profile, []byte(profileText))
+		if _, err := ResolveFileCCache(""); !errors.Is(err, ErrCCacheDestination) {
+			t.Errorf("unsupported/unresolved profile was accepted: %v", err)
+		}
+	}
+	writeCacheTestFile(t, profile, []byte("[libdefaults]\n default_ccache_name = FILE:"+dir+"/cc_%{euid}\n"))
+	want := filepath.Join(dir, fmt.Sprintf("cc_%d", os.Geteuid()))
+	if got, err := ResolveFileCCache(""); err != nil || got != want {
+		t.Fatal(got, err)
+	}
+}
+
+func TestSaveTGTInitialSnapshot(t *testing.T) {
+	for _, selector := range []string{"configured", "override"} {
+		t.Run(selector, func(t *testing.T) {
+			dir := privateCacheTestDir(t)
+			path := filepath.Join(dir, "ccache")
+			profile := filepath.Join(dir, "krb5.conf")
+			t.Setenv("KRB5_CONFIG", profile)
+			t.Setenv("KRB5CCNAME", "")
+			writeCacheTestFile(t, profile, []byte("[libdefaults]\n default_ccache_name = FILE:"+path+"\n"))
+			override := ""
+			if selector == "override" {
+				override = "FILE:" + path
+			}
+			destination, resolveErr := ResolveFileCCache(override)
+			if resolveErr != nil {
+				t.Fatal(resolveErr)
+			}
+			owner, peer := passwordFixture(t)
+			lease := acquireCacheTestLease(t, owner)
+			lease.Release()
+			if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatal("acquire and release wrote a cache", statErr)
+			}
+			if saveErr := lease.SaveTGT(t.Context(), destination); !errors.Is(saveErr, ErrClosed) {
+				t.Fatal(saveErr)
+			}
+			lease = acquireCacheTestLease(t, owner)
+			const spn = "ldap/dc.example.test"
+			if _, ticketErr := lease.ServiceTicket(t.Context(), spn); ticketErr != nil {
+				t.Fatal(ticketErr)
+			}
+			original, _, marshalErr := lease.value.MarshalInitialTGT()
+			if marshalErr != nil {
+				t.Fatal("missing initial snapshot")
+			}
+			defer clear(original)
+			before := peer.requests.Load()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := lease.SaveTGT(ctx, destination); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if err := lease.SaveTGT(t.Context(), "FILE:"+destination); err != nil {
+				t.Fatal(err)
+			}
+			if err := lease.SaveTGT(t.Context(), destination); !errors.Is(err, ErrCCacheExists) {
+				t.Fatal(err)
+			}
+			if _, err := lease.ServiceTicket(t.Context(), spn); err != nil || peer.requests.Load() != before {
+				t.Fatal("save contacted KDC or disrupted the active lease", err)
+			}
+			lease.Release()
+			if err := owner.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(path)
+			if err != nil || info.Mode().Perm() != 0o600 || !info.Mode().IsRegular() {
+				t.Fatal("not a private regular file", err)
+			}
+			var stat unix.Stat_t
+			if err := unix.Stat(path, &stat); err != nil || int(stat.Uid) != os.Geteuid() {
+				t.Fatal("wrong owner", err)
+			}
+			onDisk := readCacheTestFile(t, path)
+			defer clear(onDisk)
+			if !bytes.Equal(original, onDisk) {
+				t.Fatal("serialized cache differs from initial snapshot")
+			}
+			var cache credentials.CCache
+			if err := cache.Unmarshal(onDisk); err != nil {
+				t.Fatal("cannot read stored backend cache")
+			}
+			defer credential.EraseCredentialExport(&cache)
+			if entries := cache.GetEntries(); len(entries) != 1 ||
+				entries[0].Server.PrincipalName.PrincipalNameString() != "krbtgt/EXAMPLE.TEST" ||
+				cache.GetClientPrincipalName().PrincipalNameString() != "alice" {
+				t.Fatal("cache does not contain only the original principal's TGT")
+			}
+			cacheOwner := sourceOwner(t, Options{
+				Source: SourceCCache, CCache: destination,
+				KDCProvider: owner.options.KDCProvider, DialContext: peer.dial,
+			})
+			reopened := acquireCacheTestLease(t, cacheOwner)
+			if peer.requests.Load() != before {
+				t.Fatal("cache-only acquisition contacted the KDC")
+			}
+			if err := reopened.SaveTGT(t.Context(), filepath.Join(dir, "another")); !errors.Is(err, ErrCCacheUnsupported) {
+				t.Fatal(err)
+			}
+			if _, err := reopened.ServiceTicket(t.Context(), spn); err != nil || peer.requests.Load() != before+1 {
+				t.Fatal("reopened cache did not obtain an LDAP ticket using only its TGT", err)
+			}
+		})
+	}
+}
+
+func TestFileCCacheRefusesExistingAndUnsafe(t *testing.T) {
+	dir := privateCacheTestDir(t)
+	owner, _ := passwordFixture(t)
+	lease := acquireCacheTestLease(t, owner)
+	other := credentials.NewCCache(types.NewPrincipalName(1, "other"), "EXAMPLE.TEST")
+	wrongPrincipal, err := other.Marshal()
+	if err != nil {
+		t.Fatal("cannot construct wrong-principal fixture")
+	}
+	for name, data := range map[string][]byte{"other-principal": wrongPrincipal, "malformed": []byte("not a cache")} {
+		path := filepath.Join(dir, name)
+		writeCacheTestFile(t, path, data)
+		if err := lease.SaveTGT(t.Context(), path); !errors.Is(err, ErrCCacheExists) {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(data, readCacheTestFile(t, path)) {
+			t.Fatal("existing data was changed")
+		}
+	}
+	link := filepath.Join(dir, "link")
+	target := filepath.Join(dir, "missing")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	public := filepath.Join(dir, "public")
+	writeCacheTestFile(t, public, []byte("old"))
+	if err := os.Chmod(public, 0o644); err != nil { // #nosec G302 -- Deliberately unsafe disposable fixture.
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, fifo, dir, public} {
+		if err := lease.SaveTGT(t.Context(), path); !errors.Is(err, ErrCCacheExists) {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("symlink was followed", err)
+	}
+	unsafeDir := filepath.Join(dir, "writable")
+	if err := os.Mkdir(unsafeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unsafeDir, 0o777); err != nil { // #nosec G302 -- Deliberately unsafe disposable fixture.
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(unsafeDir, "cc"), filepath.Join(link, "cc")} {
+		if err := lease.SaveTGT(t.Context(), path); !errors.Is(err, ErrCCacheUnsafe) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFileCCachePublicationBoundary(t *testing.T) {
+	dir := privateCacheTestDir(t)
+	path := filepath.Join(dir, "ccache")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := stageFileCCache(ctx, path, []byte("new"), func(func() error) error {
+		cancel()
+		return ctx.Err()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("pre-publication cancellation left a file", err)
+	}
+	old := []byte("concurrent writer")
+	err = stageFileCCache(t.Context(), path, []byte("new"), func(publish func() error) error {
+		writeCacheTestFile(t, path, old)
+		return publish()
+	})
+	if !errors.Is(err, ErrCCacheExists) || !bytes.Equal(old, readCacheTestFile(t, path)) {
+		t.Fatal("publication clobbered an intervening destination", err)
+	}
+	owner, _ := passwordFixture(t)
+	lease := acquireCacheTestLease(t, owner)
+	if err := lease.SaveTGT(t.Context(), filepath.Join(dir, "missing", "cc")); !errors.Is(err, ErrCCachePublish) {
+		t.Fatal(err)
+	}
+	racePath := filepath.Join(dir, "race")
+	var writers sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		writers.Go(func() { results <- lease.SaveTGT(t.Context(), racePath) })
+	}
+	writers.Wait()
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrCCacheExists) {
+		t.Fatal("expected exactly one winner", first, second)
+	}
+}
+
+func acquireCacheTestLease(t *testing.T, owner *Credentials) *Lease {
+	t.Helper()
+	lease, err := owner.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lease.Release)
+	return lease
+}
+
+func privateCacheTestDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- Private directory requires search permission.
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func writeCacheTestFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readCacheTestFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path) // #nosec G304 -- Disposable test fixture path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
