@@ -4,6 +4,7 @@ package kerberos
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/ad/internal/fileguard"
 	"github.com/otuschhoff/gokrb5/v8/credentials"
@@ -18,7 +19,11 @@ func writeLeaseCCache(context.Context, string, cacheWrite, func(func() error) er
 }
 
 func readFileCCache(_ context.Context, path string) ([]byte, error) {
-	return fileguard.ReadPrivateFile(path, 1<<20)
+	body, err := fileguard.ReadPrivateFile(path, 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("read kerberos file cache: %w", err)
+	}
+	return body, nil
 }
 
 func appendFileTicket(context.Context, string, *credentials.CCache, func(func() error) error) error {
