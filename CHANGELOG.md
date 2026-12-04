@@ -49,6 +49,19 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.16.0 - 2026-12-04
+
+Tag: `ad/v0.16.0` (SDK only).
+
+- Build LDAP queries with SDK-owned requests, scopes, and binary controls.
+  The new `Query` methods preserve paging, naming-context restrictions,
+  critical controls, deadline handling, and endpoint provenance. Existing
+  go-ldap search methods remain available.
+- Parse and compare DNs, inspect their RDNs, escape and validate filters,
+  and match LDAP result codes without importing go-ldap in consumer code.
+- Add context to non-Linux Kerberos FILE-cache read errors while preserving
+  the underlying cause, fixing the native Windows SDK lint failure.
+
 ## SDK 0.15.0 - 2026-12-04
 
 Tag: `ad/v0.15.0` (SDK only).
