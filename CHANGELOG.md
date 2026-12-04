@@ -49,6 +49,12 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.17.0 - 2026-12-05
+
+Tag: `ad/v0.17.0` (SDK only).
+
+- Random cleanup.
+
 ## SDK 0.16.0 - 2026-12-04
 
 Tag: `ad/v0.16.0` (SDK only).
