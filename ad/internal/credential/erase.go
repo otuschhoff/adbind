@@ -7,7 +7,10 @@ func EraseCredentialExport(snapshot *credentials.CCache) {
 	if snapshot == nil {
 		return
 	}
-	for _, credential := range snapshot.GetEntries() {
+	for _, credential := range snapshot.Credentials {
+		if credential == nil {
+			continue
+		}
 		for _, secret := range [][]byte{credential.Key.KeyValue, credential.Ticket, credential.SecondTicket} {
 			for index := range secret {
 				secret[index] = 0

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
-	"github.com/otuschhoff/adbind/ad/internal/fileguard"
 	"github.com/otuschhoff/adbind/ad/internal/keytabfile"
 	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	"github.com/otuschhoff/adbind/ad/kerberos/keytab"
@@ -310,15 +309,15 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 	case SourceAuto, SourceCCache, SourceSSPI:
 		fallthrough
 	default:
-		body, readErr := fileguard.ReadPrivateFile(path, 1<<20)
+		body, readErr := readFileCCache(ctx, path)
 		if readErr != nil {
-			return nil, readErr //nolint:wrapcheck // Preserve the file guard's error in source diagnostics.
+			return nil, readErr
 		}
 		defer clear(body)
 		snapshot.digest = sha256.Sum256(body)
 		snapshot.cache = &credentials.CCache{}
 		if parseErr := snapshot.cache.Unmarshal(body); parseErr != nil {
-			return nil, fmt.Errorf("invalid external ccache: %w", parseErr)
+			return nil, ErrCCacheInvalid
 		}
 		actual = strings.Join(snapshot.cache.GetClientPrincipalName().NameString, "/") + "@" + snapshot.cache.GetClientRealm()
 	}

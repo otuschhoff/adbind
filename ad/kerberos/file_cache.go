@@ -49,7 +49,7 @@ type CCacheWriteResult uint8
 const (
 	// CCacheCreated indicates a new cache was published.
 	CCacheCreated CCacheWriteResult = iota + 1
-	// CCacheUpdated indicates an existing cache was atomically replaced.
+	// CCacheUpdated indicates an existing cache was updated.
 	CCacheUpdated
 	// CCacheUnchanged indicates merge retained the existing cache byte-for-byte.
 	CCacheUnchanged
@@ -80,12 +80,33 @@ func (lease *Lease) SaveTGT(ctx context.Context, destination string) error {
 
 // SaveTGTWithPolicy persists the original password-acquired TGT without network I/O.
 // For merge or replacement, callers must exclude non-cooperating writers for
-// the duration of the operation. SDK updates use a nonblocking Linux directory
-// flock and report contention or detected interference as ErrCCacheConflict.
+// the duration of the operation, including writers that may already have the
+// old inode open. SDK updates use a nonblocking Linux directory flock and an
+// inode read lock. Directory contention and detected replacement return
+// ErrCCacheConflict; record-lock waits respect ctx.
 // Pass a resolved absolute FILE destination on a local filesystem. On error
 // the result is zero and this operation has not published a change.
 func (lease *Lease) SaveTGTWithPolicy(
 	ctx context.Context, destination string, policy CCacheWritePolicy,
+) (CCacheWriteResult, error) {
+	return lease.saveTGT(ctx, destination, policy, false)
+}
+
+// ErrCCacheIntegrity reports that a failed in-place write could not be rolled back.
+var ErrCCacheIntegrity = errors.New("kerberos ccache integrity could not be restored")
+
+// SaveTGTInPlace uses the same policy rules as SaveTGTWithPolicy but rewrites
+// an existing inode under a FILE record lock. Cooperating readers are serialized,
+// but crashes, unlocked readers, and external path replacement are not covered.
+// ErrCCacheIntegrity indicates rollback failed and the cache may be damaged.
+func (lease *Lease) SaveTGTInPlace(
+	ctx context.Context, destination string, policy CCacheWritePolicy,
+) (CCacheWriteResult, error) {
+	return lease.saveTGT(ctx, destination, policy, true)
+}
+
+func (lease *Lease) saveTGT(
+	ctx context.Context, destination string, policy CCacheWritePolicy, inPlace bool,
 ) (CCacheWriteResult, error) {
 	if policy > CCacheReplace {
 		return 0, ErrCCachePolicy
@@ -118,27 +139,36 @@ func (lease *Lease) SaveTGTWithPolicy(
 		return 0, ErrCCacheUnsupported
 	}
 	defer clear(data)
-	return writeLeaseCCache(work, path, cacheWrite{data: data, policy: policy}, func(publish func() error) error {
-		lease.publishMu.Lock()
-		defer lease.publishMu.Unlock()
-		lease.owner.mu.Lock()
-		defer lease.owner.mu.Unlock()
-		switch {
-		case lease.released.Load() || lease.owner.closed:
-			return ErrClosed
-		case lease.owner.generation != lease.generation:
-			return ErrCredentialsChanged
-		case !time.Now().Before(expires):
-			return ErrExpired
-		}
-		if err := work.Err(); err != nil {
-			return err //nolint:wrapcheck // Preserve the exact context error.
-		}
-		return publish()
+	return writeLeaseCCache(work, path, cacheWrite{data: data, policy: policy, inPlace: inPlace}, func(publish func() error) error {
+		return lease.publishTGT(work, path, expires, publish)
 	})
 }
 
+func (lease *Lease) publishTGT(ctx context.Context, path string, expires time.Time, publish func() error) error {
+	lease.publishMu.Lock()
+	defer lease.publishMu.Unlock()
+	lease.owner.mu.Lock()
+	defer lease.owner.mu.Unlock()
+	switch {
+	case lease.released.Load() || lease.owner.closed:
+		return ErrClosed
+	case lease.owner.generation != lease.generation:
+		return ErrCredentialsChanged
+	case !time.Now().Before(expires):
+		return ErrExpired
+	}
+	if err := ctx.Err(); err != nil {
+		return err //nolint:wrapcheck // Preserve the exact context error.
+	}
+	if err := publish(); err != nil {
+		return err
+	}
+	lease.ccachePath = path
+	return nil
+}
+
 type cacheWrite struct {
-	data   []byte
-	policy CCacheWritePolicy
+	data    []byte
+	policy  CCacheWritePolicy
+	inPlace bool
 }

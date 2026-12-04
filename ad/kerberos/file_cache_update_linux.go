@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
-	"slices"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -38,17 +36,24 @@ func updateFileCCache(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return 0, ctxErr //nolint:wrapcheck // Preserve the exact context error.
 	}
-	return updateLockedCCache(dir, name, request, commit)
+	return updateLockedCCache(ctx, dir, name, request, commit)
 }
 
 func updateLockedCCache(
-	dir int, name string, request cacheWrite, commit func(func() error) error,
+	ctx context.Context, dir int, name string, request cacheWrite, commit func(func() error) error,
 ) (CCacheWriteResult, error) {
-	original, stamp, err := readCCacheForUpdate(dir, name)
-	defer clear(original)
+	// Atomic replacement never writes through the existing descriptor.
+	// A shared lock excludes appenders and also supports owner-read-only files.
+	file, closeFile, err := openLockedCCache(ctx, dir, name, request.inPlace)
 	if errors.Is(err, fs.ErrNotExist) {
 		return createMissingCCache(dir, name, request, commit)
 	}
+	if err != nil {
+		return 0, err
+	}
+	defer closeFile()
+	original, stamp, err := readLockedCCache(file, dir, name)
+	defer clear(original)
 	if err != nil {
 		return 0, err
 	}
@@ -56,13 +61,19 @@ func updateLockedCCache(
 	if err != nil {
 		return 0, err
 	}
+	defer clear(merged)
+	return publishCCacheUpdate(file, dir, name, stamp, original, merged, usableUntil, request.inPlace, commit)
+}
+
+func publishCCacheUpdate(file *os.File, dir int, name string, stamp unix.Stat_t, original, merged []byte,
+	usableUntil time.Time, inPlace bool, commit func(func() error) error,
+) (CCacheWriteResult, error) {
 	if merged == nil {
 		if err := commit(func() error { return verifyCCacheDestination(dir, name, stamp) }); err != nil {
 			return 0, err
 		}
 		return CCacheUnchanged, nil
 	}
-	defer clear(merged)
 	checkedCommit := func(publish func() error) error {
 		return commit(func() error {
 			if !usableUntil.IsZero() && !time.Now().Before(usableUntil) {
@@ -71,7 +82,18 @@ func updateLockedCCache(
 			return publish()
 		})
 	}
-	if err := publishFileCCache(dir, name, merged, checkedCommit, &stamp); err != nil {
+	var err error
+	if inPlace {
+		err = checkedCommit(func() error {
+			if verifyErr := verifyCCacheDestination(dir, name, stamp); verifyErr != nil {
+				return verifyErr
+			}
+			return rewriteCCache(file, original, merged)
+		})
+	} else {
+		err = publishFileCCache(dir, name, merged, checkedCommit, &stamp)
+	}
+	if err != nil {
 		return 0, err
 	}
 	return CCacheUpdated, nil
@@ -93,40 +115,18 @@ func createMissingCCache(
 	return CCacheCreated, nil
 }
 
-func readCCacheForUpdate(dir int, name string) ([]byte, unix.Stat_t, error) {
-	var stamp unix.Stat_t
-	if err := unix.Fstatat(dir, name, &stamp, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		if errors.Is(err, unix.ENOENT) {
-			return nil, stamp, fs.ErrNotExist
-		}
-		return nil, stamp, ErrCCachePublish
+func rewriteCCache(file *os.File, original, replacement []byte) error {
+	write := func(data []byte) bool {
+		n, err := file.WriteAt(data, 0)
+		return err == nil && n == len(data) && file.Truncate(int64(n)) == nil && file.Sync() == nil
 	}
-	if !privateCCacheFile(stamp) {
-		return nil, stamp, ErrCCacheUnsafe
+	if write(replacement) {
+		return nil
 	}
-	if stamp.Size < 2 || stamp.Size > maxCCacheUpdateBytes {
-		return nil, stamp, ErrCCacheInvalid
+	if !write(original) {
+		return errors.Join(ErrCCachePublish, ErrCCacheIntegrity)
 	}
-	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, stamp, ccacheUpdateOpenError(err)
-	}
-	file := os.NewFile(uintptr(fd), name)
-	defer func() { _ = file.Close() }()
-	var actual unix.Stat_t
-	if unix.Fstat(fd, &actual) != nil || !sameCCacheFile(stamp, actual) {
-		return nil, stamp, ErrCCacheConflict
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxCCacheUpdateBytes+1))
-	if unix.Fstat(fd, &actual) != nil || !sameCCacheFile(stamp, actual) {
-		clear(data)
-		return nil, stamp, ErrCCacheConflict
-	}
-	if err != nil || int64(len(data)) != stamp.Size {
-		clear(data)
-		return nil, stamp, ErrCCachePublish
-	}
-	return data, stamp, nil
+	return ErrCCachePublish
 }
 
 func ccacheUpdateOpenError(err error) error {
@@ -252,10 +252,6 @@ func clearCCacheUpdate(cache *credentials.CCache) {
 			clear(data.ADData)
 		}
 	}
-}
-
-func sameCCachePrincipal(a, b credentials.Principal) bool {
-	return a.Realm == b.Realm && slices.Equal(a.PrincipalName.NameString, b.PrincipalName.NameString)
 }
 
 func isHomeTGT(primary credentials.Principal, entry *credentials.Credential) bool {

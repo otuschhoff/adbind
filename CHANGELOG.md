@@ -49,6 +49,24 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.15.0 - 2026-12-04
+
+Tag: `ad/v0.15.0` (SDK only).
+
+- On Linux, use cancellable POSIX record locks for Kerberos FILE cache
+  reads and writes. Add `(*kerberos.Lease).SaveTGTInPlace` for callers
+  coordinating with readers and appenders on the same inode. Existing
+  atomic TGT save policies remain available. In-place rewrites are not
+  crash-atomic, and neither mode protects against external path replacement.
+- Reuse valid service tickets from a same-principal FILE cache before
+  contacting the KDC. Opt in with `kerberos.Options.CCacheWriteBack` to
+  append newly acquired service tickets to a FILE v4 cache without
+  discarding other records. A write-back failure is observable and does
+  not invalidate the acquired ticket.
+- Verify concurrent append and fresh-process cache reopen with synthetic
+  fixtures. MIT `klist` 1.21.3 reads both the saved TGT and appended service
+  ticket. Protected LDAP bind against an isolated live realm remains pending.
+
 ## SDK 0.14.0 - 2026-12-02
 
 Tag: `ad/v0.14.0` (SDK only).

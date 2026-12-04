@@ -68,6 +68,10 @@ type Options struct {
 	PrincipalMethods []PrincipalMethod
 	Keytab           string
 	CCache           string
+	// CCacheWriteBack appends newly acquired service tickets on Linux to the
+	// lease's FILE source or most recent successful explicit TGT destination.
+	// Failures are nonfatal and reported through Hooks as ccache_write_back.
+	CCacheWriteBack bool
 	// Password requires SourcePassword or an explicit SourceMethods entry.
 	// It is retained for on-demand TGT reacquisition until Close completes.
 	Password          string
@@ -117,6 +121,7 @@ type Lease struct {
 	nativeRef  *nativeReference
 	password   bool
 	publishMu  sync.Mutex
+	ccachePath string // guarded by publishMu
 	released   atomic.Bool
 	principals []PrincipalAttempt
 }
@@ -133,6 +138,9 @@ type Ticket struct {
 
 // New validates configuration without reading a file or starting any work.
 func New(options Options) (*Credentials, error) {
+	if options.CCacheWriteBack && !fileCCacheSupported {
+		return nil, ErrCCacheUnsupported
+	}
 	methods, err := sourceMethods(options)
 	if err != nil {
 		return nil, err
@@ -418,7 +426,17 @@ func (owner *Credentials) acquireSource(ctx context.Context, source Source, path
 		value.Release()
 		return nil, ErrCredentialsChanged
 	}
-	return &Lease{owner: owner, value: value, generation: generation, password: source == SourcePassword, principals: principals}, nil
+	return &Lease{
+		owner: owner, value: value, generation: generation, password: source == SourcePassword,
+		principals: principals, ccachePath: fileTicketPath(source, path),
+	}, nil
+}
+
+func fileTicketPath(source Source, path string) string {
+	if source == SourceCCache && fileCCacheSupported {
+		return path
+	}
+	return ""
 }
 
 func (owner *Credentials) admitSnapshot(readGeneration uint64, digest [32]byte, identity Identity) (uint64, uint64, error) {
@@ -526,7 +544,7 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 		return Ticket{}, ErrCredentialsChanged
 	}
 	started := time.Now()
-	ticket, key, _, details, err := credential.ServiceTicketWithDetails(ctx, held, service)
+	ticket, key, details, err := lease.softwareServiceTicket(ctx, held, service)
 	defer clear(key.KeyValue)
 	if err != nil {
 		if errors.Is(err, credential.ErrTicketCapacity) {

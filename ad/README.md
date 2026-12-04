@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.14.0**, tagged **ad/v0.14.0**. Consumers can pin:
+Release: **v0.15.0**, tagged **ad/v0.15.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.14.0
+require github.com/otuschhoff/adbind/ad v0.15.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -2179,19 +2179,60 @@ files or paths (`ErrCCacheUnsafe`), malformed or unsupported caches
 (`ErrCCacheInvalid`), different principals (`ErrCCachePrincipalMismatch`),
 and unknown policies (`ErrCCachePolicy`). No rejected cache is recreated.
 
-Use a local filesystem and exclude **non-cooperating writers**, including
-system Kerberos tools, for the duration of the operation. Update calls take
-a nonblocking exclusive `flock` on the parent directory from lookup through
-publication, so even different cache names in that directory can contend.
-Contention or a detected destination change returns `ErrCCacheConflict`.
-The change check is not a compare-and-swap against external writers. Legacy
-create-only calls need no lock because they cannot clobber any entry.
-Updates stage and sync the private file and atomically rename it; they do not
-truncate the old file or sync the parent directory for crash durability.
+Use a local filesystem. `SaveTGTWithPolicy` stages and syncs a private file
+and atomically renames it; it does not truncate the old file or sync the
+parent directory. It takes a shared FILE record lock on the old inode but
+still requires other writers to be quiescent: a writer with the old inode
+open can otherwise finish after the rename and lose its update. The path
+check is not a compare-and-swap. Both update APIs also use a nonblocking
+parent-directory `flock` to serialize SDK TGT publications, so different cache
+names in that directory can contend. Directory contention or detected path
+replacement returns `ErrCCacheConflict`. Create-only calls do not clobber.
 Cancellation observed before publication prevents it; a successful rename
-wins over concurrent or later cancellation. Readers can use either complete
-version. Offline tests reopen a merged cache in a separate cache-only
-process; live protected LDAP bind in an isolated realm remains separate.
+wins over concurrent or later cancellation.
+
+Use `lease.SaveTGTInPlace(ctx, path, kerberos.CCacheCreateOrMerge)` instead
+when other processes need to read or append to the **same inode** while the
+TGT is updated. This mode requires an owner-writable cache. It holds a
+whole-file POSIX write lock through rewrite and sync. It preserves the
+header and unrelated entries on merge, but does not offer crash atomicity
+or protect unlocked readers. On failure it tries to restore the prior bytes;
+`ErrCCacheIntegrity` means that restoration or its sync failed. Cancellation
+does not interrupt a mutation that has already started.
+
+Neither mode protects against external unlink or rename, including MIT
+operations that reinitialize or replace the FILE path. Traditional POSIX locks
+also cannot protect against unrelated code in the **same process** closing
+another descriptor for that inode. Do not mix independent FILE implementations
+in the same process while these operations are running.
+
+#### Reuse and optionally persist service tickets
+
+On Linux, FILE-backed leases check usable in-memory tickets and then the
+current same-principal FILE cache before asking the KDC. This applies to
+`ServiceTicket` and the security-context constructors. A newly acquired TGS
+stays in memory; to also append it to the cache, set
+`kerberos.Options.CCacheWriteBack` to `true`. The destination is the lease's
+FILE source or, for a password lease, the last path successfully saved by
+that lease. Saving the TGT does not retroactively persist tickets already
+acquired during the bind.
+
+Append validates the destination again, writes a single FILE v4 record under
+an exclusive record lock, skips equivalent or newer usable records, and
+preserves the original bytes. It does not compact expired records. Reads use
+a shared record lock. Optional service-ticket lookups and appends each use a
+250 ms lock-wait budget, bounded by the caller's context. Lookup failures are
+observable as `ccache_ticket_lookup`; append failures are observable as
+`ccache_write_back` through `Options.Hooks`. Neither optional cache failure
+discards a usable ticket. Acquiring again after FILE contents change still
+uses the SDK's existing source-generation checks.
+
+The write-back option requires Linux; a non-Linux constructor rejects it
+with `ErrCCacheUnsupported`. No production path requires CGO or invokes
+Kerberos tools. Run the synthetic MIT reader check with
+`ADBIND_TEST_MIT_KLIST=1 go test ./kerberos -run '^TestFILEServiceTicketWriteBack$'`
+from the SDK module. Live protected LDAP bind in an isolated realm remains
+separate.
 
 ### Credential sources and principal discovery
 
