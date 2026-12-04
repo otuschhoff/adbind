@@ -23,17 +23,17 @@ func ServiceTicket(ctx context.Context, lease *Lease, spn string) (messages.Tick
 
 // ServiceTicketObserved also reports whether selection used a cached ticket.
 func ServiceTicketObserved(ctx context.Context, lease *Lease, spn string, observeCache func(bool)) (messages.Ticket, types.EncryptionKey, bool, error) {
-	ticket, key, cached, _, err := serviceTicket(ctx, lease, spn, observeCache, false)
+	ticket, key, cached, _, err := serviceTicket(ctx, lease, spn, observeCache, false, nil)
 	return ticket, key, cached, err
 }
 
 // ServiceTicketWithDetails captures validity under the same serialized operation
 // that selects the ticket/key. Diagnostic limitations never fail authentication.
 func ServiceTicketWithDetails(ctx context.Context, lease *Lease, spn string) (messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, error) {
-	return serviceTicket(ctx, lease, spn, nil, true)
+	return serviceTicket(ctx, lease, spn, nil, true, nil)
 }
 
-func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache func(bool), details bool) (messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, error) {
+func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache func(bool), details bool, file *fileTicketOperation) (messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, error) {
 	request, explicitRealm := SplitSPNRealm(spn)
 	if request == "" || len(spn) > 1024 {
 		return messages.Ticket{}, types.EncryptionKey{}, false, ServiceTicketDetails{}, fmt.Errorf("invalid service principal name")
@@ -51,29 +51,41 @@ func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache f
 		EnsureRealmKDCs(value.Config, routingRealm, []string{ContextKDCURL}, true)
 		setExplicitRealm(value.Config, request, explicitRealm)
 		var lookupErr error
-		ticket, key, cached, lookupErr = selectServiceTicket(value, lease.entry.control, request, routingRealm, explicitRealm, observeCache)
+		if file != nil {
+			ticket, key, cached, metadata, lookupErr = file.selectTicket(value, lease.entry.control, request, routingRealm, explicitRealm)
+		} else {
+			ticket, key, cached, lookupErr = selectServiceTicket(value, lease.entry.control, request, routingRealm, explicitRealm, observeCache)
+		}
 		if lookupErr != nil {
 			return lookupErr
 		}
-		encoded, err := ticket.Marshal()
-		if err != nil {
-			return fmt.Errorf("invalid Kerberos service ticket")
+		if file != nil && cached {
+			defer clear(key.KeyValue)
 		}
-		var copied messages.Ticket
-		if err := copied.Unmarshal(encoded); err != nil {
-			return fmt.Errorf("invalid Kerberos service ticket")
-		}
-		if details {
-			metadata = selectedTicketDetails(value, encoded, key)
-		}
-		ticket = copied
-		key.KeyValue = append([]byte(nil), key.KeyValue...)
-		return nil
+		ticket, key, metadata, lookupErr = copySelectedTicket(value, ticket, key, metadata, details)
+		return lookupErr
 	})
 	if err != nil {
 		return messages.Ticket{}, types.EncryptionKey{}, false, ServiceTicketDetails{}, err
 	}
 	return ticket, key, cached, metadata, nil
+}
+
+func copySelectedTicket(value *client.Client, ticket messages.Ticket, key types.EncryptionKey, metadata ServiceTicketDetails,
+	details bool,
+) (messages.Ticket, types.EncryptionKey, ServiceTicketDetails, error) {
+	encoded, err := ticket.Marshal()
+	if err != nil {
+		return messages.Ticket{}, types.EncryptionKey{}, ServiceTicketDetails{}, fmt.Errorf("invalid Kerberos service ticket")
+	}
+	var copied messages.Ticket
+	if err := copied.Unmarshal(encoded); err != nil {
+		return messages.Ticket{}, types.EncryptionKey{}, ServiceTicketDetails{}, fmt.Errorf("invalid Kerberos service ticket")
+	}
+	if details && !metadata.Available {
+		metadata = selectedTicketDetails(value, encoded, key)
+	}
+	return copied, copyTicketKey(key), metadata, nil
 }
 
 func selectServiceTicket(value *client.Client, control *Control, request, routingRealm, explicitRealm string, observeCache func(bool)) (messages.Ticket, types.EncryptionKey, bool, error) {
