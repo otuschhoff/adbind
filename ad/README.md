@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.15.0**, tagged **ad/v0.15.0**. Consumers can pin:
+Release: **v0.16.0**, tagged **ad/v0.16.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.15.0
+require github.com/otuschhoff/adbind/ad v0.16.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -1542,6 +1542,36 @@ owner alive. A borrowing parent's Close does not close independently borrowed
 owners or the pin's session. Resolvers/hooks remain borrowed and concurrent-safe.
 
 **Per-read provenance and directory consistency:**
+
+For new callers, `Query`, `QueryWithOptions`, and `QueryWithProvenance`
+accept an SDK-owned `adclient.SearchRequest`. The lower-level `ldap.Client`
+also provides `Query` with `ldap.SearchRequest`. The existing `Search*`
+methods still accept go-ldap requests.
+
+```go
+rows, receipt, err := pinned.QueryWithProvenance(ctx, adclient.SearchRequest{
+    BaseDN:     baseDN,
+    Scope:      adclient.ScopeBaseObject,
+    Filter:     "(objectClass=*)",
+    Attributes: []string{"nTSecurityDescriptor;binary"},
+    Controls: []adclient.SearchControl{{
+        OID:         "1.2.840.113556.1.4.801", // AD SD Flags
+        Criticality: true,
+        Value:       []byte{0x30, 0x03, 0x02, 0x01, 0x04}, // DACL only
+    }},
+}, adclient.SearchOptions{SingleNamingContext: true})
+if adclient.IsResultCode(err, adclient.ResultNoSuchObject) {
+    // The base object does not exist.
+}
+```
+
+Paging remains SDK-managed. A nil control value omits the value; a non-nil
+empty slice sends a zero-length octet string. Critical controls are not
+stripped. `ParseDN` and `DN.EqualOrAncestorOf` support structural containment
+checks; `DN.RDNs` returns copies of the decoded components. Use `EscapeFilter`
+on assertion values, not complete filters, and `ValidateFilter` to check
+syntax offline. Both packages expose these helpers and LDAP result-code
+inspection without requiring a direct go-ldap import.
 
 `SearchWithProvenance` returns `([]Entry, EndpointProvenance, error)`;
 `FindUniqueWithProvenance` returns `(*Entry, EndpointProvenance, error)`.

@@ -1,0 +1,134 @@
+package ldap
+
+import (
+	"errors"
+	"fmt"
+
+	ldapwire "github.com/go-ldap/ldap/v3"
+)
+
+// DN is a parsed LDAP distinguished name. Its zero value is the empty DN.
+type DN struct{ parsed ldapwire.DN }
+
+// RelativeDN contains the attribute/value pairs in one DN component.
+type RelativeDN struct{ Attributes []DNAttribute }
+
+// DNAttribute is one decoded attribute type and value in an RDN.
+type DNAttribute struct {
+	Type  string
+	Value string
+}
+
+// ParseDN parses an LDAP distinguished name, including the empty root DN.
+func ParseDN(raw string) (*DN, error) {
+	parsed, err := ldapwire.ParseDN(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse ldap dn: %w", err)
+	}
+	return &DN{parsed: *parsed}, nil
+}
+
+// String returns the normalized, escaped representation of the DN.
+func (dn *DN) String() string { return dn.parsed.String() }
+
+// EqualFold compares parsed components, ignoring case in types and values.
+// It does not consult the directory schema for attribute matching rules.
+func (dn *DN) EqualFold(other *DN) bool {
+	return dn != nil && other != nil && dn.parsed.EqualFold(&other.parsed)
+}
+
+// AncestorOf reports strict ancestry using the same case folding as EqualFold.
+func (dn *DN) AncestorOf(other *DN) bool {
+	return dn != nil && other != nil && dn.parsed.AncestorOfFold(&other.parsed)
+}
+
+// EqualOrAncestorOf includes the base itself in the containment check.
+func (dn *DN) EqualOrAncestorOf(other *DN) bool {
+	return dn.EqualFold(other) || dn.AncestorOf(other)
+}
+
+// RDNs returns detached components in leaf-to-root order.
+func (dn *DN) RDNs() []RelativeDN {
+	result := make([]RelativeDN, len(dn.parsed.RDNs))
+	for i, rdn := range dn.parsed.RDNs {
+		attrs := make([]DNAttribute, len(rdn.Attributes))
+		for j, attr := range rdn.Attributes {
+			attrs[j] = DNAttribute{Type: attr.Type, Value: attr.Value}
+		}
+		result[i] = RelativeDN{Attributes: attrs}
+	}
+	return result
+}
+
+// EscapeFilter escapes an assertion value for use in an RFC 4515 filter.
+// It is not for escaping attribute names, DNs, or complete filters.
+func EscapeFilter(value string) string { return ldapwire.EscapeFilter(value) }
+
+// ValidateFilter checks filter syntax using the search filter compiler.
+// It does not check server schema, matching rules, or access permissions.
+func ValidateFilter(filter string) error {
+	if _, err := ldapwire.CompileFilter(filter); err != nil {
+		return fmt.Errorf("validate ldap filter: %w", err)
+	}
+	return nil
+}
+
+// Common LDAP protocol result codes.
+const (
+	ResultTimeLimitExceeded            = ldapwire.LDAPResultTimeLimitExceeded
+	ResultSizeLimitExceeded            = ldapwire.LDAPResultSizeLimitExceeded
+	ResultReferral                     = ldapwire.LDAPResultReferral
+	ResultUnavailableCriticalExtension = ldapwire.LDAPResultUnavailableCriticalExtension
+	ResultNoSuchObject                 = ldapwire.LDAPResultNoSuchObject
+	ResultInvalidDNSyntax              = ldapwire.LDAPResultInvalidDNSyntax
+	ResultInvalidCredentials           = ldapwire.LDAPResultInvalidCredentials
+	ResultInsufficientAccessRights     = ldapwire.LDAPResultInsufficientAccessRights
+	ResultBusy                         = ldapwire.LDAPResultBusy
+	ResultUnavailable                  = ldapwire.LDAPResultUnavailable
+	ResultUnwillingToPerform           = ldapwire.LDAPResultUnwillingToPerform
+	ResultEntryAlreadyExists           = ldapwire.LDAPResultEntryAlreadyExists
+)
+
+// ResultCode returns the first LDAP result code in a wrapped or joined error,
+// excluding local transport and filter-compiler errors.
+func ResultCode(err error) (uint16, bool) { return findResultCode(err, nil) }
+
+// IsResultCode reports whether any LDAP result code in err matches code.
+func IsResultCode(err error, code uint16) bool {
+	_, found := findResultCode(err, &code)
+	return found
+}
+
+func findResultCode(err error, match *uint16) (uint16, bool) {
+	for err != nil {
+		switch cause := err.(type) { //nolint:errorlint // Walk the chain explicitly to match across all joined branches.
+		case *ldapwire.Error:
+			if cause == nil {
+				return 0, false
+			}
+			code := cause.ResultCode
+			if isProtocolResult(code) && (match == nil || *match == code) {
+				return code, true
+			}
+		case interface{ Unwrap() []error }:
+			return findJoinedResultCode(cause.Unwrap(), match)
+		}
+		err = errors.Unwrap(err)
+	}
+	return 0, false
+}
+
+func findJoinedResultCode(causes []error, match *uint16) (uint16, bool) {
+	for _, cause := range causes {
+		if code, found := findResultCode(cause, match); found {
+			return code, true
+		}
+	}
+	return 0, false
+}
+
+func isProtocolResult(code uint16) bool {
+	return code > 0 && code <= ldapwire.LDAPResultOther ||
+		code >= ldapwire.LDAPResultCanceled && code <= ldapwire.LDAPResultAuthorizationDenied ||
+		code == ldapwire.LDAPResultSyncRefreshRequired
+}
