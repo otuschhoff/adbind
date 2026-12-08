@@ -55,6 +55,27 @@ const (
 	CCacheUnchanged
 )
 
+// CCacheResolutionSource identifies which configuration source was inspected
+// when resolving a Linux FILE credential cache path.
+type CCacheResolutionSource string
+
+// Configuration sources inspected by ResolveFileCCacheDetailed.
+const (
+	CCacheSourceNone       CCacheResolutionSource = "none"
+	CCacheSourceOverride   CCacheResolutionSource = "override"
+	CCacheSourceKRB5CCNAME CCacheResolutionSource = "KRB5CCNAME"
+	CCacheSourceKRB5Config CCacheResolutionSource = "KRB5_CONFIG"
+)
+
+// CCacheResolution reports the inspected source, resolved FILE path (when
+// valid), and a redacted failure reason (when rejected) without exposing raw
+// environment values, usernames, or profile contents.
+type CCacheResolution struct {
+	Source CCacheResolutionSource
+	Path   string
+	Reason string
+}
+
 func absoluteFileCache(name string) (string, error) {
 	path, err := cachePath(name)
 	if err != nil || strings.ContainsRune(path, 0) || path == "/" || path != filepath.Clean(path) {
@@ -67,7 +88,15 @@ func absoluteFileCache(name string) (string, error) {
 // the cache. It selects a nonempty override, then nonempty KRB5CCNAME, then a
 // configured default. Use the result as Options.CCache or with SaveTGT.
 func ResolveFileCCache(override string) (string, error) {
-	return resolveFileCCache(override)
+	res, err := resolveFileCCacheDetailed(override)
+	return res.Path, err
+}
+
+// ResolveFileCCacheDetailed resolves an absolute Linux FILE cache path without
+// opening the cache, reporting which source was inspected and a redacted
+// failure reason when resolution fails.
+func ResolveFileCCacheDetailed(override string) (CCacheResolution, error) {
+	return resolveFileCCacheDetailed(override)
 }
 
 // SaveTGT explicitly creates a Linux FILE cache from the original password TGT.

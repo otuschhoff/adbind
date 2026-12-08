@@ -29,10 +29,10 @@ type fileTicketOperation struct {
 // The optional export is owned by the caller and contains only the selected TGS.
 func ServiceTicketFromFile(ctx context.Context, lease *Lease, spn string,
 	load func(context.Context, credentials.Principal) (*credentials.CCache, error), writeBack bool,
-) (messages.Ticket, types.EncryptionKey, ServiceTicketDetails, *credentials.CCache, error, error) {
+) (messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, *credentials.CCache, error, error) {
 	op := &fileTicketOperation{ctx: ctx, load: load, writeBack: writeBack}
-	ticket, key, _, details, err := serviceTicket(ctx, lease, spn, nil, true, op)
-	return ticket, key, details, op.export, op.warning, err
+	ticket, key, cached, details, err := serviceTicket(ctx, lease, spn, nil, true, op)
+	return ticket, key, cached, details, op.export, op.warning, err
 }
 
 func samePrincipal(a, b credentials.Principal) bool {

@@ -35,7 +35,7 @@ func (connection *observedHandshake) startExchange(request string) func(bool, er
 	if connection.RemoteAddr() != nil {
 		peer = connection.RemoteAddr().String()
 	}
-	return func(response bool, err error) { finish(peer, response, err) }
+	return func(response bool, err error) { finish(peer, response, ObserveError(err)) }
 }
 
 func startExchange(connection net.Conn, request string) func(bool, error) {

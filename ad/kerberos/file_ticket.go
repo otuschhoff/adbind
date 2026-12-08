@@ -14,24 +14,24 @@ import (
 const fileTicketLockTimeout = 250 * time.Millisecond
 
 func (lease *Lease) softwareServiceTicket(ctx context.Context, held *credential.Lease, service string) (
-	messages.Ticket, types.EncryptionKey, credential.ServiceTicketDetails, error,
+	messages.Ticket, types.EncryptionKey, bool, credential.ServiceTicketDetails, error,
 ) {
 	lease.publishMu.Lock()
 	path := lease.ccachePath
 	lease.publishMu.Unlock()
 	if path == "" {
-		ticket, key, _, details, err := credential.ServiceTicketWithDetails(ctx, held, service)
-		return ticket, key, details, err //nolint:wrapcheck // Preserve ticket-selection diagnostics.
+		ticket, key, cached, details, err := credential.ServiceTicketWithDetails(ctx, held, service)
+		return ticket, key, cached, details, err //nolint:wrapcheck // Preserve ticket-selection diagnostics.
 	}
 	started := time.Now()
-	ticket, key, details, export, warning, err := credential.ServiceTicketFromFile(ctx, held, service,
+	ticket, key, cached, details, export, warning, err := credential.ServiceTicketFromFile(ctx, held, service,
 		func(work context.Context, principal credentials.Principal) (*credentials.CCache, error) {
 			work, cancel := context.WithTimeout(work, fileTicketLockTimeout)
 			defer cancel()
 			return loadServiceCCache(work, path, principal)
 		}, lease.owner.options.CCacheWriteBack)
 	if warning != nil {
-		lease.owner.options.Hooks.Completed(ctx, "ccache_ticket_lookup", started, warning)
+		lease.owner.options.Hooks.Completed(ctx, "ccache_ticket_lookup", started, ccacheObserveError(warning))
 	}
 	if export != nil {
 		defer credential.EraseCredentialExport(export)
@@ -39,7 +39,7 @@ func (lease *Lease) softwareServiceTicket(ctx context.Context, held *credential.
 			lease.writeBackServiceTicket(ctx, path, export)
 		}
 	}
-	return ticket, key, details, err //nolint:wrapcheck // Preserve ticket-selection diagnostics.
+	return ticket, key, cached, details, err //nolint:wrapcheck // Preserve ticket-selection diagnostics.
 }
 
 func loadServiceCCache(ctx context.Context, path string, principal credentials.Principal) (*credentials.CCache, error) {
@@ -83,5 +83,5 @@ func (lease *Lease) writeBackServiceTicket(ctx context.Context, path string, exp
 		}
 		return appendRecord()
 	})
-	lease.owner.options.Hooks.Completed(ctx, "ccache_write_back", started, err)
+	lease.owner.options.Hooks.Completed(ctx, "ccache_write_back", started, ccacheObserveError(err))
 }

@@ -12,7 +12,9 @@ import (
 
 const fileCCacheSupported = false
 
-func resolveFileCCache(string) (string, error) { return "", ErrCCacheUnsupported }
+func resolveFileCCacheDetailed(string) (CCacheResolution, error) {
+	return CCacheResolution{Source: CCacheSourceNone, Reason: "unsupported_platform"}, ErrCCacheUnsupported
+}
 
 func writeLeaseCCache(context.Context, string, cacheWrite, func(func() error) error) (CCacheWriteResult, error) {
 	return 0, ErrCCacheUnsupported

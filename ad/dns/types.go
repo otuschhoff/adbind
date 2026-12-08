@@ -71,7 +71,11 @@ type Options struct {
 	// attempts/stages. Observe retains its existing server-attempt semantics.
 	Hooks observe.Hooks
 	// Summary explicitly opts into DNS names and topology. See SummaryEvent.
+	// Set either Summary or SummaryContext, not both.
 	Summary func(SummaryEvent)
+	// SummaryContext is the context-aware equivalent of Summary for
+	// slog.*Context correlation.
+	SummaryContext func(context.Context, SummaryEvent)
 	// HostPolicies controls per-purpose partial host results and family order.
 	HostPolicies HostPolicies
 }

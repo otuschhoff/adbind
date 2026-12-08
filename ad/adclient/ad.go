@@ -29,7 +29,11 @@ import (
 // An omitted credential realm defaults to the AD DNS domain. Source identity
 // must match it. Credentials cannot replace composed KDC routing.
 // Leaf DNS/Credentials hooks and limits remain independently configurable.
-// Hooks.Exchange and Hooks.Trace also receive observations from owned leaves.
+// Hooks.Logger is propagated to owned leaves with subsystem component tags
+// ("dns", "discovery", "kerberos", "gssapi", "ldap", "adclient") when a leaf
+// does not configure its own logger, avoiding duplicate exchange logs.
+// Hooks.Exchange, Hooks.Trace and Hooks.SecurityContext also receive
+// observations from owned leaves.
 type ADOptions struct {
 	DNS         addns.Options
 	Discovery   DiscoveryOptions
@@ -40,9 +44,13 @@ type ADOptions struct {
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	Hooks       observe.Hooks
 	// DNSSummary opts into names/topology for all owned DNS questions and
-	// probes. Set either this or DNS.DNS.Summary, not both. Hooks are borrowed.
-	DNSSummary  func(dns.SummaryEvent)
-	ReadProfile ReadProfile
+	// probes. Set at most one of DNSSummary, DNSSummaryContext,
+	// DNS.DNS.Summary, or DNS.DNS.SummaryContext. Hooks are borrowed.
+	DNSSummary func(dns.SummaryEvent)
+	// DNSSummaryContext is the context-aware equivalent of DNSSummary for
+	// slog.*Context correlation.
+	DNSSummaryContext func(context.Context, dns.SummaryEvent)
+	ReadProfile       ReadProfile
 }
 
 func normalizeADOptions(options *ADOptions) error {
@@ -54,11 +62,25 @@ func normalizeADOptions(options *ADOptions) error {
 	if options.DNS.DNS.Timeout == 0 {
 		options.DNS.DNS.Timeout = min(profile.OperationTimeout, 30*time.Second)
 	}
-	if options.DNSSummary != nil && options.DNS.DNS.Summary != nil {
-		return fmt.Errorf("set either DNSSummary or DNS.DNS.Summary, not both")
+	summaryCount := 0
+	for _, set := range []bool{
+		options.DNSSummary != nil,
+		options.DNSSummaryContext != nil,
+		options.DNS.DNS.Summary != nil,
+		options.DNS.DNS.SummaryContext != nil,
+	} {
+		if set {
+			summaryCount++
+		}
+	}
+	if summaryCount > 1 {
+		return fmt.Errorf("set at most one of DNSSummary, DNSSummaryContext, DNS.DNS.Summary, or DNS.DNS.SummaryContext")
 	}
 	if options.DNSSummary != nil {
 		options.DNS.DNS.Summary = options.DNSSummary
+	}
+	if options.DNSSummaryContext != nil {
+		options.DNS.DNS.SummaryContext = options.DNSSummaryContext
 	}
 	service := options.Discovery
 	if service.Domain != "" && !strings.EqualFold(strings.TrimSuffix(service.Domain, "."), strings.TrimSuffix(options.DNS.Domain, ".")) {
@@ -74,7 +96,7 @@ func normalizeADOptions(options *ADOptions) error {
 	if options.Credentials.Realm == "" {
 		options.Credentials.Realm = strings.ToUpper(strings.TrimSuffix(options.DNS.Domain, "."))
 	}
-	options.DNS.DNS.Hooks = options.DNS.DNS.Hooks.WithDiagnostics(options.Hooks)
+	options.DNS.DNS.Hooks = options.DNS.DNS.Hooks.InheritLogger(options.Hooks, "dns").WithDiagnostics(options.Hooks)
 	return nil
 }
 
@@ -96,7 +118,7 @@ func NewAD(options ADOptions) (*Client, error) {
 	}
 	service.CacheMaxEntries, service.CacheMaxBytes = 0, 0
 	service.Domain, service.Resolver = options.DNS.Domain, resolver
-	service.Hooks = service.Hooks.WithDiagnostics(options.Hooks)
+	service.Hooks = service.Hooks.InheritLogger(options.Hooks, "discovery").WithDiagnostics(options.Hooks)
 	if service.Site == "" {
 		service.Site = options.DNS.Site
 	}
@@ -105,7 +127,7 @@ func NewAD(options ADOptions) (*Client, error) {
 		return nil, errors.Join(err, resolver.Close(context.Background()), dns.Close(context.Background()))
 	}
 	credentialOptions := options.Credentials
-	credentialOptions.Hooks = credentialOptions.Hooks.WithDiagnostics(options.Hooks)
+	credentialOptions.Hooks = credentialOptions.Hooks.InheritLogger(options.Hooks, "kerberos").WithDiagnostics(options.Hooks)
 	provider, err := kdcdiscovery.New(locator, options.Credentials.Realm, credentialOptions.Hooks)
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))

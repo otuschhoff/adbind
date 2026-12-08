@@ -23,7 +23,7 @@ func (client *Client) ldapSessionOptions(
 		Trust:       client.options.Trust,
 		Protection:  client.options.Protection,
 		Binder:      client.binder,
-		Hooks:       client.options.Hooks,
+		Hooks:       client.options.Hooks.WithComponent("ldap"),
 		ReadProfile: client.ReadProfile(),
 		Dialer: addressDialer{
 			addresses: addresses,

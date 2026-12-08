@@ -120,7 +120,7 @@ func forwardPeer(ctx context.Context, payload []byte, candidate, transport strin
 		observe.ExchangeEvent{Protocol: "kerberos", Request: request, Server: candidate, Transport: transport})
 	var data []byte
 	var err error
-	defer func() { finish(peer.Address, err == nil && len(data) > 0, err) }()
+	defer func() { finish(peer.Address, err == nil && len(data) > 0, ObserveError(err)) }()
 	data, err = exchange(ctx, payload, candidate, transport, options, peer)
 	return data, err
 }
@@ -166,7 +166,7 @@ func exchange(ctx context.Context, payload []byte, candidate, transport string, 
 func Race(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string, options Options) ([]byte, string, string, error) {
 	ctx, observed := options.Hooks.StartOperation(ctx, "kerberos_race")
 	var err error
-	defer func() { observed(err) }()
+	defer func() { observed(ObserveError(err)) }()
 	race := candidateRace{payload: payload, realm: realm, request: reqType, transport: transport, options: options}
 	var response []byte
 	response, err = race.run(ctx, candidates)
@@ -243,6 +243,9 @@ func (r candidateRace) attempt(ctx context.Context, candidate string) candidateR
 	}
 	result.data, result.err = data, outcome
 	result.event.Address, result.event.Transport = peer.Address, peer.Transport
+	if outcome == nil {
+		result.event.Reason = ReplyReason(data)
+	}
 	return result
 }
 

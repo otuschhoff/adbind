@@ -118,6 +118,17 @@ func summaryPurpose(ctx context.Context) SummaryPurpose {
 	return PurposeApplication
 }
 
+func (client *Client) summaryHook() func(context.Context, SummaryEvent) {
+	if client.options.SummaryContext != nil {
+		return client.options.SummaryContext
+	}
+	if client.options.Summary != nil {
+		hook := client.options.Summary
+		return func(_ context.Context, event SummaryEvent) { hook(event) }
+	}
+	return nil
+}
+
 func (client *Client) startLookup(ctx context.Context, name string, kind dnsmessage.Type, stage string) (dnsmessage.Question, *operation, error) {
 	started := time.Now()
 	query, err := question(name, kind)
@@ -125,18 +136,9 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 	if err == nil {
 		current, err = client.begin(ctx)
 	}
-	hook := client.options.Summary
+	hook := client.summaryHook()
 	if err != nil {
-		if hook != nil {
-			if query.Name.Length != 0 {
-				name = query.Name.String()
-			}
-			hook(SummaryEvent{
-				Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
-				Operation: stage, Purpose: summaryPurpose(ctx), Name: name, Type: kind,
-				Duration: time.Since(started), Outcome: summaryOutcome(err),
-			})
-		}
+		emitRejectedSummary(ctx, hook, query, name, kind, stage, started, err)
 		return query, current, err
 	}
 	if current != nil {
@@ -148,6 +150,33 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 		}
 	}
 	return query, current, err
+}
+
+func emitRejectedSummary(
+	ctx context.Context,
+	hook func(context.Context, SummaryEvent),
+	query dnsmessage.Question,
+	name string,
+	kind dnsmessage.Type,
+	stage string,
+	started time.Time,
+	err error,
+) {
+	if hook == nil {
+		return
+	}
+	if query.Name.Length != 0 {
+		name = query.Name.String()
+	}
+	hookCtx := ctx
+	if hookCtx == nil {
+		hookCtx = context.Background()
+	}
+	hook(hookCtx, SummaryEvent{
+		Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+		Operation: stage, Purpose: summaryPurpose(ctx), Name: name, Type: kind,
+		Duration: time.Since(started), Outcome: summaryOutcome(err),
+	})
 }
 
 func summaryResponse(result outcome) SummaryResponse {

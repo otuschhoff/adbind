@@ -101,6 +101,13 @@ func normalizeOptions(options Options) (Options, error) {
 	if options.MaxMessageBytes < 12 {
 		return Options{}, fmt.Errorf("%w: message limit smaller than DNS header", ErrInvalidOptions)
 	}
+	if err := normalizeSummaryAndTimeouts(&options); err != nil {
+		return Options{}, err
+	}
+	return options, nil
+}
+
+func normalizeSummaryAndTimeouts(options *Options) error {
 	if options.Timeout == 0 {
 		options.Timeout = DefaultTimeout
 	}
@@ -108,9 +115,15 @@ func normalizeOptions(options Options) (Options, error) {
 		options.AttemptTimeout = DefaultAttemptTimeout
 	}
 	if options.Timeout < 0 || options.Timeout > maxTimeout || options.AttemptTimeout < 0 || options.AttemptTimeout > maxAttemptTimeout {
-		return Options{}, fmt.Errorf("%w: timeout outside supported bounds", ErrInvalidOptions)
+		return fmt.Errorf("%w: timeout outside supported bounds", ErrInvalidOptions)
 	}
-	return options, nil
+	if options.Summary != nil && options.SummaryContext != nil {
+		return fmt.Errorf("%w: set either Summary or SummaryContext, not both", ErrInvalidOptions)
+	}
+	if options.Hooks.Component() == "" {
+		options.Hooks = options.Hooks.WithComponent("dns")
+	}
+	return nil
 }
 
 func validateServers(input []netip.AddrPort, limit int) ([]netip.AddrPort, error) {
@@ -708,7 +721,7 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 	if finishTrace != nil {
 		defer func() { finishTrace(resultErr) }()
 	}
-	if hook := client.options.Summary; hook != nil {
+	if hook := client.summaryHook(); hook != nil {
 		var finishSummary func(error)
 		work, finishSummary = summarizeQuestion(work, current, query, questionID, &race.summary, hook)
 		defer func() { finishSummary(resultErr) }()
@@ -791,7 +804,7 @@ func summarizeQuestion(
 	query dnsmessage.Question,
 	questionID uint64,
 	summary *SummaryEvent,
-	hook func(SummaryEvent),
+	hook func(context.Context, SummaryEvent),
 ) (context.Context, func(error)) {
 	started := time.Now()
 	counts := &dnswire.AttemptCounts{}
@@ -806,7 +819,7 @@ func summarizeQuestion(
 	return ctx, func(err error) {
 		summary.ServersQueried, summary.Attempts = counts.Snapshot()
 		summary.Duration, summary.Outcome = time.Since(started), summaryOutcome(err)
-		hook(*summary)
+		hook(ctx, *summary)
 	}
 }
 
@@ -896,7 +909,7 @@ func (race *questionRace) recordFailure(current *operation, kind dnsmessage.Type
 func (client *Client) acceptPositive(current *operation, kind dnsmessage.Type, race *questionRace, result outcome) {
 	current.addAnswer(kind, result.endpoint)
 	race.message = result.message
-	if client.options.Summary != nil {
+	if client.summaryHook() != nil {
 		race.summary.Winner = summaryResponse(result)
 		race.summary.Responses = []SummaryResponse{race.summary.Winner}
 	}
@@ -909,7 +922,7 @@ func (client *Client) acceptNegatives(current *operation, kind dnsmessage.Type, 
 	}
 	for _, result := range race.negatives {
 		race.retention = min(race.retention, dnswire.AnswerTTL(result.message, maxQuestionRetention))
-		if client.options.Summary != nil {
+		if client.summaryHook() != nil {
 			race.summary.Responses = append(race.summary.Responses, summaryResponse(result))
 		}
 		current.addAnswer(kind, result.endpoint)

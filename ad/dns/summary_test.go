@@ -440,3 +440,37 @@ func TestSummaryConcurrentHostAliasesShareOnlyTheirLookupID(t *testing.T) {
 		}
 	}
 }
+
+func TestSummaryContextPropagatesContext(t *testing.T) {
+	t.Parallel()
+	type ctxKey struct{}
+	f := newWireFixture(t, func(_ context.Context, request wireRequest) ([]byte, error) {
+		return positive(t, request), nil
+	})
+	var gotValue any
+	var gotEvents []dns.SummaryEvent
+	client := fixtureClient(t, f, func(options *dns.Options) {
+		options.Servers = []netip.AddrPort{serverOne}
+		options.SummaryContext = func(ctx context.Context, event dns.SummaryEvent) {
+			gotValue = ctx.Value(ctxKey{})
+			gotEvents = append(gotEvents, event)
+		}
+	})
+
+	ctx := context.WithValue(t.Context(), ctxKey{}, "trace-corr-42")
+	if _, err := client.Query(ctx, "host.example.test", dnsmessage.TypeA); err != nil {
+		t.Fatal(err)
+	}
+	if gotValue != "trace-corr-42" || len(gotEvents) != 1 || gotEvents[0].Outcome != dns.SummaryAnswered {
+		t.Fatalf("SummaryContext did not propagate context: value=%v events=%+v", gotValue, gotEvents)
+	}
+
+	// Setting both Summary and SummaryContext must be rejected.
+	if _, err := dns.New(dns.Options{
+		Servers:        []netip.AddrPort{serverOne},
+		Summary:        func(dns.SummaryEvent) {},
+		SummaryContext: func(context.Context, dns.SummaryEvent) {},
+	}); !errors.Is(err, dns.ErrInvalidOptions) {
+		t.Fatalf("expected ErrInvalidOptions when both Summary and SummaryContext are set, got %v", err)
+	}
+}

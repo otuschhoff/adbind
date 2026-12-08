@@ -60,6 +60,7 @@ type TraceEvent struct {
 	Protocol, Server, Address string
 	Transport                 string
 	Outcome                   Outcome
+	Reason                    string
 	Duration                  time.Duration
 	Response                  bool
 }
@@ -96,6 +97,9 @@ func (hooks Hooks) start(ctx context.Context, event TraceEvent) (context.Context
 		event.Phase, event.Duration = TraceCompleted, time.Since(started)
 		event.Address, event.Response = address, response
 		event.Outcome = traceOutcome(ctx, err)
+		if event.Outcome != Canceled {
+			event.Reason = Reason(err)
+		}
 		hooks.Trace(work, event)
 	}
 }
@@ -139,8 +143,8 @@ func (hooks Hooks) StartAttempt(ctx context.Context, kind TraceKind, event Excha
 }
 
 // WithDiagnostics preserves WithExchanges behavior and forwards opt-in Trace
-// events exactly once to each configured parent/leaf callback. Existing Observe
-// callbacks are not forwarded or replaced.
+// and SecurityContext events exactly once to each configured parent/leaf
+// callback. Existing Observe callbacks are not forwarded or replaced.
 func (hooks Hooks) WithDiagnostics(parent Hooks) Hooks {
 	hooks = hooks.WithExchanges(parent)
 	if parent.Trace != nil {
@@ -150,6 +154,15 @@ func (hooks Hooks) WithDiagnostics(parent Hooks) Hooks {
 				local(ctx, event)
 			}
 			parent.Trace(ctx, event)
+		}
+	}
+	if parent.SecurityContext != nil {
+		local := hooks.SecurityContext
+		hooks.SecurityContext = func(ctx context.Context, event SecurityContextEvent) {
+			if local != nil {
+				local(ctx, event)
+			}
+			parent.SecurityContext(ctx, event)
 		}
 	}
 	return hooks

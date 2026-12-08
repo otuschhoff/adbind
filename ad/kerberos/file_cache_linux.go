@@ -13,102 +13,181 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/otuschhoff/adbind/ad/observe"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/credentials"
 )
 
 const fileCCacheSupported = true
 
-func resolveFileCCache(override string) (string, error) {
+func resolveFileCCacheDetailed(override string) (CCacheResolution, error) {
 	if override != "" {
-		return absoluteFileCache(override)
+		path, reason, err := classifyCCacheName(override)
+		return CCacheResolution{Source: CCacheSourceOverride, Path: path, Reason: reason}, err
 	}
 	if name := os.Getenv("KRB5CCNAME"); name != "" {
-		return absoluteFileCache(name)
+		path, reason, err := classifyCCacheName(name)
+		return CCacheResolution{Source: CCacheSourceKRB5CCNAME, Path: path, Reason: reason}, err
 	}
+	return resolveConfiguredFileCCache()
+}
+
+func resolveConfiguredFileCCache() (CCacheResolution, error) {
 	profile := os.Getenv("KRB5_CONFIG")
 	if profile == "" {
 		profile = "/etc/krb5.conf"
 	}
 	if !filepath.IsAbs(profile) || strings.ContainsRune(profile, ':') {
-		return "", ErrCCacheDestination
+		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "krb5_conf_invalid_path"}, ErrCCacheDestination
 	}
-	name, err := configuredFileCCache(profile)
+	name, reason, err := configuredFileCCache(profile)
 	if err != nil {
-		return "", err
+		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: reason}, err
 	}
 	if strings.Contains(name, "%{username}") {
 		// The backend replaces an unavailable username with an empty string.
 		// Do not treat that as a successfully resolved profile.
-		return "", ErrCCacheDestination
+		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "unexpanded_username_token"}, ErrCCacheDestination
+	}
+	if scheme, unsupported := unsupportedCCacheScheme(name); unsupported {
+		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "unsupported_scheme:" + scheme}, ErrCCacheDestination
 	}
 	if strings.HasPrefix(name, "/") {
 		name = "FILE:" + name
 	}
-	path, err := credentials.ResolveCCacheName(name)
+	resolved, err := credentials.ResolveCCacheName(name)
 	if err != nil {
-		return "", ErrCCacheDestination
+		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "token_expansion_failed"}, ErrCCacheDestination
 	}
-	return absoluteFileCache(path)
+	path, reason, err := classifyCCacheName(resolved)
+	return CCacheResolution{Source: CCacheSourceKRB5Config, Path: path, Reason: reason}, err
 }
 
-func configuredFileCCache(profile string) (string, error) {
+func classifyCCacheName(name string) (string, string, error) {
+	if scheme, unsupported := unsupportedCCacheScheme(name); unsupported {
+		return "", "unsupported_scheme:" + scheme, ErrCCacheDestination
+	}
+	trimmed := strings.TrimPrefix(name, "FILE:")
+	if !filepath.IsAbs(trimmed) {
+		return "", "relative_path", ErrCCacheDestination
+	}
+	path, err := absoluteFileCache(name)
+	if err != nil {
+		return "", "invalid_path", err
+	}
+	return path, "", nil
+}
+
+func unsupportedCCacheScheme(name string) (string, bool) {
+	if strings.HasPrefix(name, "/") {
+		return "", false
+	}
+	scheme, _, hasColon := strings.Cut(name, ":")
+	if !hasColon || scheme == "FILE" {
+		return "", false
+	}
+	if !isCCacheSchemeToken(scheme) {
+		return "", false
+	}
+	return strings.ToUpper(scheme), true
+}
+
+func isCCacheSchemeToken(value string) bool {
+	if value == "" || len(value) > 16 {
+		return false
+	}
+	for i := range len(value) {
+		ch := value[i]
+		isLetter := (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+		isDigit := ch >= '0' && ch <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if !isLetter && !isDigit && ch != '_' && ch != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func configuredFileCCache(profile string) (string, string, error) {
 	const maxProfileBytes = 1 << 20
 	f, err := os.OpenFile(profile, os.O_RDONLY|unix.O_NONBLOCK, 0) // #nosec G304 G703 -- Caller-selected absolute Kerberos profile, not a path under a fixed root.
 	if err != nil {
-		return "", ErrCCacheDestination
+		return "", "krb5_conf_unreadable", ErrCCacheDestination
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return "", ErrCCacheDestination
+		return "", "krb5_conf_unreadable", ErrCCacheDestination
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxProfileBytes+1))
 	if err != nil || len(data) > maxProfileBytes {
-		return "", ErrCCacheDestination
+		return "", "krb5_conf_unreadable", ErrCCacheDestination
 	}
 	// The backend seeds a built-in FILE name and ignores top-level includes.
 	// Require an explicit setting in a standalone profile before accepting it.
-	value, ok := explicitDefaultCCache(data)
-	if !ok {
-		return "", ErrCCacheDestination
+	value, reason := explicitDefaultCCache(data)
+	if reason != "" {
+		return "", reason, ErrCCacheDestination
 	}
 	cfg, err := krbconfig.NewFromReader(bytes.NewReader(data))
 	if err != nil || cfg.LibDefaults.DefaultCCacheName != value {
-		return "", ErrCCacheDestination
+		return "", "krb5_conf_invalid", ErrCCacheDestination
 	}
-	return value, nil
+	return value, "", nil
 }
 
-func explicitDefaultCCache(data []byte) (string, bool) {
+func explicitDefaultCCache(data []byte) (string, string) {
 	var value string
 	inDefaults := false
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
-		line, _, _ := strings.Cut(scanner.Text(), "#")
-		line, _, _ = strings.Cut(line, ";")
-		line = strings.TrimSpace(line)
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
+		setting, nextDefaults, reason := parseDefaultCCacheLine(scanner.Text(), inDefaults)
+		inDefaults = nextDefaults
+		if reason != "" {
+			return "", reason
 		}
-		switch fields[0] {
-		case "include", "includedir", "module":
-			return "", false
-		}
-		if strings.HasPrefix(line, "[") {
-			inDefaults = line == "[libdefaults]"
-		}
-		key, setting, found := strings.Cut(line, "=")
-		if inDefaults && found && strings.EqualFold(strings.TrimSpace(key), "default_ccache_name") {
-			setting = strings.TrimSpace(setting)
-			if value != "" || setting == "" || strings.ContainsRune(setting, '=') {
-				return "", false
+		if setting != "" {
+			if value != "" {
+				return "", "krb5_conf_invalid"
 			}
 			value = setting
 		}
 	}
-	return value, scanner.Err() == nil && value != ""
+	if scanner.Err() != nil {
+		return "", "krb5_conf_unreadable"
+	}
+	if value == "" {
+		return "", "krb5_conf_unset"
+	}
+	return value, ""
+}
+
+func parseDefaultCCacheLine(raw string, inDefaults bool) (string, bool, string) {
+	line, _, _ := strings.Cut(raw, "#")
+	line, _, _ = strings.Cut(line, ";")
+	line = strings.TrimSpace(line)
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return "", inDefaults, ""
+	}
+	switch fields[0] {
+	case "include", "includedir", "module":
+		return "", inDefaults, "krb5_conf_includes_unsupported"
+	}
+	if strings.HasPrefix(line, "[") {
+		return "", line == "[libdefaults]", ""
+	}
+	key, setting, found := strings.Cut(line, "=")
+	if !inDefaults || !found || !strings.EqualFold(strings.TrimSpace(key), "default_ccache_name") {
+		return "", inDefaults, ""
+	}
+	setting = strings.TrimSpace(setting)
+	if setting == "" || strings.ContainsRune(setting, '=') {
+		return "", inDefaults, "krb5_conf_invalid"
+	}
+	return setting, inDefaults, ""
 }
 
 func writeLeaseCCache(
@@ -206,21 +285,32 @@ func openCCacheParent(path string) (int, error) {
 		if component == "" {
 			continue
 		}
-		next, openErr := unix.Openat(fd, component, flags, 0)
-		_ = unix.Close(fd)
-		if errors.Is(openErr, unix.ENOENT) {
-			return -1, ErrCCachePublish
-		}
-		if openErr != nil {
-			return -1, ErrCCacheUnsafe
-		}
-		var stat unix.Stat_t
-		if unix.Fstat(next, &stat) != nil || (stat.Uid != 0 && stat.Uid != uid) ||
-			(stat.Mode&0o022 != 0 && stat.Mode&unix.S_ISVTX == 0) {
-			_ = unix.Close(next)
-			return -1, ErrCCacheUnsafe
+		next, stepErr := openCCacheComponent(fd, component, flags, uid)
+		if stepErr != nil {
+			return -1, stepErr
 		}
 		fd = next
 	}
 	return fd, nil
+}
+
+func openCCacheComponent(parent int, component string, flags int, uid uint32) (int, error) {
+	next, openErr := unix.Openat(parent, component, flags, 0)
+	_ = unix.Close(parent)
+	if errors.Is(openErr, unix.ENOENT) {
+		return -1, ErrCCachePublish
+	}
+	if errors.Is(openErr, unix.EACCES) || errors.Is(openErr, unix.EPERM) {
+		return -1, observe.WithReason(ErrCCacheUnsafe, "permission_denied") //nolint:wrapcheck // Preserve ErrCCacheUnsafe with a redacted observation reason.
+	}
+	if openErr != nil {
+		return -1, ErrCCacheUnsafe
+	}
+	var stat unix.Stat_t
+	if unix.Fstat(next, &stat) != nil || (stat.Uid != 0 && stat.Uid != uid) ||
+		(stat.Mode&0o022 != 0 && stat.Mode&unix.S_ISVTX == 0) {
+		_ = unix.Close(next)
+		return -1, ErrCCacheUnsafe
+	}
+	return next, nil
 }
