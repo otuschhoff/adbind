@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v8/credentials"
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
@@ -132,6 +133,9 @@ func rewriteCCache(file *os.File, original, replacement []byte) error {
 func ccacheUpdateOpenError(err error) error {
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
 		return ErrCCacheConflict
+	}
+	if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
+		return observe.WithReason(ErrCCachePublish, "permission_denied") //nolint:wrapcheck // Preserve ErrCCachePublish with a redacted observation reason.
 	}
 	return ErrCCachePublish
 }

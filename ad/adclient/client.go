@@ -158,6 +158,9 @@ func New(options Options) (*Client, error) {
 	if options.Protection == "tls" && options.Trust == nil {
 		return nil, fmt.Errorf("verified TLS trust snapshot required")
 	}
+	if options.Hooks.Component() == "" {
+		options.Hooks = options.Hooks.WithComponent("adclient")
+	}
 	lifecycle, cancel := context.WithCancel(context.Background())
 	return &Client{options: options, binder: binder, changed: make(chan struct{}), lifecycle: lifecycle, cancel: cancel, gate: make(chan struct{}, 1)}, nil
 }
@@ -217,19 +220,20 @@ func NewKeytab(options KeytabOptions) (*Client, error) {
 		return nil, err //nolint:wrapcheck // Preserve the read-profile validation error unchanged.
 	}
 	options.ReadProfile = profile
-	options.Discovery.Hooks = options.Discovery.Hooks.WithDiagnostics(options.Hooks)
+	options.Discovery.Hooks = options.Discovery.Hooks.InheritLogger(options.Hooks, "discovery").WithDiagnostics(options.Hooks)
 	locator, err := discovery.New(options.Discovery)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the discovery constructor error unchanged.
 	}
-	provider, err := kdcdiscovery.New(locator, options.Realm, options.Hooks)
+	kerbHooks := options.Hooks.WithComponent("kerberos")
+	provider, err := kdcdiscovery.New(locator, options.Realm, kerbHooks)
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()))
 	}
 	credentials, err := kerberos.New(kerberos.Options{
 		Source: kerberos.SourceKeytab, Keytab: options.Keytab,
 		Principal: options.Principal, PrincipalSelector: options.PrincipalSelector, PrincipalMethods: options.PrincipalMethods,
-		Realm: options.Realm, KDCProvider: provider, Hooks: options.Hooks,
+		Realm: options.Realm, KDCProvider: provider, Hooks: kerbHooks,
 	})
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()))

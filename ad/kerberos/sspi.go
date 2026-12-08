@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/sspi"
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 type nativeReference struct {
@@ -240,11 +241,16 @@ func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, s
 	work, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(lease.owner.lifecycle, cancel)
 	started := time.Now()
-	value, err := lease.native.NewContext(work, request+"@"+identity.Realm, bindings)
+	targetSPN := request + "@" + identity.Realm
+	value, err := lease.native.NewContext(work, targetSPN, bindings)
 	if value != nil {
 		ref.cleanup = value.DeleteSecContext
 	}
-	lease.owner.options.Hooks.Completed(ctx, "security_context", started, err)
+	gssapiHooks := lease.owner.options.Hooks.WithComponent("gssapi")
+	gssapiHooks.SecurityContextCompleted(ctx, observe.SecurityContextEvent{
+		TargetSPN:         targetSPN,
+		TLSChannelBinding: len(bindings) > 0,
+	}, started, kerberosObserveError(err))
 	if err != nil {
 		stop()
 		cancel()

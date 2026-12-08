@@ -60,6 +60,84 @@ func TestResolveFileCCache(t *testing.T) {
 	}
 }
 
+func TestResolveFileCCacheDetailed(t *testing.T) {
+	dir := privateCacheTestDir(t)
+	profile := filepath.Join(dir, "krb5.conf")
+	override := filepath.Join(dir, "override")
+	t.Setenv("KRB5_CONFIG", profile)
+	t.Setenv("KRB5CCNAME", "")
+
+	// Override cases.
+	if res, err := ResolveFileCCacheDetailed("FILE:" + override); err != nil ||
+		res.Source != CCacheSourceOverride || res.Path != override || res.Reason != "" {
+		t.Fatalf("override FILE failed: %+v %v", res, err)
+	}
+	if res, err := ResolveFileCCacheDetailed("KCM:1000"); !errors.Is(err, ErrCCacheDestination) ||
+		res.Source != CCacheSourceOverride || res.Path != "" || res.Reason != "unsupported_scheme:KCM" {
+		t.Fatalf("override KCM: %+v %v", res, err)
+	}
+	if res, err := ResolveFileCCacheDetailed("relative/path"); !errors.Is(err, ErrCCacheDestination) ||
+		res.Source != CCacheSourceOverride || res.Path != "" || res.Reason != "relative_path" {
+		t.Fatalf("override relative: %+v %v", res, err)
+	}
+
+	// KRB5CCNAME cases.
+	for _, tc := range []struct {
+		env    string
+		wantOK bool
+		reason string
+	}{
+		{"FILE:" + override, true, ""},
+		{override, true, ""},
+		{"KCM:", false, "unsupported_scheme:KCM"},
+		{"DIR:/tmp/ccdir", false, "unsupported_scheme:DIR"},
+		{"KEYRING:persistent:1000", false, "unsupported_scheme:KEYRING"},
+		{"FILE:relative", false, "relative_path"},
+	} {
+		t.Setenv("KRB5CCNAME", tc.env)
+		res, err := ResolveFileCCacheDetailed("")
+		if tc.wantOK {
+			if err != nil || res.Source != CCacheSourceKRB5CCNAME || res.Path != override || res.Reason != "" {
+				t.Fatalf("KRB5CCNAME=%q: %+v %v", tc.env, res, err)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrCCacheDestination) || res.Source != CCacheSourceKRB5CCNAME || res.Path != "" || res.Reason != tc.reason {
+			t.Fatalf("KRB5CCNAME=%q: got %+v %v, want reason %q", tc.env, res, err, tc.reason)
+		}
+	}
+
+	// KRB5_CONFIG cases.
+	t.Setenv("KRB5CCNAME", "")
+	if res, err := ResolveFileCCacheDetailed(""); !errors.Is(err, ErrCCacheDestination) ||
+		res.Source != CCacheSourceKRB5Config || res.Reason != "krb5_conf_unreadable" {
+		t.Fatalf("missing krb5.conf: %+v %v", res, err)
+	}
+	for _, tc := range []struct {
+		name    string
+		content string
+		reason  string
+	}{
+		{"unset", "[libdefaults]\n default_realm = EXAMPLE.TEST\n", "krb5_conf_unset"},
+		{"includes", "include /etc/krb5.conf.d/\n[libdefaults]\n default_ccache_name = FILE:/tmp/cc\n", "krb5_conf_includes_unsupported"},
+		{"username token", "[libdefaults]\n default_ccache_name = FILE:/tmp/cc_%{username}\n", "unexpanded_username_token"},
+		{"unsupported scheme", "[libdefaults]\n default_ccache_name = KCM:\n", "unsupported_scheme:KCM"},
+		{"relative", "[libdefaults]\n default_ccache_name = FILE:relative\n", "relative_path"},
+	} {
+		writeCacheTestFile(t, profile, []byte(tc.content))
+		res, err := ResolveFileCCacheDetailed("")
+		if !errors.Is(err, ErrCCacheDestination) || res.Source != CCacheSourceKRB5Config || res.Path != "" || res.Reason != tc.reason {
+			t.Fatalf("KRB5_CONFIG %s: got %+v %v, want reason %q", tc.name, res, err, tc.reason)
+		}
+	}
+	writeCacheTestFile(t, profile, []byte("[libdefaults]\n default_ccache_name = FILE:"+dir+"/cc_%{euid}\n"))
+	want := filepath.Join(dir, fmt.Sprintf("cc_%d", os.Geteuid()))
+	if res, err := ResolveFileCCacheDetailed(""); err != nil ||
+		res.Source != CCacheSourceKRB5Config || res.Path != want || res.Reason != "" {
+		t.Fatalf("valid KRB5_CONFIG: %+v %v", res, err)
+	}
+}
+
 func TestSaveTGTInitialSnapshot(t *testing.T) {
 	for _, selector := range []string{"configured", "override"} {
 		t.Run(selector, func(t *testing.T) {

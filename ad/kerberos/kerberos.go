@@ -189,6 +189,9 @@ func validateKeytabOptions(options Options) error {
 }
 
 func newOwner(options Options, username, realm string) (*Credentials, error) {
+	if options.Hooks.Component() == "" {
+		options.Hooks = options.Hooks.WithComponent("kerberos")
+	}
 	cache, err := credential.NewMemoryClientCacheWithOptions(credential.ClientCacheOptions{MaxClients: options.MaxClients, TTL: options.TTL})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the constructor's cache validation error.
@@ -241,14 +244,16 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 //nolint:nonamedreturns // Preserve the frozen public SDK declaration.
 func (owner *Credentials) Acquire(ctx context.Context) (result *Lease, resultErr error) {
 	ctx, observed := owner.options.Hooks.StartOperation(ctx, "credential_acquire")
-	defer func() { observed(resultErr) }()
+	defer func() { observed(kerberosObserveError(resultErr)) }()
 	ctx, finish, err := owner.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer finish()
 	started := time.Now()
-	defer func() { owner.options.Hooks.Completed(ctx, "credential_acquire", started, resultErr) }()
+	defer func() {
+		owner.options.Hooks.Completed(ctx, "credential_acquire", started, kerberosObserveError(resultErr))
+	}()
 	lease, err := owner.acquire(ctx)
 	resultErr = err
 	return lease, err
@@ -523,7 +528,7 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 		return Ticket{}, fmt.Errorf("invalid Kerberos lease operation")
 	}
 	ctx, observed := lease.owner.options.Hooks.StartOperation(ctx, "service_ticket")
-	defer func() { observed(resultErr) }()
+	defer func() { observed(kerberosObserveError(resultErr)) }()
 	ctx, finish, err := lease.owner.begin(ctx)
 	if err != nil {
 		return Ticket{}, err
@@ -544,18 +549,18 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 		return Ticket{}, ErrCredentialsChanged
 	}
 	started := time.Now()
-	ticket, key, details, err := lease.softwareServiceTicket(ctx, held, service)
+	ticket, key, _, details, err := lease.softwareServiceTicket(ctx, held, service)
 	defer clear(key.KeyValue)
 	if err != nil {
 		if errors.Is(err, credential.ErrTicketCapacity) {
 			err = errors.Join(ErrCapacity, err)
 		}
-		lease.owner.options.Hooks.Completed(ctx, "service_ticket", started, err)
+		lease.owner.options.Hooks.Completed(ctx, "service_ticket", started, kerberosObserveError(err))
 		return Ticket{}, err
 	}
 	metadata := softwareTicketMetadata(ticket, key, details)
 	result := Ticket{Service: metadata.Service.Value, Realm: metadata.Realm.Value, Expires: metadata.EndTime.Value, metadata: metadata}
-	lease.owner.options.Hooks.Completed(ctx, "service_ticket", started, err)
+	lease.owner.options.Hooks.Completed(ctx, "service_ticket", started, nil)
 	return result, err
 }
 

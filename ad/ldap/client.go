@@ -166,6 +166,9 @@ func New(options Options) (*Client, error) {
 	if err = normalizeReadOptions(&options); err != nil {
 		return nil, err
 	}
+	if options.Hooks.Component() == "" {
+		options.Hooks = options.Hooks.WithComponent("ldap")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	client := &Client{
 		options: options, host: endpoint.Hostname(), server: transport.EndpointAddress(endpoint),
@@ -274,14 +277,14 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 // The request is copied; controls are not mutated.
 func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) { //nolint:nonamedreturns // Keep the public declaration; cleanup and observation use the final error.
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_search")
-	defer func() { observed(resultErr) }()
+	defer func() { observed(transport.ObserveError(resultErr)) }()
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer finish()
 	started := time.Now()
-	defer func() { client.options.Hooks.Completed(ctx, "ldap_search", started, resultErr) }()
+	defer func() { client.options.Hooks.Completed(ctx, "ldap_search", started, transport.ObserveError(resultErr)) }()
 	if request == nil {
 		return nil, fmt.Errorf("LDAP search request required")
 	}
@@ -360,8 +363,9 @@ func (client *Client) searchPage(ctx context.Context, query *ldapwire.SearchRequ
 		reply, ok := err.(*ldapwire.Error) //nolint:errorlint // Do not unwrap a joined transport failure.
 		rejected = ok && response && reply.ResultCode == ldapwire.LDAPResultInsufficientAccessRights
 	}
-	finish(event.Address, response, err)
-	client.options.Hooks.Exchanged(ctx, event, started, err)
+	observedErr := transport.ObserveError(err)
+	finish(event.Address, response, observedErr)
+	client.options.Hooks.Exchanged(ctx, event, started, observedErr)
 	return result, rejected, err
 }
 
@@ -412,7 +416,7 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 		return nil
 	}
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_connect")
-	defer func() { observed(resultErr) }()
+	defer func() { observed(transport.ObserveError(resultErr)) }()
 	profile := client.options.ReadProfile
 	readError := new(atomic.Pointer[error])
 	client.readError = readError
@@ -429,7 +433,9 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 		},
 	})
 	started := time.Now()
-	defer func() { client.options.Hooks.Exchanged(ctx, client.exchangeEvent("connect"), started, resultErr) }()
+	defer func() {
+		client.options.Hooks.Exchanged(ctx, client.exchangeEvent("connect"), started, transport.ObserveError(resultErr))
+	}()
 	if err := client.disconnect(); err != nil {
 		return err
 	}

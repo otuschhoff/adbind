@@ -5,10 +5,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/kerberos/gssapi"
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 // SecurityContext is a scoped, opaque GSSAPI operation. It retains setup
@@ -29,17 +31,31 @@ type SecurityContext interface {
 
 // NewSecurityContext creates an application-owned context for the service.
 //
-//nolint:ireturn,nonamedreturns // Preserve the published opaque return type and declaration.
-func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (answer SecurityContext, resultErr error) {
+//nolint:ireturn // Preserve the published opaque return type and declaration.
+func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (SecurityContext, error) {
+	return lease.newSecurityContext(ctx, service, nil)
+}
+
+// NewSecurityContextWithTLS supplies verified TLS endpoint channel binding to
+// SSPI. File-backed credentials retain the existing software GSSAPI behavior.
+//
+//nolint:ireturn // Preserve the published opaque return type.
+func (lease *Lease) NewSecurityContextWithTLS(ctx context.Context, service string, state *tls.ConnectionState) (SecurityContext, error) {
+	return lease.newSecurityContext(ctx, service, state)
+}
+
+//nolint:ireturn,nonamedreturns // Preserve the published opaque return type and deferred observation.
+func (lease *Lease) newSecurityContext(ctx context.Context, service string, state *tls.ConnectionState) (answer SecurityContext, resultErr error) {
 	if lease != nil && lease.native != nil {
-		return lease.nativeSecurityContext(ctx, service, nil)
+		return lease.nativeSecurityContext(ctx, service, state)
 	}
 
 	if lease == nil || lease.value == nil {
 		return nil, fmt.Errorf("invalid Kerberos lease")
 	}
-	ctx, observed := lease.owner.options.Hooks.StartOperation(ctx, "security_context")
-	defer func() { observed(resultErr) }()
+	gssapiHooks := lease.owner.options.Hooks.WithComponent("gssapi")
+	ctx, observed := gssapiHooks.StartOperation(ctx, "security_context")
+	defer func() { observed(kerberosObserveError(resultErr)) }()
 	ctx, finish, err := lease.owner.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -63,28 +79,30 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (ans
 	}
 	started := time.Now()
 	ticketCtx, ticketObserved := lease.owner.options.Hooks.StartOperation(ctx, "service_ticket")
-	ticket, key, details, err := lease.softwareServiceTicket(ticketCtx, held, service)
-	ticketObserved(err)
+	ticket, key, cached, details, err := lease.softwareServiceTicket(ticketCtx, held, service)
+	ticketObserved(kerberosObserveError(err))
 	defer clear(key.KeyValue)
 	if errors.Is(err, credential.ErrTicketCapacity) {
 		err = errors.Join(ErrCapacity, err)
 	}
-	lease.owner.options.Hooks.Completed(ctx, "security_context", started, err)
+	scEvent := observe.SecurityContextEvent{
+		TargetSPN:         strings.TrimSpace(service),
+		TLSChannelBinding: state != nil,
+		CacheHit:          cached,
+	}
+	var metadata TicketMetadata
+	if err == nil {
+		metadata = softwareTicketMetadata(ticket, key, details)
+		scEvent.EnctypeID = key.KeyType
+		if metadata.SessionKey.Name.Available {
+			scEvent.Enctype = metadata.SessionKey.Name.Value
+		}
+	}
+	gssapiHooks.SecurityContextCompleted(ctx, scEvent, started, kerberosObserveError(err))
 	if err != nil {
 		return nil, err
 	}
 	value := gssapi.NewInitiator(held.Client, ticket, key, held.Release)
 	transfer = true
-	return &metadataContext{SecurityContext: value, metadata: softwareTicketMetadata(ticket, key, details)}, nil
-}
-
-// NewSecurityContextWithTLS supplies verified TLS endpoint channel binding to
-// SSPI. File-backed credentials retain the existing software GSSAPI behavior.
-//
-//nolint:ireturn // Preserve the published opaque return type.
-func (lease *Lease) NewSecurityContextWithTLS(ctx context.Context, service string, state *tls.ConnectionState) (SecurityContext, error) {
-	if lease != nil && lease.native != nil {
-		return lease.nativeSecurityContext(ctx, service, state)
-	}
-	return lease.NewSecurityContext(ctx, service)
+	return &metadataContext{SecurityContext: value, metadata: metadata}, nil
 }

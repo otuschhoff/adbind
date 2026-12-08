@@ -66,6 +66,9 @@ func New(options Options) (*Locator, error) {
 	if limit < 1 || limit > MaxControllers {
 		return nil, fmt.Errorf("%w: MaxControllers must be 1..%d", ErrInvalidOptions, MaxControllers)
 	}
+	if options.Hooks.Component() == "" {
+		options.Hooks = options.Hooks.WithComponent("discovery")
+	}
 	locator := &Locator{
 		domain: domain, site: site, fixedSite: site != "", limit: limit, probe: options.Probe, hooks: options.Hooks,
 		routes: route.NewRouter(), dnsHealth: route.NewRouter(), endpoints: make(map[Role]map[string]Endpoint),

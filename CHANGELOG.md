@@ -49,6 +49,39 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.18.0 - 2026-12-09
+
+Tag: `ad/v0.18.0` (SDK only).
+
+- Add redacted, low-cardinality `Reason` classification on `observe.Event`,
+  `observe.ExchangeEvent`, and `observe.TraceEvent` (and `observe.Hooks.Logger`
+  output when non-empty) via `observe.Reasoner`, `observe.WithReason`, and
+  `observe.Reason`. Surface failure categories for `ccache_write_back`
+  (`conflict`, `unsafe_path`, `permission_denied`, `principal_mismatch`,
+  `unsupported_cache`, `invalid_cache`, `publish_failed`), Kerberos/KDC
+  exchanges (RFC 4120 `KDC_ERR_*` / `KRB_AP_ERR_*` codes), LDAP result codes
+  (`invalidCredentials`, `insufficientAccessRights`, `operationsError`, etc.),
+  and TLS verification/handshake errors without leaking secrets or PII.
+- Tag `observe.Hooks.Logger` records with subsystem `component` attributes
+  (`dns`, `discovery`, `kerberos`, `gssapi`, `ldap`, `adclient`) via
+  `Hooks.WithComponent` and `Hooks.InheritLogger`, log non-canceled failures
+  and deadlines at `slog.LevelWarn` instead of `slog.LevelDebug`, and suppress
+  parent logger duplication in `Hooks.WithExchanges` so a single `*slog.Logger`
+  on `ADOptions.Hooks` emits cleanly without duplicate exchange logs.
+- Add `kerberos.ResolveFileCCacheDetailed` returning `CCacheResolution` with
+  the inspected source (`override`, `KRB5CCNAME`, `KRB5_CONFIG`, `none`),
+  resolved FILE path, and redacted failure reason (`unsupported_scheme:<SCHEME>`,
+  `relative_path`, `krb5_conf_unset`, `krb5_conf_unreadable`,
+  `unexpanded_username_token`, etc.) while keeping `ResolveFileCCache` intact.
+- Add `observe.SecurityContextEvent`, `Hooks.SecurityContext`, and
+  `Hooks.SecurityContextCompleted` to report GSSAPI/SSPI security context
+  setup (`target_spn`, `tls_channel_binding`, `cache_hit`, `enctype`,
+  `enctype_id`, `outcome`, `reason`, `duration`) from
+  `(*kerberos.Lease).NewSecurityContextWithTLS` under `component=gssapi`.
+- Add context-aware DNS summary callbacks `dns.Options.SummaryContext` and
+  `adclient.ADOptions.DNSSummaryContext` for `slog.*Context` correlation while
+  preserving `Summary` and `DNSSummary`.
+
 ## SDK 0.17.0 - 2026-12-05
 
 Tag: `ad/v0.17.0` (SDK only).

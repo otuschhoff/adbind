@@ -329,14 +329,16 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 		return result, err
 	}
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_"+prepared.name)
-	defer func() { observed(resultErr) }()
+	defer func() { observed(transport.ObserveError(resultErr)) }()
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return result, err
 	}
 	defer finish()
 	started := time.Now()
-	defer func() { client.options.Hooks.Completed(ctx, "ldap_"+prepared.name, started, resultErr) }()
+	defer func() {
+		client.options.Hooks.Completed(ctx, "ldap_"+prepared.name, started, transport.ObserveError(resultErr))
+	}()
 	if err := client.connect(ctx); err != nil {
 		return result, err
 	}
@@ -365,8 +367,9 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 		resultErr = errors.Join(resultErr, ErrReferralRejected)
 	}
 	result, resultErr = client.mutationOutcome(sent, replied, code, resultErr)
-	trace(event.Address, replied, resultErr)
-	client.options.Hooks.Exchanged(ctx, event, started, resultErr)
+	observedErr := transport.ObserveError(resultErr)
+	trace(event.Address, replied, observedErr)
+	client.options.Hooks.Exchanged(ctx, event, started, observedErr)
 	return result, resultErr
 }
 

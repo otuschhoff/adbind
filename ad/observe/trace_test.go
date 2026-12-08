@@ -15,9 +15,9 @@ func TestPublicTraceInventory(t *testing.T) {
 		value  any
 		fields []string
 	}{
-		{Hooks{}, []string{"Logger", "Observe", "Exchange", "Trace"}},
+		{Hooks{}, []string{"Logger", "Observe", "Exchange", "Trace", "SecurityContext", "baseLogger", "component"}},
 		{Scope{}, []string{"ID", "ParentID"}},
-		{TraceEvent{}, []string{"Scope", "Kind", "Phase", "Operation", "Protocol", "Server", "Address", "Transport", "Outcome", "Duration", "Response"}},
+		{TraceEvent{}, []string{"Scope", "Kind", "Phase", "Operation", "Protocol", "Server", "Address", "Transport", "Outcome", "Reason", "Duration", "Response"}},
 	} {
 		declared := reflect.TypeOf(contract.value)
 		if declared.NumField() != len(contract.fields) {

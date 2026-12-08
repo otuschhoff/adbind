@@ -267,7 +267,7 @@ func (layers *dialLayers) protect(ctx context.Context, scheme string, trust *tls
 	if bind != nil {
 		bindCtx, finish := layers.hooks.StartOperation(ctx, "ldap_bind")
 		sealed, err := negotiateSealedBind(handshakeObservation(bindCtx, layers.conn, layers.hooks, layers.address), bind.Client, bind.SPN)
-		finish(err)
+		finish(ObserveError(err))
 		if err != nil {
 			return handshakeFailure(ctx, layers.host, err)
 		}
@@ -280,7 +280,7 @@ func (layers *dialLayers) secureTLS(ctx context.Context, scheme string, trust *t
 	if scheme == "ldap" {
 		startCtx, finish := layers.hooks.StartOperation(ctx, "ldap_start_tls")
 		err := negotiateStartTLS(handshakeObservation(startCtx, layers.conn, layers.hooks, layers.address))
-		finish(err)
+		finish(ObserveError(err))
 		if err != nil {
 			return tls.ConnectionState{}, handshakeFailure(ctx, trust.ServerName, err)
 		}
@@ -289,7 +289,7 @@ func (layers *dialLayers) secureTLS(ctx context.Context, scheme string, trust *t
 	layers.conn = secure
 	work, finish := layers.hooks.StartOperation(ctx, "ldap_tls")
 	err := secure.HandshakeContext(work)
-	finish(err)
+	finish(ObserveError(err))
 	if err != nil {
 		return tls.ConnectionState{}, handshakeFailure(ctx, trust.ServerName, err)
 	}
@@ -306,11 +306,11 @@ func (layers *dialLayers) bindMachine(ctx context.Context, machine *MachineBind,
 		if err == nil {
 			err = errors.New("machine LDAP factory returned no security context")
 		}
-		finish(err)
+		finish(ObserveError(err))
 		return err
 	}
 	protected, err := negotiateMachineBind(handshakeObservation(bindCtx, layers.conn, layers.hooks, layers.address), client, machine.SPN, machine.Protection)
-	finish(err)
+	finish(ObserveError(err))
 	if err != nil {
 		return handshakeFailure(ctx, layers.host, err)
 	}
