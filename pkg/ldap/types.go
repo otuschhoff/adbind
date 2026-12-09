@@ -96,77 +96,6 @@ type unixSIDMapping interface {
 	GIDToSID(gid uint32) (string, error)
 }
 
-// ForestQuerier handles forest and domain topology queries.
-type ForestQuerier interface {
-	forestIdentity
-	trustedDomainTopology
-}
-
-type forestIdentity interface {
-	// GetForestName returns the forest root domain name.
-	GetForestName() (string, error)
-
-	// GetDomainGUID returns the GUID of a domain.
-	GetDomainGUID(dnsDomain string) (string, error)
-
-	// GetDomainSID returns the SID of the root domain.
-	GetDomainSID() (string, error)
-
-	// GetNetbiosName returns the NetBIOS name of the domain.
-	GetNetbiosName() (string, error)
-}
-
-type trustedDomainTopology interface {
-	// ListTrustedDomains returns information about trusted domains.
-	ListTrustedDomains() ([]TrustedDomainInfo, error)
-
-	// GetTrustedDomainGUID returns the GUID of a trusted domain.
-	GetTrustedDomainGUID(dnsDomain string) (string, error)
-
-	// GetTrustedDomainSites returns sites available in a trusted domain.
-	GetTrustedDomainSites(dnsDomain string) ([]string, error)
-}
-
-// SiteQuerier handles site topology queries.
-type SiteQuerier interface {
-	// ListSites returns all sites in the domain.
-	ListSites() ([]string, error)
-
-	// ListSiteSubnets returns subnet to site mappings.
-	ListSiteSubnets() ([]SiteSubnet, error)
-
-	// DetectClientSiteBySubnet finds the site a client IP belongs to.
-	DetectClientSiteBySubnet(ip net.IP) (string, error)
-
-	// GetClientSiteName returns the local computer's site.
-	GetClientSiteName() (string, error)
-
-	// GetClientSiteWithFallback finds the client's site with fallback logic.
-	// Returns (site, fallback_source, error).
-	GetClientSiteWithFallback(clientAddr string) (string, string, error)
-}
-
-// ComputerQuerier handles computer/host queries in the directory.
-type ComputerQuerier interface {
-	// GetComputerSID returns the SID of a computer.
-	GetComputerSID(hostname string) (string, error)
-}
-
-// EntryConverter converts LDAP entries to domain objects (internal use).
-type EntryConverter interface {
-	// EntryToUserInfo converts an LDAP entry to UserInfo.
-	EntryToUserInfo(entry *ldap.Entry) (*UserInfo, error)
-
-	// EntryToGroupInfo converts an LDAP entry to GroupInfo.
-	EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error)
-}
-
-// SIDExtractor handles SID byte extraction and conversion (internal use).
-type SIDExtractor interface {
-	// ExtractSID converts binary SID bytes to string representation.
-	ExtractSID(sidBytes string) string
-}
-
 // Client is the main LDAP client interface combining all subsystem interfaces.
 type Client interface {
 	directoryQueries
@@ -219,23 +148,4 @@ type TrustedDomainInfo struct {
 type SiteSubnet struct {
 	Site   string
 	Subnet *net.IPNet
-}
-
-// ConnProvider provides an LDAP connection. Used for dependency injection.
-type ConnProvider interface {
-	connectionNames
-
-	// GetConn returns the underlying LDAP connection.
-	GetConn() *ldap.Conn
-
-	// GetPageSize returns the page size for paging searches.
-	GetPageSize() int
-}
-
-// DomainInfo provides configuration information about the connected domain.
-type DomainInfo struct {
-	BaseDN    string // LDAP base DN (e.g., "dc=example,dc=com")
-	Domain    string // NetBIOS domain name (e.g., "EXAMPLE")
-	DNSDomain string // DNS domain name (e.g., "example.com")
-	PageSize  int    // Page size for LDAP paging
 }

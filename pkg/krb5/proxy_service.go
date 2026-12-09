@@ -23,10 +23,9 @@ import (
 )
 
 const (
-	defaultKRBProxyAddr = "127.0.0.1:88"
-	kdcDialTimeout      = kdc.DialTimeout
-	kdcRequestTimeout   = kdc.RequestTimeout
-	maxKRBFrame         = kdc.MaxFrame
+	kdcDialTimeout    = kdc.DialTimeout
+	kdcRequestTimeout = kdc.RequestTimeout
+	maxKRBFrame       = kdc.MaxFrame
 )
 
 // ProxyService exposes a local Kerberos proxy that forwards KDC requests to
@@ -104,18 +103,6 @@ func (s *ProxyService) terminal(err error) bool {
 	default:
 	}
 	return true
-}
-
-// StartProxyService starts UDP and TCP Kerberos proxy listeners on localhost:88.
-// Both UDP and TCP listeners must bind successfully.
-func StartProxyService(appLogger *logging.Logger) (*ProxyService, error) {
-	return StartProxyServiceWithAddr(appLogger, defaultKRBProxyAddr)
-}
-
-// StartProxyServiceWithAddr starts UDP and TCP Kerberos proxy listeners at addr.
-// Both UDP and TCP listeners must bind successfully.
-func StartProxyServiceWithAddr(appLogger *logging.Logger, addr string) (*ProxyService, error) {
-	return StartProxyServiceWithLimits(appLogger, addr, netutil.Limits{})
 }
 
 // StartProxyServiceWithLimits starts a proxy with explicit admission limits.

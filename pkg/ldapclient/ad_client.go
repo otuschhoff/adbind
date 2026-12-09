@@ -244,15 +244,6 @@ type TrustedDomainInfo struct {
 // SiteSubnet is exported for backward compatibility; the canonical definition is in sitedetect.
 type SiteSubnet = sitedetect.SiteSubnet
 
-// NewADClient creates and connects a new Active Directory LDAP client.
-// It requires verified TLS or explicitly selected GSSAPI sealing before any
-// search. UseTLS is retained for source compatibility only; zero-valued library
-// configurations use verified TLS, never plaintext.
-// Anonymous bind can be explicitly enabled for root-context-only scenarios.
-func NewADClient(appLogger *logging.Logger, config Config) (*ADClient, error) {
-	return NewADClientContext(context.Background(), appLogger, config)
-}
-
 // NewADClientContext establishes a protected LDAP session, selects the server
 // from the configured domain when omitted, and initializes directory queries.
 // The context bounds setup; use WithContext to scope subsequent queries.
