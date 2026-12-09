@@ -47,6 +47,12 @@ func lookup(ctx context.Context, owner recipientClient, account string) (value s
 	return user.CanonicalMail() //nolint:wrapcheck // Preserve the CLI diagnostic and error classification.
 }
 
+const (
+	exitUsage     = 64
+	exitTempFail  = 75
+	lookupTimeout = 5 * time.Second
+)
+
 func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) int {
 	flags := flag.NewFlagSet("admail", flag.ContinueOnError)
 	flags.SetOutput(diagnostic)
@@ -57,27 +63,27 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 	keytab := flags.String("keytab", "", "absolute existing keytab path (read only)")
 	ca := flags.String("ca", "", "explicit trusted LDAP CA PEM file")
 	if err := flags.Parse(arguments); err != nil {
-		return 64
+		return exitUsage
 	}
 	if flags.NArg() != 1 || *domain == "" || *dns == "" || *realm == "" || *principal == "" || *keytab == "" || *ca == "" {
 		_, _ = fmt.Fprintln(diagnostic, "explicit domain, DNS, realm, principal, keytab, CA and one account required")
-		return 64
+		return exitUsage
 	}
 	host, port, err := net.SplitHostPort(*dns)
 	number, portErr := strconv.ParseUint(port, 10, 16)
 	if _, ipErr := netip.ParseAddr(host); err != nil || portErr != nil || number == 0 || ipErr != nil {
 		_, _ = fmt.Fprintln(diagnostic, "DNS must be an explicit numeric IP:port")
-		return 64
+		return exitUsage
 	}
 	_, err = directory.UserBySAM(flags.Arg(0))
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
-		return 64
+		return exitUsage
 	}
 	trust, err := adclient.NewTrust(adclient.TrustPolicy{CAFile: *ca})
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
-		return 75
+		return exitTempFail
 	}
 	owner, err := adclient.NewKeytab(adclient.KeytabOptions{
 		Discovery: adclient.DiscoveryOptions{Domain: *domain, DNSServers: []string{*dns}},
@@ -85,15 +91,15 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
-		return 64
+		return exitUsage
 	}
-	work, cancel := context.WithTimeout(ctx, 5*time.Second)
+	work, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	value, err := lookup(work, owner, flags.Arg(0))
 	if err == nil {
 		if _, writeErr := fmt.Fprintln(output, value); writeErr != nil {
 			_, _ = fmt.Fprintln(diagnostic, writeErr)
-			return 75
+			return exitTempFail
 		}
 		return 0
 	}

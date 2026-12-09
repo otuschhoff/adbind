@@ -61,8 +61,15 @@ type boundedSearch struct {
 	bytes, values, references int
 }
 
+const (
+	boundedEntryOverhead   = 32
+	boundedAttrOverhead    = 16
+	boundedValueOverhead   = 8
+	boundedControlOverhead = 32
+)
+
 func collectBounded(ctx context.Context, response ldap.Response, sizeLimit, maxBytes int, profile *Profile) (*ldap.SearchResult, error) {
-	search := boundedSearch{profile: profile, maxBytes: maxBytes, maxAttrs: 128, maxValues: 8192, sizeLimit: sizeLimit}
+	search := boundedSearch{profile: profile, maxBytes: maxBytes, maxAttrs: defaultProfileMaxAttributes, maxValues: defaultProfileMaxValues, sizeLimit: sizeLimit}
 	if profile != nil {
 		search.maxAttrs, search.maxValues = profile.MaxAttributes, profile.MaxValues
 	}
@@ -100,22 +107,22 @@ func (search *boundedSearch) consume(response ldap.Response) error {
 }
 
 func boundedEntrySize(entry *ldap.Entry) (int, int, error) {
-	size := len(entry.DN) + 32
+	size := len(entry.DN) + boundedEntryOverhead
 	var values int
 	for _, attr := range entry.Attributes {
 		if attr == nil {
 			return 0, 0, ErrMalformed
 		}
-		size += len(attr.Name) + 16
+		size += len(attr.Name) + boundedAttrOverhead
 		for _, value := range attr.ByteValues {
-			size += len(value) + 8
+			size += len(value) + boundedValueOverhead
 		}
 		if len(attr.ByteValues) != 0 {
 			values += len(attr.ByteValues)
 			continue
 		}
 		for _, value := range attr.Values {
-			size += len(value) + 8
+			size += len(value) + boundedValueOverhead
 		}
 		values += len(attr.Values)
 	}
@@ -167,7 +174,7 @@ func (search *boundedSearch) addControl(control ldap.Control) error {
 	if len(page.Cookie) > maxPagingCookieBytes {
 		return searchLDAPError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("oversized upstream paging cookie"))
 	}
-	search.bytes += len(page.Cookie) + 32
+	search.bytes += len(page.Cookie) + boundedControlOverhead
 	if search.bytes > search.maxBytes {
 		return searchBudgetError("bounded LDAP control budget exceeded")
 	}

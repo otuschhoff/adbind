@@ -151,11 +151,18 @@ func (budget *mutationBudget) take(n int) error {
 	return nil
 }
 
+const (
+	mutationAttrOverhead    = 32
+	mutationValueOverhead   = 16
+	mutationDNOverhead      = 64
+	mutationControlOverhead = 32
+)
+
 func (budget *mutationBudget) attribute(attribute Attribute, requireValues bool) ([]string, error) {
 	if len(attribute.Name) > 256 || !mutationAttributeName.MatchString(attribute.Name) || requireValues && len(attribute.Values) == 0 {
 		return nil, ErrInvalidMutation
 	}
-	if err := budget.take(len(attribute.Name) + 32); err != nil {
+	if err := budget.take(len(attribute.Name) + mutationAttrOverhead); err != nil {
 		return nil, err
 	}
 	if len(attribute.Values) > budget.values {
@@ -164,7 +171,7 @@ func (budget *mutationBudget) attribute(attribute Attribute, requireValues bool)
 	budget.values -= len(attribute.Values)
 	values := make([]string, len(attribute.Values))
 	for index, value := range attribute.Values {
-		if err := budget.take(16); err != nil {
+		if err := budget.take(mutationValueOverhead); err != nil {
 			return nil, err
 		}
 		if err := budget.take(len(value)); err != nil {
@@ -211,7 +218,7 @@ func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutati
 		return prepared, ErrMutationCapacity
 	}
 	budget := mutationBudget{bytes: profile.MaxFrameBytes, values: profile.MaxValues}
-	if err := budget.take(len(input.DN) + 64); err != nil {
+	if err := budget.take(len(input.DN) + mutationDNOverhead); err != nil {
 		return prepared, err
 	}
 	prepared.controls = make(map[string]struct{}, len(input.Controls))
@@ -246,7 +253,7 @@ func (budget *mutationBudget) prepareControls(input []MutationControl, seen map[
 		if _, duplicate := seen[control.OID]; duplicate {
 			return nil, ErrInvalidMutation
 		}
-		if err := budget.take(len(control.OID) + 32); err != nil {
+		if err := budget.take(len(control.OID) + mutationControlOverhead); err != nil {
 			return nil, err
 		}
 		if err := budget.take(len(control.Value)); err != nil {

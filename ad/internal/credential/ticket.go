@@ -45,7 +45,8 @@ func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache f
 	err := lease.Use(ctx, func(value *client.Client) error {
 		routingRealm := realmForSPN(value, spn)
 		identity := request + "@" + routingRealm
-		if err := lease.ReserveSPN(identity, 64); err != nil {
+		const maxReservedSPNs = 64
+		if err := lease.ReserveSPN(identity, maxReservedSPNs); err != nil {
 			return err
 		}
 		EnsureRealmKDCs(value.Config, routingRealm, []string{ContextKDCURL}, true)

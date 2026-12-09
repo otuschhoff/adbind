@@ -68,7 +68,7 @@ func ValidatePolicy(policy Policy) error {
 	if policy.Protection == "tls_gss_seal" {
 		return fmt.Errorf("%w: Active Directory does not permit SASL sign/seal over TLS; select tls or gss_seal", ErrUnsupportedProtection)
 	}
-	if policy.Protection != "" && policy.Protection != "tls" && policy.Protection != "gss_seal" {
+	if policy.Protection != "" && policy.Protection != protectionTLS && policy.Protection != protectionGSSSeal {
 		return fmt.Errorf("%w: %s", ErrUnsupportedProtection, policy.Protection)
 	}
 	if policy.Revocation != "" && policy.Revocation != "none" && policy.Revocation != "strict" {
@@ -86,6 +86,11 @@ func NewTrust(policy Policy) (*Trust, error) {
 // caller's instance; nil disables diagnostics.
 type Diagnostic func(format string, args ...any)
 
+const (
+	maxAdditionalCABundleBytes = 1 << 20
+	maxAdditionalCACerts       = 256
+)
+
 // NewTrustWithDiagnostics loads a trust snapshot and reports optional host trust warnings.
 func NewTrustWithDiagnostics(policy Policy, diagnostic Diagnostic) (*Trust, error) {
 	if err := ValidatePolicy(policy); err != nil {
@@ -94,7 +99,7 @@ func NewTrustWithDiagnostics(policy Policy, diagnostic Diagnostic) (*Trust, erro
 	var body []byte
 	if policy.CAFile != "" {
 		var err error
-		body, err = fileguard.ReadRegularFile(policy.CAFile, 1<<20)
+		body, err = fileguard.ReadRegularFile(policy.CAFile, maxAdditionalCABundleBytes)
 		if err != nil {
 			return nil, fmt.Errorf("cannot read additional LDAP CA bundle: %w", err)
 		}
@@ -134,7 +139,7 @@ func (t *Trust) loadAdditionalCAs(body []byte) error {
 	if len(body) == 0 {
 		return errors.New("LDAP CA bundle is empty")
 	}
-	if len(body) > 1<<20 {
+	if len(body) > maxAdditionalCABundleBytes {
 		return errors.New("LDAP CA bundle exceeds 1 MiB")
 	}
 	for remaining := bytes.TrimSpace(body); len(remaining) > 0; {
@@ -143,7 +148,7 @@ func (t *Trust) loadAdditionalCAs(body []byte) error {
 			return err
 		}
 		t.additional = append(t.additional, cert)
-		if len(t.additional) > 256 {
+		if len(t.additional) > maxAdditionalCACerts {
 			return errors.New("LDAP CA bundle contains too many certificates")
 		}
 		if isSelfSignedCA(cert) {

@@ -223,8 +223,9 @@ func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, s
 	}
 	var bindings []byte
 	if state != nil {
+		const hostSPNComponents = 2
 		parts := strings.Split(request, "/")
-		if len(parts) != 2 {
+		if len(parts) != hostSPNComponents {
 			return nil, errors.New("SSPI TLS channel binding requires a host service principal")
 		}
 		bindings, err = sspi.ChannelBindings(state, parts[1])

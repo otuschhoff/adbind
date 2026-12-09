@@ -262,11 +262,15 @@ func validateDiagnostics(options *Options) error {
 		}
 		return nil
 	}
+	const (
+		defaultDiagnosticTimeout     = 500 * time.Millisecond
+		defaultDiagnosticMinInterval = 5 * time.Second
+	)
 	if settings.Timeout == 0 {
-		settings.Timeout = 500 * time.Millisecond
+		settings.Timeout = defaultDiagnosticTimeout
 	}
 	if settings.MinInterval == 0 {
-		settings.MinInterval = 5 * time.Second
+		settings.MinInterval = defaultDiagnosticMinInterval
 	}
 	if settings.Timeout < time.Millisecond || settings.Timeout > 2*time.Second ||
 		settings.MinInterval < time.Second || settings.MinInterval > time.Hour {

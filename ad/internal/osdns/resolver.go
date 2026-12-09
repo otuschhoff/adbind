@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	maxBytes   = 1 << 20
-	maxServers = 128
+	maxBytes       = 1 << 20
+	maxServers     = 128
+	defaultDNSPort = 53
 )
 
 func isWindowsDNSPlaceholder(address netip.Addr) bool {
@@ -25,14 +26,9 @@ func isWindowsDNSPlaceholder(address netip.Addr) bool {
 		return false
 	}
 	raw := address.As16()
-	switch raw {
-	case [16]byte{0xfe, 0xc0, 6: 0xff, 7: 0xff, 15: 1},
-		[16]byte{0xfe, 0xc0, 6: 0xff, 7: 0xff, 15: 2},
-		[16]byte{0xfe, 0xc0, 6: 0xff, 7: 0xff, 15: 3}:
-		return true
-	default:
-		return false
-	}
+	return raw == [16]byte{0xfe, 0xc0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 1} ||
+		raw == [16]byte{0xfe, 0xc0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 2} ||
+		raw == [16]byte{0xfe, 0xc0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 3}
 }
 
 // Parse reads bounded resolv.conf data and returns distinct numeric servers in file order.
@@ -79,7 +75,7 @@ func parseNameserver(fields []string) (netip.AddrPort, error) {
 	if err != nil || addr.IsUnspecified() || addr.IsMulticast() {
 		return netip.AddrPort{}, errors.New("OS DNS configuration has an invalid numeric nameserver")
 	}
-	return netip.AddrPortFrom(addr.Unmap(), 53), nil
+	return netip.AddrPortFrom(addr.Unmap(), defaultDNSPort), nil
 }
 
 func readFile(ctx context.Context, path string) ([]netip.AddrPort, error) {

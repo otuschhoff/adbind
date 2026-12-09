@@ -217,12 +217,12 @@ func netlogonName(data []byte, start int, boundaries map[int]bool) (string, int,
 		case size == 0:
 			next = firstNameEnd(next, offset+1)
 			return strings.Join(labels, "."), next, nil
-		case size&0xc0 == 0xc0:
+		case size&dnsCompressionMask == dnsCompressionMask:
 			target, err := compressionTarget(data, offset, boundaries)
 			if err != nil {
 				return "", 0, err
 			}
-			next = firstNameEnd(next, offset+2)
+			next = firstNameEnd(next, offset+dnsCompressionPtrBytes)
 			offset = target
 			continue
 		}
@@ -243,6 +243,13 @@ func netlogonName(data []byte, start int, boundaries map[int]bool) (string, int,
 	return "", 0, errors.New("unterminated name")
 }
 
+const (
+	dnsCompressionMask       = 0xc0
+	dnsCompressionOffsetMask = 0x3f
+	dnsCompressionPtrBytes   = 2
+	dnsCompressionHighShift  = 8
+)
+
 func firstNameEnd(next, candidate int) int {
 	if next < 0 {
 		return candidate
@@ -254,7 +261,7 @@ func compressionTarget(data []byte, offset int, boundaries map[int]bool) (int, e
 	if offset+1 >= len(data) {
 		return 0, errors.New("truncated compression pointer")
 	}
-	target := int(data[offset]&0x3f)<<8 | int(data[offset+1])
+	target := int(data[offset]&dnsCompressionOffsetMask)<<dnsCompressionHighShift | int(data[offset+1])
 	if target < netlogonEXHeaderBytes || target >= offset || !boundaries[target] {
 		return 0, errors.New("compression pointer is not a prior name boundary")
 	}

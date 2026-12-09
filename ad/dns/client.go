@@ -98,7 +98,8 @@ func normalizeOptions(options Options) (Options, error) {
 			return Options{}, fmt.Errorf("%w: numeric limit outside supported bounds", ErrInvalidOptions)
 		}
 	}
-	if options.MaxMessageBytes < 12 {
+	const minDNSHeaderBytes = 12
+	if options.MaxMessageBytes < minDNSHeaderBytes {
 		return Options{}, fmt.Errorf("%w: message limit smaller than DNS header", ErrInvalidOptions)
 	}
 	if err := normalizeSummaryAndTimeouts(&options); err != nil {
@@ -573,8 +574,12 @@ func (client *Client) finishAttempt(
 func (client *Client) backOff(current *operation, target *endpoint, kind dnsmessage.Type, token uint64) {
 	// Callers leave a resolver that served validated addresses usable even
 	// if its other address family is broken.
-	target.failures = min(target.failures+1, 16)
-	delay := min(maxBackoff, initialBackoff<<min(target.failures-1, 5))
+	const (
+		maxEndpointFailures = 16
+		maxBackoffShift     = 5
+	)
+	target.failures = min(target.failures+1, maxEndpointFailures)
+	delay := min(maxBackoff, initialBackoff<<min(target.failures-1, maxBackoffShift))
 	target.next = client.now().Add(delay)
 	if kind == current.hostKind && current.hostFailures != nil {
 		// This lookup may still try the other family after its own failure.

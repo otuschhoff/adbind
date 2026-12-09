@@ -105,7 +105,7 @@ func FindUnique(ctx context.Context, searcher Searcher, base string, selector Se
 			return nil, errors.New("invalid LDAP attribute selector")
 		}
 	}
-	request := ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 0, false, selector.filter, append([]string(nil), attributes...), nil)
+	request := ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, uniqueSearchSizeLimit, 0, false, selector.filter, append([]string(nil), attributes...), nil)
 	entries, err := searcher.Search(ctx, request)
 	if err != nil {
 		// A size-limit or incomplete search is never a confirmed unique result.

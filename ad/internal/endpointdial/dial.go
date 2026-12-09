@@ -65,8 +65,9 @@ func Dial(
 		jobs <- target
 	}
 	close(jobs)
+	const maxConcurrentDials = 2
 	var workers sync.WaitGroup
-	for range min(len(addresses), 2) {
+	for range min(len(addresses), maxConcurrentDials) {
 		workers.Go(func() {
 			dialAddresses(work, network, jobs, results, dial)
 		})

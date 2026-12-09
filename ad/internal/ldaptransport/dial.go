@@ -19,6 +19,14 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+const (
+	schemeLDAP         = "ldap"
+	schemeLDAPS        = "ldaps"
+	protectionTLS      = "tls"
+	protectionGSSSeal  = "gss_seal"
+	defaultDialTimeout = 2 * time.Second
+)
+
 // Dialer opens a socket to the selected LDAP endpoint.
 type Dialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
@@ -27,7 +35,7 @@ type Dialer interface {
 // Endpoint validates an LDAP or LDAPS endpoint without opening a connection.
 func Endpoint(server string) (*url.URL, error) {
 	endpoint, err := url.Parse(server)
-	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") || (endpoint.Scheme != "ldap" && endpoint.Scheme != "ldaps") {
+	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || (endpoint.Path != "" && endpoint.Path != "/") || (endpoint.Scheme != schemeLDAP && endpoint.Scheme != schemeLDAPS) {
 		return nil, errors.New("LDAP endpoint must be an ldap/ldaps URL with only host and port")
 	}
 	if port := endpoint.Port(); port != "" {
@@ -158,9 +166,9 @@ func dialProtection(endpoint *url.URL, trust *tls.Config, bind *SealedBind, mach
 			return nil, err
 		}
 	}
-	useTLS := bind == nil && (machine == nil || machine.Protection == "tls")
+	useTLS := bind == nil && (machine == nil || machine.Protection == protectionTLS)
 	if !useTLS {
-		if endpoint.Scheme != "ldap" {
+		if endpoint.Scheme != schemeLDAP {
 			return nil, &ProtectionError{Host: host, Err: errors.New("GSS-only LDAP requires ldap://; select tls for ldaps://")}
 		}
 		return nil, nil
@@ -176,7 +184,7 @@ func EndpointAddress(endpoint *url.URL) string {
 	port := endpoint.Port()
 	if port == "" {
 		port = "389"
-		if endpoint.Scheme == "ldaps" {
+		if endpoint.Scheme == schemeLDAPS {
 			port = "636"
 		}
 	}
@@ -188,9 +196,9 @@ func openSocket(ctx context.Context, address string, dialer Dialer, options Opti
 		dialer = options.DefaultDialer
 	}
 	if dialer == nil {
-		dialer = &net.Dialer{Timeout: 2 * time.Second}
+		dialer = &net.Dialer{Timeout: defaultDialTimeout}
 	}
-	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	dialCtx, cancel := context.WithTimeout(ctx, defaultDialTimeout)
 	defer cancel()
 	raw, err := dialObserved(dialCtx, address, dialer, options.Hooks)
 	if err != nil {
@@ -206,7 +214,7 @@ func dialObserved(ctx context.Context, address string, dialer Dialer, hooks obse
 		return observed.DialObserved(ctx, "tcp", address, hooks) //nolint:wrapcheck // The caller classifies all socket dial errors.
 	}
 	work, finish := hooks.StartAttempt(ctx, observe.ConnectionTrace,
-		observe.ExchangeEvent{Protocol: "ldap", Request: "connect", Server: address, Transport: "tcp"})
+		observe.ExchangeEvent{Protocol: schemeLDAP, Request: "connect", Server: address, Transport: "tcp"})
 	raw, err := dialer.DialContext(work, "tcp", address)
 	peer := ""
 	if raw != nil && raw.RemoteAddr() != nil {
@@ -222,7 +230,7 @@ func prepareSocket(ctx context.Context, raw net.Conn, options Options) error {
 			return err
 		}
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(defaultDialTimeout)
 	if total, ok := ctx.Deadline(); ok {
 		if options.OperationTimeout > 0 || total.Before(deadline) {
 			deadline = total
@@ -277,7 +285,7 @@ func (layers *dialLayers) protect(ctx context.Context, scheme string, trust *tls
 }
 
 func (layers *dialLayers) secureTLS(ctx context.Context, scheme string, trust *tls.Config) (tls.ConnectionState, error) {
-	if scheme == "ldap" {
+	if scheme == schemeLDAP {
 		startCtx, finish := layers.hooks.StartOperation(ctx, "ldap_start_tls")
 		err := negotiateStartTLS(handshakeObservation(startCtx, layers.conn, layers.hooks, layers.address))
 		finish(ObserveError(err))
@@ -337,7 +345,7 @@ func startLDAP(bounded net.Conn, useTLS, proxy, administrative bool, options Opt
 	conn.Start()
 	timeout := options.OperationTimeout
 	if timeout == 0 {
-		timeout = 2 * time.Second
+		timeout = defaultDialTimeout
 	}
 	conn.SetTimeout(timeout)
 	return conn

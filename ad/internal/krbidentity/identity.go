@@ -16,7 +16,8 @@ func Normalize(principal, realm string) (string, string, error) {
 			return "", "", err
 		}
 	}
-	if len(realm) > 254 {
+	const maxRealmLength = 254
+	if len(realm) > maxRealmLength {
 		return "", "", errors.New("invalid Kerberos realm")
 	}
 	for _, character := range realm {

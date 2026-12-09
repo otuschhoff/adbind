@@ -115,6 +115,20 @@ func (c *Initiator) startContext(target string, options []int) ([]byte, error) {
 	return output, nil
 }
 
+const (
+	nanosPerMicrosecond      = 1000
+	maxContextTokenBytes     = 1 << 20
+	saslLayerMask            = byte(7)
+	saslLayerConfidentiality = byte(4)
+	saslLayerNone            = byte(1)
+	saslSizeHighShift        = 16
+	saslSizeMidShift         = 8
+	saslByteMask             = 255
+	cfxFlagSealed            = byte(2)
+	cfxFlagAcceptorSubkey    = byte(4)
+	cfxUnsealedFlagsMask     = byte(5)
+)
+
 // The vendor SPNEGO constructor does not apply the client's KDC offset.
 func (c *Initiator) adjustAPRequestTime(token *spnego.KRB5Token) error {
 	offset := c.krbClient.KDCTimeOffset()
@@ -124,7 +138,7 @@ func (c *Initiator) adjustAPRequestTime(token *spnego.KRB5Token) error {
 	auth := token.APReq.Authenticator
 	adjusted := auth.CTime.Add(time.Duration(auth.Cusec)*time.Microsecond + offset)
 	auth.CTime = adjusted.Truncate(time.Second)
-	auth.Cusec = adjusted.Nanosecond() / 1000
+	auth.Cusec = adjusted.Nanosecond() / nanosPerMicrosecond
 	request, err := messages.NewAPReq(c.ticket, c.ekey, auth)
 	if err != nil {
 		return errors.New("GSSAPI: clock-adjusted AP-REQ construction failed")
@@ -136,7 +150,7 @@ func (c *Initiator) adjustAPRequestTime(token *spnego.KRB5Token) error {
 }
 
 func (c *Initiator) acceptContextReply(input []byte) error {
-	if c.state != gssAwaitReply || len(input) == 0 || len(input) > (1<<20) {
+	if c.state != gssAwaitReply || len(input) == 0 || len(input) > maxContextTokenBytes {
 		return errors.New("GSSAPI: unexpected context token")
 	}
 	var token spnego.KRB5Token
@@ -183,7 +197,7 @@ func (c *Initiator) NegotiateSaslAuth(input []byte, authzid string) ([]byte, err
 }
 
 func (c *Initiator) saslResponse(input []byte, authzid string) ([]byte, error) {
-	if c.state != gssEstablished || len(input) > (1<<20) || len(authzid) > 1024 || strings.ContainsRune(authzid, 0) {
+	if c.state != gssEstablished || len(input) > maxContextTokenBytes || len(authzid) > 1024 || strings.ContainsRune(authzid, 0) {
 		return nil, errors.New("GSSAPI: unexpected SASL negotiation")
 	}
 	var token krb5gssapi.WrapToken
@@ -218,22 +232,22 @@ func (c *Initiator) saslResponse(input []byte, authzid string) ([]byte, error) {
 }
 
 func (c *Initiator) selectSASLLayer(offer []byte) ([]byte, error) {
-	layer := byte(1)
+	layer := saslLayerNone
 	if c.confidential {
-		layer = 4
+		layer = saslLayerConfidentiality
 	}
-	if len(offer) != 4 || offer[0]&layer == 0 || offer[0]&^byte(7) != 0 {
+	if len(offer) != 4 || offer[0]&layer == 0 || offer[0]&^saslLayerMask != 0 {
 		return nil, errors.New("GSSAPI: no supported SASL security layer")
 	}
 	selection := []byte{layer, 0, 0, 0}
 	if !c.confidential {
 		return selection, nil
 	}
-	c.sendLimit = min(int(offer[1])<<16|int(offer[2])<<8|int(offer[3]), MaxSASLToken)
+	c.sendLimit = min(int(offer[1])<<saslSizeHighShift|int(offer[2])<<saslSizeMidShift|int(offer[3]), MaxSASLToken)
 	if c.sendLimit <= sealedOverhead {
 		return nil, errors.New("GSSAPI: server SASL receive limit cannot carry a sealed message")
 	}
-	selection[1], selection[2], selection[3] = byte(MaxSASLToken>>16), byte((MaxSASLToken>>8)&255), byte(MaxSASLToken&255)
+	selection[1], selection[2], selection[3] = byte(MaxSASLToken>>saslSizeHighShift), byte((MaxSASLToken>>saslSizeMidShift)&saslByteMask), byte(MaxSASLToken&saslByteMask)
 	return selection, nil
 }
 
@@ -292,7 +306,7 @@ func splitTarget(target string) (string, string) {
 }
 
 func unmarshalWrapToken(token *krb5gssapi.WrapToken, input []byte, acceptor bool) error {
-	if len(input) < krb5gssapi.HdrLen || input[2]&^byte(5) != 0 {
+	if len(input) < krb5gssapi.HdrLen || input[2]&^cfxUnsealedFlagsMask != 0 {
 		return errors.New("invalid unsealed wrap token")
 	}
 	encoded := append([]byte(nil), input...)

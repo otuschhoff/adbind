@@ -120,10 +120,17 @@ func hasWhitespace(value string) bool {
 	return strings.IndexFunc(value, unicode.IsSpace) >= 0
 }
 
+const (
+	etypeAES128SHA1   = 17
+	etypeAES256SHA1   = 18
+	etypeAES128SHA256 = 19
+	etypeAES256SHA384 = 20
+)
+
 // UsableKey reports whether the entry uses an allowed AES enctype with its exact key length.
 func UsableKey(entry EntryMetadata) bool {
 	switch entry.Enctype {
-	case 17, 18, 19, 20:
+	case etypeAES128SHA1, etypeAES256SHA1, etypeAES128SHA256, etypeAES256SHA384:
 	default:
 		return false
 	}

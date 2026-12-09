@@ -151,6 +151,8 @@ type Entry struct {
 	Attributes []Attribute
 }
 
+const protectionTLS = "tls"
+
 // New validates options without dialing or acquiring credentials.
 func New(options Options) (*Client, error) {
 	endpoint, err := transport.Endpoint(options.Endpoint)
@@ -158,7 +160,7 @@ func New(options Options) (*Client, error) {
 		return nil, err //nolint:wrapcheck // Preserve endpoint validation errors.
 	}
 	if options.Protection == "" {
-		options.Protection = "tls"
+		options.Protection = protectionTLS
 	}
 	if err = validateProtection(options, endpoint); err != nil {
 		return nil, err
@@ -184,7 +186,7 @@ func validateProtection(options Options, endpoint *url.URL) error {
 	if err := transport.ValidatePolicy(transport.Policy{Protection: options.Protection}); err != nil {
 		return err //nolint:wrapcheck // Preserve the original policy error.
 	}
-	if options.Protection == "tls" && options.Trust == nil {
+	if options.Protection == protectionTLS && options.Trust == nil {
 		return errors.New("verified TLS trust snapshot required")
 	}
 	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
@@ -445,7 +447,7 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 func (client *Client) dial(ctx context.Context) error {
 	var trust *tls.Config
 	var err error
-	if client.options.Protection == "tls" {
+	if client.options.Protection == protectionTLS {
 		trust, err = client.options.Trust.TLSConfig(client.host)
 		if err != nil {
 			return err //nolint:wrapcheck // Preserve the original TLS trust error.

@@ -58,8 +58,9 @@ func normalizeADOptions(options *ADOptions) error {
 		return err //nolint:wrapcheck // Preserve the read-profile validation error unchanged.
 	}
 	options.ReadProfile = profile
+	const maxDefaultDNSTimeout = 30 * time.Second
 	if options.DNS.DNS.Timeout == 0 {
-		options.DNS.DNS.Timeout = min(profile.OperationTimeout, 30*time.Second)
+		options.DNS.DNS.Timeout = min(profile.OperationTimeout, maxDefaultDNSTimeout)
 	}
 	summaryCount := 0
 	for _, set := range []bool{

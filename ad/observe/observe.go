@@ -174,7 +174,8 @@ func (hooks Hooks) SecurityContextCompleted(ctx context.Context, event SecurityC
 		event.Reason = Reason(err)
 	}
 	if hooks.Logger != nil {
-		args := make([]any, 0, 16)
+		const maxSecurityContextLogArgs = 16
+		args := make([]any, 0, maxSecurityContextLogArgs)
 		args = append(args,
 			"target_spn", event.TargetSPN,
 			"tls_channel_binding", event.TLSChannelBinding,

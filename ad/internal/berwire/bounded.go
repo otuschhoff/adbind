@@ -6,8 +6,18 @@ import (
 	"io"
 )
 
-// SnapshotLimit is the largest accepted complete snapshot in bytes.
-const SnapshotLimit = 1 << 20
+const (
+	// SnapshotLimit is the largest accepted complete snapshot in bytes.
+	SnapshotLimit = 1 << 20
+
+	defaultMaxBERNodes = 8192
+	maxBERDepth        = 8
+	berMinHeaderBytes  = 2
+	berLengthMask      = 127
+	berLongLengthBit   = 128
+	berMaxLengthWidth  = 4
+	berOctetBits       = 8
+)
 
 // Validate bounds a complete BER snapshot, including concatenated messages.
 func Validate(frame []byte) error {
@@ -19,7 +29,7 @@ func Validate(frame []byte) error {
 
 // Bounded validates a BER body, permitting an empty body.
 func Bounded(body []byte) error {
-	return BoundedWithLimit(body, 8192)
+	return BoundedWithLimit(body, defaultMaxBERNodes)
 }
 
 // BoundedWithLimit validates a BER body with a caller-selected node budget.
@@ -33,7 +43,7 @@ func BoundedWithLimit(body []byte, maxNodes int) error {
 			stack = stack[:index]
 			continue
 		}
-		if len(input) < 2 || input[0]&31 == 31 {
+		if len(input) < berMinHeaderBytes || input[0]&31 == 31 {
 			return errors.New("invalid bounded upstream BER tag")
 		}
 		nodes++
@@ -46,7 +56,7 @@ func BoundedWithLimit(body []byte, maxNodes int) error {
 		}
 		stack[index] = input[end:]
 		if input[0]&32 != 0 {
-			if len(stack) >= 8 {
+			if len(stack) >= maxBERDepth {
 				return errors.New("upstream LDAP BER nesting exceeds eight")
 			}
 			stack = append(stack, input[header:end])
@@ -57,15 +67,15 @@ func BoundedWithLimit(body []byte, maxNodes int) error {
 
 // elementBounds requires the caller to have checked the two-byte minimum.
 func elementBounds(input []byte) (int, int, error) {
-	header, length := 2, int64(input[1])
-	if input[1]&128 != 0 {
-		width := int(input[1] & 127)
-		if width == 0 || width > 4 || len(input) < 2+width {
+	header, length := berMinHeaderBytes, int64(input[1])
+	if input[1]&berLongLengthBit != 0 {
+		width := int(input[1] & berLengthMask)
+		if width == 0 || width > berMaxLengthWidth || len(input) < berMinHeaderBytes+width {
 			return 0, 0, errors.New("invalid bounded upstream BER length")
 		}
-		header, length = 2+width, 0
-		for _, octet := range input[2:header] {
-			length = length<<8 | int64(octet)
+		header, length = berMinHeaderBytes+width, 0
+		for _, octet := range input[berMinHeaderBytes:header] {
+			length = length<<berOctetBits | int64(octet)
 		}
 	}
 	if length > int64(len(input)-header) {

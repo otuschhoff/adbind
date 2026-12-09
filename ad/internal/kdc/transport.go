@@ -76,15 +76,22 @@ func ReadFrame(reader io.Reader) ([]byte, error) {
 	return payload, nil
 }
 
+const (
+	tcpFrameLengthBytes = 4
+	maxUDPPacketBytes   = 65535
+	maxRaceWorkers      = 4
+	maxProxyOverhead    = 4096
+)
+
 // WriteFrame writes one bounded Kerberos TCP frame in a single write.
 func WriteFrame(writer io.Writer, payload []byte) error {
 	size := len(payload)
 	if size == 0 || size > MaxFrame {
 		return errors.New("empty kerberos payload")
 	}
-	frame := make([]byte, 4+size)
-	binary.BigEndian.PutUint32(frame[:4], uint32(size))
-	copy(frame[4:], payload)
+	frame := make([]byte, tcpFrameLengthBytes+size)
+	binary.BigEndian.PutUint32(frame[:tcpFrameLengthBytes], uint32(size))
+	copy(frame[tcpFrameLengthBytes:], payload)
 	n, err := writer.Write(frame)
 	if err == nil && n != len(frame) {
 		err = io.ErrShortWrite
@@ -156,7 +163,7 @@ func exchange(ctx context.Context, payload []byte, candidate, transport string, 
 	if n != len(payload) {
 		return nil, io.ErrShortWrite
 	}
-	buffer := make([]byte, 65535)
+	buffer := make([]byte, maxUDPPacketBytes)
 	n, err = conn.Read(buffer)
 	return buffer[:n], err //nolint:wrapcheck // Preserve partial data and the original socket read error.
 }
@@ -199,7 +206,7 @@ func (r candidateRace) run(ctx context.Context, candidates []string) ([]byte, er
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
-	for range min(len(candidates), 4) {
+	for range min(len(candidates), maxRaceWorkers) {
 		workers.Go(func() { r.work(ctx, jobs, results) })
 	}
 	return r.selectReply(ctx, results, len(candidates))
@@ -305,11 +312,11 @@ func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(co
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the context sentinel.
 	}
-	encoded, err := io.ReadAll(io.LimitReader(request.Body, MaxFrame+4097))
+	encoded, err := io.ReadAll(io.LimitReader(request.Body, MaxFrame+maxProxyOverhead+1))
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the request body's reader error.
 	}
-	if len(encoded) > MaxFrame+4096 {
+	if len(encoded) > MaxFrame+maxProxyOverhead {
 		return nil, errors.New("oversized KDC proxy message")
 	}
 	var message types.KDCProxyMessage

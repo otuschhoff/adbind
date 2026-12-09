@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	machineClassAttribute = "objectClass"
+	machineClassAttribute = schema.AttrObjectClass
 	maxMachineDNBytes     = 2048
 	maxMachineSAMBytes    = 1024
 )
@@ -80,9 +80,14 @@ func ReadMachineAccount(ctx context.Context, searcher Searcher, base, sam string
 	return account, err
 }
 
+const (
+	uniqueSearchSizeLimit = 2
+	maxUint32DecimalLen   = 10
+)
+
 func machineAccountRequest(base, sam string) *ldap.SearchRequest {
 	return ldap.NewSearchRequest(
-		base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 0, false,
+		base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, uniqueSearchSizeLimit, 0, false,
 		"(&(objectClass=computer)("+schema.AttrSAMAccountName+"="+ldap.EscapeFilter(sam)+"))",
 		[]string{
 			machineClassAttribute, schema.AttrObjectGUID, schema.AttrObjectSID,
@@ -145,7 +150,7 @@ func projectMachineAccount(entry *adldap.Entry) (MachineAccount, error) {
 	if err != nil {
 		return MachineAccount{}, err
 	}
-	if len(uac) > 10 {
+	if len(uac) > maxUint32DecimalLen {
 		return MachineAccount{}, fmt.Errorf("%s: %w", schema.AttrUserAccountControl, ErrMalformed)
 	}
 	flags, err := strconv.ParseUint(string(uac), 10, 32)

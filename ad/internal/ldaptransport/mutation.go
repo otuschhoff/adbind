@@ -42,16 +42,22 @@ func (tracker *MutationTracker) Begin(request, response ber.Tag, controls map[st
 	tracker.sent.Store(false)
 }
 
+const (
+	mutationBaseResponseNodes   = 8
+	mutationNodesPerControl     = 4
+	mutationResultWithReferrals = 4
+)
+
 func (tracker *MutationTracker) responseNodes(nodes int) int {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
 	if tracker.response == 0 {
 		return nodes
 	}
-	if len(tracker.controls) > (math.MaxInt-8)/4 {
+	if len(tracker.controls) > (math.MaxInt-mutationBaseResponseNodes)/mutationNodesPerControl {
 		return math.MaxInt
 	}
-	return max(nodes, 8+4*len(tracker.controls))
+	return max(nodes, mutationBaseResponseNodes+mutationNodesPerControl*len(tracker.controls))
 }
 
 // Finish joins the pending write and returns the observed mutation outcome.
@@ -160,7 +166,7 @@ func (tracker *MutationTracker) responseShape(frame []byte) (bool, error) {
 	if !validMutationReferral(op, code) {
 		return true, ErrProxyProtocol
 	}
-	if len(packet.Children) == 3 {
+	if len(packet.Children) == ldapEnvelopeWithCtrl {
 		if controlsErr := tracker.validateControls(packet.Children[2]); controlsErr != nil {
 			return true, controlsErr
 		}
@@ -172,15 +178,15 @@ func (tracker *MutationTracker) responseShape(frame []byte) (bool, error) {
 }
 
 func validMutationReferral(op *ber.Packet, code uint16) bool {
-	if len(op.Children) == 3 {
+	if len(op.Children) == ldapResultFields {
 		return true
 	}
-	if len(op.Children) != 4 || code != ldap.LDAPResultReferral {
+	if len(op.Children) != mutationResultWithReferrals || code != ldap.LDAPResultReferral {
 		return false
 	}
 	referrals := op.Children[3]
 	return referrals.ClassType == ber.ClassContext && referrals.TagType == ber.TypeConstructed &&
-		referrals.Tag == 3 && len(referrals.Children) > 0 && allLDAPOctets(referrals.Children)
+		referrals.Tag == berTagReferral && len(referrals.Children) > 0 && allLDAPOctets(referrals.Children)
 }
 
 func (tracker *MutationTracker) validateControls(controls *ber.Packet) error {

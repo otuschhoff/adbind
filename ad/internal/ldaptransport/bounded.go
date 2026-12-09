@@ -141,7 +141,7 @@ func boundedResponseShape(frame []byte, administrative bool) error {
 	if !validBoundedResponseOp(op, administrative) {
 		return invalid
 	}
-	if len(packet.Children) == 2 {
+	if len(packet.Children) == ldapEnvelopeNoCtrl {
 		return nil
 	}
 	if op.Tag != ldap.ApplicationSearchResultDone {
@@ -205,6 +205,8 @@ func boundedPagingReceipt(controls *ber.Packet, invalid error) error {
 	return boundedPagingValue(control.Children[len(control.Children)-1], invalid, malformed)
 }
 
+const maxPagingCookieBytes = 4096
+
 func boundedPagingValue(value *ber.Packet, invalid, malformed error) error {
 	if !ldapOctet(value) || len(value.ByteValue) > 8192 || boundedBER(value.ByteValue) != nil {
 		return malformed
@@ -214,7 +216,7 @@ func boundedPagingValue(value *ber.Packet, invalid, malformed error) error {
 		page.Children[0].Tag != ber.TagInteger || page.Children[0].TagType != ber.TypePrimitive || !ldapOctet(page.Children[1]) {
 		return malformed
 	}
-	if len(page.Children[1].ByteValue) > 4096 {
+	if len(page.Children[1].ByteValue) > maxPagingCookieBytes {
 		return fmt.Errorf("%w: oversized paging cookie", invalid)
 	}
 	if estimate, ok := page.Children[0].Value.(int64); !ok || estimate < 0 || estimate > 0x7fffffff || page.Children[0].ClassType != ber.ClassUniversal {

@@ -76,8 +76,9 @@ func combineRecord(previous *Endpoint, endpoint Endpoint) error {
 	case endpoint.Priority < previous.Priority:
 		*previous = endpoint
 	case endpoint.Priority == previous.Priority:
+		const maxSRVWeight = 65535
 		weight := uint32(previous.Weight) + uint32(endpoint.Weight)
-		if weight > 65535 {
+		if weight > maxSRVWeight {
 			return fmt.Errorf("%w: aggregated SRV weight exceeds uint16", ErrCapacity)
 		}
 		previous.Weight = uint16(weight)

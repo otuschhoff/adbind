@@ -29,7 +29,8 @@ func Question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 	if !strings.HasSuffix(name, ".") {
 		name += "."
 	}
-	if len(name) > 254 {
+	const maxDNSQueryNameLen = 254
+	if len(name) > maxDNSQueryNameLen {
 		return dnsmessage.Question{}, fmt.Errorf("%w: oversized query name", ErrInvalidOptions)
 	}
 	if err := validateQueryLabels(name); err != nil {

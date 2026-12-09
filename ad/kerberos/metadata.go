@@ -155,6 +155,14 @@ func unavailableMetadata(reason MetadataReason) TicketMetadata {
 	}
 }
 
+const (
+	bitsPerByte   = 8
+	keyBitsDES    = 64
+	keyBitsRC4    = 128
+	keyBits3DES   = 192
+	keyBitsAES256 = 256
+)
+
 func enctypeMetadata(id int32, provenance MetadataProvenance) EnctypeMetadata {
 	result := unavailableEnctype(MetadataUnknownEnctype)
 	result.ID = available(id, provenance)
@@ -163,17 +171,17 @@ func enctypeMetadata(id int32, provenance MetadataProvenance) EnctypeMetadata {
 		result.NominalKeyBits = unavailable[int](MetadataUnknownKeySize)
 	}
 	if kind, err := crypto.GetEtype(id); err == nil {
-		result.NominalKeyBits = available(kind.GetKeyByteSize()*8, MetadataEnctypeRegistry)
+		result.NominalKeyBits = available(kind.GetKeyByteSize()*bitsPerByte, MetadataEnctypeRegistry)
 	} else {
 		switch id {
 		case etypeID.DES_CBC_CRC, etypeID.DES_CBC_MD4, etypeID.DES_CBC_MD5, etypeID.DES_CBC_RAW, etypeID.DES_HMAC_SHA1:
-			result.NominalKeyBits = available(64, MetadataEnctypeRegistry)
+			result.NominalKeyBits = available(keyBitsDES, MetadataEnctypeRegistry)
 		case etypeID.DES3_CBC_MD5, etypeID.DES3_CBC_RAW, etypeID.DES3_CBC_SHA1:
-			result.NominalKeyBits = available(192, MetadataEnctypeRegistry)
+			result.NominalKeyBits = available(keyBits3DES, MetadataEnctypeRegistry)
 		case etypeID.RC4_HMAC_EXP, etypeID.CAMELLIA128_CTS_CMAC:
-			result.NominalKeyBits = available(128, MetadataEnctypeRegistry)
+			result.NominalKeyBits = available(keyBitsRC4, MetadataEnctypeRegistry)
 		case etypeID.CAMELLIA256_CTS_CMAC:
-			result.NominalKeyBits = available(256, MetadataEnctypeRegistry)
+			result.NominalKeyBits = available(keyBitsAES256, MetadataEnctypeRegistry)
 		}
 	}
 	return result
