@@ -57,6 +57,10 @@ const (
 
 // CCacheResolutionSource identifies which configuration source was inspected
 // when resolving a Linux FILE credential cache path.
+// CCacheSourceDefault indicates the MIT Kerberos Linux fallback
+// (/tmp/krb5cc_<euid>) used when override and KRB5CCNAME are unset and
+// krb5.conf either omits default_ccache_name or the default /etc/krb5.conf
+// does not exist.
 type CCacheResolutionSource string
 
 // Configuration sources inspected by ResolveFileCCacheDetailed.
@@ -65,6 +69,7 @@ const (
 	CCacheSourceOverride   CCacheResolutionSource = "override"
 	CCacheSourceKRB5CCNAME CCacheResolutionSource = "KRB5CCNAME"
 	CCacheSourceKRB5Config CCacheResolutionSource = "KRB5_CONFIG"
+	CCacheSourceDefault    CCacheResolutionSource = "default"
 )
 
 // CCacheResolution reports the inspected source, resolved FILE path (when
@@ -85,16 +90,21 @@ func absoluteFileCache(name string) (string, error) {
 }
 
 // ResolveFileCCache returns an absolute Linux FILE cache path without opening
-// the cache. It selects a nonempty override, then nonempty KRB5CCNAME, then a
-// configured default. Use the result as Options.CCache or with SaveTGT.
+// or creating the cache. It selects a nonempty override, then nonempty
+// KRB5CCNAME, then a configured default_ccache_name in krb5.conf, and finally
+// falls back to the standard MIT Kerberos default (/tmp/krb5cc_<euid>) when
+// krb5.conf is valid without default_ccache_name or when KRB5_CONFIG is unset
+// and /etc/krb5.conf does not exist. Explicit invalid/unsupported sources fail
+// closed without falling back. Use the result as Options.CCache or with SaveTGT.
 func ResolveFileCCache(override string) (string, error) {
 	res, err := resolveFileCCacheDetailed(override)
 	return res.Path, err
 }
 
 // ResolveFileCCacheDetailed resolves an absolute Linux FILE cache path without
-// opening the cache, reporting which source was inspected and a redacted
-// failure reason when resolution fails.
+// opening or creating the cache, reporting which source was inspected
+// (including CCacheSourceDefault for the /tmp/krb5cc_<euid> fallback) and a
+// redacted failure reason when resolution fails.
 func ResolveFileCCacheDetailed(override string) (CCacheResolution, error) {
 	return resolveFileCCacheDetailed(override)
 }

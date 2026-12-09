@@ -1,12 +1,9 @@
 package kerberos
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,180 +11,100 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/otuschhoff/adbind/ad/observe"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/credentials"
 )
 
 const fileCCacheSupported = true
 
 func resolveFileCCacheDetailed(override string) (CCacheResolution, error) {
-	if override != "" {
-		path, reason, err := classifyCCacheName(override)
-		return CCacheResolution{Source: CCacheSourceOverride, Path: path, Reason: reason}, err
-	}
-	if name := os.Getenv("KRB5CCNAME"); name != "" {
-		path, reason, err := classifyCCacheName(name)
-		return CCacheResolution{Source: CCacheSourceKRB5CCNAME, Path: path, Reason: reason}, err
-	}
-	return resolveConfiguredFileCCache()
+	return resolveFileCCacheWithDefaultProfile(override, "/etc/krb5.conf")
 }
 
-func resolveConfiguredFileCCache() (CCacheResolution, error) {
-	profile := os.Getenv("KRB5_CONFIG")
-	if profile == "" {
-		profile = "/etc/krb5.conf"
-	}
-	if !filepath.IsAbs(profile) || strings.ContainsRune(profile, ':') {
-		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "krb5_conf_invalid_path"}, ErrCCacheDestination
-	}
-	name, reason, err := configuredFileCCache(profile)
-	if err != nil {
-		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: reason}, err
-	}
-	if strings.Contains(name, "%{username}") {
-		// The backend replaces an unavailable username with an empty string.
-		// Do not treat that as a successfully resolved profile.
-		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "unexpanded_username_token"}, ErrCCacheDestination
-	}
-	if scheme, unsupported := unsupportedCCacheScheme(name); unsupported {
-		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "unsupported_scheme:" + scheme}, ErrCCacheDestination
-	}
-	if strings.HasPrefix(name, "/") {
-		name = "FILE:" + name
-	}
-	resolved, err := credentials.ResolveCCacheName(name)
-	if err != nil {
-		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "token_expansion_failed"}, ErrCCacheDestination
-	}
-	path, reason, err := classifyCCacheName(resolved)
-	return CCacheResolution{Source: CCacheSourceKRB5Config, Path: path, Reason: reason}, err
-}
-
-func classifyCCacheName(name string) (string, string, error) {
-	if scheme, unsupported := unsupportedCCacheScheme(name); unsupported {
-		return "", "unsupported_scheme:" + scheme, ErrCCacheDestination
-	}
-	trimmed := strings.TrimPrefix(name, "FILE:")
-	if !filepath.IsAbs(trimmed) {
-		return "", "relative_path", ErrCCacheDestination
-	}
-	path, err := absoluteFileCache(name)
-	if err != nil {
-		return "", "invalid_path", err
-	}
-	return path, "", nil
-}
-
-func unsupportedCCacheScheme(name string) (string, bool) {
-	if strings.HasPrefix(name, "/") {
-		return "", false
-	}
-	scheme, _, hasColon := strings.Cut(name, ":")
-	if !hasColon || scheme == "FILE" {
-		return "", false
-	}
-	if !isCCacheSchemeToken(scheme) {
-		return "", false
-	}
-	return strings.ToUpper(scheme), true
-}
-
-func isCCacheSchemeToken(value string) bool {
-	if value == "" || len(value) > 16 {
-		return false
-	}
-	for i := range len(value) {
-		ch := value[i]
-		isLetter := (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
-		isDigit := ch >= '0' && ch <= '9'
-		if i == 0 && !isLetter {
-			return false
-		}
-		if !isLetter && !isDigit && ch != '_' && ch != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-func configuredFileCCache(profile string) (string, string, error) {
-	const maxProfileBytes = 1 << 20
-	f, err := os.OpenFile(profile, os.O_RDONLY|unix.O_NONBLOCK, 0) // #nosec G304 G703 -- Caller-selected absolute Kerberos profile, not a path under a fixed root.
-	if err != nil {
-		return "", "krb5_conf_unreadable", ErrCCacheDestination
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return "", "krb5_conf_unreadable", ErrCCacheDestination
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxProfileBytes+1))
-	if err != nil || len(data) > maxProfileBytes {
-		return "", "krb5_conf_unreadable", ErrCCacheDestination
-	}
-	// The backend seeds a built-in FILE name and ignores top-level includes.
-	// Require an explicit setting in a standalone profile before accepting it.
-	value, reason := explicitDefaultCCache(data)
-	if reason != "" {
-		return "", reason, ErrCCacheDestination
-	}
-	cfg, err := krbconfig.NewFromReader(bytes.NewReader(data))
-	if err != nil || cfg.LibDefaults.DefaultCCacheName != value {
-		return "", "krb5_conf_invalid", ErrCCacheDestination
-	}
-	return value, "", nil
-}
-
-func explicitDefaultCCache(data []byte) (string, string) {
-	var value string
-	inDefaults := false
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		setting, nextDefaults, reason := parseDefaultCCacheLine(scanner.Text(), inDefaults)
-		inDefaults = nextDefaults
-		if reason != "" {
-			return "", reason
-		}
-		if setting != "" {
-			if value != "" {
-				return "", "krb5_conf_invalid"
+func resolveFileCCacheWithDefaultProfile(override, defaultProfile string) (CCacheResolution, error) {
+	if override == "" && os.Getenv("KRB5CCNAME") == "" {
+		if envCfg := os.Getenv("KRB5_CONFIG"); envCfg != "" {
+			for p := range strings.SplitSeq(envCfg, string(os.PathListSeparator)) {
+				if p == "" || !filepath.IsAbs(p) {
+					return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "krb5_conf_invalid_path"}, ErrCCacheDestination
+				}
 			}
-			value = setting
 		}
 	}
-	if scanner.Err() != nil {
-		return "", "krb5_conf_unreadable"
+	res, err := credentials.ResolveDefaultCCache(
+		credentials.WithCCacheOverride(override),
+		credentials.WithDefaultConfigPath(defaultProfile),
+	)
+	if err != nil {
+		return mapCCacheResolutionError(err), ErrCCacheDestination
 	}
-	if value == "" {
-		return "", "krb5_conf_unset"
+	source := mapCCacheSource(res.Source)
+	path, pathErr := absoluteFileCache(res.Path)
+	if pathErr != nil {
+		return CCacheResolution{Source: source, Reason: "invalid_path"}, ErrCCacheDestination
 	}
-	return value, ""
+	return CCacheResolution{Source: source, Path: path}, nil
 }
 
-func parseDefaultCCacheLine(raw string, inDefaults bool) (string, bool, string) {
-	line, _, _ := strings.Cut(raw, "#")
-	line, _, _ = strings.Cut(line, ";")
-	line = strings.TrimSpace(line)
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return "", inDefaults, ""
+func mapCCacheSource(source credentials.CCacheSource) CCacheResolutionSource {
+	switch source {
+	case credentials.CCacheSourceOverride:
+		return CCacheSourceOverride
+	case credentials.CCacheSourceEnv:
+		return CCacheSourceKRB5CCNAME
+	case credentials.CCacheSourceConfig:
+		return CCacheSourceKRB5Config
+	case credentials.CCacheSourceDefault:
+		return CCacheSourceDefault
+	default:
+		return CCacheSourceNone
 	}
-	switch fields[0] {
-	case "include", "includedir", "module":
-		return "", inDefaults, "krb5_conf_includes_unsupported"
+}
+
+func mapCCacheResolutionError(err error) CCacheResolution {
+	if schemeErr, ok := errors.AsType[*credentials.UnsupportedCCacheSchemeError](err); ok {
+		return CCacheResolution{
+			Source: mapCCacheSource(schemeErr.Source),
+			Reason: "unsupported_scheme:" + schemeErr.Scheme,
+		}
 	}
-	if strings.HasPrefix(line, "[") {
-		return "", line == "[libdefaults]", ""
+	if pathErr, ok := errors.AsType[*credentials.InvalidCCachePathError](err); ok {
+		reason := "invalid_path"
+		if pathErr.Reason == "path is not absolute" {
+			reason = "relative_path"
+		}
+		return CCacheResolution{
+			Source: mapCCacheSource(pathErr.Source),
+			Reason: reason,
+		}
 	}
-	key, setting, found := strings.Cut(line, "=")
-	if !inDefaults || !found || !strings.EqualFold(strings.TrimSpace(key), "default_ccache_name") {
-		return "", inDefaults, ""
+	if tokenErr, ok := errors.AsType[*credentials.UnexpandableCCacheTokenError](err); ok {
+		reason := "token_expansion_failed"
+		if tokenErr.Token == "%{username}" {
+			reason = "unexpanded_username_token"
+		}
+		return CCacheResolution{
+			Source: mapCCacheSource(tokenErr.Source),
+			Reason: reason,
+		}
 	}
-	setting = strings.TrimSpace(setting)
-	if setting == "" || strings.ContainsRune(setting, '=') {
-		return "", inDefaults, "krb5_conf_invalid"
+	if cfgErr, ok := errors.AsType[*credentials.ConfigResolutionError](err); ok {
+		return CCacheResolution{
+			Source: CCacheSourceKRB5Config,
+			Reason: mapConfigResolutionReason(cfgErr),
+		}
 	}
-	return setting, inDefaults, ""
+	return CCacheResolution{Source: CCacheSourceNone, Reason: "invalid_path"}
+}
+
+func mapConfigResolutionReason(cfgErr *credentials.ConfigResolutionError) string {
+	switch {
+	case errors.Is(cfgErr, credentials.ErrUnsupportedConfigDirective):
+		return "krb5_conf_unsupported_directive"
+	case errors.Is(cfgErr, credentials.ErrConfigMalformed):
+		return "krb5_conf_invalid"
+	default:
+		return "krb5_conf_unreadable"
+	}
 }
 
 func writeLeaseCCache(

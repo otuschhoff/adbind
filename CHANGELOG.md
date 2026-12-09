@@ -49,6 +49,27 @@ pre-v1; review migration notes when updating a minor version.
   retain loser cancellation, joining and result disposal. This fixes a native
   Windows LDAP deadline regression without loosening its assertions.
 
+## SDK 0.18.1 - 2026-12-09
+
+Tag: `ad/v0.18.1` (SDK only).
+
+- Upgrade `github.com/otuschhoff/gokrb5/v8` to `v8.6.1` across the SDK, root
+  module, and integration consumer modules.
+- Delegate Linux `kerberos.ResolveFileCCache` and
+  `kerberos.ResolveFileCCacheDetailed` resolution to `gokrb5`'s
+  `credentials.ResolveDefaultCCache`, removing duplicated `krb5.conf` parsing
+  and scheme/token classification code while preserving redacted
+  `CCacheResolution` diagnostics and absolute-path `KRB5_CONFIG` validation.
+- Fall back to the MIT Kerberos Linux default `/tmp/krb5cc_<euid>` with
+  `CCacheSourceDefault` when `override` and `KRB5CCNAME` are unset and
+  `krb5.conf` is valid without `default_ccache_name` or `/etc/krb5.conf` is
+  absent (`KRB5_CONFIG` unset), without creating cache files on disk.
+- Honor MIT-compatible `include`/`includedir` drop-ins (failing closed on
+  drop-ins that configure non-FILE caches such as `KCM:` and on `module`
+  directives) and fail closed on explicit missing/unreadable/malformed
+  `KRB5_CONFIG`, unreadable `/etc/krb5.conf`, unsupported schemes, relative
+  paths, and unexpandable tokens.
+
 ## SDK 0.18.0 - 2026-12-09
 
 Tag: `ad/v0.18.0` (SDK only).

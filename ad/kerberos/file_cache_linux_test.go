@@ -40,13 +40,24 @@ func TestResolveFileCCache(t *testing.T) {
 		t.Fatal("resolving created a cache", err)
 	}
 	t.Setenv("KRB5CCNAME", "")
+	wantDefault := fmt.Sprintf("/tmp/krb5cc_%d", os.Geteuid())
+	_, statBeforeErr := os.Stat(wantDefault)
+	writeCacheTestFile(t, profile, []byte("[libdefaults]\n default_realm = EXAMPLE.TEST\n"))
+	if got, err := ResolveFileCCache(""); err != nil || got != wantDefault {
+		t.Fatalf("expected default fallback %q, got %q (%v)", wantDefault, got, err)
+	}
+	if errors.Is(statBeforeErr, os.ErrNotExist) {
+		if _, err := os.Stat(wantDefault); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("resolving default fallback created a cache file", err)
+		}
+	}
 	for _, profileText := range []string{
-		"[libdefaults]\n default_realm = EXAMPLE.TEST\n",
 		"[libdefaults]\n default_ccache_name = KEYRING:persistent:%{uid}\n",
 		"[libdefaults]\n default_ccache_name = FILE:/tmp/%{unknown}\n",
 		"[libdefaults]\n default_ccache_name = FILE:relative\n",
-		"include /some/profile\n[libdefaults]\n default_ccache_name = FILE:/override\n",
-		"[libdefaults]\n default_ccache_name = FILE:/a\n default_ccache_name = FILE:/b\n",
+		"include /nonexistent/profile\n[libdefaults]\n default_ccache_name = FILE:/override\n",
+		"includedir /nonexistent/krb5.conf.d\n[libdefaults]\n default_realm = EXAMPLE.TEST\n",
+		"module /usr/lib/krb5/profile.so\n[libdefaults]\n default_realm = EXAMPLE.TEST\n",
 	} {
 		writeCacheTestFile(t, profile, []byte(profileText))
 		if _, err := ResolveFileCCache(""); !errors.Is(err, ErrCCacheDestination) {
@@ -64,6 +75,7 @@ func TestResolveFileCCacheDetailed(t *testing.T) {
 	dir := privateCacheTestDir(t)
 	profile := filepath.Join(dir, "krb5.conf")
 	override := filepath.Join(dir, "override")
+	wantDefault := fmt.Sprintf("/tmp/krb5cc_%d", os.Geteuid())
 	t.Setenv("KRB5_CONFIG", profile)
 	t.Setenv("KRB5CCNAME", "")
 
@@ -107,22 +119,53 @@ func TestResolveFileCCacheDetailed(t *testing.T) {
 		}
 	}
 
-	// KRB5_CONFIG cases.
+	// Explicit KRB5_CONFIG pointing to a missing file must fail closed (no fallback).
 	t.Setenv("KRB5CCNAME", "")
 	if res, err := ResolveFileCCacheDetailed(""); !errors.Is(err, ErrCCacheDestination) ||
-		res.Source != CCacheSourceKRB5Config || res.Reason != "krb5_conf_unreadable" {
-		t.Fatalf("missing krb5.conf: %+v %v", res, err)
+		res.Source != CCacheSourceKRB5Config || res.Path != "" || res.Reason != "krb5_conf_unreadable" {
+		t.Fatalf("missing explicit KRB5_CONFIG: %+v %v", res, err)
 	}
+
+	// Valid krb5.conf without default_ccache_name falls back to /tmp/krb5cc_<euid>.
+	_, statBeforeErr := os.Stat(wantDefault)
+	writeCacheTestFile(t, profile, []byte("[libdefaults]\n default_realm = EXAMPLE.TEST\n"))
+	if res, err := ResolveFileCCacheDetailed(""); err != nil ||
+		res.Source != CCacheSourceDefault || res.Path != wantDefault || res.Reason != "" {
+		t.Fatalf("krb5.conf without default_ccache_name: got %+v %v, want default %q", res, err, wantDefault)
+	}
+	if errors.Is(statBeforeErr, os.ErrNotExist) {
+		if _, err := os.Stat(wantDefault); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("ResolveFileCCacheDetailed created default cache file", err)
+		}
+	}
+
+	// KRB5_CONFIG unset and missing default /etc/krb5.conf falls back to /tmp/krb5cc_<euid>.
+	t.Setenv("KRB5_CONFIG", "")
+	missingDefault := filepath.Join(dir, "nonexistent-krb5.conf")
+	if res, err := resolveFileCCacheWithDefaultProfile("", missingDefault); err != nil ||
+		res.Source != CCacheSourceDefault || res.Path != wantDefault || res.Reason != "" {
+		t.Fatalf("missing default /etc/krb5.conf: got %+v %v, want default %q", res, err, wantDefault)
+	}
+	// Existing unreadable default /etc/krb5.conf (e.g. directory instead of regular file) must fail closed.
+	if res, err := resolveFileCCacheWithDefaultProfile("", dir); !errors.Is(err, ErrCCacheDestination) ||
+		res.Source != CCacheSourceKRB5Config || res.Path != "" || res.Reason != "krb5_conf_unreadable" {
+		t.Fatalf("unreadable default profile: got %+v %v", res, err)
+	}
+
+	// Fail-closed KRB5_CONFIG cases (must not fall back).
+	t.Setenv("KRB5_CONFIG", profile)
 	for _, tc := range []struct {
 		name    string
 		content string
 		reason  string
 	}{
-		{"unset", "[libdefaults]\n default_realm = EXAMPLE.TEST\n", "krb5_conf_unset"},
-		{"includes", "include /etc/krb5.conf.d/\n[libdefaults]\n default_ccache_name = FILE:/tmp/cc\n", "krb5_conf_includes_unsupported"},
-		{"username token", "[libdefaults]\n default_ccache_name = FILE:/tmp/cc_%{username}\n", "unexpanded_username_token"},
+		{"missing include", "include /nonexistent/krb5.conf.d/extra\n[libdefaults]\n default_ccache_name = FILE:/tmp/cc\n", "krb5_conf_unreadable"},
+		{"missing includedir", "includedir /nonexistent/krb5.conf.d\n[libdefaults]\n default_realm = EXAMPLE.TEST\n", "krb5_conf_unreadable"},
+		{"module directive", "module /usr/lib/krb5/profile.so\n[libdefaults]\n default_realm = EXAMPLE.TEST\n", "krb5_conf_unsupported_directive"},
+		{"unknown token", "[libdefaults]\n default_ccache_name = FILE:/tmp/cc_%{unknown}\n", "token_expansion_failed"},
 		{"unsupported scheme", "[libdefaults]\n default_ccache_name = KCM:\n", "unsupported_scheme:KCM"},
 		{"relative", "[libdefaults]\n default_ccache_name = FILE:relative\n", "relative_path"},
+		{"malformed", "[libdefaults]\n clockskew = not-a-number\n", "krb5_conf_invalid"},
 	} {
 		writeCacheTestFile(t, profile, []byte(tc.content))
 		res, err := ResolveFileCCacheDetailed("")
@@ -130,6 +173,36 @@ func TestResolveFileCCacheDetailed(t *testing.T) {
 			t.Fatalf("KRB5_CONFIG %s: got %+v %v, want reason %q", tc.name, res, err, tc.reason)
 		}
 	}
+
+	// includedir drop-in setting KCM: must be honored and fail closed (no fallback).
+	includeDir := filepath.Join(dir, "krb5_conf_d")
+	if err := os.Mkdir(includeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dropIn := filepath.Join(includeDir, "01-ccache")
+	writeCacheTestFile(t, dropIn, []byte("[libdefaults]\n default_ccache_name = KCM:\n"))
+	writeCacheTestFile(t, profile, []byte("includedir "+includeDir+"\n[libdefaults]\n default_realm = EXAMPLE.TEST\n"))
+	if res, err := ResolveFileCCacheDetailed(""); !errors.Is(err, ErrCCacheDestination) ||
+		res.Source != CCacheSourceKRB5Config || res.Path != "" || res.Reason != "unsupported_scheme:KCM" {
+		t.Fatalf("includedir KCM drop-in: got %+v %v", res, err)
+	}
+
+	// includedir drop-in setting FILE: is resolved cleanly.
+	dropInPath := filepath.Join(dir, "dropin_cc")
+	writeCacheTestFile(t, dropIn, []byte("[libdefaults]\n default_ccache_name = FILE:"+dropInPath+"\n"))
+	if res, err := ResolveFileCCacheDetailed(""); err != nil ||
+		res.Source != CCacheSourceKRB5Config || res.Path != dropInPath || res.Reason != "" {
+		t.Fatalf("includedir FILE drop-in: got %+v %v", res, err)
+	}
+
+	// Relative KRB5_CONFIG must fail closed.
+	t.Setenv("KRB5_CONFIG", "relative/krb5.conf")
+	if res, err := ResolveFileCCacheDetailed(""); !errors.Is(err, ErrCCacheDestination) ||
+		res.Source != CCacheSourceKRB5Config || res.Path != "" || res.Reason != "krb5_conf_invalid_path" {
+		t.Fatalf("relative KRB5_CONFIG: got %+v %v", res, err)
+	}
+
+	t.Setenv("KRB5_CONFIG", profile)
 	writeCacheTestFile(t, profile, []byte("[libdefaults]\n default_ccache_name = FILE:"+dir+"/cc_%{euid}\n"))
 	want := filepath.Join(dir, fmt.Sprintf("cc_%d", os.Geteuid()))
 	if res, err := ResolveFileCCacheDetailed(""); err != nil ||
