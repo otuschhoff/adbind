@@ -156,7 +156,7 @@ type Snapshot struct {
 	RetryCount uint64         `json:"retry_count"`
 	Error      string         `json:"error,omitempty"`
 	ErrorCode  uint64         `json:"error_code,omitempty"`
-	NextRetry  time.Time      `json:"next_retry,omitempty"`
+	NextRetry  time.Time      `json:"next_retry,omitzero"`
 }
 
 // Health summarizes supervisor readiness and all endpoint snapshots.
@@ -220,11 +220,10 @@ func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options)
 			continue
 		}
 		e.AllowedClients = slices.Clone(e.AllowedClients)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.run(ctx, i, e, bind, opts)
-		}()
+		idx, ep := i, e
+		wg.Go(func() {
+			s.run(ctx, idx, ep, bind, opts)
+		})
 	}
 	go func() { wg.Wait(); close(s.done) }()
 	return s, nil
@@ -235,16 +234,11 @@ func retryDelay(failures uint64, jitter float64) time.Duration {
 	for i := uint64(1); i < failures && delay < 60*time.Second; i++ {
 		delay *= 2
 	}
-	if delay > 60*time.Second {
-		delay = 60 * time.Second
-	}
+	delay = min(delay, 60*time.Second)
 	if jitter < 0 || jitter > 1 || jitter != jitter {
 		jitter = .5
 	}
-	delay = time.Duration(float64(delay) * (.8 + .4*jitter))
-	if delay > 60*time.Second {
-		delay = 60 * time.Second
-	}
+	delay = min(time.Duration(float64(delay)*(.8+.4*jitter)), 60*time.Second)
 	return delay
 }
 
@@ -358,8 +352,7 @@ func (r *endpointRun) serveBound(ctx context.Context, bound Bound) boundResult {
 func (r *endpointRun) waitRetry(ctx context.Context, err error) bool {
 	r.current.RetryCount++
 	r.current.State, r.current.Error, r.current.ErrorCode = "retrying", err.Error(), 0
-	var code syscall.Errno
-	if errors.As(err, &code) {
+	if code, ok := errors.AsType[syscall.Errno](err); ok {
 		r.current.ErrorCode = uint64(code)
 	}
 	now := r.opts.Clock.Now()
