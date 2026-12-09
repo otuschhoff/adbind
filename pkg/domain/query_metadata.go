@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -24,11 +25,11 @@ func queryMetadataEntry(client *ldapclient.ADClient, base string, attributes []s
 	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil {
 		return nil, errors.New("directory metadata requires exactly one base entry")
 	}
-	expected, err := ldap.ParseDN(base)
+	expected, err := adldap.ParseDN(base)
 	if err != nil {
 		return nil, fmt.Errorf("parse expected metadata base DN: %w", err)
 	}
-	actual, err := ldap.ParseDN(result.Entries[0].DN)
+	actual, err := adldap.ParseDN(result.Entries[0].DN)
 	if err != nil || !actual.EqualFold(expected) {
 		return nil, errors.New("directory metadata entry does not match the requested base DN")
 	}
@@ -47,11 +48,11 @@ func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, 
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, fmt.Errorf("read default naming context: %w", err)
 	}
-	actual, err := ldap.ParseDN(base)
+	actual, err := adldap.ParseDN(base)
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, fmt.Errorf("parse default naming context: %w", err)
 	}
-	expected, err := ldap.ParseDN(domaininfo.DomainToBaseDN(dnsName))
+	expected, err := adldap.ParseDN(domaininfo.DomainToBaseDN(dnsName))
 	if err != nil || !actual.EqualFold(expected) {
 		return nil, nil, identityquery.DomainProperties{}, errors.New("rootDSE domain does not match the query owner")
 	}
@@ -152,12 +153,13 @@ func (d *Domain) queryControllerAddress(host string) (netip.Addr, error) {
 }
 
 func queryDNSFromDN(raw string) (string, error) {
-	dn, err := ldap.ParseDN(raw)
+	dn, err := adldap.ParseDN(raw)
 	if err != nil {
 		return "", fmt.Errorf("parse forest root DN: %w", err)
 	}
-	var labels []string
-	for _, rdn := range dn.RDNs {
+	rdns := dn.RDNs()
+	labels := make([]string, 0, len(rdns))
+	for _, rdn := range rdns {
 		if len(rdn.Attributes) != 1 || !strings.EqualFold(rdn.Attributes[0].Type, "DC") || rdn.Attributes[0].Value == "" {
 			return "", errors.New("forest root DN is not a DNS naming context")
 		}
@@ -170,21 +172,22 @@ func queryDNSFromDN(raw string) (string, error) {
 }
 
 func queryServerSite(raw string) (string, error) {
-	dn, err := ldap.ParseDN(raw)
+	dn, err := adldap.ParseDN(raw)
 	if err != nil {
 		return "", fmt.Errorf("parse server site DN: %w", err)
 	}
-	if len(dn.RDNs) < 4 {
+	rdns := dn.RDNs()
+	if len(rdns) < 4 {
 		return "", errors.New("server DN has no directory site")
 	}
-	for _, rdn := range dn.RDNs[:4] {
+	for _, rdn := range rdns[:4] {
 		if len(rdn.Attributes) != 1 || !strings.EqualFold(rdn.Attributes[0].Type, "CN") {
 			return "", errors.New("server DN site path is malformed")
 		}
 	}
-	if !strings.EqualFold(dn.RDNs[1].Attributes[0].Value, "Servers") ||
-		!strings.EqualFold(dn.RDNs[3].Attributes[0].Value, "Sites") || dn.RDNs[2].Attributes[0].Value == "" {
+	if !strings.EqualFold(rdns[1].Attributes[0].Value, "Servers") ||
+		!strings.EqualFold(rdns[3].Attributes[0].Value, "Sites") || rdns[2].Attributes[0].Value == "" {
 		return "", errors.New("server DN site path is malformed")
 	}
-	return dn.RDNs[2].Attributes[0].Value, nil
+	return rdns[2].Attributes[0].Value, nil
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -231,11 +232,11 @@ func ldapReferenceKey(dn string, token Token) (string, error) {
 	if strings.HasPrefix(ref, "//") {
 		return "", parseError(dn, ErrUnsupported, "LDAP URLs and server selection are forbidden", token.Start)
 	}
-	parsed, err := ldap.ParseDN(ref)
-	if err != nil || len(parsed.RDNs) == 0 {
+	parsed, err := adldap.ParseDN(ref)
+	if err != nil || len(parsed.RDNs()) == 0 {
 		return "", parseError(dn, ErrReference, "LDAP reference must be an in-tree map DN", token.Start)
 	}
-	return ldapcache.CanonicalDNKey(parsed), nil
+	return ldapcache.CanonicalSDKDNKey(parsed), nil
 }
 
 func substitute(dn string, token Token, key string) (string, error) {
@@ -460,11 +461,11 @@ func indexCompilerMaps(snapshot *Snapshot, masterName string) (map[string]int, m
 	master := -1
 	for i, m := range snapshot.Maps {
 		names[m.Name] = i
-		dn, err := ldap.ParseDN(m.DN)
+		dn, err := adldap.ParseDN(m.DN)
 		if err != nil || dn == nil {
 			return nil, nil, 0, sourceFailure(m.DN, ErrSchema)
 		}
-		dns[ldapcache.CanonicalDNKey(dn)] = i
+		dns[ldapcache.CanonicalSDKDNKey(dn)] = i
 		if m.Name == masterName {
 			master = i
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -138,10 +139,10 @@ func (d *Domain) proxyBindIdentityResult(result *ldap.SearchResult) (string, str
 	if entry == nil {
 		return "", "", &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("incomplete authoritative identity")}
 	}
-	dn, err := ldap.ParseDN(entry.DN)
-	root, rootErr := ldap.ParseDN(d.baseDN)
+	dn, err := adldap.ParseDN(entry.DN)
+	root, rootErr := adldap.ParseDN(d.baseDN)
 	sid := singleProxyAttribute(entry, schema.AttrObjectSID)
-	if err != nil || rootErr != nil || !root.EqualFold(dn) && !root.AncestorOfFold(dn) || len(sid) < 8 ||
+	if err != nil || rootErr != nil || !root.EqualOrAncestorOf(dn) || len(sid) < 8 ||
 		sid[0] != 1 || sid[1] > 15 || len(sid) != 8+4*int(sid[1]) {
 		return "", "", &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("invalid authoritative identity")}
 	}
@@ -171,8 +172,8 @@ func (d *Domain) confirmProxyUserIdentity(ctx context.Context, search func(conte
 	result, err := search(ctx, ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		1, 2, false, "(objectClass=user)", []string{schema.AttrObjectSID}, nil))
 	confirmed, returnedDN, identityErr := d.proxyBindIdentityResult(result)
-	requested, dnErr := ldap.ParseDN(dn)
-	returned, returnedErr := ldap.ParseDN(returnedDN)
+	requested, dnErr := adldap.ParseDN(dn)
+	returned, returnedErr := adldap.ParseDN(returnedDN)
 	if err != nil || identityErr != nil || identity != confirmed || dnErr != nil || returnedErr != nil || !requested.EqualFold(returned) {
 		return &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("bound identity could not be confirmed")}
 	}
@@ -195,9 +196,9 @@ func probeProxyWritable(ctx context.Context, search func(context.Context, *ldap.
 	}
 	service := string(singleProxyAttribute(result.Entries[0], "dsServiceName"))
 	config := string(singleProxyAttribute(result.Entries[0], schema.RootDSEConfigurationNamingContext))
-	serviceDN, err := ldap.ParseDN(service)
-	configDN, configErr := ldap.ParseDN(config)
-	if err != nil || configErr != nil || len(configDN.RDNs) == 0 || !configDN.AncestorOfFold(serviceDN) {
+	serviceDN, err := adldap.ParseDN(service)
+	configDN, configErr := adldap.ParseDN(config)
+	if err != nil || configErr != nil || len(configDN.RDNs()) == 0 || !configDN.AncestorOf(serviceDN) {
 		return "", unavailable()
 	}
 	result, err = search(ctx, ldap.NewSearchRequest(service, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
@@ -223,9 +224,9 @@ func proxyIdentityQuery(name, domain, base string) (string, int, string, error) 
 		return reject()
 	}
 	if strings.Contains(name, "=") {
-		dn, err := ldap.ParseDN(name)
-		root, rootErr := ldap.ParseDN(base)
-		if err != nil || rootErr != nil || !root.EqualFold(dn) && !root.AncestorOfFold(dn) {
+		dn, err := adldap.ParseDN(name)
+		root, rootErr := adldap.ParseDN(base)
+		if err != nil || rootErr != nil || !root.EqualOrAncestorOf(dn) {
 			return reject()
 		}
 		return name, ldap.ScopeBaseObject, "(objectClass=user)", nil
@@ -247,7 +248,7 @@ func proxyIdentityQuery(name, domain, base string) (string, int, string, error) 
 		}
 		attribute = "userPrincipalName"
 	}
-	return base, ldap.ScopeWholeSubtree, "(&(objectClass=user)(" + attribute + "=" + ldap.EscapeFilter(name) + "))", nil
+	return base, ldap.ScopeWholeSubtree, "(&(objectClass=user)(" + attribute + "=" + adldap.EscapeFilter(name) + "))", nil
 }
 
 // ProxyBindCandidates freezes shared site/health ordering and verifies writable

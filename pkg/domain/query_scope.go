@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -62,8 +63,8 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	if contextErr := ldapContextError(ctx); contextErr != nil {
 		return "", contextErr
 	}
-	parsed, err := ldap.ParseDN(dn)
-	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
+	parsed, err := adldap.ParseDN(dn)
+	if err != nil || len(parsed.RDNs()) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
 		return "", &ldapattr.MappingError{Attribute: attrMember, Kind: ldapattr.ErrInvalidMapping}
 	}
 	record, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
@@ -88,14 +89,14 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	return read.value, readErr
 }
 
-func validatedMemberName(ctx context.Context, parsed *ldap.DN, entry *ldap.Entry) (string, error) {
+func validatedMemberName(ctx context.Context, parsed *adldap.DN, entry *ldap.Entry) (string, error) {
 	if err := ldapContextError(ctx); err != nil {
 		return "", err
 	}
 	if entry == nil {
 		return "", &ldapattr.MappingError{Attribute: attrMember, Kind: ldapattr.ErrInvalidMapping}
 	}
-	actual, err := ldap.ParseDN(entry.DN)
+	actual, err := adldap.ParseDN(entry.DN)
 	if err != nil || !actual.EqualFold(parsed) ||
 		!containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), objectClassUser) ||
 		containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), "computer") {
