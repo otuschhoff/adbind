@@ -74,8 +74,13 @@ func run(args []string, out io.Writer) error {
 	for _, name := range config.Linters.Enable {
 		fmt.Fprintf(&summary, "%s: %d\n", name, counts[name])
 	}
-	if _, writeErr := io.WriteString(out, summary.String()); writeErr != nil {
+	text := summary.String()
+	n, writeErr := io.WriteString(out, text)
+	if writeErr != nil {
 		return fmt.Errorf("write analyzer inventory: %w", writeErr)
+	}
+	if n != len(text) {
+		return fmt.Errorf("write analyzer inventory: %w", io.ErrShortWrite)
 	}
 	return nil
 }

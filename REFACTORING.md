@@ -327,8 +327,27 @@ Every phase below is sized to be executed independently by an LLM or engineer in
 
 ---
 
-##
 ## 7. Document Ownership and Historical Evidence
 
 This document owns active refactoring findings and LLM-executable implementation phases. Operational guides ([DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)), public API docs ([ad/README.md](ad/README.md)), support catalogs ([LINUX_QUERY_SUPPORT.json](LINUX_QUERY_SUPPORT.json)), and changelogs ([CHANGELOG.md](CHANGELOG.md)) stay with their respective owners. Historical RP0–RP10 receipts remain preserved in git history (`git show 5f14d0e4:REFACTORING.md`).
+
+## As-Built Structure and Decisions
+
+Stable operator-link summary of completed historical refactoring decisions (full receipts in `git show 5f14d0e4:REFACTORING.md`):
+
+### Phase 2 — Correct Identity Mapping (F1)
+
+POSIX identity lookups require unambiguous SID/UID/GID mapping and reject duplicate or incomplete directory projections before caching or returning entries.
+
+### F6 — P1: Offline Checks Do Not Close Release Qualification
+
+Offline unit, race, and lint gates verify code invariants but do not substitute for live AD / Windows Server qualification suites ([R6_DOCKER_QUALIFICATION.md](R6_DOCKER_QUALIFICATION.md), [R8_QUALIFICATION.md](R8_QUALIFICATION.md)).
+
+### Phase 9 — Cover Critical Owners Before Further Extraction (Q7)
+
+Critical runtime owners (routing, persistence, credentials, and generation lifecycle) maintain dedicated race- and shuffle-tested contract coverage prior to extraction into `ad/`.
+
+### Phase 10 — Establish and Enforce Capacity Ownership (Q8)
+
+Bounded cache, queue, listener, and admission limits are owned per runtime instance and verified under load and reload transitions.
 

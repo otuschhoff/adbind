@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/proxywiring"
 	"github.com/otuschhoff/adbind/internal/shutdown"
 	"github.com/otuschhoff/adbind/pkg/automount"
@@ -110,6 +111,7 @@ type linuxEngine struct {
 	cancel            context.CancelFunc
 	lock              *os.File
 	logger            *logging.Logger
+	sdkHooks          observe.Hooks
 	stores            *persist.Owner
 	routing           *dcrouter.Owner
 	releaseTopology   func()
@@ -248,6 +250,7 @@ func (engine *linuxEngine) bindRuntime(cfg *config.Config, settings config.Linux
 	if err != nil {
 		return fmt.Errorf("initialize Linux engine logger: %w", err)
 	}
+	engine.sdkHooks = sdkObserveHooks(engine.logger)
 	return nil
 }
 
