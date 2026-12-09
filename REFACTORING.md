@@ -1,95 +1,97 @@
 # adbind Refactoring Review and Implementation Plan
 
-- **Baseline commit**: `609ed906dcedbd4bb2ec4ebbfafc9f1bcb8ddaa6`
+- **Baseline commit**: `89b52ad4d5119dc229db549b037f2ec9ba224df5`
 - **Review date**: `2026-12-09`
 - **Toolchain**: Go `1.26.11` (`go 1.26.0` minimum)
-- **AD SDK**: `github.com/otuschhoff/adbind/ad` (`ad/v0.18.1`; root [go.mod](go.mod) still pins `v0.11.0` with `replace => ./ad`)
-- **Kerberos backend**: `github.com/otuschhoff/gokrb5/v8` `v8.6.1`
-- **Blocking quality gate (`make quality`)**: **0 issues** (`gofmt`, `go mod tidy -diff`, `staticcheck SA*`, `.golangci.yml` including `nilaway`, `gosec`, `govet`, `gocognit`, `nestif`, `wrapcheck`, `exhaustive`)
+- **AD SDK**: `github.com/otuschhoff/adbind/ad` (`ad/v0.18.1` tagged; ready for pre-v1 minor bump `ad/v0.19.0` for `gokrb5/v9`; root [go.mod](go.mod) pins `v0.18.1` with `replace => ./ad`)
+- **Kerberos backend**: `github.com/otuschhoff/gokrb5/v9` `v9.0.1` (zero `v8` references remaining)
+- **Blocking quality gate (`make quality`)**: **0 issues** (`gofmt`, `go mod tidy -diff`, `staticcheck SA*`, `.golangci.yml` including `nilaway`, `gosec`, `govet`, `gocognit`, `nestif`, `wrapcheck`, `exhaustive`, `unparam`, `unused`)
 
-This document is the single active refactoring backlog for the `adbind` daemon, auxiliary CLIs (`cmd/*`), and the nested `adbind/ad` SDK. It replaces the `2026-11-30` review (`git show 5f14d0e4:REFACTORING.md` retains the historical RP0–RP10 receipts). Findings are grounded in fresh `.golangci-report.yml` analyzer output, `go list` dependency audits, and offline `-benchmem` measurements on `609ed906`, and are organized into self-contained implementation phases sized for incremental LLM execution (one reviewable PR per phase).
+This document is the single active refactoring backlog for the `adbind` daemon, auxiliary CLIs (`cmd/*`), and the nested `adbind/ad` SDK. It captures the post-P0–P10 codebase review across code quality, maintainability, error handling, magic numbers/strings, formatting/syntax cleanliness, heap memory allocations, and security. Findings are grounded in fresh `.golangci-report.yml` analyzer output, `go list` dependency audits, security/error-handling scans, and offline `-benchmem` measurements on `89b52ad4`, and are organized into self-contained implementation phases (`P11`–`P16`) sized for incremental LLM execution (one reviewable PR per phase).
 
 ---
 
 ## 1. Completed Milestones & Current State
 
-### Completed since the `2026-11-30` review
-- **AD SDK (`ad/v0.10.0` → `ad/v0.18.1`)**:
-  - Removed all `ad/compat/*` shims (`testkdc`, `testldap`, `berwire`, `ldapread`, `sspi`, `ldaptransport`, `keytab`, `flight`, `kdc`, `router`, `dns`, `credential`).
-  - Added canonical RootDSE and account attribute constants (`ad/schema`), typed `RootDSE` and `MachineAccount` projections (`ad/directory`), Linux FILE ccache interop (`SaveTGT*`, `CCacheWriteBack`, `ResolveFileCCacheDetailed` backed by `gokrb5 v8.6.1`), SDK-owned LDAP query/DN/filter/result-code APIs (`ad/ldap/query.go`, `ad/ldap/syntax.go`, `ad/adclient/query.go`), and structured `log/slog` observability (`observe.Hooks` component tagging, redacted `Reason`, `SecurityContextEvent`, `DNSSummaryContext`).
-- **Daemon**:
-  - Shared `internal/shutdown.Drain` across Linux and Windows generation engines (`RP1`).
-  - Adopted `ad/schema` RootDSE constants (`RP2`), `ad/directory.DecodeRootDSE` in SSPI (`RP4`), `ad/kerberos/keytab`, `ad/kerberos/gssapi`, `ad/ldap.SocketDialer`, `ad/dns.Exchange`, and `ad/discovery.ResolveHosts`.
-  - Migrated bbolt persistence from JSON to CBOR (`adbind-cbor-v1.db`), reducing `BenchmarkStoreLookup/warm` from `1,456 B/op (43 allocs)` to `1,208 B/op (34 allocs)` and `cold_decode` from `1,489 B/op (46 allocs)` to `1,238 B/op (36 allocs)`.
-  - Landed `RP5` (duplicate DN domain check removed from rebuild: −22.3% allocs) and `RP6` (Winbind large/small reply framing and point-read DN deduplication).
+### Completed Phases (`P0`–`P10`, `2026-12-09`)
+All eleven phases from the `2026-12-09` plan (`609ed906` → `89b52ad4`) have been completed and verified with `make quality` (`0 issues`) and `-race -shuffle=on`:
+
+- **P0 (`91d5faaf`)**: Eliminated all 11 production `prealloc`, all 508 production `perfsprint`, and 120/125 production `modernize` findings across `ad/` and root.
+- **P1 (`9057ff2b`)**: Eliminated `ad/` production `goconst` (`7 → 0`) and `mnd` (`175 → 9`); expanded `ad/schema/account.go` with canonical account attributes (`AttrObjectClass`, `AttrMember`, `AttrMemberOf`, `AttrUIDNumber`, `AttrGIDNumber`).
+- **P2 (`82368ba2`)**: Reduced daemon protocol/query `goconst` (`577 → 153`) and `mnd` (`1,571 → 1,172`) across `pkg/protocol`, `pkg/handlers`, `pkg/winbindquery`, `pkg/sssd*`, `pkg/ldapproxy`, `pkg/automount`, `pkg/domain`, and `cmd/strace-decode`.
+- **P3 (`ae652bc5`)**: Migrated `cmd/dnsdiag` SRV probing to `ad/dns` + `ad/observe` + `DNSSummaryContext`.
+- **P4 (`67978308`)**: Migrated `cmd/krbdiag` off `pkg/krb5` and `pkg/ldaptransport` onto `ad/ldap`, `ad/kerberos/gssapi`, and `ad/observe`, and added `krbdiag ccache`.
+- **P5 (`2b19ebc8`)**: Added `ldapcache.CanonicalSDKDNKey(*adldap.DN)` and migrated leaf daemon packages (`pkg/certmapping`, `pkg/subidranges`, `pkg/ldapattr`, `pkg/ldapquery`, `pkg/domainsid`, `pkg/domaininfo`, `pkg/sshkeys`) to `ad/ldap` syntax and `ad/schema`.
+- **P6 (`532f66a9`)**: Migrated `pkg/windowsjoin` (RootDSE via `ad/directory.DecodeRootDSE`, `ad/ldap.ParseDN`/`EscapeFilter`, `ad/schema.AttrObjectClass`), `pkg/automount/compiler.go`, and `pkg/domain/{query_scope,query_metadata,proxy_bind}.go` to `ad/ldap` and `ad/directory`.
+- **P7 (`cde56994`)**: Retired 2,544 LOC of redundant concrete client wrappers in `pkg/ldap`, `pkg/ldapclient`, and `pkg/krb5`; wired `(*logging.Logger).Slog()` and `observe.Hooks` (`sdkObserveHooks` / `sdkADOptions`) into `cmd/adbind`; pinned root [go.mod](go.mod) to `ad/v0.18.1`.
+- **P8 (`ca16a1aa`)**: Reduced heap allocations in cold identity rebuild and persistent store lookups:
+  - `BenchmarkStoreLookup/warm`: **−57.6% `B/op`** (`1,208 → 512`), **−55.9% `allocs/op`** (`34 → 15`), **−54.8% `sec/op`**.
+  - `BenchmarkIdentityRebuildStages/scan_decode`: **−41.8% `B/op`** (`12.06 MiB → 7.02 MiB`), **−40.5% `allocs/op`** (`320.9k → 190.8k`).
+  - `BenchmarkIdentityRebuildStages/domain_from_dn`: **−96.1% `B/op`**, **−95.7% `allocs/op`**, **−90.3% `sec/op`**.
+  - `BenchmarkIdentityRebuildStages/index_records`: **−85.3% `allocs/op`** (`35.2k → 5.2k`), **−20.4% `sec/op`**.
+- **P9 (`e85fcd43`)**: Resolved all 34 production `nilnil` findings (`34 → 0`) and reduced production `funlen` by **74.5%** (`55 → 14`).
+- **P10 (`89b52ad4`)**: Upgraded `github.com/otuschhoff/gokrb5/v8` (`v8.6.1`) → `github.com/otuschhoff/gokrb5/v9` (`v9.0.1`) across `ad/`, root, and all `integration/library-consumers/*` modules, eliminating all `v8` transitive dependencies (`gofork`, `goidentity/v6`, `rpc/v2`, `aescts/v2`, `hashicorp/go-uuid`, `smimesign`).
 
 ### Current `adbind/ad` adoption in root (`pkg/`, `cmd/`, `internal/`)
-Measured with `go list` on non-test packages at `609ed906`:
+Measured with `go list` on non-test packages at `89b52ad4`:
 
 | SDK package | Root packages importing it | Remaining duplication / gap |
 |---|---:|---|
-| `ad/schema` | 21 | RootDSE adopted; daemon still repeats `objectClass`, `uidNumber`, `gidNumber`, `sAMAccountName`, `objectSid`, `objectGUID`, `userAccountControl`. |
-| `ad/ldap` | 4 | **~35 root packages (~100 non-test files)** still import `github.com/go-ldap/ldap/v3` directly. |
-| `ad/discovery` | 3 | `pkg/dcrouter` (1,535 LOC) and `pkg/domain/discovery` maintain parallel discovery/routing wrappers. |
-| `ad/kerberos` (+ `keytab`, `gssapi`) | 1 each | `pkg/krb5` (3,633 LOC) and `cmd/krbdiag` (1,503 LOC) duplicate Kerberos/GSSAPI/keytab/KDC client logic. |
-| `ad/dns` | 1 | `pkg/dns` (2,426 LOC) and `cmd/dnsdiag` (496 LOC) do not use `ad/addns` for AD-aware DNS qualification/diagnostics. |
-| `ad/directory` | 1 | `pkg/windowsjoin/remote.go`, `pkg/sspimachine/directory.go`, `pkg/domain/*` maintain custom LDAP decoding. |
-| `ad/readrace` | 1 | `pkg/ldapclient` (2,719 LOC) still maintains a separate client/searcher stack. |
-| `ad/adclient` | **0** | Not yet used by `cmd/adbind`, `cmd/krbdiag`, `pkg/domain`, or `pkg/join`. |
-| `ad/addns` | **0** | Not yet used by `cmd/dnsdiag` or daemon AD DNS topology probing. |
-| `ad/observe` | **0** | Daemon and diagnostic CLIs do not wire `observe.Hooks` (`Logger`, `Trace`, `Exchange`, `DNSSummaryContext`). |
+| `ad/schema` | 20 | Adopted across domain/handlers/leaf readers; minor residual string literals in `pkg/domain`, `pkg/join`, `pkg/windowsjoin`. |
+| `ad/ldap` | 14 | Up from 4; **36 root non-test packages** still import `github.com/go-ldap/ldap/v3` directly (mostly wire search/bind/entry structs via `pkg/ldapclient` and `pkg/ldapproxy`). |
+| `ad/discovery` (+ `netlogon`) | 4 | `pkg/dcrouter` and `pkg/domain/discovery` still maintain parallel discovery/routing wrappers. |
+| `ad/observe` | 3 | Wired into `cmd/adbind`, `cmd/dnsdiag`, and `cmd/krbdiag`; not yet plumbed through `pkg/domain` / `pkg/join`. |
+| `ad/kerberos` (+ `gssapi`, `keytab`) | 5 | `pkg/krb5` still duplicates machine-account credential caching and KDC transport for daemon paths. |
+| `ad/directory` | 2 | Used by `pkg/sspimachine` and `pkg/windowsjoin`; `pkg/domain` RootDSE/account decoding still uses custom readers. |
+| `ad/dns` | 2 | Used by `cmd/dnsdiag` and `pkg/dns`; `ad/addns` (`0` root importers) not yet used for daemon AD DNS topology probing. |
+| `ad/adclient` | 1 | Wired via `cmd/adbind/observe.go`; not yet backing `pkg/domain`, `pkg/join`, or `pkg/windowsservice` AD reads. |
+| `ad/readrace` | 1 | Used by `pkg/netutil/hedge.go`. |
 
 ### Ownership boundary (what migrates to `adbind/ad` vs. what stays in root)
 - **Migrate to `adbind/ad`:**
-  - `cmd/dnsdiag`: AD DNS qualification/probing and queries → `ad/addns`, `ad/dns`, `ad/observe`.
-  - `cmd/krbdiag`: Kerberos/KDC/keytab/ccache/protected-LDAP diagnostics → `ad/kerberos`, `ad/ldap`, `ad/adclient`, `ad/observe` (eliminating direct `go-ldap` and raw `gokrb5/v8/*` imports).
-  - Daemon LDAP syntax/query helpers and leaf readers (`pkg/ldapattr`, `pkg/ldaputil`, `pkg/ldapquery`, `pkg/sitequery`, `pkg/sshkeys`, `pkg/certmapping`, `pkg/sudorules`, `pkg/subidranges`, `pkg/automount` query layer) → `ad/ldap` (`ParseDN`, `EscapeFilter`, `ValidateFilter`, `ResultCode`, `QueryRequest`) + `ad/schema`.
-  - Daemon AD read/credential/discovery paths (`pkg/domain`, `pkg/ldapclient`, `pkg/krb5`, `pkg/dcrouter`) where endpoint, generation, cancellation, and error contracts match `ad/adclient` / `ad/kerberos` / `ad/discovery`.
+  - Daemon AD read/credential/discovery paths (`pkg/domain`, `pkg/join`, `pkg/windowsservice`) where endpoint, generation, cancellation, and error contracts match `ad/adclient` / `ad/kerberos` / `ad/discovery`, allowing further retirement of `pkg/ldapclient`, `pkg/krb5`, and `pkg/dcrouter`.
 - **Keep in root (application/daemon policy — do NOT push into `adbind/ad`):**
   - Service supervision, systemd/SCM lifecycle, reload/generation orchestration (`cmd/adbind`, `pkg/windowsservice`, `internal/shutdown`).
   - Wire-level query protocols & peer authorization (`pkg/protocol`, `pkg/handlers`, `pkg/winbindquery`, `pkg/sssd*`, `pkg/nslcdquery`, `pkg/userdbquery`, `pkg/queryaccess`).
-  - Wire-level proxy servers (`pkg/ldapproxy`, `pkg/proxylisteners`, `pkg/dns` forwarding/caching proxy). `pkg/ldapproxy` and `internal/ldaptest` legitimately require wire-level LDAP/BER handling.
+  - Wire-level proxy servers (`pkg/ldapproxy`, `pkg/proxylisteners`, `pkg/dns` forwarding/caching proxy) and test harnesses (`internal/ldaptest`).
   - Persistent CBOR cache, POSIX eligibility (`uidNumber`/`gidNumber` in `1..4294967294`, no RID fallback), automount publication, host join/registry/keytab provisioning (`pkg/persist`, `pkg/ldapcache`, `pkg/join`, `pkg/windowsjoin`, `pkg/automount` publication).
 
 ---
 
-## 2. `golangci-lint` Expanded Analyzer Baseline (`2026-12-09`)
+## 2. `golangci-lint` Expanded Analyzer Baseline (`2026-12-09`, post-P10)
 
-Generated via `make lint-report` (`.golangci-report.yml`, Linux amd64) on `609ed906`. Blocking linters (`exhaustive`, `gochecksumtype`, `nilaway`, `errcheck`, `exptostd`, `gosec`, `unparam`, `unused`, `usestdlibvars`, `sloglint`, `interfacebloat`) are all **0**.
+Generated via `make lint-report` (`.golangci-report.yml`, Linux amd64) on `89b52ad4`. All blocking linters (`exhaustive`, `gochecksumtype`, `nilaway`, `errcheck`, `exptostd`, `gosec`, `unparam`, `unused`, `usestdlibvars`, `sloglint`, `interfacebloat`, `gocognit` on prod) are **0**.
 
-| Linter | Focus | Root prod | Root test | SDK prod | SDK test | Top production hotspots |
+| Linter | Focus | Root prod (prev) | Root test | SDK prod (prev) | SDK test | Top production hotspots |
 |---|---|---:|---:|---:|---:|---|
-| `mnd` | Magic numbers | **1,571** | 0 | **175** | 0 | `cmd/strace-decode` (263), `pkg/ldapproxy` (259), `pkg/protocol` (150), `pkg/handlers` (133), `pkg/automount` (81), `pkg/domain` (54); SDK: `ad/internal` (120), `ad/kerberos` (22) |
-| `goconst` | Magic strings | **577** | 3,385 | **7** | 549 | `pkg/sssdquery` (91), `pkg/protocol` (80), `pkg/winbindquery` (80), `pkg/domain` (52), `pkg/automount` (46), `pkg/sssdifp` (46) |
-| `perfsprint` | Alloc-heavy `fmt.Sprintf` | **374** | 119 | **134** | 16 | `pkg/config` (86), `pkg/krb5` (55), `pkg/handlers` (43), `pkg/domain` (38), `pkg/ldapclient` (31), `pkg/join` (13); SDK: `ad/internal` (53), `ad/kerberos` (39), `ad/adclient` (21) |
-| `prealloc` | Missing slice prealloc | **8** | 42 | **3** | 7 | Root: `pkg/handlers/query.go` (2), `pkg/dcrouter/dns_service.go`, `pkg/domain/proxy_read.go`, `pkg/krb5/client_cache.go`, `pkg/ldapcache/queries.go`, `pkg/ldapproxy/server.go`, `pkg/proxygeneration/generation.go`; SDK: `ad/addns/internal/topology/refresh.go`, `ad/internal/credential/cache.go`, `ad/kerberos/gssapi/seal.go` |
-| `cyclop` | Cyclomatic complexity | **533** | 990 | **116** | 315 | `pkg/automount` (66), `pkg/config` (39), `pkg/domain` (38), `pkg/ldapproxy` (37), `cmd/strace-decode` (27), `pkg/join` (19); SDK: `ad/internal` (46), `ad/kerberos` (22) |
-| `funlen` | Long functions | **43** | 376 | **12** | 94 | `pkg/domain` (5), `cmd/adbind` (4), `pkg/handlers` (4), `pkg/join` (4), `pkg/krb5` (3), `pkg/ldapproxy` (3); SDK: `ad/addns` (3), `ad/internal` (3), `ad/adclient` (2), `ad/kerberos` (2) |
-| `nilnil` | `(nil, nil)` ambiguity | **27** | 36 | **7** | 11 | `pkg/domain` (6), `cmd/krbdiag` (4), `pkg/automount` (2), `pkg/ldapquery` (2), `pkg/windowsjoin` (2); SDK: `ad/internal` (4), `ad/adclient` (1), `ad/addns` (1), `ad/kerberos` (1) |
-| `modernize` | Go 1.26 stdlib idioms | **104** | 171 | **21** | 14 | `cmd/strace-decode` (9), `pkg/automount` (9), `pkg/domain` (9), `pkg/ldapproxy` (9), `pkg/dcrouter` (7); SDK: `ad/internal` (10), `ad/observe` (6) |
-| `funcorder` | Method/func ordering | **347** | 9 | **129** | 1 | Spread across `pkg/*` and `ad/*` (low priority; fix opportunistically) |
-| `lll` | Line length | **1,410** | 2,292 | **342** | 510 | Spread across `pkg/*` and `ad/*` (low priority; do not churn solely for wrapping) |
-| `exhaustruct_v5` | Struct literal completeness | **960** | 4,563 | **322** | 1,019 | Opt-in via `//exhaustruct:enforce` in `.golangci.yml`; keep selective |
+| `prealloc` | Missing slice prealloc | **0** (8) | 42 | **0** (3) | 7 | Clean in production |
+| `perfsprint` | Alloc-heavy `fmt.Sprintf` | **0** (374) | 118 | **0** (134) | 16 | Clean in production |
+| `nilnil` | `(nil, nil)` ambiguity | **0** (27) | 36 | **0** (7) | 11 | Clean in production |
+| `gocognit` | Cognitive complexity | **0** (0) | 319 | **0** (0) | 93 | Clean in production (enforced by `.golangci.yml`) |
+| `modernize` | Go 1.26 stdlib idioms | **5** (104) | 171 | **0** (21) | 14 | `pkg/listeners/supervisor.go` (4), `pkg/domain/identity_candidates.go` (1) |
+| `funlen` | Long functions | **13** (43) | 374 | **1** (12) | 94 | `cmd/adbind` (4), `pkg/domain` (3), `cmd/{krbdiag,strace-decode}` (2), `internal/*` (3), `pkg/join` (1), `ad/examples/admail` (1) |
+| `goconst` | Magic strings | **153** (577) | 3,350 | **0** (7) | 549 | `pkg/automount`, `pkg/config`, `pkg/domain`, `pkg/join`, `pkg/logging`, `pkg/handlers`, `cmd/strace-decode` |
+| `mnd` | Magic numbers | **1,172** (1,571) | 0 | **9** (175) | 0 | `cmd/strace-decode` (224 w/ goconst), `pkg/ldapproxy` (182), `pkg/automount` (68), `pkg/config` (57), `pkg/domain` (55), `pkg/join` (43), `pkg/logging` (41), `internal/eventresource` (35); SDK: `ad/internal/{testldap,testkdc}` (9) |
+| `cyclop` | Cyclomatic complexity | **518** (533) | 988 | **108** (116) | 315 | `pkg/automount` (66), `pkg/config` (39), `pkg/domain` (39), `pkg/ldapproxy` (37), `cmd/strace-decode` (26), `pkg/windowsjoin` (20); SDK: `ad/kerberos` (17), `ad/internal/ldaptransport` (16), `ad/adclient` (12) |
+| `funcorder` | Method/func ordering | **349** (347) | 9 | **130** (129) | 1 | Spread across `pkg/*` and `ad/*` (low priority; fix opportunistically) |
+| `lll` | Line length | **1,500** (1,410) | 2,288 | **354** (342) | 510 | Spread across `pkg/*` and `ad/*` (low priority; do not churn solely for wrapping) |
+| `exhaustruct_v5` | Struct literal completeness | **978** (960) | 4,468 | **325** (322) | 1,019 | Opt-in via `//exhaustruct:enforce` in `.golangci.yml`; keep selective |
 
 ---
 
-## 3. Heap Memory Allocation Baseline (`2026-12-09`)
+## 3. Heap Memory Allocation Baseline (`2026-12-09`, post-P8/P10)
 
-Measured on Linux amd64, Go `1.26.11`, QEMU Virtual CPU 2.5+, `-cpu=1 -count=3 -benchtime=150ms -benchmem`:
+Measured on Linux amd64, Go `1.26.11`, QEMU Virtual CPU 2.5+, `-cpu=1 -count=3 -benchtime=150ms -benchmem` on `89b52ad4`:
 
-| Benchmark | ns/op | B/op | allocs/op | Primary driver |
+| Benchmark | ns/op | B/op (prev) | allocs/op (prev) | Remaining driver |
 |---|---:|---:|---:|---|
-| `pkg/domain` `BenchmarkIdentityRebuildStages/scan_decode` | ~52.1 ms | **12,646,373** | **320,915** | CBOR decode + full `ldap.Entry` / map materialization on cold rebuild |
-| `pkg/domain` `BenchmarkIdentityRebuildStages/index_records` | ~16.5 ms | **5,722,233** | **35,158** | Candidate index construction & map growth |
-| `pkg/domain` `BenchmarkIdentityRebuildStages/domain_from_dn` | ~7.8 ms | **2,040,816** | **115,046** | Repeated LDAP DN parsing per record |
-| `pkg/persist` `BenchmarkStoreLookup/warm` | ~3.25 µs | **1,208** | **34** | Key formatting + CBOR/wrapper decode |
-| `pkg/persist` `BenchmarkStoreLookup/cold_decode` | ~3.70 µs | **1,238** | **36** | Bolt read + CBOR decode |
-| `pkg/persist` `BenchmarkStoreLookup/missing` | ~1.47 µs | **656** | **19** | Key formatting + miss path allocations |
-| `pkg/protocol` `BenchmarkLargeGroupSerialization/10000` | ~29.6 µs | **155,648** | **1** | Single response buffer allocation for 10k-member group |
-
-Additional wire-level context (unchanged from prior measurements):
-- `pkg/ldap` `BenchmarkLegacyClientEnumerationWire` (1,000 rows): ~17.5 MiB / ~330k allocs per call, ~87–90% inside `asn1-ber` primitive reads (upstreamable to `asn1-ber`, do not fork).
-- `pkg/dns` `MemoryCache_Get` / `MemoryHostCache_Get`: `0 B/op`, `0 allocs/op` (do not touch).
+| `pkg/domain` `BenchmarkIdentityRebuildStages/scan_decode` | ~38.4 ms | **7,363,552** (12.65M) | **190,839** (320.9k) | CBOR `AttributeExpiry` (`map[string]time.Time`) + `Attributes` (`map[string][]string`) map allocations per record |
+| `pkg/domain` `BenchmarkIdentityRebuildStages/index_records` | ~13.2 ms | **5,691,432** (5.72M) | **5,170** (35.2k) | `identitySnapshot.keys` map bucket growth + `EqualFoldKey` on lowercase usernames |
+| `pkg/domain` `BenchmarkIdentityRebuildStages/domain_from_dn` | ~0.79 ms | **80,032** (2.04M) | **5,002** (115.0k) | Single string allocation per DN for the returned domain label |
+| `pkg/persist` `BenchmarkStoreLookup/warm` | ~1.53 µs | **512** (1,208) | **15** (34) | Caller-owned CBOR unmarshal into `map[string]any` |
+| `pkg/persist` `BenchmarkStoreLookup/cold_decode` | ~3.72 µs | **1,240** (1,238) | **36** (36) | bbolt `Begin(false)` + B-tree cursor search + CBOR unmarshal |
+| `pkg/persist` `BenchmarkStoreLookup/missing` | ~1.46 µs | **656** (656) | **19** (19) | bbolt `Begin(false)` + B-tree search on uncached misses |
+| `pkg/protocol` `BenchmarkLargeGroupSerialization/10000` | ~28.0 µs | **155,648** (155,648) | **1** (1) | Single response buffer allocation for 10k-member group |
 
 Reproduce baseline:
 ```sh
@@ -100,30 +102,41 @@ GOWORK=off go test ./pkg/persist ./pkg/protocol ./pkg/domain -run '^$' \
 
 ---
 
-## 4. Prioritized Findings
+## 4. Prioritized Findings (`2026-12-09` Post-P10 Review)
 
-### A. Code Deduplication & `adbind/ad` Adoption
-1. **A1 (P1) — `cmd/krbdiag` (1,503 LOC) duplicates `ad/kerberos`, `ad/ldap`, and `ad/adclient`:** directly imports `go-ldap/ldap/v3`, `pkg/krb5`, `pkg/ldaptransport`, and 6 `gokrb5/v8/*` packages. Migrating it to `ad/kerberos` + `ad/ldap` + `ad/adclient` + `ad/observe` validates the SDK in a real CLI and eliminates custom KDC/GSSAPI/LDAP plumbing.
-2. **A2 (P1) — `cmd/dnsdiag` (496 LOC) duplicates `ad/addns` / `ad/dns` diagnostics:** uses `pkg/dns` instead of `ad/addns` + `observe.Hooks` + `DNSSummaryContext`.
-3. **A3 (P1) — ~10,000+ LOC of parallel daemon client wrappers (`pkg/krb5` 3,633 LOC, `pkg/ldapclient` 2,719 LOC, `pkg/ldap` 779 LOC, `pkg/ldapquery` 743 LOC, `pkg/ldaputil` 262 LOC, `pkg/ldaptransport` 201 LOC, `pkg/dcrouter` 1,535 LOC):** duplicate credential caching, GSSAPI/TLS binding, bounded paging, DN/filter syntax, and DC health routing already implemented and race-hardened in `adbind/ad`.
-4. **A4 (P1) — Root [go.mod](go.mod) still pins `ad v0.11.0` with `replace => ./ad`:** align the root pin with `ad/v0.18.1` (or newer) once daemon callers adopt the new SDK APIs (`ad/ldap/query.go`, `ad/ldap/syntax.go`, `ad/observe`).
-5. **A5 (P2) — Repeated AD schema attribute literals:** `goconst` flags `objectClass` (15×), `gidNumber` (10×), `uidNumber` (6×), `user`/`group`, plus account attribute strings duplicated across `pkg/domain`, `pkg/ldapattr`, `pkg/windowsjoin`, and `pkg/sspimachine` despite `ad/schema` existing.
-6. **A6 (P2) — Remaining Linux/Windows startup & reload boilerplate:** `shutdown.Drain` is shared (`RP1`), but prepare/validate/publish/retire transition ordering is still duplicated between `cmd/adbind/*_nonwindows.go` and `pkg/windowsservice/{runtime,generation}.go`.
-7. **A7 (P1) — `gokrb5` major version upgrade (`v8.6.1` → `v9.0.0`):** `github.com/otuschhoff/gokrb5/v9` (`v9.0.0`) is published, while `ad/`, root (`pkg/krb5`, `cmd/krbdiag`, `pkg/join`, `internal/kdcforward`, `pkg/keytabutil`, etc.), and `integration/library-consumers/` still import `gokrb5/v8` (~55 non-test files across both modules). Upgrading cleanly avoids carrying both `v8` and `v9` in the dependency graph.
+### A. Security Posture
+1. **S1 (P1) — Unbounded subprocess execution in `pkg/domain/trust_scanner.go:268`:** `getLocalMachineSID` invokes `exec.Command("net", "getlocalsid").Output()` without a `context.Context` timeout or absolute path check, unlike the other subprocess callers (`pkg/hostconfig/includes.go`, `pkg/automount/publication_preflight_linux.go`, `pkg/server/socket_operations.go`). Wrap with `exec.CommandContext` + bounded timeout and validate PATH/executable resolution.
+2. **S2 (P2) — Verified security strengths (maintain invariants):**
+   - `gosec`: **0 blocking issues** across root and `ad/`; 32 documented `//nolint:gosec` annotations in prod code.
+   - Weak crypto (`crypto/md5`, `crypto/sha1`, `crypto/rc4`, `crypto/des`): **0 imports** in production code.
+   - `InsecureSkipVerify`: **3 occurrences**, all of which are **rejection guards** (`if trust.InsecureSkipVerify { return err }`) in `ad/internal/ldaptransport/dial.go`, `pkg/logging/syslog.go`, and `pkg/ldapclient/ad_client.go`.
+   - `unsafe`: 17 production files, all scoped to OS syscall / Windows SSPI / Linux socket peer-cred FFI boundaries.
+   - `gokrb5/v9`: zero third-party non-`golang.org/x/*` Kerberos runtime dependencies; in-place key zeroing (`Clear()`) and redacted keytab formatting active.
+3. **S3 (P1) — SDK pre-v1 minor release (`ad/v0.19.0`) pending:** `ad/kerberos/gssapi.NewInitiator` exposes `gokrb5/v9` types; tag `ad/v0.19.0` and bump root [go.mod](go.mod) from `v0.18.1` to `v0.19.0` so published consumers align with `v9`.
 
-### B. Magic Numbers & Magic Strings
-7. **B1 (P1) — 1,571 production `mnd` findings in root + 175 in SDK:** concentrated in wire/framing/protocol code (`pkg/ldapproxy` 259, `pkg/protocol` 150, `pkg/handlers` 133, `cmd/strace-decode` 263, `pkg/automount` 81, `pkg/domain` 54; `ad/internal` 120, `ad/kerberos` 22). Wire opcodes, BER tags, timeouts, buffer limits, permission masks, and retry counts should be named constants owned by their defining protocol/subsystem package (never a dump-all `constants` package).
-8. **B2 (P1) — 577 production `goconst` findings in root:** concentrated in query protocol command/status strings (`pkg/sssdquery` 91, `pkg/protocol` 80, `pkg/winbindquery` 80, `pkg/domain` 52, `pkg/automount` 46, `pkg/sssdifp` 46), e.g., `GETPWNAM`, `GETGRNAM`, `GETPWUID`, `write`, `inactive`, `not-found`, `loaded`, `objectClass`, `uidNumber`, `gidNumber`.
+### B. Error Handling & `//nolint` Hygiene
+4. **E1 (P2) — 500 production `//nolint:` directives (`134` root, `366` SDK):** dominated by `wrapcheck` (376) and `gosec` (32), plus `gochecknoglobals` (20), `ireturn` (19), `nonamedreturns` (19), `staticcheck` (14), `nilnil` (6), `errorlint` (5). While most `wrapcheck` annotations intentionally preserve sentinel or transport errors, auditing high-density files in `ad/internal/*` and `pkg/` can replace redundant suppressions with explicit domain wrapping or narrow helper boundaries.
+5. **E2 (P2) — 37 ignored `.Close()` calls (`_ = x.Close()`) across 21 production files:** most are read-only `tx.Rollback()` or best-effort error-path cleanups, but any write-path or file/socket handle close that can drop flush errors should be audited and joined via `errors.Join`.
+6. **E3 (P3) — 4 `panic(` sites in production code:** 2 in `pkg/persist/codec.go` (package-init CBOR mode invariants), 1 in `internal/ldaptest/server.go` (test harness), and 1 in `ad/adclient/client.go:677` (internal dial-wrapper invariant). All are acceptable fail-fast invariants; none are reachable from untrusted wire input.
 
-### C. Heap Memory Allocations & Performance
-9. **C1 (P1) — Cold identity rebuild (`pkg/domain`) allocates ~20.4 MiB / ~471k allocs across stages:** `scan_decode` (12.65 MiB / 320.9k allocs) + `index_records` (5.72 MiB / 35.2k allocs) + `domain_from_dn` (2.04 MiB / 115.0k allocs). Narrow typed CBOR projection structs for index-only fields and single-pass DN normalization can cut this substantially without changing snapshot immutability or uniqueness semantics.
-10. **C2 (P1) — 508 production `perfsprint` + 11 production `prealloc` findings (`374 + 134` `perfsprint`, `8 + 3` `prealloc`):** zero-risk allocation wins (`strconv.Itoa` / `errors.New` / string concat instead of `fmt.Sprintf`, plus explicit `make([]T, 0, len(...))` on the 11 flagged hot loops including `pkg/handlers/query.go`, `pkg/domain/proxy_read.go`, `pkg/ldapcache/queries.go`, `pkg/ldapproxy/server.go`, `ad/kerberos/gssapi/seal.go`).
-11. **C3 (P2) — `pkg/persist` lookup allocations (`1,208 B/op`, `34 allocs/op` warm):** key construction (`perfsprint` / `[]byte` scratch) and narrow typed CBOR decoding can trim per-lookup churn without returning borrowed bbolt slices.
+### C. Code Quality & Maintainability
+7. **Q1 (P2) — 14 remaining production `funlen` functions (13 root, 1 SDK):** down from 55; remaining sites are `cmd/adbind/{main_nonwindows,run_nonwindows}.go` (4), `pkg/domain/{bootstrap,domain}.go` (3), `cmd/krbdiag/main.go`, `cmd/strace-decode/main.go`, `internal/eventresource/resource.go`, `internal/ldaptest/server.go`, `internal/releasepkg/query_support.go`, `pkg/join/join.go` (`resolveOptionsContext`), and `ad/examples/admail/main.go`.
+8. **Q2 (P2) — 626 production `cyclop` findings (`518` root, `108` SDK):** top offenders exceed complexity 20: `pkg/krb5/provisioning.go:DeriveProvisioningKeytab` (30), `pkg/config/query_databases.go:QueryDirectoryReadsEnabled` (24), `pkg/windowsjoin/plan.go:BuildPlan` (23), `pkg/hostconfig/ownership.go:applyChange` (23), `pkg/config/proxy.go:effectiveProxyLogging` (23), `cmd/adbind/main_nonwindows.go:runLegacy` (23), `pkg/windowsjoin/{remote.go:parseObject,lifecycle.go:Resume}` (22), `pkg/ldapproxy/auth.go:newAuthenticator` (22), `pkg/directoryquery/reader.go:VerifySchema` (22).
+9. **Q3 (P3) — Remaining Linux/Windows runtime orchestration duplication:** `shutdown.Drain` is shared, but prepare/validate/publish/retire generation transitions remain duplicated between `cmd/adbind/*_nonwindows.go` and `pkg/windowsservice/{runtime,generation}.go`.
 
-### D. Code Quality & Maintainability
-12. **D1 (P2) — 34 production `nilnil` findings (27 root, 7 SDK):** functions returning `(nil, nil)` instead of a sentinel/explicit boolean (`pkg/domain` 6, `cmd/krbdiag` 4, `ad/internal` 4). Clarify contracts or return explicit `(T, bool, error)` / sentinel errors.
-13. **D2 (P2) — 55 production `funlen` + 649 production `cyclop` findings (43+12 `funlen`, 533+116 `cyclop`):** highest concentration in `pkg/automount`, `pkg/config`, `pkg/domain`, `pkg/ldapproxy`, `pkg/join`, `cmd/adbind`, and `ad/internal`. Decompose long control-flow functions into small, single-responsibility helpers.
-14. **D3 (P2) — 125 production `modernize` findings (104 root, 21 SDK):** adopt Go 1.26 idioms (`errors.AsType`, `slices.*`, `maps.*`, `min`/`max`, `strings.CutPrefix`/`SplitSeq`, `for range N`).
+### D. Magic Numbers & Magic Strings
+10. **M1 (P2) — 1,172 remaining root `mnd` + 153 remaining root `goconst` findings:** SDK is essentially clean (`0` `goconst`, `9` `mnd` all in `ad/internal/test{ldap,kdc}`). Root concentration is in `cmd/strace-decode` (224), `pkg/ldapproxy` (182), `pkg/automount` (68), `pkg/config` (57), `pkg/domain` (55), `pkg/join` (43), `pkg/logging` (41), `internal/eventresource` (35), `pkg/handlers` (34), and `internal/releasepkg` (30).
+
+### E. Format & Syntax Cleanliness
+11. **F1 (P1) — 5 remaining production `modernize` findings in root (0 in SDK):** `pkg/listeners/supervisor.go` (4: `omitzero`, `WaitGroup.Go`, `min`, `errors.AsType`) and `pkg/domain/identity_candidates.go:245` (`slices.Contains`).
+12. **F2 (P3) — `gofmt` is 100% clean; `funcorder` (479 prod) and `lll` (1,854 prod)** remain non-blocking style hygiene items to clean up opportunistically when touching files (never as standalone churn PRs).
+
+### F. Heap Memory Allocations
+13. **H1 (P2) — Remaining `scan_decode` CBOR map churn (`7.36 MiB / 190.8k allocs`):** `ldapcache.IdentityRecord` still decodes `AttributeExpiry` (`map[string]time.Time`) and `Attributes` (`map[string][]string`) as full Go maps because CBOR string keys are encoded as byte strings (`cbor.StringToByteString`). A custom `cbor.Unmarshaler` on `IdentityRecord` (decoding field 5 and field 6 directly from CBOR byte-string map headers into fixed struct fields without allocating maps or discarding irrelevant attributes) can cut `scan_decode` allocations by another ≥50%.
+14. **H2 (P2) — `pkg/persist` `StoreLookup/missing` (`656 B / 19 allocs`) and `cold_decode` (`1,240 B / 36 allocs`):** uncached misses still open a bbolt read transaction and traverse the B-tree on every lookup. A bounded, revision-fenced negative-entry set in `storeReadCache` (invalidated identically on every mutation/close) would drop repeated missing-key lookups to near-zero allocations.
+
+### G. Remaining SDK Adoption & Daemon Wrapper Consolidation
+15. **A1 (P2) — Legacy daemon client wrappers (`pkg/krb5`, `pkg/ldapclient`, `pkg/dcrouter`) still back `pkg/domain`, `pkg/join`, and `pkg/windowsservice`:** 36 root packages still import `github.com/go-ldap/ldap/v3` directly. Incrementally migrating `pkg/domain` and `pkg/join` AD reads/credentials to `ad/adclient`, `ad/kerberos`, and `ad/discovery` will retire the remaining duplicate client stack and enable full component-tagged `observe.Hooks` across the daemon.
 
 ---
 
@@ -148,182 +161,110 @@ Every phase below is sized to be executed independently by an LLM or engineer in
 
 ---
 
-## 6. Implementation Phases (LLM-Executable)
+## 6. Next Implementation Phases (LLM-Executable)
+
+All prior phases (`P0`–`P10`) are complete (see Section 1). The remaining backlog is organized into six self-contained phases (`P11`–`P16`):
 
 | Phase | Track | Depends On | Est. PR Size | Primary Outcome |
 |---|---|---|---|---|
-| **P0** | Hygiene / Alloc | None | Small | Eliminate all 11 prod `prealloc` + top `perfsprint` + `modernize` in SDK (`ad/`) and hot root packages |
-| **P1** | Magic Values | None | Medium | Eliminate prod `goconst` & `mnd` in `ad/` SDK + centralize remaining AD schema constants in `ad/schema` |
-| **P2** | Magic Values | P1 | Medium | Eliminate prod `goconst` & `mnd` in daemon protocol/query packages (`pkg/protocol`, `pkg/handlers`, `pkg/sssd*`, `pkg/winbindquery`, `pkg/ldapproxy`) |
-| **P3** | SDK Adoption (CLI) | None | Medium | Migrate `cmd/dnsdiag` to `ad/addns` + `ad/dns` + `ad/observe` (`DNSSummaryContext`) |
-| **P4** | SDK Adoption (CLI) | None | Medium | Migrate `cmd/krbdiag` to `ad/kerberos` + `ad/ldap` + `ad/adclient` + `ad/observe`; drop direct `go-ldap`/`gokrb5` |
-| **P5** | SDK Adoption (Daemon) | P1 | Medium | Migrate daemon leaf LDAP utilities & readers (`pkg/ldapattr`, `pkg/ldaputil`, `pkg/ldapquery`, `pkg/sitequery`, `pkg/sshkeys`, `pkg/certmapping`, `pkg/sudorules`, `pkg/subidranges`) to `ad/ldap` + `ad/schema` |
-| **P6** | SDK Adoption (Daemon) | P5 | Large (split P6a–P6c) | Migrate `pkg/windowsjoin`, `pkg/automount`, and `pkg/domain` AD reads/credentials to `ad/adclient` + `ad/directory` + `ad/kerberos` |
-| **P7** | SDK Adoption (Daemon) | P6 | Medium | Retire redundant `pkg/ldapclient` / `pkg/krb5` / `pkg/ldap` / `pkg/dcrouter` wrappers; wire `observe.Hooks` into `cmd/adbind`; bump root `go.mod` SDK pin |
-| **P8** | Heap Allocations | None | Medium | Optimize `pkg/domain` cold identity rebuild (`scan_decode`, `domain_from_dn`, `index_records`) and `pkg/persist` lookup allocs |
-| **P9** | Quality / Complexity | P2 | Medium | Resolve prod `nilnil` (34 sites) and split top `funlen`/`cyclop` hotspots (`pkg/automount`, `pkg/config`, `pkg/domain`, `pkg/ldapproxy`, `pkg/join`, `cmd/adbind`) |
-| **P10** | Dependency Upgrade | None (smaller after P4/P7) | Medium | Upgrade `github.com/otuschhoff/gokrb5/v8` → `v9` (`v9.0.0`) across `ad/`, root, and `integration/library-consumers/` with zero residual `v8` imports |
+| **P11** | Security & Hygiene | None | Small | Bound `exec.CommandContext` in `pkg/domain/trust_scanner.go`, clear final 5 prod `modernize` sites, audit write-path ignored `.Close()` calls, bump root `go.mod` when `ad/v0.19.0` is tagged |
+| **P12** | Complexity / Quality | None | Medium | Eliminate remaining 14 prod `funlen` sites (`14 → 0`) and decompose top `cyclop` (>20) functions across `pkg/krb5`, `pkg/config`, `pkg/windowsjoin`, `pkg/hostconfig`, `pkg/ldapproxy`, `pkg/directoryquery`, `cmd/adbind` |
+| **P13** | Magic Values | None | Medium | Reduce remaining root prod `mnd` (`1,172`) and `goconst` (`153`) by ≥50% in `cmd/strace-decode`, `pkg/ldapproxy`, `pkg/automount`, `pkg/config`, `pkg/domain`, `pkg/join`, `pkg/logging`, `internal/eventresource` |
+| **P14** | Heap Allocations | None | Medium | Custom CBOR unmarshaler for `ldapcache.IdentityRecord` (eliminating per-record `AttributeExpiry`/`Attributes` maps in `scan_decode`) + bounded revision-fenced negative cache in `pkg/persist` (`StoreLookup/missing`) |
+| **P15** | SDK Adoption | P11 | Large (split P15a–P15c) | Migrate `pkg/domain`, `pkg/join`, and `pkg/windowsservice` AD reads/credentials off legacy `pkg/ldapclient` / `pkg/krb5` / `pkg/dcrouter` onto `ad/adclient`, `ad/kerberos`, `ad/discovery`, and `ad/observe` |
+| **P16** | Error & `nolint` Hygiene | P12 | Small–Medium | Audit and prune redundant `//nolint:wrapcheck` / `//nolint:gosec` directives (`500` prod total) and clean up `funcorder` in `ad/` |
 
 ---
 
-### Phase P0 — Quick Allocation & Modernization Pass (`prealloc`, `perfsprint`, `modernize`)
-- **Goal:** Zero-risk allocation reductions and Go 1.26 modernization across production files in `ad/` and hot daemon paths.
+### Phase P11 — Security Hardening, Final `modernize`, & `.Close()` Audit
+- **Goal:** Close the sole actionable security finding (`S1`), bring production `modernize` to `0` across both modules (`F1`), audit ignored `.Close()` calls on write/flush paths (`E2`), and prepare for the `ad/v0.19.0` SDK release (`S3`).
 - **Scope / Target Files:**
-  - All 11 production `prealloc` sites: `ad/addns/internal/topology/refresh.go`, `ad/internal/credential/cache.go`, `ad/kerberos/gssapi/seal.go`, `pkg/handlers/query.go`, `pkg/dcrouter/dns_service.go`, `pkg/domain/proxy_read.go`, `pkg/krb5/client_cache.go`, `pkg/ldapcache/queries.go`, `pkg/ldapproxy/server.go`, `pkg/proxygeneration/generation.go`.
-  - Production `perfsprint` in `ad/` (134) and hot root packages (`pkg/handlers` 43, `pkg/domain` 38, `pkg/config` 86, `pkg/krb5` 55, `pkg/ldapclient` 31).
-  - Production `modernize` in `ad/` (21) and root (104), e.g., `errors.AsType`, `slices.Contains`, `min`/`max`.
-- **Invariants:** Zero behavioral or API changes; preserve exact error text and wrapping (`%w`).
+  - `pkg/domain/trust_scanner.go`: replace `exec.Command("net", "getlocalsid").Output()` with `exec.CommandContext` + bounded timeout and safe executable lookup.
+  - `pkg/listeners/supervisor.go` (4 `modernize` findings: `omitzero`, `WaitGroup.Go`, `min`, `errors.AsType`) and `pkg/domain/identity_candidates.go:245` (`slices.Contains`).
+  - Audit the 37 `_ = x.Close()` sites across 21 production files; join close errors on write/file handles via `errors.Join` while keeping read-only `tx.Rollback()` / best-effort error-path closes explicit.
+- **Invariants:** Preserve exact `LIST_TRUSTDOM` fallback semantics when `net` is unavailable; zero behavioral regressions in listener supervision or identity candidate indexing.
 - **Verification:**
   ```sh
-  umask 0022 && (cd ad && go test -race -shuffle=on -count=1 ./...) && make quality && make lint-report
+  umask 0022 && go test -race -shuffle=on -short -count=1 ./pkg/domain/... ./pkg/listeners/...
+  make quality && make lint-report
   ```
-- **Exit Criteria:** `prealloc` prod = 0 in both root and SDK; `perfsprint` and `modernize` prod reduced by ≥80%; `make quality` = 0 issues.
+- **Exit Criteria:** Root + SDK prod `modernize` = `0`; `pkg/domain/trust_scanner.go` uses bounded `exec.CommandContext`; all write-path `.Close()` errors are joined; `make quality` = `0 issues`.
 
 ---
 
-### Phase P1 — SDK Magic Numbers/Strings & AD Schema Consolidation
-- **Goal:** Eliminate `mnd` (175) and `goconst` (7) in `ad/` production code, and centralize any remaining canonical AD attribute names (e.g., `objectClass`, `uidNumber`, `gidNumber`, `member`, `memberOf`) in `ad/schema` where appropriate for the SDK.
-- **Scope / Target Files:** `ad/schema/`, `ad/internal/{kdc,ldaptransport,ldapread,credential,dnswire,berwire}/`, `ad/kerberos/`, `ad/ldap/`, `ad/addns/`, `ad/discovery/`.
-- **Invariants:** Keep `ad/schema` free of daemon-only POSIX policy; colocate wire/protocol constants inside the package that owns the wire format; never change frozen struct fields or error sentinels.
+### Phase P12 — Eliminate Remaining `funlen` (`14 → 0`) & Decompose Top `cyclop` (>20) Functions
+- **Goal:** Drive production `funlen` to `0` across root and `ad/`, and split the highest cyclomatic-complexity (`cyclop > 20`) production functions into small, cohesive helpers.
+- **Scope / Target Files:**
+  - Remaining 14 `funlen` sites: `cmd/adbind/{main_nonwindows,run_nonwindows}.go` (4), `pkg/domain/{bootstrap,domain}.go` (3), `cmd/krbdiag/main.go`, `cmd/strace-decode/main.go`, `internal/eventresource/resource.go`, `internal/ldaptest/server.go`, `internal/releasepkg/query_support.go`, `pkg/join/join.go`, `ad/examples/admail/main.go`.
+  - Top `cyclop > 20` sites: `pkg/krb5/provisioning.go:DeriveProvisioningKeytab` (30), `pkg/config/query_databases.go:QueryDirectoryReadsEnabled` (24), `pkg/windowsjoin/plan.go:BuildPlan` (23), `pkg/hostconfig/ownership.go:applyChange` (23), `pkg/config/proxy.go:{effectiveProxyLogging,effectiveListenerWithDefault}` (23/21), `pkg/windowsjoin/{remote.go:parseObject,lifecycle.go:Resume}` (22), `pkg/ldapproxy/auth.go:newAuthenticator` (22), `pkg/directoryquery/reader.go:VerifySchema` (22).
+- **Invariants:** Preserve all CLI flags, exit codes, config validation error messages, and exported signatures.
 - **Verification:**
   ```sh
-  umask 0022 && (cd ad && go test -race -shuffle=on -count=1 ./...) && go test -race -shuffle=on ./internal/librarycontract/... && make quality
+  umask 0022 && (cd ad && go test -race -shuffle=on -count=1 ./...)
+  go test -race -shuffle=on -short -count=1 ./cmd/... ./pkg/domain/... ./pkg/join/... ./pkg/krb5/... ./pkg/config/... ./pkg/windowsjoin/... ./pkg/hostconfig/... ./pkg/ldapproxy/... ./pkg/directoryquery/... ./internal/...
+  GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./pkg/windowsjoin ./pkg/windowsservice
+  make quality && make lint-report
   ```
-- **Exit Criteria:** `ad/` prod `goconst` = 0 and `ad/` prod `mnd` reduced by ≥80%; `make quality` = 0 issues.
+- **Exit Criteria:** Production `funlen` = `0` in both root and `ad/`; zero production functions with `cyclop > 20`; `make quality` = `0 issues`.
 
 ---
 
-### Phase P2 — Daemon Protocol & Query Magic Values Cleanup
-- **Goal:** Eliminate repeated command/status string literals (`goconst`) and magic wire/buffer/timeout numbers (`mnd`) in daemon protocol and query packages.
-- **Scope / Target Files:** `pkg/protocol/`, `pkg/handlers/`, `pkg/sssdquery/`, `pkg/sssdifp/`, `pkg/winbindquery/`, `pkg/ldapproxy/`, `pkg/automount/`, `pkg/domain/`, `cmd/strace-decode/`.
-- **Invariants:** Wire bytes, Winbind/SSSD/nslcd/userdb/InfoPipe framing, and LDAP proxy responses must remain byte-for-byte identical. Colocate constants in each owning package (e.g., Winbind opcodes in `pkg/protocol`, SSSD packet/status constants in `pkg/sssdquery`, BER/LDAP proxy constants in `pkg/ldapproxy`).
+### Phase P13 — Remaining Daemon Magic Numbers & Strings Cleanup (`mnd` & `goconst`)
+- **Goal:** Cut the remaining root production `mnd` (`1,172`) and `goconst` (`153`) findings by ≥50% by introducing semantic, package-owned constants for wire tags, buffer limits, timeouts, file modes, and repeated protocol/config strings.
+- **Scope / Target Files:** `cmd/strace-decode/` (224), `pkg/ldapproxy/` (182), `pkg/automount/` (68), `pkg/config/` (57), `pkg/domain/` (55), `pkg/join/` (43), `pkg/logging/` (41), `internal/eventresource/` (35), `pkg/handlers/` (34), `internal/releasepkg/` (30).
+- **Invariants:** Byte-for-byte identical wire framing, BER encoding, config parsing, and eventlog resource output. Never create a global `constants` package; colocate constants with their owning package.
 - **Verification:**
   ```sh
-  go test -race -shuffle=on -short -count=1 ./pkg/protocol/... ./pkg/handlers/... ./pkg/sssd* ./pkg/winbindquery/... ./pkg/ldapproxy/... ./pkg/automount/... ./pkg/domain/... ./cmd/strace-decode/...
-  make quality
+  go test -race -shuffle=on -short -count=1 ./cmd/strace-decode/... ./pkg/ldapproxy/... ./pkg/automount/... ./pkg/config/... ./pkg/domain/... ./pkg/join/... ./pkg/logging/... ./pkg/handlers/... ./internal/eventresource/... ./internal/releasepkg/...
+  make quality && make lint-report
   ```
-- **Exit Criteria:** Root prod `goconst` reduced by ≥75% and root prod `mnd` reduced by ≥70%; zero wire-compatibility regressions.
+- **Exit Criteria:** Root prod `mnd` ≤ 580 and root prod `goconst` ≤ 75; `make quality` = `0 issues`.
 
 ---
 
-### Phase P3 — Migrate `cmd/dnsdiag` to `ad/addns` + `ad/dns` + `ad/observe`
-- **Goal:** Replace `cmd/dnsdiag`'s reliance on legacy `pkg/dns` probing with `ad/addns` / `ad/dns` and wire `observe.Hooks` (`Logger`, `Exchange`, `Trace`) and `DNSSummaryContext` for structured diagnostic output.
-- **Scope / Target Files:** `cmd/dnsdiag/*`.
-- **Invariants:** Preserve CLI flags, exit codes, human/JSON output schema, signal cancellation (`internal/diagsignal`), and offline test coverage.
-- **Verification:**
-  ```sh
-  go test -race -shuffle=on -count=1 ./cmd/dnsdiag/... && make quality
-  ```
-- **Exit Criteria:** `cmd/dnsdiag` uses `ad/addns`/`ad/dns`/`ad/observe` for AD DNS queries/diagnostics; all existing CLI tests pass.
-
----
-
-### Phase P4 — Migrate `cmd/krbdiag` to `ad/kerberos` + `ad/ldap` + `ad/adclient` + `ad/observe`
-- **Goal:** Eliminate `cmd/krbdiag`'s direct imports of `go-ldap/ldap/v3`, `pkg/krb5`, `pkg/ldaptransport`, and raw `gokrb5/v8/*` by routing ticket acquisition, ccache resolution (`ResolveFileCCacheDetailed`), keytab/principal selection, and protected LDAP probes through `ad/kerberos`, `ad/ldap`, `ad/adclient`, and `ad/observe`.
-- **Scope / Target Files:** `cmd/krbdiag/*`.
-- **Invariants:** Preserve CLI flags, exit codes, JSON/text report fields, redaction (no secrets/tickets in output), and no-discovery local mode. Surface `observe.Event.Reason` / `CCacheResolution.Reason` for actionable diagnostics.
-- **Verification:**
-  ```sh
-  umask 0022 && go test -race -shuffle=on -count=1 ./cmd/krbdiag/... && make quality
-  ```
-- **Exit Criteria:** `cmd/krbdiag` has zero direct imports of `github.com/go-ldap/ldap/v3` or `pkg/krb5`; all tests and linters pass.
-
----
-
-### Phase P5 — Migrate Daemon Leaf LDAP Utilities & Readers to `ad/ldap` + `ad/schema`
-- **Goal:** Replace direct `go-ldap/ldap/v3` syntax/filter/DN/result-code and query helpers in leaf daemon packages with `ad/ldap` (`ParseDN`, `EscapeFilter`, `ValidateFilter`, `ResultCode`, `QueryRequest`) and `ad/schema`.
-- **Scope / Target Files:** `pkg/ldapattr/`, `pkg/ldaputil/`, `pkg/ldapquery/`, `pkg/sitequery/`, `pkg/sshkeys/`, `pkg/certmapping/`, `pkg/sudorules/`, `pkg/subidranges/`, `pkg/domainsid/`, `pkg/domaininfo/`, `pkg/trustdomain/`.
-- **Invariants:** Preserve exact attribute projection order, binary SID/GUID handling, DN comparison semantics, and error classification.
-- **Verification:**
-  ```sh
-  go test -race -shuffle=on -short -count=1 ./pkg/ldapattr/... ./pkg/ldaputil/... ./pkg/ldapquery/... ./pkg/sitequery/... ./pkg/sshkeys/... ./pkg/certmapping/... ./pkg/sudorules/... ./pkg/subidranges/... ./pkg/domainsid/... ./pkg/domaininfo/... ./pkg/trustdomain/...
-  make quality
-  ```
-- **Exit Criteria:** Leaf packages no longer import `github.com/go-ldap/ldap/v3` directly where `ad/ldap` covers the operation.
-
----
-
-### Phase P6 — Migrate Core Daemon AD Readers (`windowsjoin`, `automount`, `domain`) to `ad/adclient` + `ad/directory` + `ad/kerberos`
-- **Goal:** Adopt `ad/adclient`, `ad/directory`, and `ad/kerberos` in daemon AD read paths, one subsystem per sub-PR:
-  - **P6a:** `pkg/windowsjoin/remote.go` → `ad/directory` RootDSE & `ad/schema` account constants (preserving join-specific revision/KVNO/GUID formatting and rollback ownership).
-  - **P6b:** `pkg/automount/{reader,live,query}.go` → `ad/ldap` / `ad/adclient` SDK-owned queries.
-  - **P6c:** `pkg/domain/*` LDAP/Kerberos read & refresh paths → `ad/adclient` / `ad/kerberos` / `ad/discovery`.
-- **Invariants:** Keep host ownership, join rollback, registry/keytab writes, POSIX eligibility, and generation fencing in the daemon. Do not regress native Windows SSPI/TLS trust verification or read-race deadlines.
-- **Verification:**
-  ```sh
-  umask 0022 && go test -race -shuffle=on -short -count=1 ./pkg/windowsjoin/... ./pkg/automount/... ./pkg/domain/...
-  GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./pkg/windowsjoin ./pkg/sspimachine
-  make quality
-  ```
-- **Exit Criteria:** Each sub-PR removes duplicated client/decoder code, passes Linux + Windows cross-compile checks, and passes `make quality`.
-
----
-
-### Phase P7 — Retire Redundant Root Client Wrappers & Wire `observe.Hooks` into `cmd/adbind`
-- **Goal:** Remove or slim down `pkg/ldapclient`, `pkg/krb5`, `pkg/ldap`, and `pkg/dcrouter` once P4–P6 callers migrate; wire a single `slog.Logger` through `adclient.ADOptions.Hooks` in `cmd/adbind` so daemon logs get `component`-tagged SDK diagnostics (`dns`, `discovery`, `kerberos`, `gssapi`, `ldap`, `adclient`) without custom adapters. Update root [go.mod](go.mod) SDK version pin to the latest published `ad/v0.x.y`.
-- **Scope / Target Files:** `cmd/adbind/`, `pkg/ldapclient/`, `pkg/krb5/`, `pkg/ldap/`, `pkg/dcrouter/`, `go.mod`.
-- **Invariants:** Retain `pkg/ldapproxy`, `pkg/dns` proxy cache/forwarding, and `internal/ldaptest`. Do not break `cmd/adctl` or `cmd/adbench`.
-- **Verification:**
-  ```sh
-  umask 0022 && make check-core
-  ```
-- **Exit Criteria:** `make check-core` passes; net production LOC in root drops significantly; `cmd/adbind` emits component-tagged SDK logs without duplicate exchange records.
-
----
-
-### Phase P8 — Heap Allocation Reduction in Cold Identity Rebuild & Persistent Store
-- **Goal:** Reduce allocation churn in the top measured heap hotspots without weakening snapshot immutability, uniqueness, or budget enforcement:
-  1. `pkg/domain` `BenchmarkIdentityRebuildStages/scan_decode` (`12.65 MiB / 320.9k allocs`): decode a narrow typed CBOR projection for index-building fields instead of materializing full generic maps/entries.
-  2. `pkg/domain` `BenchmarkIdentityRebuildStages/domain_from_dn` (`2.04 MiB / 115.0k allocs`): parse/normalize each DN once per record during snapshot build and reuse it across indexing steps.
-  3. `pkg/domain` `BenchmarkIdentityRebuildStages/index_records` (`5.72 MiB / 35.2k allocs`): pre-size candidate slices/maps from bounded page/record counts.
-  4. `pkg/persist` `BenchmarkStoreLookup` (`1,208 B / 34 allocs` warm): eliminate temporary key `fmt.Sprintf`/string conversions and avoid redundant wrapper allocations while never returning borrowed bbolt slices.
-- **Scope / Target Files:** `pkg/domain/identity_candidates.go`, `pkg/domain/identity.go`, `pkg/persist/*`, `pkg/ldapattr/*`.
-- **Invariants:** Keep revision fencing, uniqueness/ambiguity rejection, complete-page checks, escaped/malformed DN handling, and immutable returned snapshots. Never leak borrowed Bolt memory outside transactions.
+### Phase P14 — Second-Pass Heap Allocation Reduction (`scan_decode` & `StoreLookup/missing`)
+- **Goal:** Eliminate the remaining per-record CBOR map allocations in `pkg/ldapcache.IdentityRecord` and add a bounded, revision-fenced negative-lookup cache in `pkg/persist`:
+  1. `pkg/ldapcache/domain_scan.go`: implement a direct CBOR byte-string map decoder for `IdentityRecord` fields 5 (`AttributeExpiry`) and 6 (`Attributes`) so cold rebuilds decode only the 5 identity attributes (`objectclass`, `samaccountname`, `uidnumber`, `gidnumber`, `objectsid`) and their expiry bounds without allocating `map[string]time.Time` or `map[string][]string`.
+  2. `pkg/persist/read_cache.go` & `store.go`: add a bounded, revision-fenced negative-entry set to `storeReadCache` (cleared on every `updateLocked` and `Close`) so repeated misses avoid bbolt read transactions.
+- **Scope / Target Files:** `pkg/ldapcache/domain_scan.go`, `pkg/ldapcache/domain_scan_test.go`, `pkg/domain/identity_candidates.go`, `pkg/persist/read_cache.go`, `pkg/persist/read_cache_test.go`, `pkg/persist/store.go`.
+- **Invariants:** Preserve strict CBOR well-formedness, duplicate-key rejection, corruption detection (`ErrCorrupt`), expiry enforcement, revision fencing, and immutable returned snapshots. Never borrow bbolt memory outside transactions.
 - **Verification:**
   ```sh
   GOWORK=off go test ./pkg/persist ./pkg/domain -run '^$' \
     -bench '^(BenchmarkStoreLookup|BenchmarkIdentityCandidateRetention|BenchmarkIdentityRebuildStages)$' \
     -benchmem -count=5 -cpu=1 -benchtime=250ms
-  go test -race -shuffle=on -short -count=1 ./pkg/persist/... ./pkg/domain/... ./pkg/ldapattr/...
+  go test -race -shuffle=on -short -count=1 ./pkg/persist/... ./pkg/ldapcache/... ./pkg/domain/...
   make quality
   ```
-- **Exit Criteria:** Measurable `benchstat`-verified reduction (target ≥30% `B/op` and `allocs/op` on `BenchmarkIdentityRebuildStages` and ≥20% on `BenchmarkStoreLookup/warm`), with all race tests passing.
+- **Exit Criteria:** `benchstat`-verified ≥40% reduction in `scan_decode` `B/op` & `allocs/op` and ≥50% reduction in `StoreLookup/missing` `B/op` & `allocs/op`; all race tests and `make quality` pass.
 
 ---
 
-### Phase P9 — Resolve `nilnil` Ambiguities & Decompose High-Complexity Functions
-- **Goal:** Eliminate all 34 production `nilnil` findings and split the highest `funlen`/`cyclop` production functions into small, testable helpers.
-- **Scope / Target Files:**
-  - `nilnil`: `pkg/domain/{bootstrap,enumeration,native_group_membership}.go`, `pkg/automount/publication*.go`, `pkg/dcrouter/dns_probe.go`, `pkg/handlers/query.go`, `pkg/join/join.go`, `pkg/windowsjoin/`, `ad/internal/{kdc,ldapread,ldaptransport}/`, `ad/adclient/authentication.go`, `ad/addns/internal/topology/owner.go`, `ad/kerberos/kerberos.go`.
-  - `funlen`/`cyclop`: top offenders in `pkg/automount`, `pkg/config`, `pkg/domain`, `pkg/ldapproxy`, `pkg/join`, `cmd/adbind`, `ad/addns`, `ad/kerberos`.
-- **Invariants:** Preserve exported signatures and error sentinels; keep each extracted helper cohesive and covered by existing unit tests.
+### Phase P15 — Deep SDK Adoption (`pkg/domain`, `pkg/join`, `pkg/windowsservice` → `ad/adclient`, `ad/kerberos`, `ad/discovery`)
+- **Goal:** Incrementally migrate the remaining daemon AD read/credential/discovery paths off legacy `pkg/ldapclient`, `pkg/krb5`, and `pkg/dcrouter` onto `ad/adclient`, `ad/kerberos`, `ad/discovery`, and `ad/observe`, split into reviewable sub-PRs:
+  - **P15a:** `pkg/join` machine-account verification & SPN directory operations → `ad/kerberos` + `ad/ldap` + `ad/observe`.
+  - **P15b:** `pkg/windowsservice` generation AD reads & Kerberos owner → `ad/adclient` + `ad/observe` (preserving native Windows SSPI/TLS trust verification).
+  - **P15c:** `pkg/domain` controller discovery/read paths → `ad/adclient` / `ad/discovery`, shrinking `pkg/ldapclient`, `pkg/krb5`, and `pkg/dcrouter` and reducing direct `go-ldap/ldap/v3` imports across root.
+- **Scope / Target Files:** `pkg/join/`, `pkg/windowsservice/`, `pkg/domain/`, `pkg/ldapclient/`, `pkg/krb5/`, `pkg/dcrouter/`, `cmd/adbind/`.
+- **Invariants:** Retain daemon-owned POSIX eligibility, CBOR cache, generation fencing, join rollback, and wire proxy servers (`pkg/ldapproxy`, `pkg/dns`).
 - **Verification:**
   ```sh
-  umask 0022 && (cd ad && go test -race -shuffle=on -count=1 ./...) && go test -race -shuffle=on -short -count=1 ./pkg/... ./cmd/... ./internal/...
-  make quality && make lint-report
+  GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./pkg/sspimachine ./pkg/windowsjoin ./pkg/windowsservice ./cmd/adbind
+  umask 0022 && make check-core
   ```
-- **Exit Criteria:** Production `nilnil` = 0 (or explicitly documented with `//nolint:nilnil` rationale where interface-mandated); production `funlen` reduced by ≥70%.
+- **Exit Criteria:** Each sub-PR removes duplicated wrapper code, plumbs `observe.Hooks` for component-tagged diagnostics, compiles for Linux + Windows, and passes `make check-core`.
 
 ---
-# Phase P10 — Upgrade `gokrb5` from `v8` to `v9` (`v9.0.0`)
-- **Goal:** Migrate all `github.com/otuschhoff/gokrb5/v8` imports and `go.mod` dependencies to `github.com/otuschhoff/gokrb5/v9` (`v9.0.0` or latest `v9.x`) across the SDK, root module, and integration consumer modules, removing `v8` completely from the dependency graph.
-- **Scope / Target Files:**
-  - Manifests: `ad/go.mod`, `ad/go.sum`, `go.mod`, `go.sum`, `integration/library-consumers/combined/go.mod`, `integration/library-consumers/kerberos/go.mod`.
-  - SDK: `ad/kerberos/**`, `ad/internal/{credential,kdc,keytabfile,testkdc}/**`.
-  - Root: `pkg/krb5/**`, `cmd/krbdiag/**`, `pkg/join/**`, `pkg/keytabutil/**`, `pkg/ldapclient/**`, `pkg/windowsinstall/**`, `pkg/windowsjoin/**`, `pkg/windowsservice/**`, `pkg/sspimachine/**`, `pkg/reconfigure/**`, `pkg/dcrouter/**`, `pkg/testutil/**`, `internal/{kdcforward,kdctest,ldaptest,librarycontract}/**`. (Running after P4/P7 shrinks the root surface significantly.)
-- **Invariants:**
-  - Audit `gokrb5/v9` breaking API changes (client, config, credentials/ccache, crypto, gssapi, keytab, messages, spnego, types) before editing; preserve all Kerberos/GSSAPI wire behavior, key erasure (`clear(...)`), FILE ccache locking/write-back, and redacted `observe.Reason` error mapping.
-  - Check whether any exported signature in `ad/kerberos/gssapi` or `ad/kerberos/keytab` exposes `gokrb5` types; if so, note the breaking SDK change for a pre-v1 minor bump (`ad/v0.x.0`) and update `internal/librarycontract` expectations.
-  - Zero remaining `github.com/otuschhoff/gokrb5/v8` imports or `go.mod` entries (no split `v8` + `v9` dependency graph).
+
+### Phase P16 — Error-Handling & `//nolint` Directive Audit
+- **Goal:** Review the 500 production `//nolint:` directives (`376` `wrapcheck`, `32` `gosec`, `20` `gochecknoglobals`, `19` `ireturn`, `19` `nonamedreturns`, `14` `staticcheck`) to eliminate redundant suppressions and standardize error wrapping across `ad/internal/*` and `pkg/`, plus clean up `funcorder` in `ad/` (`130` findings).
+- **Scope / Target Files:** `ad/internal/**`, `ad/kerberos/**`, `ad/adclient/**`, `pkg/**`.
+- **Invariants:** Preserve all exported sentinel errors (`errors.Is`/`errors.As`), `internal/librarycontract` expectations, and redacted error messages (zero secrets/PII in wrapped errors).
 - **Verification:**
   ```sh
-  rg 'otuschhoff/gokrb5/v8' --glob '!CHANGELOG.md' --glob '!REFACTORING.md'
-  umask 0022 && (cd ad && go test -race -shuffle=on -count=1 ./...)
-  go test -race -shuffle=on -short -count=1 ./pkg/krb5/... ./cmd/krbdiag/... ./pkg/join/... ./internal/kdcforward/... ./internal/librarycontract/...
-  GOOS=windows GOARCH=amd64 go test -c -o /dev/null ./pkg/sspimachine ./pkg/windowsjoin ./pkg/windowsservice
-  make quality
+  umask 0022 && make check-core && make lint-report
   ```
-- **Exit Criteria:** `rg 'otuschhoff/gokrb5/v8'` returns zero matches in code and `go.mod`/`go.sum`; all SDK, root, and consumer tests pass with `-race -shuffle=on`; Windows cross-compile and `make quality` pass with `0 issues`.
+- **Exit Criteria:** Production `//nolint:` directives reduced by ≥25% without weakening `.golangci.yml`; `ad/` prod `funcorder` reduced by ≥50%; `make check-core` passes with `0 issues`.
 
 ---
 
