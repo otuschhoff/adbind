@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -28,6 +28,7 @@ const (
 	diagnosticProxyURL   = "https://krbdiag.invalid/kerberos"
 	diagnosticKDCMax     = 16 << 20 // Also the pinned client's KKDCP response limit.
 	diagnosticKDCTimeout = 5 * time.Second
+	defaultRenewLifetime = 24 * time.Hour
 )
 
 type diagnosticKerberos struct {
@@ -38,18 +39,48 @@ type diagnosticKerberos struct {
 type diagnosticKDCTransport struct {
 	routes     []krbconfig.Realm
 	preference int
+	hooks      observe.Hooks
 
 	mu      sync.Mutex
 	active  context.Context
 	wireErr error
 }
 
+func configureDiagnosticProfile(cfg *krbconfig.Config) {
+	if cfg == nil {
+		return
+	}
+	cfg.LibDefaults.AllowWeakCrypto = false
+	cfg.LibDefaults.DefaultTGSEnctypes = []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
+	cfg.LibDefaults.DefaultTktEnctypes = append([]string(nil), cfg.LibDefaults.DefaultTGSEnctypes...)
+	cfg.LibDefaults.PermittedEnctypes = append([]string(nil), cfg.LibDefaults.DefaultTGSEnctypes...)
+	cfg.LibDefaults.DefaultTGSEnctypeIDs = []int32{18, 17}
+	cfg.LibDefaults.DefaultTktEnctypeIDs = []int32{18, 17}
+	cfg.LibDefaults.PermittedEnctypeIDs = []int32{18, 17}
+	cfg.LibDefaults.Canonicalize = true
+	if cfg.LibDefaults.RenewLifetime == 0 {
+		cfg.LibDefaults.RenewLifetime = cfg.LibDefaults.TicketLifetime
+		if cfg.LibDefaults.RenewLifetime == 0 {
+			cfg.LibDefaults.RenewLifetime = defaultRenewLifetime
+		}
+	}
+	cfg.LibDefaults.DNSLookupKDC = false
+}
+
 func newDiagnosticKerberos(appLogger *logging.Logger, user, realm string, kt *keytab.Keytab, cfg *krbconfig.Config, logger *log.Logger) (*diagnosticKerberos, error) {
 	copyConfig := *cfg
 	copyConfig.Realms = slices.Clone(cfg.Realms)
 	cfg = &copyConfig
-	krb5.NewConfigBuilder(appLogger).EnsureTGSOptions(cfg)
-	transport := &diagnosticKDCTransport{routes: slices.Clone(cfg.Realms), preference: cfg.LibDefaults.UDPPreferenceLimit}
+	configureDiagnosticProfile(cfg)
+	hooks := observe.Hooks{
+		Exchange: func(_ context.Context, event observe.ExchangeEvent) {
+			if appLogger != nil {
+				appLogger.Debugf("KDC exchange server=%s transport=%s outcome=%s reason=%s duration=%s",
+					event.Server, event.Transport, event.Outcome, event.Reason, event.Duration)
+			}
+		},
+	}
+	transport := &diagnosticKDCTransport{routes: slices.Clone(cfg.Realms), preference: cfg.LibDefaults.UDPPreferenceLimit, hooks: hooks}
 	for i, route := range transport.routes {
 		if len(route.KDC) != 1 {
 			return nil, fmt.Errorf("expected one diagnostic kdc for realm %q", route.Realm)
@@ -158,7 +189,14 @@ func (t *diagnosticKDCTransport) relay(ctx context.Context, req *http.Request) (
 	if address == "" {
 		return nil, nil, fmt.Errorf("no diagnostic kdc for realm %q", envelope.TargetDomain)
 	}
+	started := time.Now()
 	reply, wireErr := exchangeDiagnosticKDC(ctx, address, payload, t.preference)
+	t.hooks.Exchanged(ctx, observe.ExchangeEvent{
+		Protocol: "kerberos",
+		Request:  "kdc_exchange",
+		Server:   address,
+		Address:  address,
+	}, started, wireErr)
 	if len(reply) == 0 {
 		return nil, nil, wireErr
 	}
