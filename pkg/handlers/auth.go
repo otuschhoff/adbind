@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -184,16 +185,7 @@ func isNoSuchUserAuthError(err error) bool {
 		strings.Contains(msg, "result code 32")
 }
 
-func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse, req *protocol.WinbinddRequest, username string, entries []string) {
-	if resp == nil {
-		return
-	}
-
-	userInfo, err := h.getUserByName(username)
-	if err != nil || userInfo == nil {
-		return
-	}
-
+func writePamAuthInfo3Metadata(resp *protocol.WinbinddResponse, req *protocol.WinbinddRequest, userInfo *ldapclient.UserInfo, entries []string) bool {
 	const (
 		authOffset             = 0
 		authKrb5CCNameOffset   = authOffset + 4 + protocol.WinbindFixedStringLen + protocol.WinbindFixedStringLen + 4 + 16 + 8
@@ -213,28 +205,17 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 		info3UserFlags         = info3Offset + 68
 		info3AcctFlags         = info3Offset + 72
 		info3NumOtherSIDs      = info3Offset + 76
-		info3DomSID            = info3Offset + 80
-		info3UserName          = info3Offset + 80 + protocol.WinbindFixedStringLen
-		info3FullName          = info3Offset + 80 + protocol.WinbindFixedStringLen*2
-		info3LogonScript       = info3Offset + 80 + protocol.WinbindFixedStringLen*3
-		info3HomeDir           = info3Offset + 80 + protocol.WinbindFixedStringLen*5
-		info3LogonSrv          = info3Offset + 80 + protocol.WinbindFixedStringLen*7
-		info3LogonDom          = info3Offset + 80 + protocol.WinbindFixedStringLen*8
-		info6DNSDomain         = 3224
-		info6PrincipalName     = 3224 + protocol.WinbindFixedStringLen
-		unixUsername           = 3224 + protocol.WinbindFixedStringLen*2
 	)
-
-	if cc := derivePamAuthKrb5CCName(req); cc != "" {
+	cc := derivePamAuthKrb5CCName(req)
+	if cc != "" {
 		protocol.SetString(resp.Data[authKrb5CCNameOffset:authKrb5CCNameOffset+protocol.WinbindFixedStringLen], cc)
 	}
-
 	resp.Data[authAuthoritative] = 1
 	binary.LittleEndian.PutUint16(resp.Data[authValidationLevel:authValidationLevel+2], 6)
 
 	var now [8]byte
 	if _, err := binary.Encode(now[:], binary.LittleEndian, time.Now().Unix()); err != nil {
-		return
+		return false
 	}
 	const never uint64 = 0x000000D4098444E5
 	copy(resp.Data[info3LogonTime:], now[:])
@@ -255,11 +236,41 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 	binary.LittleEndian.PutUint32(resp.Data[info3NumOtherSIDs:info3NumOtherSIDs+4], numOther)
 
 	userFlags := uint32(0x00000120)
-	if derivePamAuthKrb5CCName(req) != "" {
+	if cc != "" {
 		userFlags = 0x00000220
 	}
 	binary.LittleEndian.PutUint32(resp.Data[info3UserFlags:info3UserFlags+4], userFlags)
 	binary.LittleEndian.PutUint32(resp.Data[info3AcctFlags:info3AcctFlags+4], 0x00000210)
+	return true
+}
+
+func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse, req *protocol.WinbinddRequest, username string, entries []string) {
+	if resp == nil {
+		return
+	}
+
+	userInfo, err := h.getUserByName(username)
+	if err != nil || userInfo == nil {
+		return
+	}
+
+	const (
+		info3Offset        = 840
+		info3DomSID        = info3Offset + 80
+		info3UserName      = info3Offset + 80 + protocol.WinbindFixedStringLen
+		info3FullName      = info3Offset + 80 + protocol.WinbindFixedStringLen*2
+		info3LogonScript   = info3Offset + 80 + protocol.WinbindFixedStringLen*3
+		info3HomeDir       = info3Offset + 80 + protocol.WinbindFixedStringLen*5
+		info3LogonSrv      = info3Offset + 80 + protocol.WinbindFixedStringLen*7
+		info3LogonDom      = info3Offset + 80 + protocol.WinbindFixedStringLen*8
+		info6DNSDomain     = 3224
+		info6PrincipalName = 3224 + protocol.WinbindFixedStringLen
+		unixUsername       = 3224 + protocol.WinbindFixedStringLen*2
+	)
+
+	if !writePamAuthInfo3Metadata(resp, req, userInfo, entries) {
+		return
+	}
 
 	if domainSID, err := h.getDomainSID(); err == nil {
 		protocol.SetString(resp.Data[info3DomSID:info3DomSID+protocol.WinbindFixedStringLen], strings.TrimSpace(domainSID))

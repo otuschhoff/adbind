@@ -476,7 +476,7 @@ func (c *connection) searchRequest(req request) bool {
 		code, diagnostic := errorResult(restrictErr)
 		return c.write(result(req.id, berTagSearchDone, code, diagnostic, ""))
 	}
-	pin, err := c.takePage(&q)
+	pin, _, err := c.takePage(&q)
 	if err != nil {
 		code, diagnostic := proxyError(err)
 		return c.write(result(req.id, berTagSearchDone, code, diagnostic, ""))

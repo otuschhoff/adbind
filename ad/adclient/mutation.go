@@ -52,6 +52,27 @@ var (
 
 type mutationKey struct{}
 
+func (client *Client) prepareMutation(ctx context.Context, request MutationRequest) (MutationRequest, EndpointProvenance, error) {
+	var provenance EndpointProvenance
+	if endpoint, ok := client.PinnedEndpoint(); ok {
+		provenance = EndpointProvenance{Source: EndpointExplicit, Endpoint: endpoint}
+	}
+	if !client.options.EnableMutations {
+		return MutationRequest{}, provenance, ErrMutationDisabled
+	}
+	if ctx == nil {
+		return MutationRequest{}, provenance, errors.New("AD operation context is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return MutationRequest{}, provenance, err //nolint:wrapcheck // Preserve the caller's context error.
+	}
+	snapshot, err := request.Snapshot(client.options.ReadProfile)
+	if err != nil {
+		return MutationRequest{}, provenance, err //nolint:wrapcheck // Preserve the LDAP validation error.
+	}
+	return snapshot, provenance, nil
+}
+
 // Mutate requires explicit enablement, a pinned endpoint and a broker lease for
 // every operation. It performs no discovery failover or mutation replay.
 // Provenance identifies the actual selected socket. A known reply remains
@@ -60,25 +81,13 @@ type mutationKey struct{}
 //nolint:nonamedreturns // Preserve the facade declaration; deferred cleanup sets provenance and the final error.
 func (client *Client) Mutate(ctx context.Context, request MutationRequest) (result MutationResult, provenance EndpointProvenance, resultErr error) {
 	result.Outcome = MutationNotSent
-	if endpoint, ok := client.PinnedEndpoint(); ok {
-		provenance = EndpointProvenance{Source: EndpointExplicit, Endpoint: endpoint}
-	}
-	if !client.options.EnableMutations {
-		return result, provenance, ErrMutationDisabled
-	}
-	if ctx == nil {
-		return result, provenance, errors.New("AD operation context is nil")
-	}
-	if err := ctx.Err(); err != nil {
-		return result, provenance, err //nolint:wrapcheck // Preserve the caller's context error.
+	var err error
+	request, provenance, err = client.prepareMutation(ctx, request)
+	if err != nil {
+		return result, provenance, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
 	defer cancel()
-	var err error
-	request, err = request.Snapshot(client.options.ReadProfile)
-	if err != nil {
-		return result, provenance, err //nolint:wrapcheck // Preserve the LDAP validation error.
-	}
 	var finish func(error) error
 	defer func() {
 		if finish != nil {

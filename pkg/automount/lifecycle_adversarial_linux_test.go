@@ -36,7 +36,7 @@ func TestLifecyclePreparedJournalPrecedesStopsAndCommittedUncertainty(t *testing
 	h.calls = nil
 	h.hook = func(call string) {
 		if call == "stop:srv-team.automount" {
-			j, err := r.publisher.loadJournal(t.Context())
+			j, _, err := r.publisher.loadJournal(t.Context())
 			if err != nil || j == nil || !j.Verified || j.Exposed {
 				t.Fatal("trigger stopped without durable verified pre-exposure journal", j, err)
 			}

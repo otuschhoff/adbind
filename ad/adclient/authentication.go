@@ -89,19 +89,19 @@ func (auth *operationAuthentication) err() error {
 	return nil
 }
 
-func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuthentication, error) {
+func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuthentication, bool, error) {
 	if client.options.Authentication == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	lease, err := client.options.Authentication.Acquire(ctx)
 	if err != nil {
 		if lease != nil {
 			lease.Release()
 		}
-		return nil, err //nolint:wrapcheck // Preserve the broker's exact acquisition error.
+		return nil, false, err //nolint:wrapcheck // Preserve the broker's exact acquisition error.
 	}
 	if lease == nil {
-		return nil, errors.New("authentication broker returned no lease")
+		return nil, false, errors.New("authentication broker returned no lease")
 	}
 	valid := false
 	defer func() {
@@ -111,24 +111,24 @@ func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuth
 	}()
 	value, err := lease.Identity()
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the lease's exact identity error.
+		return nil, false, err //nolint:wrapcheck // Preserve the lease's exact identity error.
 	}
 	user, realm, err := krbidentity.Normalize(value.Principal, value.Realm)
 	if err != nil || user == "" || !strings.Contains(value.Principal, "@") || value.Realm == "" || value.Generation == 0 ||
 		realm != client.options.Realm || (client.options.Principal != "" && user+"@"+realm != client.options.Principal) {
-		return nil, errors.Join(ErrIdentityMismatch, err)
+		return nil, false, errors.Join(ErrIdentityMismatch, err)
 	}
 	value.Principal, value.Realm = user+"@"+realm, realm
 	validity := lease.Context()
 	if validity == nil || validity.Done() == nil {
-		return nil, errors.New("authentication lease requires a cancellable generation context")
+		return nil, false, errors.New("authentication lease requires a cancellable generation context")
 	}
 	auth := &operationAuthentication{lease: lease, identity: value, validity: validity}
 	if err := auth.err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	valid = true
-	return auth, nil
+	return auth, true, nil
 }
 
 type operationBinder struct{ realm string }

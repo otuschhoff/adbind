@@ -291,9 +291,12 @@ func (s *Server) startSocketRecording(conn net.Conn) *socketConversationRecorder
 	if s.recordDir == "" {
 		return nil
 	}
-	recorder, err := newSocketConversationRecorder(s.recordDir, conn, s.records)
+	recorder, ok, err := newSocketConversationRecorder(s.recordDir, conn, s.records)
 	if err != nil {
 		s.logger.Infof("Socket conversation recording disabled for this connection: %v", err)
+		return nil
+	}
+	if !ok {
 		return nil
 	}
 	return recorder

@@ -301,7 +301,7 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 		r.Stage = stage
 		return result(r, "failed"), &Failure{Stage: stage, cause: cause}
 	}
-	previous, err := l.prepareRun(ctx, &r, o)
+	previous, _, err := l.prepareRun(ctx, &r, o)
 	if err != nil {
 		return failBeforeWrite(Planned, err)
 	}
@@ -317,18 +317,18 @@ func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error
 	return l.runPrepared(parent, ctx, &r, previous)
 }
 
-func (l Lifecycle) prepareRun(ctx context.Context, r *Record, o Options) (*Record, error) {
+func (l Lifecycle) prepareRun(ctx context.Context, r *Record, o Options) (*Record, bool, error) {
 	p := r.Plan
 	host, existing, err := l.Remote.Preflight(ctx, p)
 	if err != nil || !guidText.MatchString(host.GUID) || !validSID(host.SID) {
-		return nil, errors.Join(err, errors.New("host authority not proven"))
+		return nil, false, errors.Join(err, errors.New("host authority not proven"))
 	}
 	r.Host = host
 	if r.NewObject {
 		if existing != nil {
-			return nil, errors.New("account already exists; creation never adopts or resets it")
+			return nil, false, errors.New("account already exists; creation never adopts or resets it")
 		}
-		return nil, nil
+		return nil, false, nil
 	}
 	prior, readErr := l.Store.Ownership(ctx)
 	if readErr != nil || existing == nil || validateRecord(prior) != nil || prior.Stage != Published ||
@@ -336,10 +336,10 @@ func (l Lifecycle) prepareRun(ctx context.Context, r *Record, o Options) (*Recor
 		prior.Plan.OwnershipRecord != p.OwnershipRecord ||
 		prior.Plan.OU != p.OU || existing.GUID != o.AccountGUID || existing.SID != o.AccountSID ||
 		!sameVersion(prior.Object, *existing) || existing.Validate(p, host) != nil || prior.Generation == ^uint64(0) {
-		return nil, errors.Join(readErr, errors.New("existing account ownership/generation cannot be proven"))
+		return nil, false, errors.Join(readErr, errors.New("existing account ownership/generation cannot be proven"))
 	}
 	r.Object, r.Generation = *existing, prior.Generation+1
-	return &prior, nil
+	return &prior, true, nil
 }
 
 func (l Lifecycle) saveRunStage(ctx context.Context, r *Record, stage Stage) error {

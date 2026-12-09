@@ -51,17 +51,7 @@ func ValidateProvisioningLDAP(ctx context.Context, appLogger *logging.Logger, ac
 	if !isConfirmedProvisioningKey(k, account+"@"+realm) {
 		return errors.New("candidate must contain exactly the confirmed AES256 machine key")
 	}
-	config := krbconfig.New()
-	builder := NewConfigBuilder(appLogger)
-	builder.EnsureTGSOptions(config)
-	config.LibDefaults.DefaultRealm = realm
-	config.LibDefaults.Canonicalize = false
-	config.LibDefaults.DefaultTktEnctypes = []string{"aes256-cts-hmac-sha1-96"}
-	config.LibDefaults.DefaultTktEnctypeIDs = []int32{18}
-	builder.EnsureRealm(config, realm, contextKDCURL)
-	restrictContextKDCs(config)
-	c := client.NewWithKeytab(account, realm, k, config, client.DisablePAReqEncPARep(true),
-		client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}))
+	c := newProvisioningKrbClient(ctx, appLogger, account, realm, dc, k)
 	defer c.Destroy()
 	if loginErr := c.Login(); loginErr != nil {
 		return errors.New("selected DC did not validate candidate machine TGT")
@@ -93,6 +83,20 @@ func ValidateProvisioningLDAP(ctx context.Context, appLogger *logging.Logger, ac
 		return fmt.Errorf("finish provisioning LDAP verification: %w", err)
 	}
 	return nil
+}
+
+func newProvisioningKrbClient(ctx context.Context, appLogger *logging.Logger, account, realm, dc string, k *keytab.Keytab) *client.Client {
+	config := krbconfig.New()
+	builder := NewConfigBuilder(appLogger)
+	builder.EnsureTGSOptions(config)
+	config.LibDefaults.DefaultRealm = realm
+	config.LibDefaults.Canonicalize = false
+	config.LibDefaults.DefaultTktEnctypes = []string{"aes256-cts-hmac-sha1-96"}
+	config.LibDefaults.DefaultTktEnctypeIDs = []int32{18}
+	builder.EnsureRealm(config, realm, contextKDCURL)
+	restrictContextKDCs(config)
+	return client.NewWithKeytab(account, realm, k, config, client.DisablePAReqEncPARep(true),
+		client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}))
 }
 
 func isConfirmedProvisioningKey(k *keytab.Keytab, principal string) bool {

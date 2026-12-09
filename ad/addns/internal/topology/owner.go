@@ -276,9 +276,9 @@ func (owner *Owner) refresh(ctx context.Context, force bool) error {
 		allowed := !owner.options.Now().Before(owner.state.NextRetry)
 		owner.mu.Unlock()
 		if !allowed {
-			return nil, nil
+			return struct{}{}, nil
 		}
-		return nil, owner.produce(work)
+		return struct{}{}, owner.produce(work)
 	})
 	if err != nil {
 		return fmt.Errorf("refresh dns topology: %w", err)

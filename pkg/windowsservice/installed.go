@@ -54,6 +54,41 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 	return engine, nil
 }
 
+func newInstalledProxyRouting(logger *logging.Logger, cfg *config.Config) (*dcrouter.Owner, *dns.CachingResolver, error) {
+	dnsLimits, err := dns.NewCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("configure installed DNS cache limits: %w", err)
+	}
+	routing := dcrouter.NewOwnerWithLoopGuard(logger, new(netutil.LoopGuard))
+	resolver := dns.NewResolverWithOptions(logger, dns.ResolverOptions{
+		LoopGuard:            routing.LoopGuard(),
+		CacheLimits:          dnsLimits,
+		PrimaryDomain:        cfg.Domain.DNSDomain,
+		Topology:             routing.DNSProvider(cfg.Domain.DNSDomain),
+		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
+		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+	})
+	return routing, resolver, nil
+}
+
+func initialInstalledProxySource(cfg *config.Config, logger *logging.Logger, sourceFor func(*logging.Logger) reconfigure.Source) (reconfigure.Source, error) {
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("encode installed configuration for revision digest: %w", err)
+	}
+	initial := reconfigure.Snapshot{Config: cfg.Snapshot(), Fingerprint: sha256.Sum256(body)}
+	clear(body)
+	if sourceFor != nil {
+		reload := sourceFor(logger)
+		if reload == nil {
+			return nil, errors.New("foreground proxy requires a reload source")
+		}
+		return reload, nil
+	}
+	return func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }, nil
+}
+
 func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, sourceFor func(*logging.Logger) reconfigure.Source) (_ *GenerationEngine, err error) {
 	cfg, settings, err := installedProxyConfig(opts.StartupLogger, cfg)
 	if err != nil {
@@ -80,34 +115,17 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 			err = errors.Join(err, noticeErr, logger.CloseContext(cleanup))
 		}
 	}()
-	dnsLimits, configureCacheErr := dns.NewCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes)
-	if configureCacheErr != nil {
-		return nil, fmt.Errorf("configure installed DNS cache limits: %w", configureCacheErr)
-	}
-	routing := dcrouter.NewOwnerWithLoopGuard(logger, new(netutil.LoopGuard))
-	resolver := dns.NewResolverWithOptions(logger, dns.ResolverOptions{
-		LoopGuard:            routing.LoopGuard(),
-		CacheLimits:          dnsLimits,
-		PrimaryDomain:        cfg.Domain.DNSDomain,
-		Topology:             routing.DNSProvider(cfg.Domain.DNSDomain),
-		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
-		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
-	})
-	body, err := json.Marshal(cfg)
+	routing, resolver, err := newInstalledProxyRouting(logger, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("encode installed configuration for revision digest: %w", err)
+		return nil, err
 	}
-	initial := reconfigure.Snapshot{Config: cfg.Snapshot(), Fingerprint: sha256.Sum256(body)}
-	clear(body)
-	source := func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }
+	source, err := initialInstalledProxySource(cfg, logger, sourceFor)
+	if err != nil {
+		return nil, err
+	}
 	var reload reconfigure.Source
 	if sourceFor != nil {
-		reload = sourceFor(logger)
-		if reload == nil {
-			return nil, errors.New("foreground proxy requires a reload source")
-		}
-		source = reload
+		reload = source
 	}
 	manager := newInstalledProxyManager(cfg, opts, logger, routing, resolver)
 	defer func() {

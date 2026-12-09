@@ -1047,7 +1047,7 @@ func TestSocketRecordingSharesRetentionAcrossServers(t *testing.T) {
 
 func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
-	recorder, err := newSocketConversationRecorder(dir, nil, new(logging.RecordRegistry))
+	recorder, _, err := newSocketConversationRecorder(dir, nil, new(logging.RecordRegistry))
 	if err != nil {
 		t.Fatalf("newSocketConversationRecorder() error: %v", err)
 	}
@@ -1099,7 +1099,7 @@ func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 	secret := []byte("synthetic-password-ticket-and-session-key")
 	dir := filepath.Join(t.TempDir(), "private")
-	recorder, err := newSocketConversationRecorder(dir, nil, new(logging.RecordRegistry))
+	recorder, _, err := newSocketConversationRecorder(dir, nil, new(logging.RecordRegistry))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -57,7 +57,9 @@ func objectAttributes() []string {
 	}
 }
 
-func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes []string, optional bool) (*ldap.Entry, error) {
+var errDirectoryObjectNotFound = errors.New("required directory object not found")
+
+func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes []string, _ bool) (*ldap.Entry, error) {
 	var controls []ldap.Control
 	if scope == ldap.ScopeWholeSubtree {
 		controls = []ldap.Control{ldap.NewControlString("1.2.840.113556.1.4.1339", true, "")}
@@ -68,10 +70,7 @@ func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes
 		return nil, errors.New("directory proof must be local to the pinned DC and unambiguous")
 	}
 	if len(result.Entries) == 0 {
-		if optional {
-			return nil, nil
-		}
-		return nil, errors.New("required directory object not found")
+		return nil, errDirectoryObjectNotFound
 	}
 	entry := result.Entries[0]
 	if err := validateProofEntry(entry); err != nil {
@@ -249,7 +248,10 @@ func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (Identity, *Identity
 		}
 		object, err := directorySearch(r.conn, p.BaseDN, "(sAMAccountName="+adldap.EscapeFilter(p.Account)+")",
 			ldap.ScopeWholeSubtree, objectAttributes(), true)
-		if err != nil || object == nil {
+		if errors.Is(err, errDirectoryObjectNotFound) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		identity, err := parseObject(object, false)

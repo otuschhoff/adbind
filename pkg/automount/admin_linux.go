@@ -69,7 +69,7 @@ func openInspectionPublisher(ctx context.Context, paths publisherPaths) (_ *Publ
 	if err != nil {
 		return nil, err
 	}
-	p.pending, err = p.loadJournal(ctx)
+	p.pending, _, err = p.loadJournal(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,7 @@ func (p *Publisher) verifyInspectionState(ctx context.Context) error {
 	}
 	before, _ := digest(p.current)
 	after, _ := digest(current)
-	journal, err := p.loadJournal(ctx)
+	journal, _, err := p.loadJournal(ctx)
 	if err != nil {
 		return err
 	}

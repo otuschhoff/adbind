@@ -69,24 +69,9 @@ func (s *Server) prepareListener() (_ net.Listener, err error) {
 		return nil, accessErr
 	}
 
-	if cancelErr := ctx.Err(); cancelErr != nil {
-		return nil, fmt.Errorf("check socket setup before listening: %w", cancelErr)
-	}
-	listener, err := s.ops.listen("unix", s.socketPath)
-	if listener != nil {
-		s.listener = listener
-		s.createdSock = true
-	}
-
-	if s.restoreDir != "" {
-		restoreAttempted = true
-		restoreCtx, restoreCancel := context.WithTimeout(context.Background(), s.work.Limits.ShutdownTimeout)
-		err = errors.Join(err, s.restoreSocketDirectory(restoreCtx))
-		restoreCancel()
-	}
-
+	listener, err := s.bindSocketListener(ctx, &restoreAttempted)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create listener: %w", err)
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("check socket setup before changing permissions: %w", err)
@@ -99,6 +84,27 @@ func (s *Server) prepareListener() (_ net.Listener, err error) {
 	}
 	s.logger.Infof("Unix socket server listening on: %s", s.socketPath)
 
+	return listener, nil
+}
+
+func (s *Server) bindSocketListener(ctx context.Context, restoreAttempted *bool) (net.Listener, error) {
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		return nil, fmt.Errorf("check socket setup before listening: %w", cancelErr)
+	}
+	listener, err := s.ops.listen("unix", s.socketPath)
+	if listener != nil {
+		s.listener = listener
+		s.createdSock = true
+	}
+	if s.restoreDir != "" {
+		*restoreAttempted = true
+		restoreCtx, restoreCancel := context.WithTimeout(context.Background(), s.work.Limits.ShutdownTimeout)
+		err = errors.Join(err, s.restoreSocketDirectory(restoreCtx))
+		restoreCancel()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to create listener: %w", err)
+	}
 	return listener, nil
 }
 

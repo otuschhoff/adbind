@@ -80,29 +80,37 @@ type Status struct {
 	Admission     netutil.AdmissionSnapshot `json:"admission"`
 }
 
+func validateStartOptions(ctx context.Context, opts Options) (netutil.Limits, error) {
+	if ctx == nil || opts.Borrow == nil {
+		return netutil.Limits{}, errors.New("InfoPipe requires lifecycle and typed query generation")
+	}
+	if _, err := protocol.SSSDProfileByID(opts.Profile); err != nil {
+		return netutil.Limits{}, fmt.Errorf("load InfoPipe SSSD profile: %w", err)
+	}
+	if opts.Policy.Family() != queryaccess.InfoPipe {
+		return netutil.Limits{}, errors.New("InfoPipe requires its own caller policy")
+	}
+	if !filepath.IsAbs(opts.Socket) || filepath.Clean(opts.Socket) != opts.Socket {
+		return netutil.Limits{}, errors.New("InfoPipe bus socket must be canonical and absolute")
+	}
+	limits, err := netutil.ChildLimits(opts.Limits, netutil.Limits{})
+	if err != nil {
+		return netutil.Limits{}, fmt.Errorf("configure InfoPipe limits: %w", err)
+	}
+	if limits.MaxBytes < netutil.InfoPipeRequestBytes {
+		return netutil.Limits{}, errors.New("InfoPipe cannot reserve a complete query")
+	}
+	return limits, nil
+}
+
 // Start connects to the configured absolute Unix socket, authenticates with
 // the effective process UID, and claims [Name] without queuing. It returns an
 // error if it cannot become the primary owner. Canceling ctx begins shutdown;
 // use [Service.Close] to wait for admitted calls to drain.
 func Start(ctx context.Context, opts Options) (*Service, error) {
-	if ctx == nil || opts.Borrow == nil {
-		return nil, errors.New("InfoPipe requires lifecycle and typed query generation")
-	}
-	if _, err := protocol.SSSDProfileByID(opts.Profile); err != nil {
-		return nil, fmt.Errorf("load InfoPipe SSSD profile: %w", err)
-	}
-	if opts.Policy.Family() != queryaccess.InfoPipe {
-		return nil, errors.New("InfoPipe requires its own caller policy")
-	}
-	if !filepath.IsAbs(opts.Socket) || filepath.Clean(opts.Socket) != opts.Socket {
-		return nil, errors.New("InfoPipe bus socket must be canonical and absolute")
-	}
-	limits, err := netutil.ChildLimits(opts.Limits, netutil.Limits{})
+	limits, err := validateStartOptions(ctx, opts)
 	if err != nil {
-		return nil, fmt.Errorf("configure InfoPipe limits: %w", err)
-	}
-	if limits.MaxBytes < netutil.InfoPipeRequestBytes {
-		return nil, errors.New("InfoPipe cannot reserve a complete query")
+		return nil, err
 	}
 	lifecycle, cancel := context.WithCancel(ctx)
 	s := &Service{ctx: lifecycle, cancel: cancel, borrow: opts.Borrow, requestCounters: opts.RequestCounters, policy: opts.Policy, work: opts.Work, local: netutil.NewWork(limits), limits: limits, rejected: make(chan rejectedCall, limits.MaxWorkers), done: make(chan struct{})}

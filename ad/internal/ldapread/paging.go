@@ -41,7 +41,7 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 	if baseObject && (request.SizeLimit == 0 || request.SizeLimit > 2) {
 		request.SizeLimit = 2
 	}
-	pagingControl, err := preparePaging(&request, options, baseObject)
+	pagingControl, _, err := preparePaging(&request, options, baseObject)
 	if err != nil {
 		return nil, err
 	}
@@ -82,34 +82,34 @@ func collectPages(ctx context.Context, search func(context.Context, *ldap.Search
 	}
 }
 
-func preparePaging(request *ldap.SearchRequest, options PagingOptions, baseObject bool) (*ldap.ControlPaging, error) {
+func preparePaging(request *ldap.SearchRequest, options PagingOptions, baseObject bool) (*ldap.ControlPaging, bool, error) {
 	if options.PageSize <= 0 && !options.Strict {
-		return nil, nil
+		return nil, false, nil
 	}
 	callerControls := request.Controls
 	request.Controls = make([]ldap.Control, 0, len(callerControls)+1)
 	for _, control := range callerControls {
 		if isNilControl(control) {
-			return nil, ErrMalformed
+			return nil, false, ErrMalformed
 		}
 		if control.GetControlType() != ldap.ControlTypePaging {
 			request.Controls = append(request.Controls, control)
 			continue
 		}
 		if options.RejectPagingControls {
-			return nil, errors.New("caller paging controls conflict with managed paging policy")
+			return nil, false, errors.New("caller paging controls conflict with managed paging policy")
 		}
 	}
 	if baseObject || options.Unpaged {
-		return nil, nil
+		return nil, false, nil
 	}
 	pageSize := options.PageSize
 	if pageSize <= 0 || int64(pageSize) > math.MaxUint32 {
-		return nil, errors.New("LDAP page size is outside the uint32 range")
+		return nil, false, errors.New("LDAP page size is outside the uint32 range")
 	}
 	paging := ldap.NewControlPaging(uint32(pageSize))
 	request.Controls = append(request.Controls, paging)
-	return paging, nil
+	return paging, true, nil
 }
 
 func fetchPage(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error), request *ldap.SearchRequest) (*ldap.SearchResult, error) {

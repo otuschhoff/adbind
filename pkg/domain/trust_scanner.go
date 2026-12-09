@@ -220,68 +220,47 @@ func (d *Domain) ListTrustedDomainsForWinbind(netbiosOverride, localSIDOverride 
 			netbiosName = strings.TrimSpace(name)
 		}
 	}
-
 	domainSID := ""
 	if sid, err := d.GetDomainSID(); err == nil {
 		domainSID = strings.TrimSpace(string(sid))
 	}
 
-	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)
-	entries = append(entries, ldapclient.TrustedDomainInfo{
-		Domain:    "BUILTIN",
-		DNSDomain: "",
-		SID:       "S-1-5-32",
-		TrustType: "Local",
-		Inbound:   false,
-		Outbound:  false,
-		Forest:    false,
-		Online:    true,
-	})
-
-	if hostname, err := os.Hostname(); err == nil && hostname != "" {
-		if idx := strings.Index(hostname, "."); idx != -1 {
-			hostname = hostname[:idx]
-		}
-		hostname = strings.ToUpper(hostname)
-
-		entries = append(entries, ldapclient.TrustedDomainInfo{
-			Domain:    hostname,
-			DNSDomain: "",
-			SID:       d.localTrustSID(hostname, localSIDOverride),
-			TrustType: "Local",
-			Inbound:   false,
-			Outbound:  false,
-			Forest:    true,
-			Online:    true,
-		})
-	}
-
-	entries = append(entries, ldapclient.TrustedDomainInfo{
-		Domain:    netbiosName,
-		DNSDomain: d.dnsDomain,
-		SID:       domainSID,
-		TrustType: "Workstation",
-		Inbound:   true,
-		Outbound:  false,
-		Forest:    false,
-		Online:    true,
-	})
-
+	entries := d.localWinbindTrustEntries(netbiosName, domainSID, localSIDOverride)
 	var onlineTrusted, offlineTrusted []ldapclient.TrustedDomainInfo
 	for _, domain := range d.TrustedDomainsSnapshot() {
 		if netbiosName != "" {
 			domain.TrustType = normalizeRoutedTrustType(domain.TrustType, netbiosName)
 		}
-
 		if domain.Online {
 			onlineTrusted = append(onlineTrusted, domain)
 		} else {
 			offlineTrusted = append(offlineTrusted, domain)
 		}
 	}
-
 	entries = append(entries, onlineTrusted...)
 	entries = append(entries, offlineTrusted...)
+	return entries
+}
+
+func (d *Domain) localWinbindTrustEntries(netbiosName, domainSID, localSIDOverride string) []ldapclient.TrustedDomainInfo {
+	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)
+	entries = append(entries, ldapclient.TrustedDomainInfo{
+		Domain: "BUILTIN", SID: "S-1-5-32", TrustType: "Local", Online: true,
+	})
+	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+		if idx := strings.Index(hostname, "."); idx != -1 {
+			hostname = hostname[:idx]
+		}
+		hostname = strings.ToUpper(hostname)
+		entries = append(entries, ldapclient.TrustedDomainInfo{
+			Domain: hostname, SID: d.localTrustSID(hostname, localSIDOverride),
+			TrustType: "Local", Forest: true, Online: true,
+		})
+	}
+	entries = append(entries, ldapclient.TrustedDomainInfo{
+		Domain: netbiosName, DNSDomain: d.dnsDomain, SID: domainSID,
+		TrustType: "Workstation", Inbound: true, Online: true,
+	})
 	return entries
 }
 

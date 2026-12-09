@@ -113,43 +113,42 @@ func (td *TrustDomain) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 
 	entries := make([]TrustedDomainInfo, 0, len(result.Entries))
 	for _, entry := range result.Entries {
-		if entry == nil {
-			return nil, &ldapattr.MappingError{Attribute: "trustedDomain", Kind: ldapattr.ErrInvalidMapping}
+		info, ok, err := td.decodeTrustedDomainEntry(entry)
+		if err != nil {
+			return nil, err
 		}
-		domain := entry.GetEqualFoldAttributeValue("flatName")
-		if domain == "" {
-			continue
+		if ok {
+			entries = append(entries, info)
 		}
-		dnsDomain := entry.GetEqualFoldAttributeValue("trustPartner")
-		sid := ldapattr.ExtractSID(entry.GetEqualFoldAttributeValue("securityIdentifier"))
-
-		trustType := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustType"))
-		trustAttrs := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustAttributes"))
-		trustDir := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustDirection"))
-		trustState := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustState"))
-
-		inbound := trustDir&1 != 0
-		outbound := trustDir&2 != 0
-		forest := trustAttrs&(TrustAttrForestTransitive|TrustAttrWithinForest) != 0
-
-		// Determine online status from trustState
-		// If trustState is not present (returns 0), domain is considered offline
-		// Otherwise, check if it's explicitly marked untrusted (0x03 = untrusted/offline)
-		online := trustState != 0 && trustState != 0x03
-
-		entries = append(entries, TrustedDomainInfo{
-			Domain:    domain,
-			DNSDomain: dnsDomain,
-			SID:       sid,
-			TrustType: FormatTrustType(trustType, forest, td.dnsDomain),
-			Inbound:   inbound,
-			Outbound:  outbound,
-			Forest:    forest,
-			Online:    online,
-		})
 	}
 
 	return entries, nil
+}
+
+func (td *TrustDomain) decodeTrustedDomainEntry(entry *ldap.Entry) (TrustedDomainInfo, bool, error) {
+	if entry == nil {
+		return TrustedDomainInfo{}, false, &ldapattr.MappingError{Attribute: "trustedDomain", Kind: ldapattr.ErrInvalidMapping}
+	}
+	domain := entry.GetEqualFoldAttributeValue("flatName")
+	if domain == "" {
+		return TrustedDomainInfo{}, false, nil
+	}
+	trustType := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustType"))
+	trustAttrs := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustAttributes"))
+	trustDir := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustDirection"))
+	trustState := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustState"))
+	forest := trustAttrs&(TrustAttrForestTransitive|TrustAttrWithinForest) != 0
+
+	return TrustedDomainInfo{
+		Domain:    domain,
+		DNSDomain: entry.GetEqualFoldAttributeValue("trustPartner"),
+		SID:       ldapattr.ExtractSID(entry.GetEqualFoldAttributeValue("securityIdentifier")),
+		TrustType: FormatTrustType(trustType, forest, td.dnsDomain),
+		Inbound:   trustDir&1 != 0,
+		Outbound:  trustDir&2 != 0,
+		Forest:    forest,
+		Online:    trustState != 0 && trustState != 0x03,
+	}, true, nil
 }
 
 // Trust attribute constants for forest determination

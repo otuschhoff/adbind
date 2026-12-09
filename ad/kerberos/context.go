@@ -84,24 +84,39 @@ func (lease *Lease) newSecurityContext(ctx context.Context, service string, stat
 	if errors.Is(err, credential.ErrTicketCapacity) {
 		err = errors.Join(ErrCapacity, err)
 	}
-	scEvent := observe.SecurityContextEvent{
-		TargetSPN:         strings.TrimSpace(service),
-		TLSChannelBinding: state != nil,
-		CacheHit:          cached,
-	}
 	var metadata TicketMetadata
 	if err == nil {
 		metadata = softwareTicketMetadata(ticket, key, details)
-		scEvent.EnctypeID = key.KeyType
-		if metadata.SessionKey.Name.Available {
-			scEvent.Enctype = metadata.SessionKey.Name.Value
-		}
 	}
-	gssapiHooks.SecurityContextCompleted(ctx, scEvent, started, kerberosObserveError(err))
+	recordSoftwareSecurityContext(ctx, gssapiHooks, service, state != nil, cached, started, key.KeyType, metadata, err)
 	if err != nil {
 		return nil, err
 	}
 	value := gssapi.NewInitiator(held.Client, ticket, key, held.Release)
 	transfer = true
 	return &metadataContext{SecurityContext: value, metadata: metadata}, nil
+}
+
+func recordSoftwareSecurityContext(
+	ctx context.Context,
+	hooks observe.Hooks,
+	service string,
+	tlsChannelBinding, cached bool,
+	started time.Time,
+	enctypeID int32,
+	metadata TicketMetadata,
+	err error,
+) {
+	scEvent := observe.SecurityContextEvent{
+		TargetSPN:         strings.TrimSpace(service),
+		TLSChannelBinding: tlsChannelBinding,
+		CacheHit:          cached,
+	}
+	if err == nil {
+		scEvent.EnctypeID = enctypeID
+		if metadata.SessionKey.Name.Available {
+			scEvent.Enctype = metadata.SessionKey.Name.Value
+		}
+	}
+	hooks.SecurityContextCompleted(ctx, scEvent, started, kerberosObserveError(err))
 }

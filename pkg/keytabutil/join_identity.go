@@ -83,7 +83,7 @@ func ReadJoinIdentityFile(keytabPath, identityPath string) (*JoinIdentity, error
 		if explicit {
 			return nil, errors.New("explicit root-controlled join identity file is missing")
 		}
-		return nil, nil
+		return nil, nil //nolint:nilnil // Exported API returns (nil, nil) when implicit join identity file is absent.
 	} else if err != nil {
 		return nil, fmt.Errorf("inspect join identity: %w", err)
 	}

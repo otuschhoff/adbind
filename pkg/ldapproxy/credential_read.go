@@ -72,6 +72,10 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 	}
 	transferred = true
 	go b.finishCredentialReadUpgrade(decision, work, reservation.credit)
+	return b.completeCredentialUpgradeRead(ctx, q, user, auth, decision)
+}
+
+func (b *Backend) completeCredentialUpgradeRead(ctx context.Context, q Query, user *authorization, auth *authenticator, decision bindDecision) (*readResult, error) {
 	if decision.code != 0 {
 		return nil, denied(decision.code, "protected authentication upgrade not confirmed")
 	}

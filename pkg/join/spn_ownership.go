@@ -35,7 +35,7 @@ func beginSPNTransaction(ctx context.Context, operation string, resolved *joined
 }
 
 func verifySPNDirectoryState(directory computerDirectory, baseDN, account string, expected *ldap.Entry, spn string, present bool) error {
-	actual, err := findExistingComputer(directory, baseDN, account)
+	actual, _, err := findExistingComputer(directory, baseDN, account)
 	if err != nil {
 		return err
 	}

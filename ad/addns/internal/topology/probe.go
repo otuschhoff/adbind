@@ -142,6 +142,31 @@ func (owner *Owner) orderedProbeAddresses(input []netip.Addr) []netip.Addr {
 	return addresses
 }
 
+func (owner *Owner) startProbeSummary(
+	ctx context.Context,
+	name string,
+	kind dnsmessage.Type,
+	purpose dns.SummaryPurpose,
+) (context.Context, *dns.SummaryEvent, func(*dnsmessage.Message, error)) {
+	hook := owner.options.DNS.Summary
+	if hook == nil {
+		return ctx, nil, func(*dnsmessage.Message, error) {}
+	}
+	started := time.Now()
+	counts := &dnswire.AttemptCounts{}
+	ctx = dnswire.WithAttemptCounts(ctx, counts)
+	summary := &dns.SummaryEvent{
+		Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+		Operation: "probe", Purpose: purpose, Name: name + ".", Type: kind,
+	}
+	return ctx, summary, func(message *dnsmessage.Message, err error) {
+		summary.ServersQueried, summary.Attempts = counts.Snapshot()
+		summary.Duration = time.Since(started)
+		summary.Outcome = probeSummaryOutcome(message, summary.Name, kind, err)
+		hook(*summary)
+	}
+}
+
 func (owner *Owner) exchange(
 	ctx context.Context,
 	address netip.AddrPort,
@@ -155,22 +180,8 @@ func (owner *Owner) exchange(
 	ctx, observed := owner.options.DNS.Hooks.StartOperation(ctx, "dns_"+string(purpose))
 	defer func() { observed(err) }()
 	ctx = dnswire.WithHooks(ctx, owner.options.DNS.Hooks)
-	var summary dns.SummaryEvent
-	if hook := owner.options.DNS.Summary; hook != nil {
-		started := time.Now()
-		counts := &dnswire.AttemptCounts{}
-		ctx = dnswire.WithAttemptCounts(ctx, counts)
-		summary = dns.SummaryEvent{
-			Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
-			Operation: "probe", Purpose: purpose, Name: name + ".", Type: kind,
-		}
-		defer func() {
-			summary.ServersQueried, summary.Attempts = counts.Snapshot()
-			summary.Duration = time.Since(started)
-			summary.Outcome = probeSummaryOutcome(message, summary.Name, kind, err)
-			hook(summary)
-		}()
-	}
+	ctx, summary, finishSummary := owner.startProbeSummary(ctx, name, kind, purpose)
+	defer func() { finishSummary(message, err) }()
 	release, err := owner.budget.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("acquire dns probe budget: %w", err)
@@ -204,7 +215,7 @@ func (owner *Owner) exchange(
 	if err != nil {
 		return message, fmt.Errorf("exchange dns probe: %w", err)
 	}
-	if owner.options.DNS.Summary != nil {
+	if summary != nil {
 		summary.Winner = dns.SummaryResponse{
 			Server: address, Address: peer.Address,
 			Transport: peer.Transport, RCode: message.RCode,

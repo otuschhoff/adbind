@@ -100,7 +100,7 @@ func (m *MockKrb5Client) GetCachedClient(_ context.Context, _ string) (*gokrb5.C
 	if m.ShouldFail {
 		return nil, Krb5Error{Msg: "mock: authentication failed"}
 	}
-	return nil, nil
+	return nil, nil //nolint:nilnil // Mock implements krb5.Client with nil client when failure injection is disabled.
 }
 
 // GetServiceTicket returns the fixed bytes "mock-ticket" regardless of

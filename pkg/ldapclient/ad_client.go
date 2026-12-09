@@ -682,39 +682,10 @@ func (c *ADClient) optimizeSiteDNS(
 		return errors.New("site name is required for site-specific DNS optimization")
 	}
 
-	// Query for servers in the specific site
-	// DN pattern: CN=Servers,CN=<SiteName>,CN=Sites,CN=Configuration,<BaseDN>
-	sitePath := fmt.Sprintf("CN=Servers,CN=%s,CN=Sites,CN=Configuration,%s", ldap.EscapeDN(siteName), c.baseDN)
-
-	searchRequest := &ldap.SearchRequest{
-		BaseDN:       sitePath,
-		Scope:        ldap.ScopeSingleLevel,
-		DerefAliases: ldap.NeverDerefAliases,
-		SizeLimit:    0,
-		TimeLimit:    topologyQuerySeconds,
-		TypesOnly:    false,
-		Filter:       "(objectClass=server)",
-		Attributes:   []string{"serverReferenceBL"},
-	}
-
-	searcher := newPersistentSearcher(c.logger, c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
-	searcher.noCacheWrites = true
-	sr, err := searcher.SearchContext(ctx, searchRequest)
+	sr, availableServers, err := c.querySiteServersForDNS(ctx, siteName)
 	if err != nil {
-		return fmt.Errorf("query site %q for dns optimization: %w", siteName, err)
+		return err
 	}
-
-	if len(sr.Entries) == 0 {
-		c.logger.Warnf("No servers found in site %s for DNS optimization", siteName)
-		return fmt.Errorf("no servers found in site %s", siteName)
-	}
-
-	availableServers := siteServerNames(sr.Entries)
-	if len(availableServers) == 0 {
-		c.logger.Warnf("Could not extract server names from site %s", siteName)
-		return fmt.Errorf("no server names found in site %s", siteName)
-	}
-
 	resolvedIPs, err := resolveSiteDNS(ctx, c.logger, c.dnsDomain, availableServers, lookup)
 	if err != nil {
 		return err
@@ -733,6 +704,34 @@ func (c *ADClient) optimizeSiteDNS(
 	c.logger.Infof("DNS optimization: Discovered %d site-local domain controllers for %s in site %s",
 		len(resolvedIPs), c.dnsDomain, siteName)
 	return nil
+}
+
+func (c *ADClient) querySiteServersForDNS(ctx context.Context, siteName string) (*ldap.SearchResult, map[string]struct{}, error) {
+	sitePath := fmt.Sprintf("CN=Servers,CN=%s,CN=Sites,CN=Configuration,%s", ldap.EscapeDN(siteName), c.baseDN)
+	searchRequest := &ldap.SearchRequest{
+		BaseDN:       sitePath,
+		Scope:        ldap.ScopeSingleLevel,
+		DerefAliases: ldap.NeverDerefAliases,
+		TimeLimit:    topologyQuerySeconds,
+		Filter:       "(objectClass=server)",
+		Attributes:   []string{"serverReferenceBL"},
+	}
+	searcher := newPersistentSearcher(c.logger, c.conn, c.serverHost, c.debugLDAP, c.metrics, c.cacheWriter)
+	searcher.noCacheWrites = true
+	sr, err := searcher.SearchContext(ctx, searchRequest)
+	if err != nil {
+		return nil, nil, fmt.Errorf("query site %q for dns optimization: %w", siteName, err)
+	}
+	if len(sr.Entries) == 0 {
+		c.logger.Warnf("No servers found in site %s for DNS optimization", siteName)
+		return nil, nil, fmt.Errorf("no servers found in site %s", siteName)
+	}
+	availableServers := siteServerNames(sr.Entries)
+	if len(availableServers) == 0 {
+		c.logger.Warnf("Could not extract server names from site %s", siteName)
+		return nil, nil, fmt.Errorf("no server names found in site %s", siteName)
+	}
+	return sr, availableServers, nil
 }
 
 func siteServerNames(entries []*ldap.Entry) map[string]struct{} {

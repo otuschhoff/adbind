@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -326,73 +327,12 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 	domainRequested = resolved.RequestedDomain
 	info := resolved.Info
-	dcName := resolved.DC.Name
-	dcIP := resolved.DC.IP
 
 	// Prepare the response using fstring fields in Data buffer
 	// Response format matches struct in DSGETDCNAME_PROTOCOL.md:
 	// dc_unc (256), dc_address (256), dc_address_type (4), domain_guid (256),
 	// domain_name (256), forest_name (256), dc_flags (4), dc_site_name (256), client_site_name (256)
-
-	buf := new(bytes.Buffer)
-
-	// dc_unc: UNC name with leading backslashes (e.g., "\\DC01")
-	dcUNC := dcName
-	if !strings.HasPrefix(dcUNC, "\\\\") {
-		dcUNC = "\\\\" + dcUNC
-	}
-	dcUNCBytes := make([]byte, 256)
-	copy(dcUNCBytes, dcUNC)
-	buf.Write(dcUNCBytes)
-
-	// dc_address: IP address or UNC name (also with backslash prefix)
-	dcAddress := dcIP
-	if !strings.HasPrefix(dcAddress, "\\\\") {
-		// Always prepend backslashes for consistency with dc_unc format
-		dcAddress = "\\\\" + dcAddress
-	}
-	dcAddressBytes := make([]byte, 256)
-	copy(dcAddressBytes, dcAddress)
-	buf.Write(dcAddressBytes)
-
-	// dc_address_type: 1 for INET (IP), 2 for NETBIOS
-	addrType := uint32(1) // INET - IP address
-	if !netutil.IsValidIP(dcIP) {
-		addrType = 2 // NETBIOS
-	}
-	buf.Write(binary.LittleEndian.AppendUint32(nil, addrType))
-
-	// domain_guid: use cached GUID (UUID format like "12345678-1234-5678-1234-567812345678")
-	guidBytes := make([]byte, 256)
-	copy(guidBytes, info.GUID)
-	buf.Write(guidBytes)
-
-	// domain_name: original domain name as requested
-	domainNameBytes := make([]byte, 256)
-	copy(domainNameBytes, domainRequested)
-	buf.Write(domainNameBytes)
-
-	// forest_name: use cached forest name
-	forestNameBytes := make([]byte, 256)
-	copy(forestNameBytes, info.Forest)
-	buf.Write(forestNameBytes)
-
-	// dc_flags: DC server capability flags
-	// Default flags indicate a full featured DC with AD support
-	dcFlags := uint32(0xe003f1fc) // GC | LDAP | DS | KDC | TIMESERV | CLOSEST | WRITABLE | etc.
-	buf.Write(binary.LittleEndian.AppendUint32(nil, dcFlags))
-
-	// dc_site_name: site where DC is located (use first site or empty)
-	dcSiteBytes := make([]byte, 256)
-	if len(info.Sites) > 0 {
-		copy(dcSiteBytes, info.Sites[0])
-	}
-	buf.Write(dcSiteBytes)
-
-	// client_site_name: site where client is located
-	clientSiteBytes := make([]byte, 256)
-	copy(clientSiteBytes, info.ClientSite)
-	buf.Write(clientSiteBytes)
+	buf, dcUNC := encodeDsGetDCNameBuffer(resolved)
 
 	// Copy serialized response to Data buffer (first 2560 bytes fit in 4000-byte buffer)
 	respData := buf.Bytes()
@@ -405,6 +345,45 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 		domainRequested, dcUNC, info.GUID, info.Forest, info.ClientSite)
 
 	return resp, nil
+}
+
+func encodeDsGetDCNameBuffer(resolved domain.DsGetDCNameResult) (*bytes.Buffer, string) {
+	info := resolved.Info
+	dcUNC := resolved.DC.Name
+	if !strings.HasPrefix(dcUNC, "\\\\") {
+		dcUNC = "\\\\" + dcUNC
+	}
+	dcAddress := resolved.DC.IP
+	if !strings.HasPrefix(dcAddress, "\\\\") {
+		dcAddress = "\\\\" + dcAddress
+	}
+	addrType := uint32(1) // INET - IP address
+	if !netutil.IsValidIP(resolved.DC.IP) {
+		addrType = 2 // NETBIOS
+	}
+	const dcFlags uint32 = 0xe003f1fc // GC | LDAP | DS | KDC | TIMESERV | CLOSEST | WRITABLE | etc.
+	dcSite := ""
+	if len(info.Sites) > 0 {
+		dcSite = info.Sites[0]
+	}
+
+	buf := new(bytes.Buffer)
+	writeFixedString256(buf, dcUNC)
+	writeFixedString256(buf, dcAddress)
+	buf.Write(binary.LittleEndian.AppendUint32(nil, addrType))
+	writeFixedString256(buf, info.GUID)
+	writeFixedString256(buf, resolved.RequestedDomain)
+	writeFixedString256(buf, info.Forest)
+	buf.Write(binary.LittleEndian.AppendUint32(nil, dcFlags))
+	writeFixedString256(buf, dcSite)
+	writeFixedString256(buf, info.ClientSite)
+	return buf, dcUNC
+}
+
+func writeFixedString256(buf *bytes.Buffer, value string) {
+	var fixed [256]byte
+	copy(fixed[:], value)
+	buf.Write(fixed[:])
 }
 
 // handleListTrustDom returns a list of trusted domains in the proper order:

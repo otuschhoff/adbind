@@ -104,170 +104,154 @@ func ListSPNs(ctx context.Context, appLogger *logging.Logger, opts ListSPNOption
 	return &ListSPNResult{KeytabPath: resolved.KeytabPath, SPNs: spns}, nil
 }
 
-// DeleteSPN removes a service principal from the machine account and local keytab transactionally.
-func DeleteSPN(ctx context.Context, appLogger *logging.Logger, opts DeleteSPNOptions) (_ *DeleteSPNResult, resultErr error) {
+type spnUpdateOutcome struct {
+	spn           string
+	resolved      *joinedHostConfig
+	computerDN    string
+	ldapHost      string
+	changedInAD   bool
+	changedKeytab bool
+}
+
+func runSPNUpdate(
+	ctx context.Context,
+	appLogger *logging.Logger,
+	operation string,
+	add bool,
+	configPath, keytabPath, adminUser, adminPassword, ldapServer, rawSPN string,
+) (_ spnUpdateOutcome, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("start machine SPN removal: %w", err)
+		return spnUpdateOutcome{}, fmt.Errorf("start machine SPN %s: %w", operation, err)
 	}
-
-	spnValue := strings.TrimSpace(opts.SPN)
+	spnValue := strings.TrimSpace(rawSPN)
 	if spnValue == "" {
-		return nil, errors.New("spn is required")
+		return spnUpdateOutcome{}, errors.New("spn is required")
 	}
-
-	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
+	resolved, err := resolveJoinedHostConfig(appLogger, configPath, keytabPath)
 	if err != nil {
-		return nil, err
+		return spnUpdateOutcome{}, err
 	}
-	tx, err := beginSPNTransaction(ctx, "spn_delete", resolved)
+	tx, err := beginSPNTransaction(ctx, operation, resolved)
 	if err != nil {
-		return nil, err
+		return spnUpdateOutcome{}, err
 	}
 	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
 
-	conn, ldapHost, err := connectSPNDirectory(ctx, appLogger, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
+	conn, ldapHost, err := connectSPNDirectory(ctx, appLogger, tx, resolved, adminUser, adminPassword, ldapServer)
 	if err != nil {
-		return nil, err
+		return spnUpdateOutcome{}, err
 	}
 	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
 	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
 	target, err := resolveSPNTarget(appLogger, directory, resolved, ldapHost, spnValue)
 	if err != nil {
-		return nil, err
+		return spnUpdateOutcome{}, err
 	}
-	spnValue = target.spn
-	computerEntry, baseDN, sid, guid := target.entry, target.baseDN, target.sid, target.guid
+	changedInAD, changedKeytab, err := applySPNTransaction(ctx, directory, tx, resolved, target, add, &resultErr)
+	if err != nil {
+		return spnUpdateOutcome{}, err
+	}
+	return spnUpdateOutcome{
+		spn:           target.spn,
+		resolved:      resolved,
+		computerDN:    target.entry.DN,
+		ldapHost:      ldapHost,
+		changedInAD:   changedInAD,
+		changedKeytab: changedKeytab,
+	}, nil
+}
 
-	candidate, removedFromKeytab, err := prepareSPNKeytab(resolved, spnValue, false)
+func applySPNTransaction(
+	ctx context.Context,
+	directory operationDirectory,
+	tx *joinTransaction,
+	resolved *joinedHostConfig,
+	target spnTarget,
+	add bool,
+	resultErr *error,
+) (bool, bool, error) {
+	candidate, changedKeytab, err := prepareSPNKeytab(resolved, target.spn, add)
 	if candidate != "" {
-		defer removeCandidate(candidate, &resultErr)
+		defer removeCandidate(candidate, resultErr)
 	}
 	if err != nil {
-		return nil, err
+		return false, false, err
 	}
 	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
 	if err != nil {
-		return nil, fmt.Errorf("read candidate keytab for SPN deletion: %w", err)
+		return false, false, fmt.Errorf("read candidate keytab for SPN update: %w", err)
 	}
 	defer clear(encoded)
-	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = computerEntry.DN, sid, guid, spnValue
+	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = target.entry.DN, target.sid, target.guid, target.spn
 	if stageErr := tx.stage("candidate.keytab", encoded); stageErr != nil {
-		return nil, stageErr
+		return false, false, stageErr
 	}
-	removedFromAD, err := deleteSPNFromComputer(directory, "<GUID="+guid+">", spnValue)
+	changedInAD := true
+	if add {
+		if addErr := addSPNToComputer(directory, "<GUID="+target.guid+">", target.spn); addErr != nil {
+			return false, false, addErr
+		}
+	} else {
+		changedInAD, err = deleteSPNFromComputer(directory, "<GUID="+target.guid+">", target.spn)
+		if err != nil {
+			return false, false, err
+		}
+	}
+	if verifyErr := verifySPNDirectoryState(directory, target.baseDN, resolved.ComputerAccount, target.entry, target.spn, add); verifyErr != nil {
+		return false, false, verifyErr
+	}
+	if saveErr := tx.save("spn_confirmed"); saveErr != nil {
+		return false, false, saveErr
+	}
+	if pubErr := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0o600); pubErr != nil {
+		return false, false, pubErr
+	}
+	if commitErr := tx.commit(ctx); commitErr != nil {
+		return false, false, commitErr
+	}
+	return changedInAD, changedKeytab, nil
+}
+
+// DeleteSPN removes a service principal from the machine account and local keytab transactionally.
+func DeleteSPN(ctx context.Context, appLogger *logging.Logger, opts DeleteSPNOptions) (*DeleteSPNResult, error) {
+	out, err := runSPNUpdate(ctx, appLogger, "spn_delete", false, opts.ConfigPath, opts.KeytabPath, opts.AdminUser, opts.AdminPassword, opts.LDAPServer, opts.SPN)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifySPNDirectoryState(directory, baseDN, resolved.ComputerAccount, computerEntry, spnValue, false); err != nil {
-		return nil, err
-	}
-	if err := tx.save("spn_confirmed"); err != nil {
-		return nil, err
-	}
-	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0o600); err != nil {
-		return nil, err
-	}
-	if err := tx.commit(ctx); err != nil {
-		return nil, err
-	}
-
 	return &DeleteSPNResult{
-		SPN:               spnValue,
-		ComputerAccount:   resolved.ComputerAccount,
-		ComputerPrincipal: resolved.ComputerAccount + "@" + resolved.Realm,
-		ComputerDN:        computerEntry.DN,
-		Domain:            resolved.Domain,
-		Realm:             resolved.Realm,
-		LDAPServer:        ldapHost,
-		KeytabPath:        resolved.KeytabPath,
-		RemovedFromAD:     removedFromAD,
-		RemovedFromKeytab: removedFromKeytab,
+		SPN:               out.spn,
+		ComputerAccount:   out.resolved.ComputerAccount,
+		ComputerPrincipal: out.resolved.ComputerAccount + "@" + out.resolved.Realm,
+		ComputerDN:        out.computerDN,
+		Domain:            out.resolved.Domain,
+		Realm:             out.resolved.Realm,
+		LDAPServer:        out.ldapHost,
+		KeytabPath:        out.resolved.KeytabPath,
+		RemovedFromAD:     out.changedInAD,
+		RemovedFromKeytab: out.changedKeytab,
 	}, nil
 }
 
 // AddSPN publishes a service principal to the machine account and local keytab transactionally.
-func AddSPN(ctx context.Context, appLogger *logging.Logger, opts AddSPNOptions) (_ *AddSPNResult, resultErr error) {
-	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("start machine SPN addition: %w", err)
-	}
-
-	spnValue := strings.TrimSpace(opts.SPN)
-	if spnValue == "" {
-		return nil, errors.New("spn is required")
-	}
-
-	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
+func AddSPN(ctx context.Context, appLogger *logging.Logger, opts AddSPNOptions) (*AddSPNResult, error) {
+	out, err := runSPNUpdate(ctx, appLogger, "spn_add", true, opts.ConfigPath, opts.KeytabPath, opts.AdminUser, opts.AdminPassword, opts.LDAPServer, opts.SPN)
 	if err != nil {
 		return nil, err
 	}
-	tx, err := beginSPNTransaction(ctx, "spn_add", resolved)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
-
-	conn, ldapHost, err := connectSPNDirectory(ctx, appLogger, tx, resolved, opts.AdminUser, opts.AdminPassword, opts.LDAPServer)
-	if err != nil {
-		return nil, err
-	}
-	defer closeDirectoryOnExit(ctx, conn, &resultErr)()
-	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
-
-	target, err := resolveSPNTarget(appLogger, directory, resolved, ldapHost, spnValue)
-	if err != nil {
-		return nil, err
-	}
-	spnValue = target.spn
-	computerEntry, baseDN, sid, guid := target.entry, target.baseDN, target.sid, target.guid
-
-	candidate, addedToKeytab, err := prepareSPNKeytab(resolved, spnValue, true)
-	if candidate != "" {
-		defer removeCandidate(candidate, &resultErr)
-	}
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
-	if err != nil {
-		return nil, fmt.Errorf("read candidate keytab for SPN addition: %w", err)
-	}
-	defer clear(encoded)
-	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = computerEntry.DN, sid, guid, spnValue
-	if err := tx.stage("candidate.keytab", encoded); err != nil {
-		return nil, err
-	}
-	if err := addSPNToComputer(directory, "<GUID="+guid+">", spnValue); err != nil {
-		return nil, err
-	}
-	if err := verifySPNDirectoryState(directory, baseDN, resolved.ComputerAccount, computerEntry, spnValue, true); err != nil {
-		return nil, err
-	}
-	if err := tx.save("spn_confirmed"); err != nil {
-		return nil, err
-	}
-	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0o600); err != nil {
-		return nil, err
-	}
-	if err := tx.commit(ctx); err != nil {
-		return nil, err
-	}
-
 	return &AddSPNResult{
-		SPN:               spnValue,
-		ComputerAccount:   resolved.ComputerAccount,
-		ComputerPrincipal: resolved.ComputerAccount + "@" + resolved.Realm,
-		ComputerDN:        computerEntry.DN,
-		Domain:            resolved.Domain,
-		Realm:             resolved.Realm,
-		LDAPServer:        ldapHost,
-		KeytabPath:        resolved.KeytabPath,
+		SPN:               out.spn,
+		ComputerAccount:   out.resolved.ComputerAccount,
+		ComputerPrincipal: out.resolved.ComputerAccount + "@" + out.resolved.Realm,
+		ComputerDN:        out.computerDN,
+		Domain:            out.resolved.Domain,
+		Realm:             out.resolved.Realm,
+		LDAPServer:        out.ldapHost,
+		KeytabPath:        out.resolved.KeytabPath,
 		AddedToAD:         true,
-		AddedToKeytab:     addedToKeytab,
+		AddedToKeytab:     out.changedKeytab,
 	}, nil
 }
 
@@ -311,7 +295,7 @@ func resolveSPNTarget(appLogger *logging.Logger, directory operationDirectory, r
 	if err != nil {
 		return spnTarget{}, err
 	}
-	entry, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
+	entry, _, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
 	if err != nil {
 		return spnTarget{}, err
 	}

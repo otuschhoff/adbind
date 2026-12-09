@@ -241,7 +241,8 @@ func (r candidateRace) attempt(ctx context.Context, candidate string) candidateR
 		return result
 	}
 	data, peer, err := r.forward(ctx, candidate)
-	feedback, outcome := r.classify(data, err)
+	classified := r.classify(data, err)
+	feedback, outcome := classified.feedback, classified.outcome
 	if ctx.Err() != nil {
 		feedback = context.Canceled
 	}
@@ -269,19 +270,24 @@ func (r candidateRace) forward(ctx context.Context, candidate string) ([]byte, t
 	return data, peer, err
 }
 
-func (r candidateRace) classify(data []byte, err error) (error, error) {
+type candidateClassification struct {
+	feedback error
+	outcome  error
+}
+
+func (r candidateRace) classify(data []byte, err error) candidateClassification {
 	if err != nil {
-		return err, err
+		return candidateClassification{feedback: err, outcome: err}
 	}
 	var protocolError messages.KRBError
 	if protocolError.Unmarshal(data) == nil && r.options.Classify != nil {
 		feedback, retry := r.options.Classify(protocolError)
 		if retry {
-			return feedback, protocolError
+			return candidateClassification{feedback: feedback, outcome: protocolError}
 		}
-		return feedback, nil
+		return candidateClassification{feedback: feedback}
 	}
-	return nil, nil
+	return candidateClassification{}
 }
 
 func (r candidateRace) selectReply(ctx context.Context, results <-chan candidateResult, count int) ([]byte, error) {

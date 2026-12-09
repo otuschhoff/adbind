@@ -157,7 +157,7 @@ func (r *Responder) decodeSelector(method, key string, raw json.RawMessage, sele
 	case key == "groupName" && method == memberships:
 		target = &selected.group
 	case key == "uid" && method == userRecord, key == "gid" && method == groupRecord:
-		id, err := parseNumericSelector(key, raw, r.profile.NumericNullAsOmitted())
+		id, _, err := parseNumericSelector(key, raw, r.profile.NumericNullAsOmitted())
 		if err != nil {
 			return err
 		}
@@ -172,16 +172,16 @@ func (r *Responder) decodeSelector(method, key string, raw json.RawMessage, sele
 	return nil
 }
 
-func parseNumericSelector(key string, raw json.RawMessage, nullAsOmitted bool) (*uint32, error) {
+func parseNumericSelector(key string, raw json.RawMessage, nullAsOmitted bool) (*uint32, bool, error) {
 	isNull := bytes.Equal(raw, []byte("null"))
 	if isNull && nullAsOmitted {
-		return nil, nil
+		return nil, false, nil
 	}
 	var id uint32
 	if isNull || json.Unmarshal(raw, &id) != nil || id == ^uint32(0) {
-		return nil, invalidParameter(key)
+		return nil, false, invalidParameter(key)
 	}
-	return &id, nil
+	return &id, true, nil
 }
 
 // Respond validates and processes one decoded userdb Varlink request.

@@ -62,7 +62,7 @@ func probeDNSCapability(appLogger *logging.Logger, r *Router, dc DC, resolver ho
 			r.MarkRole(host, DCRoleDNS)
 			appLogger.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.LogPrefix(), dc.FQDN)
 		}
-		return nil, nil
+		return struct{}{}, nil
 	})
 
 	if debugEnabled && shared {

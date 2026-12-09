@@ -29,7 +29,7 @@ func (qe *QueryExecutor) collectPages(ctx context.Context, original *ldap.Search
 	if baseObject && (request.SizeLimit == 0 || request.SizeLimit > 2) {
 		request.SizeLimit = 2
 	}
-	paging, err := qe.preparePaging(&request, baseObject)
+	paging, _, err := qe.preparePaging(&request, baseObject)
 	if err != nil {
 		return nil, err
 	}
@@ -71,29 +71,29 @@ func (qe *QueryExecutor) readPages(
 	}
 }
 
-func (qe *QueryExecutor) preparePaging(request *ldap.SearchRequest, baseObject bool) (*ldap.ControlPaging, error) {
+func (qe *QueryExecutor) preparePaging(request *ldap.SearchRequest, baseObject bool) (*ldap.ControlPaging, bool, error) {
 	if qe.pageSize <= 0 && !qe.strictPaging {
-		return nil, nil
+		return nil, false, nil
 	}
 	callerControls := request.Controls
 	request.Controls = make([]ldap.Control, 0, len(callerControls)+1)
 	for _, control := range callerControls {
 		if isNilControl(control) {
-			return nil, sdkldap.ErrMalformed
+			return nil, false, sdkldap.ErrMalformed
 		}
 		if control.GetControlType() != ldap.ControlTypePaging {
 			request.Controls = append(request.Controls, control)
 		}
 	}
 	if baseObject {
-		return nil, nil
+		return nil, false, nil
 	}
 	if qe.pageSize <= 0 || int64(qe.pageSize) > math.MaxUint32 {
-		return nil, errors.New("LDAP page size is outside the uint32 range")
+		return nil, false, errors.New("LDAP page size is outside the uint32 range")
 	}
 	paging := ldap.NewControlPaging(uint32(qe.pageSize))
 	request.Controls = append(request.Controls, paging)
-	return paging, nil
+	return paging, true, nil
 }
 
 func isNilControl(control ldap.Control) bool {

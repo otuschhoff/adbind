@@ -267,17 +267,17 @@ func configureQueryProviders(appLogger *logging.Logger, scope *identityquery.Sco
 		return fmt.Errorf("configure certificate queries: %w", err)
 	}
 	scope.Certificates = directoryProvider(appLogger, owner, certificatePolicy, certmapping.Read)
-	scope.Automount, err = automountQueryProvider(owner, cfg)
+	scope.Automount, _, err = automountQueryProvider(owner, cfg)
 	return err
 }
 
-func automountQueryProvider(owner *domain.Domain, cfg *config.Config) (func(context.Context) ([]automountmap.Map, error), error) {
+func automountQueryProvider(owner *domain.Domain, cfg *config.Config) (func(context.Context) ([]automountmap.Map, error), bool, error) {
 	policy, err := cfg.EffectiveQueryAutomount()
 	if err != nil {
-		return nil, fmt.Errorf("configure automount queries: %w", err)
+		return nil, false, fmt.Errorf("configure automount queries: %w", err)
 	}
 	if !policy.Enabled {
-		return nil, nil
+		return nil, false, nil
 	}
 	reader, err := automount.NewQueryReader(cfg, func(ctx context.Context) (automount.QuerySession, error) {
 		session, borrowErr := owner.WithContext(ctx).BorrowMachineReadSession()
@@ -287,7 +287,7 @@ func automountQueryProvider(owner *domain.Domain, cfg *config.Config) (func(cont
 		return session, nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("initialize automount query reader: %w", err)
+		return nil, false, fmt.Errorf("initialize automount query reader: %w", err)
 	}
 	return func(ctx context.Context) ([]automountmap.Map, error) {
 		maps, err := reader.Read(ctx)
@@ -303,7 +303,7 @@ func automountQueryProvider(owner *domain.Domain, cfg *config.Config) (func(cont
 		default:
 			return maps, nil
 		}
-	}, nil
+	}, true, nil
 }
 
 func directoryProvider[T any](appLogger *logging.Logger, owner *domain.Domain, policy config.QueryDatabaseConfig, read func(context.Context, *logging.Logger, directoryquery.Session, string) ([]T, error)) func(context.Context) ([]T, error) {

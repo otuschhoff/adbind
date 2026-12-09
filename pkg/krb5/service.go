@@ -188,6 +188,60 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 	return lease.Client, cached, nil
 }
 
+type preparedClientAcquisition struct {
+	username   string
+	realm      string
+	override   string
+	digest     [32]byte
+	generation uint64
+	epoch      uint64
+	krbconf    *krbconfig.Config
+	cacheKey   string
+}
+
+func (s *Service) prepareClientAcquisition(cfg Config, kdcAddr string, replaceKDC bool) (preparedClientAcquisition, error) {
+	s.mu.Lock()
+	readGeneration := s.credentialGeneration
+	s.mu.Unlock()
+	digest, err := clientKeytabDigest(cfg.Keytab)
+	if err != nil {
+		return preparedClientAcquisition{}, err
+	}
+	username, realm := cfg.Principal, strings.ToUpper(cfg.DNSDomain)
+	if separator := strings.LastIndex(username, "@"); separator >= 0 {
+		realm = strings.ToUpper(username[separator+1:])
+		username = username[:separator]
+	}
+	if username == "" || realm == "" {
+		return preparedClientAcquisition{}, errors.New("invalid Kerberos principal")
+	}
+	path, err := filepath.Abs(cfg.Keytab)
+	if err != nil {
+		return preparedClientAcquisition{}, errors.New("invalid keytab path")
+	}
+	generation, epoch, err := s.recordKeytab(path, digest, readGeneration)
+	if err != nil {
+		return preparedClientAcquisition{}, err
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return preparedClientAcquisition{}, context.Canceled
+	}
+	krbconf := s.config.NewConfig()
+	s.config.EnsureTGSOptions(krbconf)
+	s.mu.Unlock()
+	krbconf.LibDefaults.DefaultRealm = realm
+	ensureRealmKDCs(krbconf, realm, []string{contextKDCURL})
+	restrictContextKDCs(krbconf)
+	override := cmp.Or(s.kdcOverride, kdcAddr)
+	cacheKey, err := fingerprintClient(clientIdentityPolicy{username, realm, strings.ToLower(cfg.DNSDomain), cfg.ServiceSPN, override, replaceKDC, digest, generation, krbconf})
+	if err != nil {
+		return preparedClientAcquisition{}, err
+	}
+	return preparedClientAcquisition{username, realm, override, digest, generation, epoch, krbconf, cacheKey}, nil
+}
+
 // AcquireClient returns a bounded lease for a configured Kerberos client.
 func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string, replaceKDC bool) (*ClientLease, bool, error) {
 	if ctx == nil {
@@ -205,52 +259,17 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	if !ok {
 		return nil, false, errors.New("kerberos service requires a managed client cache")
 	}
-	s.mu.Lock()
-	readGeneration := s.credentialGeneration
-	s.mu.Unlock()
-	digest, err := clientKeytabDigest(cfg.Keytab)
+	prep, err := s.prepareClientAcquisition(cfg, kdcAddr, replaceKDC)
 	if err != nil {
 		return nil, false, err
 	}
-	username, realm := cfg.Principal, strings.ToUpper(cfg.DNSDomain)
-	if separator := strings.LastIndex(username, "@"); separator >= 0 {
-		realm = strings.ToUpper(username[separator+1:])
-		username = username[:separator]
-	}
-	if username == "" || realm == "" {
-		return nil, false, errors.New("invalid Kerberos principal")
-	}
-	path, err := filepath.Abs(cfg.Keytab)
-	if err != nil {
-		return nil, false, errors.New("invalid keytab path")
-	}
-	generation, epoch, err := s.recordKeytab(path, digest, readGeneration)
-	if err != nil {
-		return nil, false, err
-	}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil, false, context.Canceled
-	}
-	krbconf := s.config.NewConfig()
-	s.config.EnsureTGSOptions(krbconf)
-	s.mu.Unlock()
-	krbconf.LibDefaults.DefaultRealm = realm
-	ensureRealmKDCs(krbconf, realm, []string{contextKDCURL})
-	restrictContextKDCs(krbconf)
-	override := cmp.Or(s.kdcOverride, kdcAddr)
-	cacheKey, err := fingerprintClient(clientIdentityPolicy{username, realm, strings.ToLower(cfg.DNSDomain), cfg.ServiceSPN, override, replaceKDC, digest, generation, krbconf})
-	if err != nil {
-		return nil, false, err
-	}
-	lease, cached, err := cache.acquireEpoch(ctx, cacheKey, epoch, func(work context.Context) (*client.Client, *clientControl, error) {
-		return s.topology.authenticateCachedClient(work, cfg.Keytab, username, realm, override, digest, krbconf)
+	lease, cached, err := cache.acquireEpoch(ctx, prep.cacheKey, prep.epoch, func(work context.Context) (*client.Client, *clientControl, error) {
+		return s.topology.authenticateCachedClient(work, cfg.Keytab, prep.username, prep.realm, prep.override, prep.digest, prep.krbconf)
 	})
 	if err != nil {
 		return lease, cached, err
 	}
-	if !s.publishClientCacheKey(cfg.Principal, cacheKey, generation) {
+	if !s.publishClientCacheKey(cfg.Principal, prep.cacheKey, prep.generation) {
 		lease.Release()
 		return nil, false, context.Canceled
 	}
