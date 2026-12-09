@@ -4,7 +4,7 @@ package gssapi
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
+	"errors"
 	"strings"
 
 	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
@@ -23,7 +23,7 @@ var _ adldap.Binder = (*Binder)(nil)
 // New borrows the credential owner and never closes it.
 func New(credentials *kerberos.Credentials, realm string) (*Binder, error) {
 	if credentials == nil || strings.TrimSpace(realm) != realm || strings.ContainsAny(realm, "/@\\\x00\r\n\t ") {
-		return nil, fmt.Errorf("credential owner and valid optional Kerberos realm required")
+		return nil, errors.New("credential owner and valid optional Kerberos realm required")
 	}
 	return &Binder{credentials: credentials, realm: strings.ToUpper(realm)}, nil
 }
@@ -56,7 +56,7 @@ func (binder *Binder) NewContext(ctx context.Context, host string, state *tls.Co
 		return nil, err //nolint:wrapcheck // Preserve the credential owner's lease error.
 	}
 	if binder.realm != "" && binder.realm != identity.Realm {
-		return nil, fmt.Errorf("LDAP and credential source realms differ")
+		return nil, errors.New("LDAP and credential source realms differ")
 	}
 	if binder.realm == "" {
 		spn += "@" + identity.Realm

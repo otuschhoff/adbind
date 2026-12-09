@@ -43,7 +43,7 @@ func (s *Service) ValidateMachineConfig(cfg Config, kdcOverride string) error {
 	if s.closed || !s.hasClientCfg || s.clientCfg.Keytab != cfg.Keytab ||
 		s.clientCfg.Principal != cfg.Principal || s.clientCfg.DNSDomain != cfg.DNSDomain ||
 		s.clientCfg.ServiceSPN != cfg.ServiceSPN || s.kdcOverride != kdcOverride {
-		return fmt.Errorf("machine credential owner does not match LDAP configuration")
+		return errors.New("machine credential owner does not match LDAP configuration")
 	}
 	return nil
 }

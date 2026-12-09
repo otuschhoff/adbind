@@ -16,7 +16,7 @@ import (
 // Servers returns DNS bootstrap hints from active Windows adapters.
 func Servers(ctx context.Context) ([]netip.AddrPort, error) {
 	size := uint32(15 << 10)
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		if err := ctx.Err(); err != nil {
 			return nil, err //nolint:wrapcheck // Preserve the original cancellation error.
 		}

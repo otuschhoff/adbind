@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
@@ -185,12 +186,7 @@ func (s *Service) HostByAddress(ctx context.Context, address netip.Addr) (nssdb.
 		return nssdb.Host{}, failure(InvalidRequest, nssdb.ErrInvalid)
 	}
 	return s.findHost(ctx, indexes, func(record nssdb.Host) bool {
-		for _, candidate := range record.Addresses {
-			if candidate == address {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(record.Addresses, address)
 	})
 }
 

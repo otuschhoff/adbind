@@ -209,7 +209,7 @@ func remapRequestForLiveCompat(meta traceMetadata, raw []byte) []byte {
 	if password != "" {
 		dataOffset := 24 + protocol.WinbindFixedStringLen*3 + 8
 		if len(remapped) >= dataOffset+1024 {
-			for i := 0; i < 1024; i++ {
+			for i := range 1024 {
 				remapped[dataOffset+i] = 0
 			}
 			protocol.SetString(remapped[dataOffset:dataOffset+1024], password)

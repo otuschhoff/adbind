@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -183,7 +184,7 @@ func (h *Handler) lookupSIDExpansionUser(req *protocol.WinbinddRequest, targetSI
 	}
 
 	if strings.TrimSpace(username) == "" {
-		return "", nil, fmt.Errorf("no user identity in SID expansion request")
+		return "", nil, errors.New("no user identity in SID expansion request")
 	}
 
 	if idx := strings.Index(username, "\\"); h.queries == nil && idx != -1 {
@@ -704,7 +705,7 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 	if len(xids) == 0 {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("xids_to_sids request contained no valid XID tokens")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("xids_to_sids request contained no valid XID tokens")
 	}
 
 	sids := make([]string, 0, len(xids))
@@ -927,7 +928,7 @@ func (h *Handler) lookupRIDsDomainSID(req *protocol.WinbinddRequest) (string, er
 		}
 	}
 	if domainSID == "" {
-		return "", fmt.Errorf("lookuprids missing domain SID")
+		return "", errors.New("lookuprids missing domain SID")
 	}
 	return domainSID, nil
 }

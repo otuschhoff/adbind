@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -50,7 +51,7 @@ func (d *Domain) ResolveWinbindDomainSummary(netbiosFallback string) WinbindDoma
 // ResolveDsGetDCName gathers and normalizes lookup data for WINBINDD_DSGETDCNAME.
 func (d *Domain) ResolveDsGetDCName(domainRequested, netbiosOverride string) (DsGetDCNameResult, error) {
 	if d == nil {
-		return DsGetDCNameResult{}, fmt.Errorf("domain object is required")
+		return DsGetDCNameResult{}, errors.New("domain object is required")
 	}
 
 	requested := strings.TrimSpace(domainRequested)
@@ -58,7 +59,7 @@ func (d *Domain) ResolveDsGetDCName(domainRequested, netbiosOverride string) (Ds
 		requested = d.dnsDomain
 	}
 	if requested == "" {
-		return DsGetDCNameResult{}, fmt.Errorf("no domain specified")
+		return DsGetDCNameResult{}, errors.New("no domain specified")
 	}
 
 	normalized := d.NormalizeDomainForLookup(requested, netbiosOverride)
@@ -171,7 +172,7 @@ func (d *Domain) ListSites() ([]string, error) {
 func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 	key := domainname.Normalize(dnsDomain)
 	if key == "" {
-		return "", fmt.Errorf("trusted domain is required")
+		return "", errors.New("trusted domain is required")
 	}
 
 	if info, ok := d.DomainInfoSnapshot(key); ok {
@@ -199,7 +200,7 @@ func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 	key := domainname.Normalize(dnsDomain)
 	if key == "" {
-		return nil, fmt.Errorf("trusted domain is required")
+		return nil, errors.New("trusted domain is required")
 	}
 
 	if info, ok := d.DomainInfoSnapshot(key); ok {

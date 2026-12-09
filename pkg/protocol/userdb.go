@@ -107,7 +107,7 @@ func UserDBValidService(value string) bool {
 	if !strings.HasPrefix(value, "io.adbind.") || len(value) > 96 {
 		return false
 	}
-	for _, part := range strings.Split(value, ".") {
+	for part := range strings.SplitSeq(value, ".") {
 		if !userDBValidServicePart(part) {
 			return false
 		}

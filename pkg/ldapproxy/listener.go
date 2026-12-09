@@ -52,14 +52,10 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 		listener: listener, work: netutil.NewWork(s.limits), failed: make(chan error, 1),
 		unregister: guard.Register([]netip.AddrPort{endpoint.Address}),
 	}
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	e.wg.Go(func() {
 		e.accept(endpoint, serve)
-	}()
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	})
+	e.wg.Go(func() {
 		timer := time.NewTimer(time.Until(s.expires.Add(-14 * 24 * time.Hour)))
 		defer timer.Stop()
 		select {
@@ -67,7 +63,7 @@ func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listener
 		case <-timer.C:
 			s.warnRenewal()
 		}
-	}()
+	})
 	return e, nil
 }
 

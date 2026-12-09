@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -87,7 +88,7 @@ type EffectiveQueryEndpoint struct {
 // filesystem, activation descriptors, credentials or host configuration.
 func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 	if c.Profile() != LinuxWinbindProfile {
-		return nil, fmt.Errorf("identity query endpoints require linux_winbind")
+		return nil, errors.New("identity query endpoints require linux_winbind")
 	}
 	features, err := c.resolveQueryFeatures()
 	if err != nil {
@@ -183,7 +184,7 @@ func (c *Config) resolveQueryFeatures() (queryFeatures, error) {
 
 func resolveQueryEndpoint(endpoint QueryEndpointConfig, global netutil.Limits, features queryFeatures) (EffectiveQueryEndpoint, error) {
 	if endpoint.Name == LegacyQueryEndpoint || endpoint.Profile == LegacyQueryProfile {
-		return EffectiveQueryEndpoint{}, fmt.Errorf("identity_queries: legacy endpoint/profile is reserved for socket_path/protocol_version")
+		return EffectiveQueryEndpoint{}, errors.New("identity_queries: legacy endpoint/profile is reserved for socket_path/protocol_version")
 	}
 	if endpoint.Kind == "userdb" {
 		if endpoint.Service == "" {
@@ -347,7 +348,7 @@ func validateQueryTopology(endpoints []EffectiveQueryEndpoint) error {
 
 func validateQuerySocket(endpoint QueryEndpointConfig) error {
 	if !queryName.MatchString(endpoint.Name) || !queryProfile.MatchString(endpoint.Profile) {
-		return fmt.Errorf("identity_queries requires bounded ASCII endpoint names and explicit profile IDs")
+		return errors.New("identity_queries requires bounded ASCII endpoint names and explicit profile IDs")
 	}
 	if err := netutil.ValidateUnixSocketPath(endpoint.Path); err != nil {
 		return fmt.Errorf("identity_queries endpoint %q: %w", endpoint.Name, err)

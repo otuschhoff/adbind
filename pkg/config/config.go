@@ -189,11 +189,11 @@ func parseConfigPlan(appLogger *logging.Logger, data []byte, discoverDomain, res
 	decoder.KnownFields(true)
 	err := decoder.Decode(&config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse config file: invalid YAML or unknown fields")
+		return nil, errors.New("failed to parse config file: invalid YAML or unknown fields")
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("config file must contain one YAML document")
+		return nil, errors.New("config file must contain one YAML document")
 	}
 	if err := validatePlanYAML(data, &config); err != nil {
 		return nil, err
@@ -324,7 +324,7 @@ func (c *Config) ValidatePlan() error {
 
 func (c *Config) validate(checkFiles bool) error {
 	if c == nil {
-		return fmt.Errorf("configuration is required")
+		return errors.New("configuration is required")
 	}
 	if err := c.validateProfile(); err != nil {
 		return err
@@ -362,7 +362,7 @@ func (c *Config) validateRuntimeTrust(checkFiles bool) error {
 	policy := ldaptransport.Policy{Protection: c.LDAP.Protection, CAFile: c.LDAP.TLSCAFile, Revocation: c.LDAP.TLSRevocation}
 	if c.ldapTrust != nil {
 		if !c.ldapTrust.Matches(policy) {
-			return fmt.Errorf("LDAP trust snapshot does not match configuration policy")
+			return errors.New("LDAP trust snapshot does not match configuration policy")
 		}
 		return nil
 	}
@@ -412,7 +412,7 @@ func (c *Config) validateKDCOverrides() error {
 		host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
 		ip := net.ParseIP(host)
 		if (host == "localhost" || (ip != nil && ip.IsLoopback())) && (endpoint.Port() == "" || endpoint.Port() == strconv.Itoa(serviceport.Kerberos)) {
-			return fmt.Errorf("the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
+			return errors.New("the Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
 		}
 	}
 	return nil
@@ -420,7 +420,7 @@ func (c *Config) validateKDCOverrides() error {
 
 func (c *Config) validateCommonPolicy() error {
 	if c.LDAP.PageSize < 0 || c.LDAP.PageSize > 10000 {
-		return fmt.Errorf("ldap.page_size must be between 1 and 10000; zero selects the default")
+		return errors.New("ldap.page_size must be between 1 and 10000; zero selects the default")
 	}
 	if err := c.validateKDCOverrides(); err != nil {
 		return err
@@ -433,10 +433,10 @@ func (c *Config) validateCommonPolicy() error {
 	}
 	limits := c.ServiceLimits
 	if limits.MaxConnections < 0 || limits.MaxWorkers < 0 || limits.MaxBytes < 0 || limits.IOTimeout < 0 || limits.RequestTimeout < 0 || limits.ShutdownTimeout < 0 {
-		return fmt.Errorf("service_limits values must be non-negative; zero selects defaults")
+		return errors.New("service_limits values must be non-negative; zero selects defaults")
 	}
 	if c.Domain.DNSDomain == "" {
-		return fmt.Errorf("domain dns_domain is required")
+		return errors.New("domain dns_domain is required")
 	}
 
 	return nil
@@ -447,7 +447,7 @@ func (c *Config) validateAuthentication(checkFiles bool) error {
 	hasKerberos := c.Kerberos != nil && ((c.Kerberos.Keytab != "" && (c.Kerberos.Principal != "" || c.IsProxyProfile())) || (!checkFiles && c.IsProxyProfile()))
 
 	if !hasBindCreds && !hasKerberos {
-		return fmt.Errorf("either LDAP bind credentials or Kerberos configuration is required")
+		return errors.New("either LDAP bind credentials or Kerberos configuration is required")
 	}
 
 	if checkFiles && hasKerberos {
@@ -493,19 +493,19 @@ func (c *Config) snapshotRequired() *Config {
 // not install the candidate, though validation may populate its defaults.
 func (c *Config) ValidateReload(next *Config) error {
 	if c == nil || next == nil {
-		return fmt.Errorf("reload requires two configuration snapshots")
+		return errors.New("reload requires two configuration snapshots")
 	}
 	if !reflect.DeepEqual(c.AutomountSync, next.AutomountSync) {
-		return fmt.Errorf("restart required for automount_sync policy changes")
+		return errors.New("restart required for automount_sync policy changes")
 	}
 	if c.CredentialBackend() != next.CredentialBackend() {
-		return fmt.Errorf("restart required for machine credential backend changes")
+		return errors.New("restart required for machine credential backend changes")
 	}
 	if (c.IsProxyProfile() || c.HasLinuxRuntimeOptions()) && c.MachineIdentity() != next.MachineIdentity() {
-		return fmt.Errorf("restart required for machine credential identity changes")
+		return errors.New("restart required for machine credential identity changes")
 	}
 	if c.Profile() == LinuxWinbindProfile && joinReloadIdentity(c) != joinReloadIdentity(next) {
-		return fmt.Errorf("restart required for joined machine ownership changes")
+		return errors.New("restart required for joined machine ownership changes")
 	}
 	previousStatic, nextStatic := *c.snapshotRequired(), *next.snapshotRequired()
 	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil
@@ -516,7 +516,7 @@ func (c *Config) ValidateReload(next *Config) error {
 	previousStatic.LDAP, nextStatic.LDAP = LDAPConfig{BaseDN: c.LDAP.BaseDN}, LDAPConfig{BaseDN: next.LDAP.BaseDN}
 	previousStatic.ldapPageSizeDefaulted, nextStatic.ldapPageSizeDefaulted = false, false
 	if !reflect.DeepEqual(previousStatic, nextStatic) {
-		return fmt.Errorf("restart required for runtime, listeners, logging, socket, protocol, domain, base DN, discovery, DNS, limits or host-integration changes")
+		return errors.New("restart required for runtime, listeners, logging, socket, protocol, domain, base DN, discovery, DNS, limits or host-integration changes")
 	}
 	return next.Validate()
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -86,7 +87,7 @@ func (c *Config) HasLinuxRuntimeOptions() bool {
 // It returns zero settings on the first validation error.
 func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if c == nil || c.Profile() != LinuxWinbindProfile {
-		return LinuxSettings{}, fmt.Errorf("runtime.profile must be linux_winbind for Linux settings (the Linux default)")
+		return LinuxSettings{}, errors.New("runtime.profile must be linux_winbind for Linux settings (the Linux default)")
 	}
 	proxy, err := c.EffectiveProxySettings()
 	if err != nil {
@@ -235,12 +236,12 @@ func validateLinuxKDCOverride(raw string) error {
 	endpoint, err := url.Parse(raw)
 	if err != nil || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
 		endpoint.Path != "" || (endpoint.Scheme != "udp" && endpoint.Scheme != "tcp") {
-		return fmt.Errorf("requires a host and optional port, or a tcp/udp URL without credentials, path, query or fragment")
+		return errors.New("requires a host and optional port, or a tcp/udp URL without credentials, path, query or fragment")
 	}
 	if port := endpoint.Port(); port != "" {
 		number, err := strconv.Atoi(port)
 		if err != nil || number < 1 || number > 65535 {
-			return fmt.Errorf("port must be 1-65535")
+			return errors.New("port must be 1-65535")
 		}
 	}
 	return nil

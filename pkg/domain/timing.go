@@ -42,7 +42,7 @@ func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations,
 	start := time.Now()
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return nil, CallDurations{}, fmt.Errorf("group name is required")
+		return nil, CallDurations{}, errors.New("group name is required")
 	}
 	group, found, err := d.cachedGroup(schema.AttrSAMAccountName, name)
 	dur := CallDurations{Cache: time.Since(start)}
@@ -72,7 +72,7 @@ func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, e
 	start := time.Now()
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return nil, CallDurations{}, fmt.Errorf("username is required")
+		return nil, CallDurations{}, errors.New("username is required")
 	}
 	user, found, err := d.cachedUser(schema.AttrSAMAccountName, name)
 	dur := CallDurations{Cache: time.Since(start)}
@@ -106,7 +106,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 	if found || err != nil {
 		return user, dur, err
 	}
-	read, err := withLDAPFailoverTimed(d, fmt.Sprintf("user lookup for uid %d", uid), fmt.Sprint(uid), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+	read, err := withLDAPFailoverTimed(d, fmt.Sprintf("user lookup for uid %d", uid), strconv.FormatUint(uint64(uid), 10), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
 		return client.GetUserByUID(uid)
 	})
 	dur.LDAP = read.elapsed
@@ -134,7 +134,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 	if found || err != nil {
 		return group, dur, err
 	}
-	read, err := withLDAPFailoverTimed(d, fmt.Sprintf("group lookup for gid %d", gid), fmt.Sprint(gid), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+	read, err := withLDAPFailoverTimed(d, fmt.Sprintf("group lookup for gid %d", gid), strconv.FormatUint(uint64(gid), 10), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
 		return client.GetGroupByGID(gid)
 	})
 	dur.LDAP = read.elapsed

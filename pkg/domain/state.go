@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -458,9 +459,7 @@ func (d *Domain) StartupMilestones() map[State]time.Time {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	milestones := make(map[State]time.Time, len(d.startupMilestones))
-	for milestone, at := range d.startupMilestones {
-		milestones[milestone] = at
-	}
+	maps.Copy(milestones, d.startupMilestones)
 	return milestones
 }
 

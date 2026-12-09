@@ -111,7 +111,8 @@ func validateTarget(target string) error {
 		strings.Count(target, "@") > 1 || !strings.Contains(target, "/") {
 		return errors.New("invalid SSPI service principal")
 	}
-	for _, part := range strings.Split(strings.Split(target, "@")[0], "/") {
+	service, _, _ := strings.Cut(target, "@")
+	for part := range strings.SplitSeq(service, "/") {
 		if part == "" {
 			return errors.New("empty SSPI service principal component")
 		}

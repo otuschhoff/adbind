@@ -26,8 +26,7 @@ func commandExitCode(err error) int {
 	if err == nil {
 		return 0
 	}
-	var status statusExit
-	if errors.As(err, &status) {
+	if status, ok := errors.AsType[statusExit](err); ok {
 		return status.ExitCode()
 	}
 	return 1

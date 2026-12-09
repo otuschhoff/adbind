@@ -165,7 +165,7 @@ func ExtractSID(sidBytes string) string {
 	}
 
 	identifierAuthority := uint64(0)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		identifierAuthority = (identifierAuthority << 8) | uint64(data[2+i])
 	}
 
@@ -173,7 +173,7 @@ func ExtractSID(sidBytes string) string {
 	var scratch [len("S-1-") + 15 + 15*(1+10)]byte
 	text := append(scratch[:0], "S-1-"...)
 	text = strconv.AppendUint(text, identifierAuthority, 10)
-	for i := 0; i < subCount; i++ {
+	for i := range subCount {
 		offset := 8 + i*4
 		subAuth := binary.LittleEndian.Uint32(data[offset : offset+4])
 		text = strconv.AppendUint(append(text, '-'), uint64(subAuth), 10)

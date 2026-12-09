@@ -56,8 +56,7 @@ func CodeOf(err error) Code {
 	case errors.Is(err, ldapattr.ErrIdentityChanged):
 		return Busy
 	}
-	var failure *Error
-	if errors.As(err, &failure) {
+	if failure, ok := errors.AsType[*Error](err); ok {
 		return failure.Code
 	}
 	switch {

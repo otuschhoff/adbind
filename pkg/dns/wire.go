@@ -43,7 +43,7 @@ func NewCacheLimits(entries, bytes int) (CacheLimits, error) {
 		bytes = DefaultCacheMaxBytes
 	}
 	if entries < MinCacheEntries || entries > MaxCacheEntries || bytes < MinCacheBytes || bytes > MaxCacheBytes {
-		return CacheLimits{}, fmt.Errorf("invalid DNS cache limits")
+		return CacheLimits{}, errors.New("invalid DNS cache limits")
 	}
 	return CacheLimits{entries: entries, bytes: bytes}, nil
 }

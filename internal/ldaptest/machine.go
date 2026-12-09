@@ -117,11 +117,9 @@ func acceptMachineKDCTCP(t testing.TB, listener net.Listener, wg *sync.WaitGroup
 		if err != nil {
 			return
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			serveMachineKDCTCP(t, conn, reply)
-		}()
+		})
 	}
 }
 

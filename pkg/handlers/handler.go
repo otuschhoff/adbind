@@ -124,11 +124,11 @@ func isExcludedGroupInfo(group *ldapclient.GroupInfo) bool {
 }
 
 func excludedUserNotFoundError() error {
-	return fmt.Errorf("user not found: excluded root or invalid POSIX identity")
+	return errors.New("user not found: excluded root or invalid POSIX identity")
 }
 
 func excludedGroupNotFoundError() error {
-	return fmt.Errorf("group not found: excluded root or invalid POSIX identity")
+	return errors.New("group not found: excluded root or invalid POSIX identity")
 }
 
 func filterExcludedUsers(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
@@ -410,29 +410,29 @@ func (h *Handler) backend() (readBackend, error) {
 	if h.ldapClient != nil {
 		return readBackend{legacyBackend{Client: h.ldapClient}}, nil
 	}
-	return readBackend{}, fmt.Errorf("no backend initialized")
+	return readBackend{}, errors.New("no backend initialized")
 }
 
 type legacyBackend struct{ adldap.Client }
 
 func (legacyBackend) GetNetbiosName() (string, error) {
-	return "", fmt.Errorf("legacy facade has no domain metadata")
+	return "", errors.New("legacy facade has no domain metadata")
 }
 
 func (legacyBackend) GetDomainSID() (string, error) {
-	return "", fmt.Errorf("legacy facade has no domain metadata")
+	return "", errors.New("legacy facade has no domain metadata")
 }
 
 func (legacyBackend) GetComputerSID(string) (string, error) {
-	return "", fmt.Errorf("legacy facade has no computer SID query")
+	return "", errors.New("legacy facade has no computer SID query")
 }
 
 func (legacyBackend) GetUserSIDsBySID(string) ([]string, error) {
-	return nil, fmt.Errorf("legacy facade has no expanded user SID query")
+	return nil, errors.New("legacy facade has no expanded user SID query")
 }
 
 func (legacyBackend) GetUserAliasSIDsBySID(string) ([]string, error) {
-	return nil, fmt.Errorf("legacy facade has no alias SID query")
+	return nil, errors.New("legacy facade has no alias SID query")
 }
 
 // Helper methods route through a single backend selector.
@@ -447,7 +447,7 @@ func (h *Handler) getNetbiosName() (string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", fmt.Errorf("neither ADClient nor ldapClient initialized")
+		return "", errors.New("neither ADClient nor ldapClient initialized")
 	}
 	name, err := b.GetNetbiosName()
 	if err != nil {
@@ -466,7 +466,7 @@ func (h *Handler) getDomainSID() (string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", fmt.Errorf("neither ADClient nor ldapClient initialized")
+		return "", errors.New("neither ADClient nor ldapClient initialized")
 	}
 	sid, err := b.GetDomainSID()
 	if err != nil {
@@ -509,7 +509,7 @@ func (h *Handler) lookupUserByName(username string, dur *domain.CallDurations) (
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
+		return nil, errors.New("neither ADClient nor ldapClient initialized")
 	}
 	user, err := b.GetUserByName(username)
 	if err != nil {
@@ -524,7 +524,7 @@ func (h *Handler) lookupUserByName(username string, dur *domain.CallDurations) (
 func (h *Handler) legacyUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
+		return nil, errors.New("neither ADClient nor ldapClient initialized")
 	}
 	user, err := b.GetUserByUID(uid)
 	if err != nil {
@@ -600,7 +600,7 @@ func (h *Handler) lookupGroupByName(groupname string, dur *domain.CallDurations)
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
+		return nil, errors.New("neither ADClient nor ldapClient initialized")
 	}
 	group, err := b.GetGroupByName(groupname)
 	if err != nil {
@@ -615,7 +615,7 @@ func (h *Handler) lookupGroupByName(groupname string, dur *domain.CallDurations)
 func (h *Handler) legacyGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
+		return nil, errors.New("neither ADClient nor ldapClient initialized")
 	}
 	group, err := b.GetGroupByGID(gid)
 	if err != nil {
@@ -669,7 +669,7 @@ func (h *Handler) authenticateUser(username, password string) error {
 	case h.adClient != nil:
 		err = h.adClient.AuthenticateUser(username, password)
 	default:
-		return fmt.Errorf("no auth backend initialized")
+		return errors.New("no auth backend initialized")
 	}
 	if err != nil {
 		return fmt.Errorf("authenticate with selected backend: %w", err)
@@ -684,7 +684,7 @@ func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("no domain object or AD client initialized")
+		return nil, errors.New("no domain object or AD client initialized")
 	}
 	users, err := b.ListUsers()
 	if err != nil {
@@ -729,7 +729,7 @@ func (h *Handler) listGroups() ([]*ldapclient.GroupInfo, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("no domain object or AD client initialized")
+		return nil, errors.New("no domain object or AD client initialized")
 	}
 	groups, err := b.ListGroups()
 	if err != nil {
@@ -780,7 +780,7 @@ func (h *Handler) getUserGroups(username string) ([]uint32, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("no domain object or AD client initialized")
+		return nil, errors.New("no domain object or AD client initialized")
 	}
 	gids, err := b.GetUserGroups(username)
 	if err != nil {
@@ -820,7 +820,7 @@ func (h *Handler) getUserBySID(sid string) (*ldapclient.UserInfo, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("no domain object or AD client initialized")
+		return nil, errors.New("no domain object or AD client initialized")
 	}
 	user, err := b.GetUserBySID(sid)
 	if err != nil {
@@ -842,7 +842,7 @@ func (h *Handler) getUserSIDsBySID(sid string) ([]string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("no domain object or AD client initialized")
+		return nil, errors.New("no domain object or AD client initialized")
 	}
 	sids, err := b.GetUserSIDsBySID(sid)
 	if err != nil {
@@ -861,7 +861,7 @@ func (h *Handler) getUserAliasSIDsBySID(sid string) ([]string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, fmt.Errorf("no domain object or AD client initialized")
+		return nil, errors.New("no domain object or AD client initialized")
 	}
 	sids, err := b.GetUserAliasSIDsBySID(sid)
 	if err != nil {
@@ -877,7 +877,7 @@ func (h *Handler) lookupSID(sid string) (string, int, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", 0, fmt.Errorf("no domain object or AD client initialized")
+		return "", 0, errors.New("no domain object or AD client initialized")
 	}
 	name, kind, err := b.LookupSID(sid)
 	if err != nil {
@@ -893,7 +893,7 @@ func (h *Handler) lookupName(name string) (string, int, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", 0, fmt.Errorf("no domain object or AD client initialized")
+		return "", 0, errors.New("no domain object or AD client initialized")
 	}
 	sid, kind, err := b.LookupName(name)
 	if err != nil {
@@ -912,7 +912,7 @@ func (h *Handler) sidToUID(sid string) (uint32, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return 0, fmt.Errorf("no domain object or AD client initialized")
+		return 0, errors.New("no domain object or AD client initialized")
 	}
 	uid, err := b.SIDToUID(sid)
 	if err != nil {
@@ -937,7 +937,7 @@ func (h *Handler) sidToGID(sid string) (uint32, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return 0, fmt.Errorf("no domain object or AD client initialized")
+		return 0, errors.New("no domain object or AD client initialized")
 	}
 	gid, err := b.SIDToGID(sid)
 	if err != nil {
@@ -968,7 +968,7 @@ func (h *Handler) uidToSID(uid uint32) (string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", fmt.Errorf("no domain object or AD client initialized")
+		return "", errors.New("no domain object or AD client initialized")
 	}
 	sid, err := b.UIDToSID(uid)
 	if err != nil {
@@ -993,7 +993,7 @@ func (h *Handler) gidToSID(gid uint32) (string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", fmt.Errorf("no domain object or AD client initialized")
+		return "", errors.New("no domain object or AD client initialized")
 	}
 	sid, err := b.GIDToSID(gid)
 	if err != nil {
@@ -1018,7 +1018,7 @@ func NewHandler(appLogger *logging.Logger, adClient *ldapclient.ADClient, domain
 // NewDomainHandler constructs a production handler owned by a protected domain and authentication backend.
 func NewDomainHandler(appLogger *logging.Logger, owner *domain.Domain, auth AuthBackend, netbios, dnsDomain string, version int, cfg *config.Config) (*Handler, error) {
 	if owner == nil || auth == nil {
-		return nil, fmt.Errorf("production handler requires Domain read ownership and an auth backend")
+		return nil, errors.New("production handler requires Domain read ownership and an auth backend")
 	}
 	if cfg != nil {
 		cfg = cfg.Snapshot()
@@ -1036,7 +1036,7 @@ func NewDomainHandler(appLogger *logging.Logger, owner *domain.Domain, auth Auth
 // HandleRequestContext dispatches one request using a deadline-bound domain and client scope.
 func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	if ctx == nil {
-		return nil, fmt.Errorf("request context is required")
+		return nil, errors.New("request context is required")
 	}
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()

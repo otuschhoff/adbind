@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -41,18 +42,18 @@ func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
 func (limits CacheLimitsConfig) validate() error {
 	for _, value := range []int{limits.DNSMaxEntries, limits.DNSMaxBytes, limits.LDAPMaxEntries, limits.LDAPMaxBytes, limits.LDAPMaxRecordBytes, limits.LDAPTTLSeconds, limits.WatchedDNLimit} {
 		if value < 0 {
-			return fmt.Errorf("cache_limits values must be non-negative; zero selects defaults")
+			return errors.New("cache_limits values must be non-negative; zero selects defaults")
 		}
 	}
 	if limits.DNSMaxEntries > dns.MaxCacheEntries || limits.LDAPMaxEntries > maxLDAPCacheEntries ||
 		limits.WatchedDNLimit > maxWatchedDNCount || limits.DNSMaxBytes > dns.MaxCacheBytes ||
 		limits.LDAPMaxBytes > maxLDAPCacheBytes || limits.LDAPTTLSeconds > maxLDAPTTLSeconds {
-		return fmt.Errorf("cache_limits exceeds supported maximum")
+		return errors.New("cache_limits exceeds supported maximum")
 	}
 	effective := limits.withDefaults()
 	if effective.DNSMaxBytes < dns.MinCacheBytes || effective.LDAPMaxBytes < ldapcache.MinBytes ||
 		effective.LDAPMaxRecordBytes < ldapcache.MinRecordBytes || effective.LDAPMaxRecordBytes > effective.LDAPMaxBytes {
-		return fmt.Errorf("invalid cache_limits byte limits")
+		return errors.New("invalid cache_limits byte limits")
 	}
 	return nil
 }

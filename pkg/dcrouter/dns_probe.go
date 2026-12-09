@@ -3,7 +3,6 @@ package dcrouter
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"slices"
 	"strconv"
@@ -57,7 +56,7 @@ func probeNewDNSControllers(appLogger *logging.Logger, r *Router, records []*net
 func probeDNSCapability(appLogger *logging.Logger, r *Router, dc DC, resolver hostResolver) {
 	host := dc.FQDN
 	debugEnabled := r.DebugEnabled()
-	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
+	key := "rolecheck|dns|" + strings.ToLower(host)
 	_, _, shared := r.RoleCheck(context.Background(), key, func(work context.Context) (any, error) {
 		if dnsCapabilityMatches(work, appLogger, r, &dc, debugEnabled, resolver) && work.Err() == nil {
 			r.MarkRole(host, DCRoleDNS)

@@ -1,7 +1,7 @@
 package krb5
 
 import (
-	"fmt"
+	"errors"
 	"sort"
 	"strings"
 )
@@ -12,33 +12,33 @@ import (
 func (o *Owner) SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 	primary := normalizeDomainForConf(primaryDomain)
 	if primary == "" {
-		return fmt.Errorf("primary domain is required")
+		return errors.New("primary domain is required")
 	}
 
 	if o.proxies.Load() == 0 {
-		return fmt.Errorf("krb5 proxy service is not running")
+		return errors.New("krb5 proxy service is not running")
 	}
 
-	return fmt.Errorf("unowned Kerberos writes disabled; configure host_integration.kerberos")
+	return errors.New("unowned Kerberos writes disabled; configure host_integration.kerberos")
 }
 
 // RestoreLocalKrb5ConfAfterProxy rejects unowned proxy Kerberos restoration.
 //
 // Deprecated: the explicit host ownership manager restores its exact baseline.
 func RestoreLocalKrb5ConfAfterProxy(_ string) error {
-	return fmt.Errorf("unowned Kerberos restore disabled; use the host ownership journal")
+	return errors.New("unowned Kerberos restore disabled; use the host ownership journal")
 }
 
 // BuildDirectKrb5ConfFromTopology renders a direct configuration using this owner's topology.
 func (o *Owner) BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
 	primary := normalizeDomainForConf(primaryDomain)
 	if primary == "" {
-		return "", fmt.Errorf("primary domain is required")
+		return "", errors.New("primary domain is required")
 	}
 
 	realms := o.topology.collectKrbRealms(primary)
 	if len(realms) == 0 {
-		return "", fmt.Errorf("no realms with KRB-enabled DCs discovered")
+		return "", errors.New("no realms with KRB-enabled DCs discovered")
 	}
 
 	realmKDCs := make(map[string][]string, len(realms))
@@ -52,7 +52,7 @@ func (o *Owner) BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, e
 	}
 
 	if len(realmKDCs) == 0 {
-		return "", fmt.Errorf("no explicit KDCs available for discovered realms")
+		return "", errors.New("no explicit KDCs available for discovered realms")
 	}
 
 	return buildDirectKrb5Conf(primary, realms, realmKDCs), nil
@@ -61,7 +61,7 @@ func (o *Owner) BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, e
 // WriteDirectKrb5ConfFromTopology writes a best-effort direct krb5.conf using
 // the discovered KDC topology.
 func WriteDirectKrb5ConfFromTopology(_ string, _ string) error {
-	return fmt.Errorf("unowned Kerberos writes disabled; render BuildDirectKrb5ConfFromTopology and apply with explicit ownership")
+	return errors.New("unowned Kerberos writes disabled; render BuildDirectKrb5ConfFromTopology and apply with explicit ownership")
 }
 
 func (t topology) collectKrbRealms(primaryDomain string) []string {

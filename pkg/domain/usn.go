@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -26,9 +27,7 @@ func (d *Domain) pollUSNLoop(interval time.Duration) {
 func (d *Domain) pollOnce() {
 	d.mu.RLock()
 	clients := make(map[string]*ldapclient.ADClient, len(d.dcClients))
-	for fqdn, c := range d.dcClients {
-		clients[fqdn] = c
-	}
+	maps.Copy(clients, d.dcClients)
 	d.mu.RUnlock()
 
 	for fqdn, c := range clients {

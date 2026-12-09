@@ -6,7 +6,6 @@ package addns
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 
 	"github.com/otuschhoff/adbind/ad/addns"
@@ -26,7 +25,7 @@ var _ discovery.Resolver = (*Resolver)(nil)
 // New creates an adapter without discovery caching.
 func New(client *addns.Client) (*Resolver, error) {
 	if client == nil {
-		return nil, fmt.Errorf("explicit AD DNS owner required")
+		return nil, errors.New("explicit AD DNS owner required")
 	}
 	return &Resolver{client: client}, nil
 }

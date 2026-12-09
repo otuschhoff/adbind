@@ -36,7 +36,7 @@ func ValidateVersion(version string) error {
 	}
 	beforeBuild, _, _ := strings.Cut(version, "+")
 	if _, prerelease, ok := strings.Cut(beforeBuild, "-"); ok {
-		for _, identifier := range strings.Split(prerelease, ".") {
+		for identifier := range strings.SplitSeq(prerelease, ".") {
 			numeric := strings.Trim(identifier, "0123456789") == ""
 			if numeric && len(identifier) > 1 && identifier[0] == '0' {
 				return errors.New("numeric prerelease identifiers must not have leading zeros")
@@ -367,9 +367,7 @@ func collectWindows(source *os.Root, sourceDir, artifactDir, version string) (ma
 	if err != nil {
 		return nil, err
 	}
-	for name, body := range operator {
-		files[name] = body
-	}
+	maps.Copy(files, operator)
 	return files, nil
 }
 

@@ -197,8 +197,8 @@ func cancellationOnly(err error) bool {
 
 func (tracker *HealthTracker) snapshot() []FailureSnapshot {
 	result := make([]FailureSnapshot, 0)
-	for area := Area(0); area < areaCount; area++ {
-		for operation := Operation(0); operation < operationCount; operation++ {
+	for area := range areaCount {
+		for operation := range operationCount {
 			for category := range failureCategoryCount {
 				if count := tracker.failures[area][operation][category].Load(); count != 0 {
 					result = append(result, FailureSnapshot{

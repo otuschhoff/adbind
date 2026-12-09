@@ -216,10 +216,10 @@ func (a *GSSAPIAuthenticator) generateSPNCandidates(cfg Config, serverHost, real
 
 	// Add DNS-based SPNs
 	spnCandidates = append(spnCandidates,
-		fmt.Sprintf("ldap/%s", serverHost),
-		fmt.Sprintf("ldap/%s", shortHost),
-		fmt.Sprintf("host/%s", serverHost),
-		fmt.Sprintf("host/%s", shortHost),
+		"ldap/"+serverHost,
+		"ldap/"+shortHost,
+		"host/"+serverHost,
+		"host/"+shortHost,
 	)
 
 	// Add domain-specific SPNs if available

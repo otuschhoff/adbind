@@ -3,7 +3,7 @@ package handlers
 import (
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -182,7 +182,7 @@ func (h *Handler) logCallStatsSnapshot() {
 	if len(keys) == 0 {
 		return
 	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	slices.Sort(keys)
 
 	cumulativeWindowSec := callStatsWindow(now.Sub(h.callStatsStartedAt), h.callStatsInterval)
 	intervalWindowSec := callStatsWindow(now.Sub(h.callStatsLastAt), h.callStatsInterval)

@@ -51,10 +51,7 @@ func (r *reportOutput) compareStrace(ctx context.Context, refPath string, target
 	r.printf("reference packets: %d\n", len(refComparable))
 	r.printf("target packets: %d\n", len(targetComparable))
 
-	compareCount := len(refComparable)
-	if len(targetComparable) < compareCount {
-		compareCount = len(targetComparable)
-	}
+	compareCount := min(len(targetComparable), len(refComparable))
 
 	for i, ref := range refComparable {
 		if i >= len(targetComparable) || r.err != nil {
@@ -139,12 +136,12 @@ func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptio
 
 func validateReplayPairs(meta traceMetadata, packets []comparePacket, allowSensitive bool) error {
 	if len(packets) == 0 {
-		return fmt.Errorf("reference contains no replayable request/response pairs")
+		return errors.New("reference contains no replayable request/response pairs")
 	}
 	for i := 0; i < len(packets); i += 2 {
 		request := packets[i]
 		if request.op != "write" || i+1 >= len(packets) || packets[i+1].op != "read" {
-			return fmt.Errorf("reference requires complete alternating request/response pairs")
+			return errors.New("reference requires complete alternating request/response pairs")
 		}
 		if _, _, err := splitReplayRequest(remapRequestForLiveCompat(meta, request.data)); err != nil {
 			return err
@@ -221,7 +218,7 @@ func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string)
 	allowedStart := 8 + 3992
 	allowedEnd := 8 + 3997
 	foundDiff := false
-	for i := 0; i < len(ref); i++ {
+	for i := range ref {
 		if ref[i] == live[i] {
 			continue
 		}
@@ -928,10 +925,7 @@ func splitResponsePayload(data []byte) ([]byte, []byte) {
 		return nil, nil
 	}
 	dataStart := 8
-	dataEnd := dataStart + 4000
-	if dataEnd > len(data) {
-		dataEnd = len(data)
-	}
+	dataEnd := min(dataStart+4000, len(data))
 	payload := data[dataStart:dataEnd]
 	var extra []byte
 	if len(data) > dataStart+4000 {
@@ -941,16 +935,13 @@ func splitResponsePayload(data []byte) ([]byte, []byte) {
 }
 
 func (r *reportOutput) printByteDiffView(label string, ref []byte, live []byte) {
-	maxLen := len(ref)
-	if len(live) > maxLen {
-		maxLen = len(live)
-	}
+	maxLen := max(len(live), len(ref))
 	if maxLen == 0 {
 		r.printf("  %s differences: none\n", label)
 		return
 	}
 	found := false
-	for i := 0; i < maxLen; i++ {
+	for i := range maxLen {
 		if i < len(ref) && i < len(live) && ref[i] == live[i] {
 			continue
 		}

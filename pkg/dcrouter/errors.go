@@ -34,8 +34,7 @@ func ClassifyError(err error) FailureKind {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return FailureTimeout
 	}
-	var ldapErr *ldap.Error
-	if errors.As(err, &ldapErr) {
+	if ldapErr, ok := errors.AsType[*ldap.Error](err); ok {
 		if kind := classifyLDAPCode(ldapErr.ResultCode); kind != FailureOther {
 			return kind
 		}
@@ -44,16 +43,13 @@ func ClassifyError(err error) FailureKind {
 }
 
 func classifyProtocolOrTransportError(err error) FailureKind {
-	var dnsErr *net.DNSError
-	var krbErr messages.KRBError
-	if errors.As(err, &krbErr) {
+	if krbErr, ok := errors.AsType[messages.KRBError](err); ok {
 		return classifyKRBCode(krbErr.ErrorCode)
 	}
-	var krbPointer *messages.KRBError
-	if errors.As(err, &krbPointer) {
+	if krbPointer, ok := errors.AsType[*messages.KRBError](err); ok {
 		return classifyKRBCode(krbPointer.ErrorCode)
 	}
-	if errors.As(err, &dnsErr) {
+	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok {
 		switch {
 		case dnsErr.IsTimeout:
 			return FailureTimeout

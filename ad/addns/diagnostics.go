@@ -245,8 +245,7 @@ func classifyFailure(err error) FailureKind {
 	case errors.Is(err, ErrNoData):
 		return FailureNoData
 	}
-	var network net.Error
-	if errors.As(err, &network) {
+	if network, ok := errors.AsType[net.Error](err); ok {
 		if network.Timeout() {
 			return FailureTimeout
 		}

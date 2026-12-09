@@ -60,31 +60,25 @@ func Reason(err error) string {
 }
 
 func classifyTLSError(err error) string {
-	var hostErr x509.HostnameError
-	if errors.As(err, &hostErr) {
+	if _, ok := errors.AsType[x509.HostnameError](err); ok {
 		return "tls_hostname_mismatch"
 	}
-	var authErr x509.UnknownAuthorityError
-	if errors.As(err, &authErr) {
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
 		return "tls_unknown_authority"
 	}
-	var certErr x509.CertificateInvalidError
-	if errors.As(err, &certErr) {
+	if certErr, ok := errors.AsType[x509.CertificateInvalidError](err); ok {
 		if certErr.Reason == x509.Expired {
 			return "tls_certificate_expired"
 		}
 		return "tls_certificate_invalid"
 	}
-	var rootsErr x509.SystemRootsError
-	if errors.As(err, &rootsErr) {
+	if _, ok := errors.AsType[x509.SystemRootsError](err); ok {
 		return "tls_system_roots_unavailable"
 	}
-	var recordErr tls.RecordHeaderError
-	if errors.As(err, &recordErr) {
+	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
 		return "tls_record_header_error"
 	}
-	var alertErr tls.AlertError
-	if errors.As(err, &alertErr) {
+	if _, ok := errors.AsType[tls.AlertError](err); ok {
 		return "tls_alert"
 	}
 	return ""

@@ -398,8 +398,7 @@ func publicError(err error) *dbus.Error {
 	if err == nil {
 		return nil
 	}
-	var response *responseError
-	if errors.As(err, &response) {
+	if response, ok := errors.AsType[*responseError](err); ok {
 		return dbus.NewError(response.name, []any{response.message})
 	}
 	name, message := "Failed", "identity query failed"

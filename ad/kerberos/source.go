@@ -98,13 +98,13 @@ func sourceMethods(options Options) ([]Source, error) {
 	seen := make(map[Source]bool)
 	for _, method := range methods {
 		if (method != SourceKeytab && method != SourceCCache && method != SourceSSPI && method != SourcePassword) || seen[method] {
-			return nil, fmt.Errorf("invalid or duplicate credential source method")
+			return nil, errors.New("invalid or duplicate credential source method")
 		}
 		seen[method] = true
 	}
 	if options.Source != SourceAuto {
 		if options.Source != SourceKeytab && options.Source != SourceCCache && options.Source != SourceSSPI && options.Source != SourcePassword {
-			return nil, fmt.Errorf("unknown Kerberos credential source")
+			return nil, errors.New("unknown Kerberos credential source")
 		}
 		if !slices.Contains(methods, options.Source) {
 			return []Source{}, nil
@@ -121,7 +121,7 @@ func principalMethods(methods []PrincipalMethod) ([]PrincipalMethod, error) {
 	seen := make(map[PrincipalMethod]bool)
 	for _, method := range methods {
 		if (method != PrincipalExplicit && method != PrincipalSelectorMethod && method != PrincipalSource) || seen[method] {
-			return nil, fmt.Errorf("invalid or duplicate principal discovery method")
+			return nil, errors.New("invalid or duplicate principal discovery method")
 		}
 		seen[method] = true
 	}
@@ -135,7 +135,7 @@ func normalizeIdentity(principal, realm string) (string, string, error) {
 func cachePath(name string) (string, error) {
 	name = strings.TrimPrefix(name, "FILE:")
 	if !filepath.IsAbs(name) {
-		return "", fmt.Errorf("external ccache requires an absolute FILE cache path; other cache types are unsupported")
+		return "", errors.New("external ccache requires an absolute FILE cache path; other cache types are unsupported")
 	}
 	return name, nil
 }
@@ -166,7 +166,7 @@ func sourcePath(source Source, options Options, environment string) (string, err
 	case SourceAuto:
 		// Automatic selection must resolve to a concrete source first.
 	}
-	return "", fmt.Errorf("unknown Kerberos credential source")
+	return "", errors.New("unknown Kerberos credential source")
 }
 
 func choosePrincipal(ctx context.Context, source Source, actual string, entries []keytab.EntryMetadata, options Options) (_ string, _ []PrincipalAttempt, resultErr error) {
@@ -244,7 +244,7 @@ func keytabDefaultPrincipal(entries []keytab.EntryMetadata, options Options) (st
 		principal = name
 	}
 	if len(distinct) != 1 {
-		return "", fmt.Errorf("keytab principal is absent or ambiguous; provide a principal or selector")
+		return "", errors.New("keytab principal is absent or ambiguous; provide a principal or selector")
 	}
 	return principal, nil
 }
@@ -255,11 +255,11 @@ func validatePrincipal(source Source, principal, actual string, entries []keytab
 		return "", err
 	}
 	if username == "" || realm == "" {
-		return "", fmt.Errorf("principal method returned no identity")
+		return "", errors.New("principal method returned no identity")
 	}
 	principal = username + "@" + realm
 	if options.Principal != "" && principal != options.Principal {
-		return "", fmt.Errorf("discovered principal differs from explicit principal constraint")
+		return "", errors.New("discovered principal differs from explicit principal constraint")
 	}
 	if source == SourceKeytab {
 		_, selectErr := keytabfile.SelectPrincipal(entries, principal, "", realm)
@@ -267,7 +267,7 @@ func validatePrincipal(source Source, principal, actual string, entries []keytab
 	}
 	actualUser, actualRealm, actualErr := normalizeIdentity(actual, options.Realm)
 	if actualErr != nil || actualUser+"@"+actualRealm != principal {
-		return "", errors.Join(actualErr, fmt.Errorf("source default principal differs from selected principal"))
+		return "", errors.Join(actualErr, errors.New("source default principal differs from selected principal"))
 	}
 	return principal, nil
 }
@@ -341,12 +341,12 @@ func (snapshot *fileSnapshot) finalize(principal string, options Options) error 
 		return fmt.Errorf("credential source identity invalid: %w", err)
 	}
 	if username == "" || realm == "" {
-		return fmt.Errorf("credential source has no principal or realm")
+		return errors.New("credential source has no principal or realm")
 	}
 	snapshot.identity.Principal, snapshot.identity.Realm = username+"@"+realm, realm
 	source := snapshot.identity.Source
 	if source == SourceCCache && options.Principal != "" && options.Principal != snapshot.identity.Principal {
-		return fmt.Errorf("external ccache default principal differs from explicit principal")
+		return errors.New("external ccache default principal differs from explicit principal")
 	}
 	switch source {
 	case SourceKeytab:

@@ -366,8 +366,7 @@ func protectionFailure(host string, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrShortWrite) || errors.Is(err, net.ErrClosed) {
 		return err
 	}
-	var network net.Error
-	if errors.As(err, &network) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return fmt.Errorf("LDAP TLS transport: %w", err)
 	}
 	return &ProtectionError{Host: host, Err: err}

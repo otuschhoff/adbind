@@ -227,10 +227,10 @@ func New(appLogger *logging.Logger, cfg Config) (*Domain, error) {
 	cfg.CredentialBackend = backend
 	dnsDomain := domainname.Normalize(cfg.DNSDomain)
 	if dnsDomain == "" {
-		return nil, fmt.Errorf("domain dns name is required")
+		return nil, errors.New("domain dns name is required")
 	}
 	if cfg.KerberosKeytab == "" || cfg.KerberosPrincipal == "" {
-		return nil, fmt.Errorf("kerberos keytab/principal required")
+		return nil, errors.New("kerberos keytab/principal required")
 	}
 	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
 	if cfg.LDAPBaseDN != "" {
@@ -301,7 +301,7 @@ func (d *Domain) machineConfig() krb5.Config {
 // creating or closing another owner. No raw client or key material is returned.
 func (d *Domain) VerifyMachineCredentials(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("machine verification context is nil")
+		return errors.New("machine verification context is nil")
 	}
 	d.mu.Lock()
 	select {
@@ -457,7 +457,7 @@ func (d *Domain) EnsureDNS(ctx context.Context) error {
 		return err
 	}
 	if !d.DNSOnline() {
-		return fmt.Errorf("dns resolver service unavailable")
+		return errors.New("dns resolver service unavailable")
 	}
 	return d.WaitFor(ctx, TargetDNSOnline)
 }
@@ -488,7 +488,7 @@ func (d *Domain) EnsureKRB(ctx context.Context) error {
 		return err
 	}
 	if !d.KRBOnline() {
-		return fmt.Errorf("krb infrastructure unavailable")
+		return errors.New("krb infrastructure unavailable")
 	}
 	return d.WaitFor(ctx, TargetKRBOnline)
 }
@@ -610,10 +610,7 @@ func (d *Domain) startCacheRefresh(interval time.Duration) error {
 	}
 
 	// Delay cache refresh startup until LDAP is available.
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-
+	d.wg.Go(func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go func() {
@@ -633,7 +630,7 @@ func (d *Domain) startCacheRefresh(interval time.Duration) error {
 
 		// Start USN poller after LDAP readiness target is reached.
 		d.pollUSNLoop(interval)
-	}()
+	})
 	return nil
 }
 

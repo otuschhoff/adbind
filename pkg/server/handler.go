@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -96,5 +97,5 @@ func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protoco
 	case <-ctx.Done():
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("wait for winbind handler: %w", ctx.Err())
 	}
-	return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("handler not ready")
+	return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("handler not ready")
 }

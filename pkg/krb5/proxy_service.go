@@ -136,7 +136,7 @@ func StartProxyServiceWithForwarder(appLogger *logging.Logger, addr string, limi
 // StartProxyServiceWithForwarder starts a legacy proxy owned by o with an explicit forwarder.
 func (o *Owner) StartProxyServiceWithForwarder(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
 	if forward == nil {
-		return nil, fmt.Errorf("kerberos forwarder is required")
+		return nil, errors.New("kerberos forwarder is required")
 	}
 	return o.startProxyService(addr, limits, forward)
 }
@@ -159,10 +159,10 @@ func (o *Owner) SnapshotForwarder(routes map[string][]string) (func(context.Cont
 		}
 		candidates := snapshot[realm]
 		if len(candidates) == 0 {
-			return nil, realm, kind, fmt.Errorf("realm has no validated KDC route")
+			return nil, realm, kind, errors.New("realm has no validated KDC route")
 		}
 		if transport != "tcp" && transport != "udp" {
-			return nil, realm, kind, fmt.Errorf("invalid Kerberos transport")
+			return nil, realm, kind, errors.New("invalid Kerberos transport")
 		}
 		return o.topology.raceForward(ctx, payload, candidates, realm, kind, transport)
 	}, nil
@@ -170,18 +170,18 @@ func (o *Owner) SnapshotForwarder(routes map[string][]string) (func(context.Cont
 
 func snapshotKDCRoutes(routes map[string][]string) (map[string][]string, error) {
 	if len(routes) > 64 {
-		return nil, fmt.Errorf("too many Kerberos realms")
+		return nil, errors.New("too many Kerberos realms")
 	}
 	snapshot := make(map[string][]string, len(routes))
 	for realm, candidates := range routes {
 		if realm == "" || len(realm) > 253 || len(candidates) > 64 {
-			return nil, fmt.Errorf("invalid bounded Kerberos routing snapshot")
+			return nil, errors.New("invalid bounded Kerberos routing snapshot")
 		}
 		for _, candidate := range candidates {
 			host, port, err := net.SplitHostPort(candidate)
 			ip := net.ParseIP(host)
 			if err != nil || ip == nil || ip.IsUnspecified() || (ip.IsLoopback() && port == strconv.Itoa(serviceport.Kerberos)) {
-				return nil, fmt.Errorf("kerberos snapshot requires non-recursive explicit KDC endpoints")
+				return nil, errors.New("kerberos snapshot requires non-recursive explicit KDC endpoints")
 			}
 		}
 		snapshot[strings.ToUpper(strings.TrimSpace(realm))] = append([]string(nil), candidates...)

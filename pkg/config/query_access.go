@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -55,7 +56,7 @@ func (c QueryAccessConfig) clone() QueryAccessConfig {
 // allowlists, returning slices detached from the source configuration.
 func (c *Config) EffectiveQueryAccess() (QueryAccessConfig, error) {
 	if c.Profile() != LinuxWinbindProfile {
-		return QueryAccessConfig{}, fmt.Errorf("identity query access requires linux_winbind")
+		return QueryAccessConfig{}, errors.New("identity query access requires linux_winbind")
 	}
 	var access QueryAccessConfig
 	if c.IdentityQueries != nil {

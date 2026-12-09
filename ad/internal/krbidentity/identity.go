@@ -2,7 +2,7 @@
 package krbidentity
 
 import (
-	"fmt"
+	"errors"
 	"strings"
 )
 
@@ -17,11 +17,11 @@ func Normalize(principal, realm string) (string, string, error) {
 		}
 	}
 	if len(realm) > 254 {
-		return "", "", fmt.Errorf("invalid Kerberos realm")
+		return "", "", errors.New("invalid Kerberos realm")
 	}
 	for _, character := range realm {
 		if character < '!' || character > '~' || strings.ContainsRune(`/\@:`, character) {
-			return "", "", fmt.Errorf("invalid Kerberos realm")
+			return "", "", errors.New("invalid Kerberos realm")
 		}
 	}
 	return principal, realm, nil
@@ -29,25 +29,25 @@ func Normalize(principal, realm string) (string, string, error) {
 
 func normalizePrincipal(principal, realm string) (string, string, error) {
 	if len(principal) > 1024 || strings.ContainsAny(principal, "\\\x00\r\n\t ") {
-		return "", "", fmt.Errorf("invalid Kerberos principal")
+		return "", "", errors.New("invalid Kerberos principal")
 	}
 	if separator := strings.LastIndex(principal, "@"); separator >= 0 {
 		supplied := strings.ToUpper(principal[separator+1:])
 		if supplied == "" || (realm != "" && realm != supplied) {
-			return "", "", fmt.Errorf("principal and configured realm disagree")
+			return "", "", errors.New("principal and configured realm disagree")
 		}
 		principal, realm = principal[:separator], supplied
 	}
 	if principal == "" || strings.Contains(principal, "@") {
-		return "", "", fmt.Errorf("invalid Kerberos principal")
+		return "", "", errors.New("invalid Kerberos principal")
 	}
 	for component := range strings.SplitSeq(principal, "/") {
 		if component == "" {
-			return "", "", fmt.Errorf("empty Kerberos principal component")
+			return "", "", errors.New("empty Kerberos principal component")
 		}
 	}
 	if realm == "" {
-		return "", "", fmt.Errorf("explicit principal requires a realm")
+		return "", "", errors.New("explicit principal requires a realm")
 	}
 	return principal, realm, nil
 }
@@ -55,7 +55,7 @@ func normalizePrincipal(principal, realm string) (string, string, error) {
 // LDAPService builds a service principal for the supplied LDAP hostname and optional realm.
 func LDAPService(host, realm string) (string, error) {
 	if host == "" || strings.ContainsAny(host, "/@\\\x00\r\n\t ") {
-		return "", fmt.Errorf("exact LDAP hostname required")
+		return "", errors.New("exact LDAP hostname required")
 	}
 	spn := "ldap/" + strings.TrimSuffix(host, ".")
 	if realm != "" {

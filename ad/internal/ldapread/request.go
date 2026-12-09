@@ -1,6 +1,7 @@
 package ldapread
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -58,10 +59,10 @@ type SearchRequest struct {
 // WireSearchRequest copies caller-owned data before it can enter the search pipeline.
 func WireSearchRequest(request SearchRequest) (*ldap.SearchRequest, error) {
 	if request.Scope < ScopeBaseObject || request.Scope > ScopeWholeSubtree {
-		return nil, fmt.Errorf("invalid ldap search scope")
+		return nil, errors.New("invalid ldap search scope")
 	}
 	if request.DerefAliases < NeverDerefAliases || request.DerefAliases > DerefAlways {
-		return nil, fmt.Errorf("invalid ldap alias dereferencing policy")
+		return nil, errors.New("invalid ldap alias dereferencing policy")
 	}
 	if !validSearchLimit(request.SizeLimit) || !validSearchLimit(request.TimeLimit) {
 		return nil, fmt.Errorf("ldap search limits must be between zero and %d", math.MaxInt32)
@@ -84,9 +85,9 @@ func wireSearchControls(controls []SearchControl) ([]ldap.Control, error) {
 	for i, control := range controls {
 		switch control.OID {
 		case "":
-			return nil, fmt.Errorf("ldap search control oid is required")
+			return nil, errors.New("ldap search control oid is required")
 		case ldap.ControlTypePaging:
-			return nil, fmt.Errorf("caller paging controls conflict with managed paging policy")
+			return nil, errors.New("caller paging controls conflict with managed paging policy")
 		}
 		// ControlString only omits a value when the string is empty. Preserve
 		// that representation for valueless controls used by legacy policy.

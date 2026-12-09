@@ -128,7 +128,7 @@ func ListenLoopback(address string) (net.Listener, error) {
 	}
 	parsed := net.ParseIP(host)
 	if parsed == nil || !parsed.IsLoopback() {
-		return nil, fmt.Errorf("diagnostics requires a literal loopback address")
+		return nil, errors.New("diagnostics requires a literal loopback address")
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
@@ -185,7 +185,7 @@ func (listener *diagnosticListener) Close() error {
 // returned stop function closes the server.
 func (c *Collector) StartObserver(ctx context.Context, address string, counters *RequestCounters, snapshot func() Observation) (func() error, error) {
 	if ctx == nil || snapshot == nil {
-		return nil, fmt.Errorf("observer requires lifecycle and snapshot")
+		return nil, errors.New("observer requires lifecycle and snapshot")
 	}
 	listener, err := ListenLoopback(address)
 	if err != nil {

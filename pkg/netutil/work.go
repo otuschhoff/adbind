@@ -2,6 +2,7 @@ package netutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -188,7 +189,7 @@ func (work *Work) Wait() error {
 // error without stopping work.
 func (work *Work) WaitContext(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("work shutdown requires context")
+		return errors.New("work shutdown requires context")
 	}
 	work.Stop()
 	select {

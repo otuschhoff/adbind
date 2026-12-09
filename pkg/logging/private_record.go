@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,10 +45,10 @@ func PrepareRecordDir(dir string) error {
 // and fails if no space can be made without removing an active file.
 func (r *RecordRegistry) NewPrivateRecord(dir, prefix string) (*PrivateRecord, error) {
 	if r == nil {
-		return nil, fmt.Errorf("private recording requires a registry")
+		return nil, errors.New("private recording requires a registry")
 	}
 	if prefix == "" || strings.ContainsAny(prefix, `/\`) {
-		return nil, fmt.Errorf("invalid record prefix")
+		return nil, errors.New("invalid record prefix")
 	}
 	if prepareErr := PrepareRecordDir(dir); prepareErr != nil {
 		return nil, prepareErr

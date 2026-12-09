@@ -2,6 +2,7 @@
 package sitequery
 
 import (
+	"errors"
 	"fmt"
 	"net"
 
@@ -42,7 +43,7 @@ func (sq *SiteQuery) GetClientSiteName() (string, error) {
 
 	site := rootEntry.GetAttributeValue("msDS-SiteName")
 	if site == "" {
-		return "", fmt.Errorf("msDS-SiteName is empty")
+		return "", errors.New("msDS-SiteName is empty")
 	}
 
 	return site, nil

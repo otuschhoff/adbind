@@ -3,6 +3,7 @@ package gssapi
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 
@@ -22,7 +23,7 @@ func (c *Initiator) RequireConfidentiality() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != gssNew {
-		return fmt.Errorf("GSSAPI confidentiality must be selected before context establishment")
+		return errors.New("GSSAPI confidentiality must be selected before context establishment")
 	}
 	c.confidential = true
 	return nil
@@ -33,7 +34,7 @@ func (c *Initiator) SealLimits() (int, int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != gssNegotiated || !c.confidential || c.sendLimit <= sealedOverhead {
-		return 0, 0, fmt.Errorf("GSSAPI confidentiality was not negotiated")
+		return 0, 0, errors.New("GSSAPI confidentiality was not negotiated")
 	}
 	return c.sendLimit - sealedOverhead, MaxSASLToken, nil
 }
@@ -61,12 +62,12 @@ func (c *Initiator) Wrap(message []byte) ([]byte, error) {
 		return nil, c.sealFailure("invalid state, message size or exhausted sender sequence")
 	}
 	key, flags := c.messageKey()
-	header := make([]byte, 16)
+	var header [16]byte
 	header[0], header[1], header[2], header[3] = 5, 4, flags|2, 255
 	binary.BigEndian.PutUint64(header[8:], c.sender)
 	plaintext := make([]byte, len(message)+len(header))
 	copy(plaintext, message)
-	copy(plaintext[len(message):], header)
+	copy(plaintext[len(message):], header[:])
 	defer clear(plaintext)
 	etype, err := crypto.GetEtype(key.KeyType)
 	if err != nil {
@@ -77,7 +78,10 @@ func (c *Initiator) Wrap(message []byte) ([]byte, error) {
 		return nil, c.sealFailure("message encryption failed")
 	}
 	c.sender++
-	return append(header, ciphertext...), nil
+	sealed := make([]byte, len(header)+len(ciphertext))
+	copy(sealed, header[:])
+	copy(sealed[len(header):], ciphertext)
+	return sealed, nil
 }
 
 func (c *Initiator) Unwrap(encoded []byte) ([]byte, error) {

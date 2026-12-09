@@ -3,7 +3,7 @@ package testutil
 import (
 	"context"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -48,20 +48,20 @@ func (m *MockDNSResolver) SetRecords(service string, records []*net.SRV) {
 
 // MockDNSCache implements dns.Cache for testing
 type MockDNSCache struct {
-	Cache map[string]interface{}
+	Cache map[string]any
 	mu    sync.RWMutex
 }
 
 // NewMockDNSCache creates an empty cache whose entries do not expire.
 func NewMockDNSCache() *MockDNSCache {
 	return &MockDNSCache{
-		Cache: make(map[string]interface{}),
+		Cache: make(map[string]any),
 	}
 }
 
 // Get returns the stored value and reports whether key is present, even if
 // the value is nil.
-func (m *MockDNSCache) Get(key string) (interface{}, bool) {
+func (m *MockDNSCache) Get(key string) (any, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	val, ok := m.Cache[key]
@@ -69,7 +69,7 @@ func (m *MockDNSCache) Get(key string) (interface{}, bool) {
 }
 
 // Set replaces the value for key and ignores ttl; entries do not expire.
-func (m *MockDNSCache) Set(key string, value interface{}, _ time.Duration) {
+func (m *MockDNSCache) Set(key string, value any, _ time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Cache[key] = value
@@ -579,7 +579,7 @@ func (m *MockLDAPClient) GetUserGroups(userDN string) ([]uint32, error) {
 	if len(gids) == 0 {
 		return []uint32{}, nil
 	}
-	sort.Slice(gids, func(i, j int) bool { return gids[i] < gids[j] })
+	slices.Sort(gids)
 	return gids, nil
 }
 

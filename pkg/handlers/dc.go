@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"runtime/debug"
@@ -18,7 +19,7 @@ import (
 // and a NUL-terminated DC name in extra_data.
 func (h *Handler) handlePingDC(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	if h.domainObj == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("domain object is required")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("domain object is required")
 	}
 
 	domainRequested := protocol.ExtractString(req.Domain[:])
@@ -133,7 +134,7 @@ func (h *Handler) handleDomainName(_ *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 	if netbiosName == "" {
 		resp.Result = protocol.WinbindResultError
-		return resp, fmt.Errorf("netbios domain name unavailable")
+		return resp, errors.New("netbios domain name unavailable")
 	}
 
 	protocol.SetString(resp.Data[:], netbiosName)
@@ -415,7 +416,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 func (h *Handler) handleListTrustDom(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	h.logger.Infof("Listing trusted domains")
 	if h.domainObj == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("domain object is required")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("domain object is required")
 	}
 
 	entries := h.domainObj.ListTrustedDomainsForWinbind(h.config.Domain.NetbiosName, h.config.Domain.LocalSID)

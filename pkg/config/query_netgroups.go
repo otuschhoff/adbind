@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/netgroup"
@@ -29,7 +30,7 @@ func (c *Config) EffectiveQueryNetgroups() (QueryNetgroupsConfig, error) {
 		policy = c.IdentityQueries.Netgroups
 	}
 	if policy.Schema != "" && policy.Schema != "rfc2307" {
-		return policy, fmt.Errorf("identity_queries.netgroups.schema must be rfc2307 (on AD with objectGUID/uSNChanged)")
+		return policy, errors.New("identity_queries.netgroups.schema must be rfc2307 (on AD with objectGUID/uSNChanged)")
 	}
 	if policy.BaseDN != "" {
 		if err := netgroup.ValidateBase(policy.BaseDN, c.Domain.DNSDomain); err != nil {
@@ -37,7 +38,7 @@ func (c *Config) EffectiveQueryNetgroups() (QueryNetgroupsConfig, error) {
 		}
 	}
 	if policy.Enabled && (policy.Schema == "" || policy.BaseDN == "") {
-		return policy, fmt.Errorf("identity_queries.netgroups requires an explicit schema and base_dn before enabling")
+		return policy, errors.New("identity_queries.netgroups requires an explicit schema and base_dn before enabling")
 	}
 	return policy, nil
 }

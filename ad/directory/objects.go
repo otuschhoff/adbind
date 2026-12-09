@@ -64,7 +64,7 @@ func (group *Group) CanonicalMail() (string, error) {
 // FindBySAM returns a validated user snapshot without requiring a mailbox.
 func (users *Users) FindBySAM(ctx context.Context, name string) (*User, error) {
 	if ctx == nil || users == nil || users.finder == nil {
-		return nil, fmt.Errorf("explicit context and unique directory reader required")
+		return nil, errors.New("explicit context and unique directory reader required")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the original context error.
@@ -97,7 +97,7 @@ func (users *Users) FindBySAM(ctx context.Context, name string) (*User, error) {
 // FindBySAM returns a validated group snapshot without requiring a mailbox.
 func (groups *Groups) FindBySAM(ctx context.Context, name string) (*Group, error) {
 	if ctx == nil || groups == nil || groups.finder == nil {
-		return nil, fmt.Errorf("explicit context and unique directory reader required")
+		return nil, errors.New("explicit context and unique directory reader required")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the original context error.

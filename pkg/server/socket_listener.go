@@ -269,7 +269,7 @@ func (s *Server) handleExistingSocket(ctx context.Context) error {
 func socketInode(info os.FileInfo) (uint64, error) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, fmt.Errorf("failed to read stat info")
+		return 0, errors.New("failed to read stat info")
 	}
 	return stat.Ino, nil
 }
@@ -497,7 +497,7 @@ func (s *Server) removeSocketPath(ctx context.Context, path string, directory bo
 	err := s.ops.remove(path)
 	if err == nil {
 		if _, statErr := s.ops.stat(path); statErr == nil {
-			return fmt.Errorf("socket still exists after removal")
+			return errors.New("socket still exists after removal")
 		} else if !os.IsNotExist(statErr) {
 			return fmt.Errorf("socket stat after removal failed: %w", statErr)
 		}
@@ -524,7 +524,7 @@ func (s *Server) removeSocketPathWithSudo(ctx context.Context, path string, dire
 		return errors.Join(removeErr, fmt.Errorf("failed to remove socket via sudo: %w", err))
 	}
 	if _, statErr := s.ops.stat(path); statErr == nil {
-		return fmt.Errorf("socket still exists after sudo removal")
+		return errors.New("socket still exists after sudo removal")
 	} else if !os.IsNotExist(statErr) {
 		return fmt.Errorf("socket stat after sudo removal failed: %w", statErr)
 	}
@@ -618,7 +618,7 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 
 	sysStat, ok := stat.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("failed to get directory ownership info")
+		return errors.New("failed to get directory ownership info")
 	}
 
 	// Check if directory is owned by root:root with 0755 permissions

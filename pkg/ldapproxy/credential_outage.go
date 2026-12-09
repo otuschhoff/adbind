@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"slices"
 
 	"github.com/go-ldap/ldap/v3"
 
@@ -32,12 +33,7 @@ func hasNilLDAPError(err error) bool {
 		return true
 	}
 	if aggregate, ok := err.(interface{ Unwrap() []error }); ok {
-		for _, cause := range aggregate.Unwrap() {
-			if hasNilLDAPError(cause) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(aggregate.Unwrap(), hasNilLDAPError)
 	}
 	cause := errors.Unwrap(err)
 	return cause != nil && hasNilLDAPError(cause)

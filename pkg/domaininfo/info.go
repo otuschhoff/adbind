@@ -2,6 +2,7 @@
 package domaininfo
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -102,7 +103,7 @@ func (d *DomainInfo) GetDomainGUID(baseDNOverride string) (string, error) {
 		baseDN = baseDNOverride
 	}
 	if baseDN == "" {
-		return "", fmt.Errorf("base DN is not configured")
+		return "", errors.New("base DN is not configured")
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -150,7 +151,7 @@ func (d *DomainInfo) GetForestName() (string, error) {
 	}
 	forest := DNToDomain(rootNC)
 	if forest == "" {
-		return "", fmt.Errorf("root domain naming context is empty")
+		return "", errors.New("root domain naming context is empty")
 	}
 
 	return forest, nil

@@ -1,6 +1,7 @@
 package credential
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -19,7 +20,7 @@ func CacheExpiry(snapshot *credentials.CCache, now time.Time) (time.Time, error)
 	principal := snapshot.GetClientPrincipalName()
 	realm := snapshot.GetClientRealm()
 	if realm == "" || len(principal.NameString) == 0 {
-		return time.Time{}, fmt.Errorf("external ccache has no default principal")
+		return time.Time{}, errors.New("external ccache has no default principal")
 	}
 	var expiry time.Time
 	seen := make(map[string]bool)
@@ -27,7 +28,7 @@ func CacheExpiry(snapshot *credentials.CCache, now time.Time) (time.Time, error)
 		name := strings.Join(entry.Server.PrincipalName.NameString, "/") + "@" + entry.Server.Realm
 		if seen[name] || !entry.Client.PrincipalName.Equal(principal) || entry.Client.Realm != realm ||
 			len(entry.Key.KeyValue) == 0 || len(entry.Ticket) == 0 {
-			return time.Time{}, fmt.Errorf("external ccache has duplicate, mismatched or incomplete ticket entries")
+			return time.Time{}, errors.New("external ccache has duplicate, mismatched or incomplete ticket entries")
 		}
 		seen[name] = true
 		if err := validateExternalTicket(entry, now); err != nil {
@@ -46,15 +47,15 @@ func CacheExpiry(snapshot *credentials.CCache, now time.Time) (time.Time, error)
 func validateExternalTicket(entry *credentials.Credential, now time.Time) error {
 	etype, err := crypto.GetEtype(entry.Key.KeyType)
 	if err != nil || len(entry.Key.KeyValue) != etype.GetKeyByteSize() {
-		return fmt.Errorf("external ccache has an invalid session key")
+		return errors.New("external ccache has an invalid session key")
 	}
 	var ticket messages.Ticket
 	if err := ticket.Unmarshal(entry.Ticket); err != nil || ticket.Realm != entry.Server.Realm ||
 		!ticket.SName.Equal(entry.Server.PrincipalName) {
-		return fmt.Errorf("external ccache ticket and server metadata disagree")
+		return errors.New("external ccache ticket and server metadata disagree")
 	}
 	if entry.StartTime.After(now) {
-		return fmt.Errorf("external ccache has a not-yet-valid ticket")
+		return errors.New("external ccache has a not-yet-valid ticket")
 	}
 	return nil
 }

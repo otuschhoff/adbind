@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -24,9 +25,7 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 	}
 
 	d.trustScanOnce.Do(func() {
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
+		d.wg.Go(func() {
 			d.logger.Infof("[DOMAIN] Starting trust domain scanner (interval=%s)", rescanInterval)
 			d.RefreshTrustedDomains()
 			d.logger.Infof("[DOMAIN] Initial trust domain scan completed (domain=%s)", d.dnsDomain)
@@ -42,7 +41,7 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 					return
 				}
 			}
-		}()
+		})
 	})
 }
 
@@ -291,12 +290,12 @@ func getLocalMachineSID() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("run net getlocalsid: %w", err)
 	}
-	for _, field := range strings.Fields(string(output)) {
+	for field := range strings.FieldsSeq(string(output)) {
 		if strings.HasPrefix(field, "S-1-5-") {
 			return strings.TrimSpace(field), nil
 		}
 	}
-	return "", fmt.Errorf("local SID not found in net getlocalsid output")
+	return "", errors.New("local SID not found in net getlocalsid output")
 }
 
 func normalizeRoutedTrustType(trustType string, netbiosName string) string {

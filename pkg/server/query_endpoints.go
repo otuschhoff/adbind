@@ -356,13 +356,11 @@ func (set *QueryEndpoints) Run(ctx context.Context) error {
 	set.started = true
 	failures := make(chan error, len(set.listeners))
 	for _, item := range set.listeners {
-		set.accepts.Add(1)
-		go func() {
-			defer set.accepts.Done()
+		set.accepts.Go(func() {
 			if err := set.accept(item); err != nil {
 				failures <- err
 			}
-		}()
+		})
 	}
 	set.mu.Unlock()
 	var err error

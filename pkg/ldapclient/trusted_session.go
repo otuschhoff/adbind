@@ -37,7 +37,7 @@ func (s *trustedDomainSession) sites() ([]string, error) {
 func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	domain := domainname.Normalize(dnsDomain)
 	if domain == "" {
-		return dcrouter.DC{}, fmt.Errorf("trusted domain DNS name is empty")
+		return dcrouter.DC{}, errors.New("trusted domain DNS name is empty")
 	}
 	ctx := c.ctx
 	if ctx == nil {
@@ -98,13 +98,13 @@ func lookupTrustedLDAPDC(ctx context.Context, domain string, resolver *dns.Cachi
 func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSession, error) {
 	domain := domainname.Normalize(dnsDomain)
 	if domain == "" {
-		return nil, fmt.Errorf("trusted domain DNS name is empty")
+		return nil, errors.New("trusted domain DNS name is empty")
 	}
 	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
-		return nil, fmt.Errorf("kerberos credentials are required for trusted domain lookup")
+		return nil, errors.New("kerberos credentials are required for trusted domain lookup")
 	}
 	if c.dnsDomain == "" {
-		return nil, fmt.Errorf("joined domain DNS name is empty")
+		return nil, errors.New("joined domain DNS name is empty")
 	}
 	dc, err := c.waitForTrustedLDAPDC(domain)
 	if err != nil {

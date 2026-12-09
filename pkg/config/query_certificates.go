@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
@@ -14,7 +15,7 @@ func (c *Config) EffectiveQueryCertificates() (QueryDatabaseConfig, error) {
 		policy = c.IdentityQueries.Certificates
 	}
 	if policy.Schema != "" && policy.Schema != "ad-usercertificate-exact" {
-		return policy, fmt.Errorf("identity_queries.certificates.schema must be ad-usercertificate-exact")
+		return policy, errors.New("identity_queries.certificates.schema must be ad-usercertificate-exact")
 	}
 	if policy.BaseDN != "" {
 		if err := directoryquery.ValidateBase(policy.BaseDN, c.Domain.DNSDomain); err != nil {
@@ -22,7 +23,7 @@ func (c *Config) EffectiveQueryCertificates() (QueryDatabaseConfig, error) {
 		}
 	}
 	if policy.Enabled && (policy.Schema == "" || policy.BaseDN == "") {
-		return policy, fmt.Errorf("identity_queries.certificates requires explicit schema and base_dn")
+		return policy, errors.New("identity_queries.certificates requires explicit schema and base_dn")
 	}
 	return policy, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -203,7 +204,7 @@ func (d *Domain) cachedPOSIXIDByDN(ctx context.Context, rec ldapcache.ObjectReco
 		}
 		return id, nil
 	}
-	mapped, matched, err := d.cachedMappedEntry(class, attribute, fmt.Sprint(id))
+	mapped, matched, err := d.cachedMappedEntry(class, attribute, strconv.FormatUint(uint64(id), 10))
 	if err != nil {
 		return 0, err
 	}

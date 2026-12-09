@@ -1,6 +1,9 @@
 package protocol
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // CommandInfo describes a wire command, its statistics ID, and whether the
 // adapter implements it. Limitation explains known restrictions.
@@ -296,7 +299,7 @@ func nativeCommandName(version int, raw uint32) string {
 // DefaultProtocolVersion.
 func ResolveCommand(version int, request *WinbinddRequest) (CommandInfo, error) {
 	if request == nil {
-		return CommandInfo{}, fmt.Errorf("nil request")
+		return CommandInfo{}, errors.New("nil request")
 	}
 	if version == 0 {
 		version = int(DefaultProtocolVersion)

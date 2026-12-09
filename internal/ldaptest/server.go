@@ -152,9 +152,7 @@ func startProtocolServer(appLogger *logging.Logger, t testing.TB, host string, s
 		defer mu.Unlock()
 		return stopped
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			raw, err := listener.Accept()
 			if err != nil {
@@ -169,9 +167,7 @@ func startProtocolServer(appLogger *logging.Logger, t testing.TB, host string, s
 			connections[raw] = true
 			mu.Unlock()
 			s.Active.Add(1)
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				defer func() {
 					closeFixtureSocket(t, raw)
 					mu.Lock()
@@ -183,9 +179,9 @@ func startProtocolServer(appLogger *logging.Logger, t testing.TB, host string, s
 				if setFixtureDeadline(t, raw, isStopped) {
 					serve(s, raw, certificate)
 				}
-			}()
+			})
 		}
-	}()
+	})
 	t.Cleanup(func() {
 		mu.Lock()
 		stopped = true

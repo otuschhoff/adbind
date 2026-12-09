@@ -1,10 +1,10 @@
 package sshconfig
 
-import "fmt"
+import "errors"
 
 // ConfigureKerberosGSSAPI returns an error without editing SSH configuration.
 //
 // Deprecated: configure explicit host_integration.ssh ownership instead.
 func ConfigureKerberosGSSAPI() error {
-	return fmt.Errorf("unowned SSH writes disabled; configure host_integration.ssh")
+	return errors.New("unowned SSH writes disabled; configure host_integration.ssh")
 }

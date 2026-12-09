@@ -49,8 +49,7 @@ func ClassifyError(err error) FailureKind {
 	if errors.As(err, &timeout) && timeout.Timeout() {
 		return FailureTimeout
 	}
-	var dns *net.DNSError
-	if errors.As(err, &dns) {
+	if dns, ok := errors.AsType[*net.DNSError](err); ok {
 		if dns.IsNotFound {
 			return FailureNotFound
 		}

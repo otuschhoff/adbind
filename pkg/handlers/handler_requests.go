@@ -105,8 +105,7 @@ func isNotFoundLookupError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var queryErr *identityquery.Error
-	if errors.As(err, &queryErr) {
+	if _, ok := errors.AsType[*identityquery.Error](err); ok {
 		return identityquery.CodeOf(err) == identityquery.NotFound
 	}
 	if errors.Is(err, ldapattr.ErrIdentityNotFound) || ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {

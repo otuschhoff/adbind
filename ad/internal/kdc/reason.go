@@ -162,8 +162,7 @@ func ObserveError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var krbErr messages.KRBError
-	if errors.As(err, &krbErr) {
+	if krbErr, ok := errors.AsType[messages.KRBError](err); ok {
 		if reason := ErrorReason(krbErr.ErrorCode); reason != "" {
 			return observe.WithReason(err, reason) //nolint:wrapcheck // Preserve the underlying KRB5 error with a redacted observation reason.
 		}

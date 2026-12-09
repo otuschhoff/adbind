@@ -143,7 +143,7 @@ func validateStartTLSResult(response []byte) error {
 	if result != 0 {
 		return fmt.Errorf("DC refused StartTLS (LDAP result code %d); verified TLS is required", result)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		_, response, err = takeElement(response, 0x04)
 		if err != nil {
 			return err

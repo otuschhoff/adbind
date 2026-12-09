@@ -12,7 +12,7 @@ type Krb5Error struct {
 }
 
 func (e Krb5Error) Error() string {
-	return fmt.Sprintf("krb5: %s", e.Msg)
+	return "krb5: " + e.Msg
 }
 
 // LDAPError represents an LDAP error

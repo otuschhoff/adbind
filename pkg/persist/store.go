@@ -132,15 +132,15 @@ func (s *Store) ReportFailure(area Area, operation Operation, err error) {
 // .db or .bolt name the database file; other paths name its directory.
 func Open(appLogger *logging.Logger, dir string, opts ...OpenOption) (*Store, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, fmt.Errorf("database path is required")
+		return nil, errors.New("database path is required")
 	}
 
 	// Preserve the old contract: callers pass a directory (DefaultBadgerDir).
 	// If the provided path looks like a file, use it directly.
 	pathOrDir := strings.TrimSpace(dir)
 	var dbPath string
-	if strings.HasSuffix(pathOrDir, string(os.PathSeparator)) {
-		pathOrDir = strings.TrimSuffix(pathOrDir, string(os.PathSeparator))
+	if before, ok := strings.CutSuffix(pathOrDir, string(os.PathSeparator)); ok {
+		pathOrDir = before
 	}
 	if ext := strings.ToLower(filepath.Ext(pathOrDir)); ext == ".db" || ext == ".bolt" {
 		dbPath = pathOrDir
@@ -613,7 +613,7 @@ type cacheEntry struct {
 // includes keys and encoded values; an individually oversized live record is an error.
 func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) error {
 	if maxEntries <= 0 || maxBytes <= 0 {
-		return fmt.Errorf("invalid cache limits")
+		return errors.New("invalid cache limits")
 	}
 	var entries []cacheEntry
 	total := 0
@@ -628,7 +628,7 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 		}
 		size := len(key) + len(value)
 		if size > maxBytes {
-			return fmt.Errorf("cache record exceeds byte limit")
+			return errors.New("cache record exceeds byte limit")
 		}
 		entries = append(entries, cacheEntry{key: bytes.Clone(key), size: size, expiry: expiry})
 		total += size

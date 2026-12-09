@@ -73,7 +73,7 @@ func ValidHost(name string) bool {
 	if len(name) == 0 || len(name) > 253 {
 		return false
 	}
-	for _, label := range strings.Split(name, ".") {
+	for label := range strings.SplitSeq(name, ".") {
 		if !validHostLabel(label) {
 			return false
 		}

@@ -299,7 +299,7 @@ func parseFstabRecord(raw string) (mountRecord, bool, error) {
 		return mountRecord{}, false, err
 	}
 	auto := fields[2] == "autofs"
-	for _, o := range strings.Split(fields[3], ",") {
+	for o := range strings.SplitSeq(fields[3], ",") {
 		name, _, _ := strings.Cut(o, "=")
 		auto = auto || name == "x-systemd.automount"
 	}

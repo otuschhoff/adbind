@@ -74,7 +74,7 @@ func (o *Owner) DiscoverDCWithResolver(dnsDomain string, resolver DiscoveryResol
 func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
-		return "", fmt.Errorf("domain name required for LDAP discovery")
+		return "", errors.New("domain name required for LDAP discovery")
 	}
 	if err := parent.Err(); err != nil {
 		return "", fmt.Errorf("start LDAP controller discovery: %w", err)
@@ -198,13 +198,13 @@ func (o *Owner) DiscoverKDCWithResolver(dnsDomain string, resolver DiscoveryReso
 func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
-		return "", fmt.Errorf("domain name required for KDC discovery")
+		return "", errors.New("domain name required for KDC discovery")
 	}
 	if err := parent.Err(); err != nil {
 		return "", fmt.Errorf("start KDC discovery: %w", err)
 	}
 
-	fallbackKDC := fmt.Sprintf("%s:88", dnsDomain)
+	fallbackKDC := dnsDomain + ":88"
 
 	if resolver == nil {
 		// Non-recursive fallback when resolver is unavailable
@@ -317,7 +317,7 @@ func (o *Owner) DiscoverDomain(dnsDomain string, resolver *dns.CachingResolver) 
 func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolver *dns.CachingResolver) error {
 	domain = domainname.Normalize(domain)
 	if domain == "" {
-		return fmt.Errorf("domain name required for discovery")
+		return errors.New("domain name required for discovery")
 	}
 	if resolver == nil {
 		resolver = dns.NewResolverWithOptions(o.logger, dns.ResolverOptions{PrimaryDomain: domain, Topology: o.DNSProvider(domain)})
@@ -328,8 +328,9 @@ func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolv
 		if site := o.GetDomainSite(domain); site != "" {
 			queries = append(queries, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, domain))
 		}
-		hosts := make([]string, 0)
-		for _, dc := range router.GetAllDCs() {
+		dcs := router.GetAllDCs()
+		hosts := make([]string, 0, len(dcs))
+		for _, dc := range dcs {
 			hosts = append(hosts, dc.FQDN)
 		}
 		resolver.InvalidateDiscoveryRecords(queries, hosts)

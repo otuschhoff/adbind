@@ -571,7 +571,7 @@ func inspectionDirectory(value string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open root for unit inspection: %w", err)
 	}
-	for _, component := range strings.Split(strings.TrimPrefix(value, "/"), "/") {
+	for component := range strings.SplitSeq(strings.TrimPrefix(value, "/"), "/") {
 		next, err := inspectionChildDirectory(root, component)
 		closeErr := root.Close()
 		if err != nil || closeErr != nil {

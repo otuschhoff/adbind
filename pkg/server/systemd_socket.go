@@ -4,7 +4,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -48,7 +47,7 @@ func SystemdListenerWithGuard(guard func() error) (net.Listener, bool, error) {
 func adoptSystemdWinbindListener(guard func() error) (net.Listener, error) {
 	file := os.NewFile(uintptr(3), "systemd-socket")
 	if file == nil {
-		return nil, fmt.Errorf("failed to open systemd socket fd")
+		return nil, errors.New("failed to open systemd socket fd")
 	}
 	if _, statErr := file.Stat(); statErr != nil {
 		return nil, errors.Join(statErr, file.Close())

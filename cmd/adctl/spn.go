@@ -61,7 +61,7 @@ This command requires the host to be already joined.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.SPN = strings.TrimSpace(args[0])
 			if opts.SPN == "" {
-				return fmt.Errorf("spn cannot be empty")
+				return errors.New("spn cannot be empty")
 			}
 			if err := cmd.Context().Err(); err != nil {
 				return fmt.Errorf("add spn: %w", err)
@@ -150,7 +150,7 @@ This command requires the host to be already joined.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.SPN = strings.TrimSpace(args[0])
 			if opts.SPN == "" {
-				return fmt.Errorf("spn cannot be empty")
+				return errors.New("spn cannot be empty")
 			}
 			if err := cmd.Context().Err(); err != nil {
 				return fmt.Errorf("delete spn: %w", err)

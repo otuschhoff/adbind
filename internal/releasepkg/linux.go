@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -212,9 +213,7 @@ func CollectLinux(appLogger *logging.Logger, sourceDir, artifactDir, version, ta
 	if err = finishReleaseRoot(source, "Linux release source", err); err != nil {
 		return nil, err
 	}
-	for name, body := range operator {
-		files[name] = body
-	}
+	maps.Copy(files, operator)
 	return files, nil
 }
 

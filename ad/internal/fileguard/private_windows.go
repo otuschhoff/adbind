@@ -93,8 +93,8 @@ func deviceName(part string) bool {
 		return true
 	}
 	for _, prefix := range []string{"COM", "LPT"} {
-		if strings.HasPrefix(name, prefix) {
-			number := []rune(strings.TrimPrefix(name, prefix))
+		if after, ok := strings.CutPrefix(name, prefix); ok {
+			number := []rune(after)
 			if len(number) == 1 && strings.ContainsRune("123456789\u00b9\u00b2\u00b3", number[0]) {
 				return true
 			}

@@ -4,8 +4,10 @@ package kerberos
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -54,7 +56,7 @@ type KDCProviderFunc func(context.Context, string) ([]string, error)
 // KDCs calls the provider function to obtain addresses for realm.
 func (provider KDCProviderFunc) KDCs(ctx context.Context, realm string) ([]string, error) {
 	if provider == nil {
-		return nil, fmt.Errorf("nil Kerberos KDC provider")
+		return nil, errors.New("nil Kerberos KDC provider")
 	}
 	return provider(ctx, realm)
 }
@@ -162,7 +164,7 @@ func New(options Options) (*Credentials, error) {
 	}
 	options.Realm = realm
 	if slices.Contains(methods, SourcePassword) && (options.Password == "" || username == "" || options.KDCProvider == nil) {
-		return nil, fmt.Errorf("password credentials require a password, explicit principal and KDC provider")
+		return nil, errors.New("password credentials require a password, explicit principal and KDC provider")
 	}
 	if !slices.Contains(methods, SourcePassword) {
 		options.Password = ""
@@ -180,10 +182,10 @@ func validateKeytabOptions(options Options) error {
 		return nil
 	}
 	if options.Keytab != "" && !filepath.IsAbs(options.Keytab) {
-		return fmt.Errorf("absolute keytab path required")
+		return errors.New("absolute keytab path required")
 	}
 	if options.Source == SourceKeytab && options.KDCProvider == nil {
-		return fmt.Errorf("KDC provider required for keytab credentials")
+		return errors.New("KDC provider required for keytab credentials")
 	}
 	return nil
 }
@@ -207,7 +209,7 @@ func newOwner(options Options, username, realm string) (*Credentials, error) {
 
 func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), error) {
 	if ctx == nil {
-		return nil, nil, fmt.Errorf("kerberos context is nil")
+		return nil, nil, errors.New("kerberos context is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err //nolint:wrapcheck // Preserve the context's exact cancellation error.
@@ -405,7 +407,7 @@ func (owner *Credentials) acquireSource(ctx context.Context, source Source, path
 	if err != nil {
 		return nil, err
 	}
-	value, _, err := owner.cache.AcquireEpoch(ctx, fmt.Sprintf("%x", digest), epoch,
+	value, _, err := owner.cache.AcquireEpoch(ctx, hex.EncodeToString(digest[:]), epoch,
 		func(work context.Context) (*client.Client, *credential.Control, error) {
 			work = observe.WithScope(work, observe.ScopeFromContext(ctx))
 			snapshot, loadErr := loadSource(work, source, path, options)
@@ -525,7 +527,7 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 		return lease.nativeServiceTicket(ctx, service)
 	}
 	if lease == nil || lease.value == nil || ctx == nil {
-		return Ticket{}, fmt.Errorf("invalid Kerberos lease operation")
+		return Ticket{}, errors.New("invalid Kerberos lease operation")
 	}
 	ctx, observed := lease.owner.options.Hooks.StartOperation(ctx, "service_ticket")
 	defer func() { observed(kerberosObserveError(resultErr)) }()
@@ -568,7 +570,7 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 // The caller must release leases; a later Close may finish a timed-out drain.
 func (owner *Credentials) Close(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("kerberos cleanup context is nil")
+		return errors.New("kerberos cleanup context is nil")
 	}
 	owner.mu.Lock()
 	owner.closed = true
@@ -581,9 +583,7 @@ func (owner *Credentials) Close(ctx context.Context) error {
 		owner.mu.Lock()
 		active, changed := owner.active+owner.nativeActive, owner.changed
 		pending := make(map[*nativeReference]func() error, len(owner.nativeFailed))
-		for ref, cleanup := range owner.nativeFailed {
-			pending[ref] = cleanup
-		}
+		maps.Copy(pending, owner.nativeFailed)
 		owner.mu.Unlock()
 		if active == 0 {
 			owner.mu.Lock()
@@ -643,7 +643,7 @@ func (transport *leasedTransport) RoundTrip(request *http.Request) (*http.Respon
 	transport.mu.RUnlock()
 	if ctx == nil {
 		_ = request.Body.Close()
-		return nil, fmt.Errorf("kerberos operation requires an active lease")
+		return nil, errors.New("kerberos operation requires an active lease")
 	}
 	options := kdc.Options{DialContext: transport.owner.options.DialContext, Hooks: transport.owner.options.Hooks, Classify: func(err error) (error, bool) {
 		var reply messages.KRBError
@@ -666,14 +666,14 @@ func (transport *leasedTransport) RoundTrip(request *http.Request) (*http.Respon
 
 func (owner *Credentials) candidates(ctx context.Context, realm string) ([]string, error) {
 	if owner.options.KDCProvider == nil {
-		return nil, fmt.Errorf("credential source has no KDC provider for uncached service tickets")
+		return nil, errors.New("credential source has no KDC provider for uncached service tickets")
 	}
 	candidates, err := owner.options.KDCProvider.KDCs(ctx, realm)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve provider errors for caller classification.
 	}
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("KDC provider returned no candidates")
+		return nil, errors.New("KDC provider returned no candidates")
 	}
 	if len(candidates) > MaxKDCs {
 		return nil, ErrCapacity
@@ -685,7 +685,7 @@ func (owner *Credentials) candidates(ctx context.Context, realm string) ([]strin
 		number, parseErr := strconv.ParseUint(port, 10, 16)
 		if err != nil || parseErr != nil || number == 0 || host == "" || len(host) > 254 ||
 			strings.ContainsAny(host, "/\\\x00\r\n\t @") {
-			return nil, fmt.Errorf("invalid KDC provider address")
+			return nil, errors.New("invalid KDC provider address")
 		}
 		if !seen[address] {
 			result = append(result, address)

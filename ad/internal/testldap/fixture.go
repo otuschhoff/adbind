@@ -13,7 +13,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -156,9 +155,7 @@ func (fixture *Fixture) Listen() string {
 	if err != nil {
 		fixture.t.Fatal(err)
 	}
-	fixture.workers.Add(1)
-	go func() {
-		defer fixture.workers.Done()
+	fixture.workers.Go(func() {
 		for {
 			raw, err := listener.Accept()
 			if err != nil {
@@ -169,7 +166,7 @@ func (fixture *Fixture) Listen() string {
 				return
 			}
 		}
-	}()
+	})
 	fixture.t.Cleanup(func() {
 		if err := listener.Close(); err != nil {
 			fixture.t.Error(err)
@@ -231,11 +228,11 @@ func Done(id int64, code int64, controls *ber.Packet) []byte {
 // RequestID extracts the integer message ID from a decoded LDAP request.
 func RequestID(packet *ber.Packet) (int64, error) {
 	if len(packet.Children) < 2 {
-		return 0, fmt.Errorf("invalid LDAP fixture message")
+		return 0, errors.New("invalid LDAP fixture message")
 	}
 	id, ok := packet.Children[0].Value.(int64)
 	if !ok {
-		return 0, fmt.Errorf("invalid LDAP fixture message id")
+		return 0, errors.New("invalid LDAP fixture message id")
 	}
 	return id, nil
 }

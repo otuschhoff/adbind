@@ -31,7 +31,7 @@ func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config 
 
 func (result *sealedDialResult) dial(ctx context.Context, server string, trust *tls.Config, config Config, host string, wrap func(net.Conn) net.Conn) (resultErr error) {
 	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
-		return fmt.Errorf("gss_seal requires a machine keytab and principal")
+		return errors.New("gss_seal requires a machine keytab and principal")
 	}
 	spn, err := validatedLDAPSPN(config, host)
 	if err != nil {
@@ -120,7 +120,7 @@ func validatedLDAPSPN(config Config, host string) (string, error) {
 		}
 	}
 	if realm == "" {
-		return "", fmt.Errorf("LDAP GSSAPI requires an explicit target realm")
+		return "", errors.New("LDAP GSSAPI requires an explicit target realm")
 	}
 	expected := "ldap/" + strings.ToLower(strings.TrimSuffix(host, ".")) + "@" + realm
 	if config.KerberosServiceSPN == "" {

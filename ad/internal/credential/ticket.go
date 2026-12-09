@@ -2,7 +2,7 @@ package credential
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -36,7 +36,7 @@ func ServiceTicketWithDetails(ctx context.Context, lease *Lease, spn string) (me
 func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache func(bool), details bool, file *fileTicketOperation) (messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, error) {
 	request, explicitRealm := SplitSPNRealm(spn)
 	if request == "" || len(spn) > 1024 {
-		return messages.Ticket{}, types.EncryptionKey{}, false, ServiceTicketDetails{}, fmt.Errorf("invalid service principal name")
+		return messages.Ticket{}, types.EncryptionKey{}, false, ServiceTicketDetails{}, errors.New("invalid service principal name")
 	}
 	var ticket messages.Ticket
 	var key types.EncryptionKey
@@ -76,11 +76,11 @@ func copySelectedTicket(value *client.Client, ticket messages.Ticket, key types.
 ) (messages.Ticket, types.EncryptionKey, ServiceTicketDetails, error) {
 	encoded, err := ticket.Marshal()
 	if err != nil {
-		return messages.Ticket{}, types.EncryptionKey{}, ServiceTicketDetails{}, fmt.Errorf("invalid Kerberos service ticket")
+		return messages.Ticket{}, types.EncryptionKey{}, ServiceTicketDetails{}, errors.New("invalid Kerberos service ticket")
 	}
 	var copied messages.Ticket
 	if err := copied.Unmarshal(encoded); err != nil {
-		return messages.Ticket{}, types.EncryptionKey{}, ServiceTicketDetails{}, fmt.Errorf("invalid Kerberos service ticket")
+		return messages.Ticket{}, types.EncryptionKey{}, ServiceTicketDetails{}, errors.New("invalid Kerberos service ticket")
 	}
 	if details && !metadata.Available {
 		metadata = selectedTicketDetails(value, encoded, key)
@@ -94,7 +94,7 @@ func selectServiceTicket(value *client.Client, control *Control, request, routin
 		return messages.Ticket{}, types.EncryptionKey{}, false, err
 	}
 	if cached && explicitRealm != "" && !strings.EqualFold(ticket.Realm, explicitRealm) {
-		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("cached Kerberos ticket realm mismatch")
+		return messages.Ticket{}, types.EncryptionKey{}, false, errors.New("cached Kerberos ticket realm mismatch")
 	}
 	if observeCache != nil {
 		observeCache(cached)
@@ -131,7 +131,7 @@ func cachedServiceTicket(value *client.Client, control *Control, request, realm 
 			}
 			var ticket messages.Ticket
 			if err := ticket.Unmarshal(entry.Ticket); err != nil {
-				return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("invalid external service ticket")
+				return messages.Ticket{}, types.EncryptionKey{}, false, errors.New("invalid external service ticket")
 			}
 			return ticket, entry.Key, true, nil
 		}
@@ -149,7 +149,7 @@ func fetchServiceTicket(value *client.Client, control *Control, request, realm s
 		return messages.Ticket{}, types.EncryptionKey{}, err
 	}
 	if realm != "" && !strings.EqualFold(ticket.Realm, realm) {
-		return messages.Ticket{}, types.EncryptionKey{}, fmt.Errorf("kerberos ticket realm mismatch")
+		return messages.Ticket{}, types.EncryptionKey{}, errors.New("kerberos ticket realm mismatch")
 	}
 	return ticket, key, nil
 }

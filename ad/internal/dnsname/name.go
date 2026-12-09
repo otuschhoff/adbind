@@ -21,7 +21,7 @@ func Valid(value string) bool {
 	if len(value) == 0 || len(value) > 253 {
 		return false
 	}
-	for _, label := range strings.Split(value, ".") {
+	for label := range strings.SplitSeq(value, ".") {
 		if !Label(label) {
 			return false
 		}

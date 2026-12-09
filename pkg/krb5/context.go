@@ -121,7 +121,7 @@ func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Res
 	transport.mu.RUnlock()
 	if ctx == nil {
 		closeErr := request.Body.Close()
-		return nil, errors.Join(fmt.Errorf("kerberos client operation requires a lease"), closeErr)
+		return nil, errors.Join(errors.New("kerberos client operation requires a lease"), closeErr)
 	}
 	return (contextKDCTransport{ctx: ctx, override: transport.override, homeRealm: transport.homeRealm, topology: transport.topology}).RoundTrip(request)
 }

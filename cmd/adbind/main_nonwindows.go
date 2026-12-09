@@ -721,7 +721,7 @@ func loadLegacyGeneration(runCtx context.Context, cfg *config.Config, logger *lo
 	}
 	cancelDiscovery()
 	var err error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		err = manager.Reload(runCtx, source, attempt > 0)
 		if !errors.Is(err, reconfigure.ErrChanged) {
 			break

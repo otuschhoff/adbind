@@ -3,7 +3,6 @@ package adclient
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -177,7 +176,7 @@ func (racer *RaceClient) admitRead() error {
 
 func (racer *RaceClient) begin(ctx context.Context) (context.Context, func(error) error, error) {
 	if ctx == nil {
-		return nil, nil, fmt.Errorf("AD racing operation context is nil")
+		return nil, nil, errors.New("AD racing operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, errors.Join(err, context.Cause(ctx))
@@ -327,7 +326,7 @@ func (racer *RaceClient) findUniqueWithProvenance(ctx context.Context, selector 
 //nolint:nonamedreturns // Ordered defers report the cleanup error and clear failed results before returning.
 func (racer *RaceClient) read(ctx context.Context, stage string, read func(context.Context, *searcher, *raceSession) raceRead) (result raceRead, resultErr error) {
 	if ctx == nil {
-		return raceRead{}, fmt.Errorf("AD racing operation context is nil")
+		return raceRead{}, errors.New("AD racing operation context is nil")
 	}
 	var finish func(error) error
 	defer func() {
@@ -619,7 +618,7 @@ func (racer *RaceClient) retireAuthentication(ctx context.Context, identity Auth
 // are closed. A canceled Close leaves retirement in force; retry to finish it.
 func (racer *RaceClient) Close(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("AD racing cleanup context is nil")
+		return errors.New("AD racing cleanup context is nil")
 	}
 	racer.mu.Lock()
 	racer.closed = true

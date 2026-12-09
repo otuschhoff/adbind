@@ -4,10 +4,10 @@ package nettest
 import (
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
 	"math/big"
 	"net"
+	"strconv"
 	"testing"
 )
 
@@ -42,7 +42,7 @@ func listenPair(t testing.TB, host net.IP) (net.Listener, *net.UDPConn) {
 			t.Logf("retrying paired fixture UDP reservation: %v", err)
 			continue
 		}
-		tcp, err := net.Listen(tcpNetwork, net.JoinHostPort(host.String(), fmt.Sprint(port)))
+		tcp, err := net.Listen(tcpNetwork, net.JoinHostPort(host.String(), strconv.Itoa(port)))
 		if err != nil {
 			if closeErr := udp.Close(); closeErr != nil {
 				t.Fatalf("close failed UDP reservation: %v", closeErr)

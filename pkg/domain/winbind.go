@@ -387,7 +387,7 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 		}
 		return sid, nil
 	}
-	read, readErr := withLDAPFailoverTimed(d, "UID SID lookup", fmt.Sprint(uid), func(client *ldapclient.ADClient) (string, error) {
+	read, readErr := withLDAPFailoverTimed(d, "UID SID lookup", strconv.FormatUint(uint64(uid), 10), func(client *ldapclient.ADClient) (string, error) {
 		return client.UIDToSID(uid)
 	})
 	return read.value, readErr
@@ -409,7 +409,7 @@ func (d *Domain) GIDToSID(gid uint32) (string, error) {
 		}
 		return sid, nil
 	}
-	read, readErr := withLDAPFailoverTimed(d, "GID SID lookup", fmt.Sprint(gid), func(client *ldapclient.ADClient) (string, error) {
+	read, readErr := withLDAPFailoverTimed(d, "GID SID lookup", strconv.FormatUint(uint64(gid), 10), func(client *ldapclient.ADClient) (string, error) {
 		return client.GIDToSID(gid)
 	})
 	return read.value, readErr

@@ -88,7 +88,7 @@ type Control struct {
 // legacy finite default. Cache close cancels both queued and active uses.
 func (lease *Lease) Use(ctx context.Context, operation func(*client.Client) error) error {
 	if lease == nil || ctx == nil || operation == nil {
-		return fmt.Errorf("invalid Kerberos client operation")
+		return errors.New("invalid Kerberos client operation")
 	}
 	ctx, cancel := context.WithTimeout(ctx, operationbudget.Timeout(ctx, defaultClientTimeout))
 	defer cancel()
@@ -182,7 +182,7 @@ func NewMemoryClientCacheWithOptions(options ClientCacheOptions) (ClientCache, e
 		options.Now = time.Now
 	}
 	if options.MaxClients < 1 || options.MaxClients > 1024 || options.TTL < time.Second || options.TTL > 24*time.Hour {
-		return nil, fmt.Errorf("invalid Kerberos client cache limits")
+		return nil, errors.New("invalid Kerberos client cache limits")
 	}
 	return newMemoryClientCache(options), nil
 }
@@ -236,7 +236,7 @@ func (c *Cache) GetOrCreate(cacheKey string, creator func() (*client.Client, err
 // reports whether a cached client or an existing creation was used.
 func (c *Cache) Acquire(ctx context.Context, key string, creator func(context.Context) (*client.Client, error)) (*Lease, bool, error) {
 	if creator == nil {
-		return nil, false, fmt.Errorf("missing Kerberos client factory")
+		return nil, false, errors.New("missing Kerberos client factory")
 	}
 	return c.AcquireControlled(ctx, key, func(ctx context.Context) (*client.Client, *Control, error) {
 		value, err := creator(ctx)
@@ -266,7 +266,7 @@ func (c *Cache) acquireForEpoch(ctx context.Context, key string, epoch *uint64, 
 
 func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, creator func(context.Context) (*client.Client, *Control, error)) (*Lease, bool, error) {
 	if ctx == nil {
-		return nil, false, fmt.Errorf("kerberos context is nil")
+		return nil, false, errors.New("kerberos context is nil")
 	}
 	if err := validateAcquireRequest(ctx, key, creator); err != nil {
 		return nil, false, err
@@ -330,7 +330,7 @@ func validateAcquireRequest(ctx context.Context, key string, creator func(contex
 		return err //nolint:wrapcheck // Preserve the exact context error for callers.
 	}
 	if key == "" || len(key) > 4096 || creator == nil {
-		return fmt.Errorf("invalid Kerberos client cache request")
+		return errors.New("invalid Kerberos client cache request")
 	}
 	return nil
 }
@@ -431,7 +431,7 @@ func callClientFactory(ctx context.Context, creator func(context.Context) (*clie
 	func() {
 		defer func() {
 			if recover() != nil {
-				err = fmt.Errorf("kerberos client factory panicked")
+				err = errors.New("kerberos client factory panicked")
 			}
 		}()
 		value, control, err = creator(ctx)
@@ -493,7 +493,7 @@ func (c *Cache) BorrowExisting(value *client.Client) (*Lease, error) {
 			return &Lease{Client: value, cache: c, entry: entry}, nil
 		}
 	}
-	return nil, fmt.Errorf("kerberos client is not a fresh managed resource")
+	return nil, errors.New("kerberos client is not a fresh managed resource")
 }
 
 func (c *Cache) destroy(entry *cachedClient) {
@@ -543,7 +543,7 @@ func (c *Cache) Clear() {
 	c.generationCancel()
 	c.generation++
 	c.generationCtx, c.generationCancel = context.WithCancel(c.lifecycle)
-	var retired []*cachedClient
+	retired := make([]*cachedClient, 0, len(c.entries))
 	for key, entry := range c.entries {
 		delete(c.entries, key)
 		entry.retired = true
@@ -559,7 +559,7 @@ func (c *Cache) Clear() {
 // bounded by ctx. Callers must still release their leases.
 func (c *Cache) Close(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("kerberos context is nil")
+		return errors.New("kerberos context is nil")
 	}
 	c.mu.Lock()
 	if !c.workerStarted {

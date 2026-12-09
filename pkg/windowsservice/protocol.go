@@ -33,7 +33,7 @@ type subject struct {
 	admin  bool
 }
 
-func readFrame(reader io.Reader, target interface{}) error {
+func readFrame(reader io.Reader, target any) error {
 	var prefix [4]byte
 	if _, err := io.ReadFull(reader, prefix[:]); err != nil {
 		return fmt.Errorf("read control frame length: %w", err)
@@ -69,7 +69,7 @@ func readFrame(reader io.Reader, target interface{}) error {
 		return fmt.Errorf("decode control frame: %w", err)
 	}
 
-	if decoder.Decode(new(interface{})) != io.EOF {
+	if decoder.Decode(new(any)) != io.EOF {
 		return errors.New("trailing control data")
 	}
 	return nil
@@ -91,7 +91,7 @@ func validateResponse(request Request, response Response, name string, pid uint3
 	return nil
 }
 
-func writeFrame(writer io.Writer, value interface{}) error {
+func writeFrame(writer io.Writer, value any) error {
 	body, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("encode control frame: %w", err)

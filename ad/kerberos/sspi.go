@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -101,7 +100,7 @@ func (owner *Credentials) acquireSSPIWithOptions(ctx context.Context, options Op
 	if err != nil || username == "" || realm == "" {
 		closeErr := value.Close()
 		ref.release(closeErr)
-		return nil, errors.Join(err, closeErr, fmt.Errorf("SSPI current logon identity differs from configured principal or realm"))
+		return nil, errors.Join(err, closeErr, errors.New("SSPI current logon identity differs from configured principal or realm"))
 	}
 	owner.mu.Lock()
 	if owner.closed || (owner.identityKnown && (owner.username != username || owner.realm != realm)) {
@@ -119,10 +118,10 @@ func (owner *Credentials) acquireSSPIWithOptions(ctx context.Context, options Op
 // Identity reports the source and principal of a current, unreleased lease.
 func (lease *Lease) Identity() (Identity, error) {
 	if lease == nil || (lease.value == nil && lease.native == nil) {
-		return Identity{}, fmt.Errorf("invalid Kerberos lease")
+		return Identity{}, errors.New("invalid Kerberos lease")
 	}
 	if lease.released.Load() || (lease.value != nil && lease.value.Released()) {
-		return Identity{}, fmt.Errorf("kerberos lease released")
+		return Identity{}, errors.New("kerberos lease released")
 	}
 	lease.owner.mu.Lock()
 	defer lease.owner.mu.Unlock()
@@ -159,7 +158,7 @@ func (lease *Lease) nativeServiceTicket(ctx context.Context, service string) (_ 
 	}
 	request, supplied, hasRealm := strings.Cut(service, "@")
 	if hasRealm && !strings.EqualFold(supplied, identity.Realm) {
-		return Ticket{}, fmt.Errorf("SSPI service realm differs from the credential realm")
+		return Ticket{}, errors.New("SSPI service realm differs from the credential realm")
 	}
 	ref, err := lease.owner.reserveNative(true)
 	if err != nil {
@@ -212,7 +211,7 @@ func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, s
 	ctx, observed := lease.owner.options.Hooks.StartOSOperation(ctx, "security_context")
 	defer func() { observed(resultErr) }()
 	if ctx == nil {
-		return nil, fmt.Errorf("kerberos context is nil")
+		return nil, errors.New("kerberos context is nil")
 	}
 	identity, err := lease.Identity()
 	if err != nil {
@@ -220,13 +219,13 @@ func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, s
 	}
 	request, supplied, hasRealm := strings.Cut(service, "@")
 	if hasRealm && !strings.EqualFold(supplied, identity.Realm) {
-		return nil, fmt.Errorf("SSPI service realm differs from the credential realm")
+		return nil, errors.New("SSPI service realm differs from the credential realm")
 	}
 	var bindings []byte
 	if state != nil {
 		parts := strings.Split(request, "/")
 		if len(parts) != 2 {
-			return nil, fmt.Errorf("SSPI TLS channel binding requires a host service principal")
+			return nil, errors.New("SSPI TLS channel binding requires a host service principal")
 		}
 		bindings, err = sspi.ChannelBindings(state, parts[1])
 		if err != nil {

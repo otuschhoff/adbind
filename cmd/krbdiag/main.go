@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -591,10 +592,10 @@ func diagnosticContextError(ctx context.Context) error {
 
 func validateDiagnosticIdentity(kerberos *appconfig.KerberosConfig, dnsDomain string) error {
 	if kerberos == nil || kerberos.Keytab == "" || kerberos.Principal == "" {
-		return fmt.Errorf("kerberos config missing: keytab and principal are required")
+		return errors.New("kerberos config missing: keytab and principal are required")
 	}
 	if dnsDomain == "" {
-		return fmt.Errorf("domain dns_domain is required")
+		return errors.New("domain dns_domain is required")
 	}
 	return nil
 }
@@ -640,12 +641,12 @@ func buildSPNCandidates(cfg *appconfig.Config, realm string) []string {
 	if host == "" {
 		host = cfg.Domain.DNSDomain
 	}
-	shortHost := strings.Split(host, ".")[0]
+	shortHost, _, _ := strings.Cut(host, ".")
 	spnCandidates = append(spnCandidates,
-		fmt.Sprintf("ldap/%s", host),
-		fmt.Sprintf("ldap/%s", shortHost),
-		fmt.Sprintf("host/%s", host),
-		fmt.Sprintf("host/%s", shortHost),
+		"ldap/"+host,
+		"ldap/"+shortHost,
+		"host/"+host,
+		"host/"+shortHost,
 	)
 	if cfg.Domain.Name != "" {
 		spnCandidates = append(spnCandidates,
@@ -832,7 +833,7 @@ func discoverDCWithLookup(
 		port = serviceport.LDAPSText()
 	}
 	if dc.Port != 0 {
-		port = fmt.Sprintf("%d", dc.Port)
+		port = strconv.FormatUint(uint64(dc.Port), 10)
 	}
 
 	return fmt.Sprintf("ldap://%s:%s", strings.TrimSuffix(dc.Target, "."), port), nil

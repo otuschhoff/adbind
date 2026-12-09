@@ -108,7 +108,7 @@ func promptJoinValue(cmd *cobra.Command, input joinCommandDependencies, label st
 	}
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return "", fmt.Errorf("input cannot be empty")
+		return "", errors.New("input cannot be empty")
 	}
 	return value, nil
 }

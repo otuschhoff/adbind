@@ -5,6 +5,7 @@ package automount
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -491,7 +492,7 @@ func checkOrigin(u UnitObservation, f UnitFile, physical string) error {
 
 func expectedProperties(f UnitFile) (map[string]string, error) {
 	result := make(map[string]string)
-	for _, line := range strings.Split(string(f.Data), "\n") {
+	for line := range strings.SplitSeq(string(f.Data), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if ok {
 			result[k] = strings.ReplaceAll(v, "%%", "%")
@@ -737,9 +738,7 @@ func (r *Reconciler) loadMissingUnits(ctx context.Context, names []string, view 
 	if err != nil {
 		return err
 	}
-	for name, u := range loaded {
-		view[name] = u
-	}
+	maps.Copy(view, loaded)
 	return nil
 }
 

@@ -2,6 +2,7 @@ package dcrouter
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"sort"
 	"strings"
@@ -219,9 +220,7 @@ func (o *Owner) PersistStateToPersistStore() {
 
 	o.mu.RLock()
 	routes := make(map[string]*Router, len(o.routers))
-	for k, v := range o.routers {
-		routes[k] = v
-	}
+	maps.Copy(routes, o.routers)
 	o.mu.RUnlock()
 
 	snaps := make([]persistedRouter, 0, len(routes))
@@ -252,12 +251,8 @@ func (o *Owner) PersistStateToPersistStore() {
 		SiteDNSServers: make(map[string][]string, len(sites.servers)),
 		UpdatedAt:      time.Now().UTC(),
 	}
-	for k, v := range sites.names {
-		siteSnap.DomainSiteName[k] = v
-	}
-	for k, v := range sites.ips {
-		siteSnap.DomainSiteIP[k] = v
-	}
+	maps.Copy(siteSnap.DomainSiteName, sites.names)
+	maps.Copy(siteSnap.DomainSiteIP, sites.ips)
 	for k, v := range sites.servers {
 		siteSnap.SiteDNSServers[k] = append([]string(nil), v...)
 	}

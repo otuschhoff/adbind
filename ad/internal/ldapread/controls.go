@@ -1,6 +1,7 @@
 package ldapread
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -15,7 +16,7 @@ func ValidatePagingControls(request *ldap.SearchRequest) error {
 		}
 
 		if control.GetControlType() == ldap.ControlTypePaging {
-			return fmt.Errorf("caller paging controls conflict with managed paging policy")
+			return errors.New("caller paging controls conflict with managed paging policy")
 		}
 	}
 	return nil

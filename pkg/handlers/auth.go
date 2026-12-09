@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -25,7 +26,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	}
 
 	if username == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("empty username in PAM auth request")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("empty username in PAM auth request")
 	}
 
 	h.logger.Infof("PAM authentication request for user: %s", username)
@@ -380,7 +381,7 @@ func countPamAuthEntryClasses(entries []string) (uint32, uint32) {
 
 func (h *Handler) buildPamAuthExtraEntries(username string) ([]string, error) {
 	if strings.TrimSpace(username) == "" {
-		return nil, fmt.Errorf("empty username")
+		return nil, errors.New("empty username")
 	}
 
 	userSID := h.pamAuthUserSID(username)
@@ -559,7 +560,7 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 
 	h.logger.Infof("Machine account check requested")
 	if h.domainObj == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("domain object is required")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("domain object is required")
 	}
 
 	domainSID, computerSID, err := h.domainObj.CheckMachineAccount(h.domain)

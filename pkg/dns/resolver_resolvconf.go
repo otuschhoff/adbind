@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,14 +13,14 @@ import (
 func (s *ResolverService) SyncLocalResolvConfForResolver(primaryDomain string) error {
 	primary := normalizeResolvDomain(primaryDomain)
 	if primary == "" {
-		return fmt.Errorf("primary domain is required")
+		return errors.New("primary domain is required")
 	}
 
 	if s == nil || !s.running.Load() {
-		return fmt.Errorf("dns resolver service is not running")
+		return errors.New("dns resolver service is not running")
 	}
 
-	return fmt.Errorf("unowned resolver writes disabled; configure host_integration.resolver")
+	return errors.New("unowned resolver writes disabled; configure host_integration.resolver")
 }
 
 func prependProxyNameserver(existing []string) []string {
@@ -133,7 +134,7 @@ func isGeneratedByLine(trimmedLine string) bool {
 //
 // Deprecated: the explicit host ownership manager restores its exact baseline.
 func RemoveProxyNameserverFromResolvConf() error {
-	return fmt.Errorf("unowned resolver cleanup disabled; use the host ownership journal")
+	return errors.New("unowned resolver cleanup disabled; use the host ownership journal")
 }
 
 func removeProxyNameserverFromContent(content string) (string, bool) {
