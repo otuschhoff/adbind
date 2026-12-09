@@ -301,11 +301,11 @@ func (owner *Credentials) selectSource(work context.Context) (any, error) {
 	pinned := owner.selected
 	owner.mu.Unlock()
 	if pinned {
-		return nil, nil
+		return struct{}{}, nil
 	}
 	lease, err := owner.discoverSource(work)
 	if lease == nil {
-		return nil, err
+		return struct{}{}, err
 	}
 	err = errors.Join(err, lease.release(), work.Err())
 	owner.mu.Lock()

@@ -49,79 +49,46 @@ func ResultCodeReason(code uint16) string {
 	return fmt.Sprintf("ldap_result_%d", code)
 }
 
+//nolint:gochecknoglobals // Immutable RFC 4511 LDAP result-code lookup table.
+var standardLDAPResultReasons = map[uint16]string{
+	ldapwire.LDAPResultOperationsError:              "operationsError",
+	ldapwire.LDAPResultProtocolError:                "protocolError",
+	ldapwire.LDAPResultTimeLimitExceeded:            "timeLimitExceeded",
+	ldapwire.LDAPResultSizeLimitExceeded:            "sizeLimitExceeded",
+	ldapwire.LDAPResultAuthMethodNotSupported:       "authMethodNotSupported",
+	ldapwire.LDAPResultStrongAuthRequired:           "strongerAuthRequired",
+	ldapwire.LDAPResultReferral:                     "referral",
+	ldapwire.LDAPResultAdminLimitExceeded:           "adminLimitExceeded",
+	ldapwire.LDAPResultUnavailableCriticalExtension: "unavailableCriticalExtension",
+	ldapwire.LDAPResultConfidentialityRequired:      "confidentialityRequired",
+	ldapwire.LDAPResultSaslBindInProgress:           "saslBindInProgress",
+	ldapwire.LDAPResultNoSuchAttribute:              "noSuchAttribute",
+	ldapwire.LDAPResultUndefinedAttributeType:       "undefinedAttributeType",
+	ldapwire.LDAPResultInappropriateMatching:        "inappropriateMatching",
+	ldapwire.LDAPResultConstraintViolation:          "constraintViolation",
+	ldapwire.LDAPResultAttributeOrValueExists:       "attributeOrValueExists",
+	ldapwire.LDAPResultInvalidAttributeSyntax:       "invalidAttributeSyntax",
+	ldapwire.LDAPResultNoSuchObject:                 "noSuchObject",
+	ldapwire.LDAPResultInvalidDNSyntax:              "invalidDNSyntax",
+	ldapwire.LDAPResultInappropriateAuthentication:  "inappropriateAuthentication",
+	ldapwire.LDAPResultInvalidCredentials:           "invalidCredentials",
+	ldapwire.LDAPResultInsufficientAccessRights:     "insufficientAccessRights",
+	ldapwire.LDAPResultBusy:                         "busy",
+	ldapwire.LDAPResultUnavailable:                  "unavailable",
+	ldapwire.LDAPResultUnwillingToPerform:           "unwillingToPerform",
+	ldapwire.LDAPResultLoopDetect:                   "loopDetect",
+	ldapwire.LDAPResultNamingViolation:              "namingViolation",
+	ldapwire.LDAPResultObjectClassViolation:         "objectClassViolation",
+	ldapwire.LDAPResultNotAllowedOnNonLeaf:          "notAllowedOnNonLeaf",
+	ldapwire.LDAPResultNotAllowedOnRDN:              "notAllowedOnRDN",
+	ldapwire.LDAPResultEntryAlreadyExists:           "entryAlreadyExists",
+	ldapwire.LDAPResultObjectClassModsProhibited:    "objectClassModsProhibited",
+	ldapwire.LDAPResultAffectsMultipleDSAs:          "affectsMultipleDSAs",
+	ldapwire.LDAPResultOther:                        "other",
+}
+
 func standardLDAPResultReason(code uint16) string {
-	switch code {
-	case ldapwire.LDAPResultOperationsError:
-		return "operationsError"
-	case ldapwire.LDAPResultProtocolError:
-		return "protocolError"
-	case ldapwire.LDAPResultTimeLimitExceeded:
-		return "timeLimitExceeded"
-	case ldapwire.LDAPResultSizeLimitExceeded:
-		return "sizeLimitExceeded"
-	case ldapwire.LDAPResultAuthMethodNotSupported:
-		return "authMethodNotSupported"
-	case ldapwire.LDAPResultStrongAuthRequired:
-		return "strongerAuthRequired"
-	case ldapwire.LDAPResultReferral:
-		return "referral"
-	case ldapwire.LDAPResultAdminLimitExceeded:
-		return "adminLimitExceeded"
-	case ldapwire.LDAPResultUnavailableCriticalExtension:
-		return "unavailableCriticalExtension"
-	case ldapwire.LDAPResultConfidentialityRequired:
-		return "confidentialityRequired"
-	case ldapwire.LDAPResultSaslBindInProgress:
-		return "saslBindInProgress"
-	case ldapwire.LDAPResultNoSuchAttribute:
-		return "noSuchAttribute"
-	case ldapwire.LDAPResultUndefinedAttributeType:
-		return "undefinedAttributeType"
-	case ldapwire.LDAPResultInappropriateMatching:
-		return "inappropriateMatching"
-	case ldapwire.LDAPResultConstraintViolation:
-		return "constraintViolation"
-	case ldapwire.LDAPResultAttributeOrValueExists:
-		return "attributeOrValueExists"
-	case ldapwire.LDAPResultInvalidAttributeSyntax:
-		return "invalidAttributeSyntax"
-	case ldapwire.LDAPResultNoSuchObject:
-		return "noSuchObject"
-	case ldapwire.LDAPResultInvalidDNSyntax:
-		return "invalidDNSyntax"
-	case ldapwire.LDAPResultInappropriateAuthentication:
-		return "inappropriateAuthentication"
-	case ldapwire.LDAPResultInvalidCredentials:
-		return "invalidCredentials"
-	case ldapwire.LDAPResultInsufficientAccessRights:
-		return "insufficientAccessRights"
-	case ldapwire.LDAPResultBusy:
-		return "busy"
-	case ldapwire.LDAPResultUnavailable:
-		return "unavailable"
-	case ldapwire.LDAPResultUnwillingToPerform:
-		return "unwillingToPerform"
-	case ldapwire.LDAPResultLoopDetect:
-		return "loopDetect"
-	case ldapwire.LDAPResultNamingViolation:
-		return "namingViolation"
-	case ldapwire.LDAPResultObjectClassViolation:
-		return "objectClassViolation"
-	case ldapwire.LDAPResultNotAllowedOnNonLeaf:
-		return "notAllowedOnNonLeaf"
-	case ldapwire.LDAPResultNotAllowedOnRDN:
-		return "notAllowedOnRDN"
-	case ldapwire.LDAPResultEntryAlreadyExists:
-		return "entryAlreadyExists"
-	case ldapwire.LDAPResultObjectClassModsProhibited:
-		return "objectClassModsProhibited"
-	case ldapwire.LDAPResultAffectsMultipleDSAs:
-		return "affectsMultipleDSAs"
-	case ldapwire.LDAPResultOther:
-		return "other"
-	default:
-		return ""
-	}
+	return standardLDAPResultReasons[code]
 }
 
 func clientLDAPResultReason(code uint16) string {

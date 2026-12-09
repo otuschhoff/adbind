@@ -121,20 +121,22 @@ func (c *Collector) StartPeriodicStatsLogger(stop <-chan struct{}) {
 	c.StartPeriodicStatsLoggerWithInterval(time.Minute, stop)
 }
 
+type periodicStatsCursor struct {
+	start    time.Time
+	lastAt   time.Time
+	lastDNS  uint64
+	lastKRB  uint64
+	lastLDAP uint64
+}
+
 // StartPeriodicStatsLoggerWithInterval logs request rates, cache hits and misses,
 // and persisted entry counts until stop signals. A nonpositive interval uses one minute.
 func (c *Collector) StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan struct{}) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
-	logger := c.logger
-
-	start := time.Now()
-	lastAt := start
-	lastDNS := uint64(0)
-	lastKRB := uint64(0)
-	lastLDAP := uint64(0)
-
+	now := time.Now()
+	cursor := periodicStatsCursor{start: now, lastAt: now}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -142,59 +144,49 @@ func (c *Collector) StartPeriodicStatsLoggerWithInterval(interval time.Duration,
 		select {
 		case <-stop:
 			return
-		case now := <-ticker.C:
-			store := c.store()
-
-			dnsTotal := c.dns.requests.Load()
-			krbTotal := c.kerberos.requests.Load()
-			ldapTotal := c.ldap.requests.Load()
-
-			intervalSec := now.Sub(lastAt).Seconds()
-			if intervalSec <= 0 {
-				intervalSec = interval.Seconds()
-				if intervalSec <= 0 {
-					intervalSec = 60
-				}
-			}
-
-			dnsDelta := dnsTotal - lastDNS
-			krbDelta := krbTotal - lastKRB
-			ldapDelta := ldapTotal - lastLDAP
-
-			dnsRPS := float64(dnsDelta) / intervalSec
-			krbRPS := float64(krbDelta) / intervalSec
-			ldapRPS := float64(ldapDelta) / intervalSec
-
-			uptimeSec := now.Sub(start).Seconds()
-			if uptimeSec <= 0 {
-				uptimeSec = 1
-			}
-			dnsAvg := float64(dnsTotal) / uptimeSec
-			krbAvg := float64(krbTotal) / uptimeSec
-			ldapAvg := float64(ldapTotal) / uptimeSec
-
-			dnsEntries := persistedEntryCount(store, dnsSRVPrefix, dnsHostPrefix, dnsWirePrefix)
-			krbEntries := persistedEntryCount(store, krbTicketPref, krbTGTPref)
-			ldapEntries := persistedEntryCount(store, ldapObjPrefix)
-			dnsHits := c.dns.hits.Load()
-			dnsMisses := c.dns.misses.Load()
-			krbHits := c.kerberos.hits.Load()
-			krbMisses := c.kerberos.misses.Load()
-			ldapHits := c.ldap.hits.Load()
-			ldapMisses := c.ldap.misses.Load()
-			logger.Infof("[STATS] cache_entries dns=%s krb=%s ldap=%s | cache_hm dns=%d/%d krb=%d/%d ldap=%d/%d | rps_60s dns=%.2f krb=%.2f ldap=%.2f | rps_avg dns=%.2f krb=%.2f ldap=%.2f",
-				dnsEntries, krbEntries, ldapEntries,
-				dnsHits, dnsMisses, krbHits, krbMisses, ldapHits, ldapMisses,
-				dnsRPS, krbRPS, ldapRPS,
-				dnsAvg, krbAvg, ldapAvg,
-			)
-
-			lastAt = now
-			lastDNS = dnsTotal
-			lastKRB = krbTotal
-			lastLDAP = ldapTotal
+		case tick := <-ticker.C:
+			c.logPeriodicStatsTick(tick, interval, &cursor)
 		}
 	}
+}
+
+func (c *Collector) logPeriodicStatsTick(now time.Time, interval time.Duration, cursor *periodicStatsCursor) {
+	store := c.store()
+	dnsTotal := c.dns.requests.Load()
+	krbTotal := c.kerberos.requests.Load()
+	ldapTotal := c.ldap.requests.Load()
+
+	intervalSec := now.Sub(cursor.lastAt).Seconds()
+	if intervalSec <= 0 {
+		intervalSec = interval.Seconds()
+		if intervalSec <= 0 {
+			intervalSec = 60
+		}
+	}
+	uptimeSec := now.Sub(cursor.start).Seconds()
+	if uptimeSec <= 0 {
+		uptimeSec = 1
+	}
+
+	c.logger.Infof("[STATS] cache_entries dns=%s krb=%s ldap=%s | cache_hm dns=%d/%d krb=%d/%d ldap=%d/%d | rps_60s dns=%.2f krb=%.2f ldap=%.2f | rps_avg dns=%.2f krb=%.2f ldap=%.2f",
+		persistedEntryCount(store, dnsSRVPrefix, dnsHostPrefix, dnsWirePrefix),
+		persistedEntryCount(store, krbTicketPref, krbTGTPref),
+		persistedEntryCount(store, ldapObjPrefix),
+		c.dns.hits.Load(), c.dns.misses.Load(),
+		c.kerberos.hits.Load(), c.kerberos.misses.Load(),
+		c.ldap.hits.Load(), c.ldap.misses.Load(),
+		float64(dnsTotal-cursor.lastDNS)/intervalSec,
+		float64(krbTotal-cursor.lastKRB)/intervalSec,
+		float64(ldapTotal-cursor.lastLDAP)/intervalSec,
+		float64(dnsTotal)/uptimeSec,
+		float64(krbTotal)/uptimeSec,
+		float64(ldapTotal)/uptimeSec,
+	)
+
+	cursor.lastAt = now
+	cursor.lastDNS = dnsTotal
+	cursor.lastKRB = krbTotal
+	cursor.lastLDAP = ldapTotal
 }
 
 func persistedEntryCount(store *persist.Store, prefixes ...string) string {

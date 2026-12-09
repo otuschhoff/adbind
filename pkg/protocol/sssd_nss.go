@@ -111,6 +111,60 @@ func (p SSSDProfile) ClientABI() string { return p.clientABI }
 // Version returns the pinned SSSD release, not the NSS wire version.
 func (p SSSDProfile) Version() string { return p.version }
 
+//nolint:gochecknoglobals,gosec // Immutable SSSD NSS wire-command lookup table, not credentials.
+var sssdNSSCommandNames = map[uint32]string{
+	sssdCmdGetVersion:         "GET_VERSION",
+	sssdCmdGetPWName:          CmdNameGetPWName,
+	sssdCmdGetPWUID:           CmdNameGetPWUID,
+	sssdCmdSetPWEnt:           CmdNameSetPWEnt,
+	sssdCmdGetPWEnt:           CmdNameGetPWEnt,
+	sssdCmdEndPWEnt:           CmdNameEndPWEnt,
+	sssdCmdGetPWNameEx:        "GETPWNAM_EX",
+	sssdCmdGetPWUIDEx:         "GETPWUID_EX",
+	sssdCmdGetGRName:          CmdNameGetGRName,
+	sssdCmdGetGRGID:           CmdNameGetGRGID,
+	sssdCmdSetGREnt:           CmdNameSetGREnt,
+	sssdCmdGetGREnt:           CmdNameGetGREnt,
+	sssdCmdEndGREnt:           CmdNameEndGREnt,
+	sssdCmdInitGR:             "INITGR",
+	sssdCmdGetGRNameEx:        "GETGRNAM_EX",
+	sssdCmdGetGRGIDEx:         "GETGRGID_EX",
+	sssdCmdInitGREx:           "INITGR_EX",
+	sssdCmdGetHostByName:      "GETHOSTBYNAME",
+	sssdCmdGetHostByName2:     "GETHOSTBYNAME2",
+	sssdCmdGetHostByAddr:      "GETHOSTBYADDR",
+	sssdCmdSetHostEnt:         "SETHOSTENT",
+	sssdCmdGetHostEnt:         "GETHOSTENT",
+	sssdCmdEndHostEnt:         "ENDHOSTENT",
+	sssdCmdSetNetGREnt:        "SETNETGRENT",
+	sssdCmdGetNetGREnt:        "GETNETGRENT",
+	sssdCmdEndNetGREnt:        "ENDNETGRENT",
+	sssdCmdGetNetByName:       "GETNETBYNAME",
+	sssdCmdGetNetByAddr:       "GETNETBYADDR",
+	sssdCmdSetNetEnt:          "SETNETENT",
+	sssdCmdGetNetEnt:          "GETNETENT",
+	sssdCmdEndNetEnt:          "ENDNETENT",
+	sssdCmdGetServByName:      "GETSERVBYNAME",
+	sssdCmdGetServByPort:      "GETSERVBYPORT",
+	sssdCmdSetServEnt:         "SETSERVENT",
+	sssdCmdGetServEnt:         "GETSERVENT",
+	sssdCmdEndServEnt:         "ENDSERVENT",
+	sssdCmdGetSIDByName:       "GETSIDBYNAME",
+	sssdCmdGetSIDByID:         "GETSIDBYID",
+	sssdCmdGetNameBySID:       "GETNAMEBYSID",
+	sssdCmdGetIDBySID:         "GETIDBYSID",
+	sssdCmdGetOrigByName:      "GETORIGBYNAME",
+	sssdCmdGetNameByCert:      "GETNAMEBYCERT",
+	sssdCmdGetListByCert:      "GETLISTBYCERT",
+	sssdCmdGetSIDByUID:        "GETSIDBYUID",
+	sssdCmdGetSIDByGID:        "GETSIDBYGID",
+	sssdCmdGetOrigByUsername:  "GETORIGBYUSERNAME",
+	sssdCmdGetOrigByGroupname: "GETORIGBYGROUPNAME",
+	sssdCmdGetSIDByUsername:   "GETSIDBYUSERNAME",
+	sssdCmdGetSIDByGroupname:  "GETSIDBYGROUPNAME",
+	sssdCmdGetSubIDRanges:     "GET_SUBID_RANGES",
+}
+
 // Command names a wire command if it is defined for the pinned client,
 // accounting for version-specific typed idmap commands.
 func (p SSSDProfile) Command(raw uint32) (string, bool) {
@@ -118,110 +172,8 @@ func (p SSSDProfile) Command(raw uint32) (string, bool) {
 		(raw == sssdCmdGetSIDByUsername || raw == sssdCmdGetSIDByGroupname) && !p.typedSIDName {
 		return "", false
 	}
-	switch raw {
-	case sssdCmdGetVersion:
-		return "GET_VERSION", true
-	case sssdCmdGetPWName:
-		return CmdNameGetPWName, true
-	case sssdCmdGetPWUID:
-		return CmdNameGetPWUID, true
-	case sssdCmdSetPWEnt:
-		return CmdNameSetPWEnt, true
-	case sssdCmdGetPWEnt:
-		return CmdNameGetPWEnt, true
-	case sssdCmdEndPWEnt:
-		return CmdNameEndPWEnt, true
-	case sssdCmdGetPWNameEx:
-		return "GETPWNAM_EX", true
-	case sssdCmdGetPWUIDEx:
-		return "GETPWUID_EX", true
-	case sssdCmdGetGRName:
-		return CmdNameGetGRName, true
-	case sssdCmdGetGRGID:
-		return CmdNameGetGRGID, true
-	case sssdCmdSetGREnt:
-		return CmdNameSetGREnt, true
-	case sssdCmdGetGREnt:
-		return CmdNameGetGREnt, true
-	case sssdCmdEndGREnt:
-		return CmdNameEndGREnt, true
-	case sssdCmdInitGR:
-		return "INITGR", true
-	case sssdCmdGetGRNameEx:
-		return "GETGRNAM_EX", true
-	case sssdCmdGetGRGIDEx:
-		return "GETGRGID_EX", true
-	case sssdCmdInitGREx:
-		return "INITGR_EX", true
-	case sssdCmdGetHostByName:
-		return "GETHOSTBYNAME", true
-	case sssdCmdGetHostByName2:
-		return "GETHOSTBYNAME2", true
-	case sssdCmdGetHostByAddr:
-		return "GETHOSTBYADDR", true
-	case sssdCmdSetHostEnt:
-		return "SETHOSTENT", true
-	case sssdCmdGetHostEnt:
-		return "GETHOSTENT", true
-	case sssdCmdEndHostEnt:
-		return "ENDHOSTENT", true
-	case sssdCmdSetNetGREnt:
-		return "SETNETGRENT", true
-	case sssdCmdGetNetGREnt:
-		return "GETNETGRENT", true
-	case sssdCmdEndNetGREnt:
-		return "ENDNETGRENT", true
-	case sssdCmdGetNetByName:
-		return "GETNETBYNAME", true
-	case sssdCmdGetNetByAddr:
-		return "GETNETBYADDR", true
-	case sssdCmdSetNetEnt:
-		return "SETNETENT", true
-	case sssdCmdGetNetEnt:
-		return "GETNETENT", true
-	case sssdCmdEndNetEnt:
-		return "ENDNETENT", true
-	case sssdCmdGetServByName:
-		return "GETSERVBYNAME", true
-	case sssdCmdGetServByPort:
-		return "GETSERVBYPORT", true
-	case sssdCmdSetServEnt:
-		return "SETSERVENT", true
-	case sssdCmdGetServEnt:
-		return "GETSERVENT", true
-	case sssdCmdEndServEnt:
-		return "ENDSERVENT", true
-	case sssdCmdGetSIDByName:
-		return "GETSIDBYNAME", true
-	case sssdCmdGetSIDByID:
-		return "GETSIDBYID", true
-	case sssdCmdGetNameBySID:
-		return "GETNAMEBYSID", true
-	case sssdCmdGetIDBySID:
-		return "GETIDBYSID", true
-	case sssdCmdGetOrigByName:
-		return "GETORIGBYNAME", true
-	case sssdCmdGetNameByCert:
-		return "GETNAMEBYCERT", true
-	case sssdCmdGetListByCert:
-		return "GETLISTBYCERT", true
-	case sssdCmdGetSIDByUID:
-		return "GETSIDBYUID", true
-	case sssdCmdGetSIDByGID:
-		return "GETSIDBYGID", true
-	case sssdCmdGetOrigByUsername:
-		return "GETORIGBYUSERNAME", true
-	case sssdCmdGetOrigByGroupname:
-		return "GETORIGBYGROUPNAME", true
-	case sssdCmdGetSIDByUsername:
-		return "GETSIDBYUSERNAME", true
-	case sssdCmdGetSIDByGroupname:
-		return "GETSIDBYGROUPNAME", true
-	case sssdCmdGetSubIDRanges:
-		return "GET_SUBID_RANGES", true
-	default:
-		return "", false
-	}
+	name, ok := sssdNSSCommandNames[raw]
+	return name, ok
 }
 
 // SSSDRequest holds the wire command and the uninterpreted packet body.

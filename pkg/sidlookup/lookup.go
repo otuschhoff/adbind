@@ -100,56 +100,55 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	return user, nil
 }
 
+func (l *Lookup) resolveUserDNBySID(sid string) (string, *ldap.DN, error) {
+	const dnAttr = "distinguishedName"
+	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
+	searchRequest := ldap.NewSearchRequest(
+		l.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
+		filter, []string{schema.AttrObjectSID, dnAttr}, nil,
+	)
+	result, err := l.searcher.Search(searchRequest)
+	if err != nil {
+		return "", nil, fmt.Errorf("user SID expansion failed: %w", err)
+	}
+	entry, err := ldapattr.EntryFromResult(result, schema.AttrObjectSID)
+	if err != nil {
+		return "", nil, fmt.Errorf("select user for membership expansion: %w", err)
+	}
+	foundSID, err := membershipEntrySID(entry)
+	if err != nil {
+		return "", nil, err
+	}
+	if foundSID != sid {
+		return "", nil, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
+	}
+	userDN, err := membershipTargetDN(entry, dnAttr)
+	if err != nil {
+		return "", nil, err
+	}
+	if userDN == "" {
+		return "", nil, fmt.Errorf("user SID expansion failed: missing DN for SID: %s", sid)
+	}
+	parsedDN, err := ldap.ParseDN(userDN)
+	if err != nil {
+		return "", nil, fmt.Errorf("user SID expansion DN: %w", err)
+	}
+	return userDN, parsedDN, nil
+}
+
 // GetUserSIDsBySID returns full SID membership for a user SID using tokenGroups.
 // Both identity replies must contain an unranged objectSid.
 // If the initial entry has no DN, its distinguishedName must be unranged.
 // Repeated or ranged tokenGroups attributes cannot establish a complete result.
 func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
-	const dnAttr = "distinguishedName"
-
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return nil, fmt.Errorf("validate membership SID: %w", err)
 	}
 	sid = canonical
-	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
-	searchRequest := ldap.NewSearchRequest(
-		l.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{schema.AttrObjectSID, dnAttr},
-		nil,
-	)
-
-	result, err := l.searcher.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("user SID expansion failed: %w", err)
-	}
-	entry, err := ldapattr.EntryFromResult(result, schema.AttrObjectSID)
-	if err != nil {
-		return nil, fmt.Errorf("select user for membership expansion: %w", err)
-	}
-	foundSID, err := membershipEntrySID(entry)
+	userDN, parsedDN, err := l.resolveUserDNBySID(sid)
 	if err != nil {
 		return nil, err
-	}
-	if foundSID != sid {
-		return nil, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
-	}
-	userDN, err := membershipTargetDN(entry, dnAttr)
-	if err != nil {
-		return nil, err
-	}
-	if userDN == "" {
-		return nil, fmt.Errorf("user SID expansion failed: missing DN for SID: %s", sid)
-	}
-	parsedDN, err := ldap.ParseDN(userDN)
-	if err != nil {
-		return nil, fmt.Errorf("user SID expansion DN: %w", err)
 	}
 
 	tokenRequest := ldap.NewSearchRequest(
@@ -168,13 +167,13 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("user SID expansion failed: %w", err)
 	}
-	entry, err = ldapattr.EntryFromResult(tokenResult, "tokenGroups")
+	entry, err := ldapattr.EntryFromResult(tokenResult, "tokenGroups")
 	if err != nil {
 		return nil, fmt.Errorf("select token group entry: %w", err)
 	}
 	tokenDN, dnErr := ldap.ParseDN(entry.DN)
 	if dnErr != nil || !parsedDN.EqualFold(tokenDN) {
-		return nil, &ldapattr.MappingError{Attribute: dnAttr, Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
 	objectSID, err := membershipEntrySID(entry)
 	if err != nil {

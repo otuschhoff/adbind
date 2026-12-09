@@ -118,7 +118,7 @@ func TestComputerLookupRefusesAmbiguityForeignClassAndMissingIdentity(t *testing
 				}
 			}
 			directory := &testComputerDirectory{search: func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return result, nil }}
-			if _, err := findExistingComputer(directory, "DC=example,DC=com", "HOST1$"); err == nil {
+			if _, _, err := findExistingComputer(directory, "DC=example,DC=com", "HOST1$"); err == nil {
 				t.Fatal("foreign/ambiguous/malformed computer was adopted")
 			}
 			request := directory.searches[0]
@@ -128,7 +128,7 @@ func TestComputerLookupRefusesAmbiguityForeignClassAndMissingIdentity(t *testing
 		})
 	}
 	directory := &testComputerDirectory{}
-	if _, err := findExistingComputer(directory, "DC=example,DC=com", "a*)(objectClass=*)"); err != nil {
+	if _, _, err := findExistingComputer(directory, "DC=example,DC=com", "a*)(objectClass=*)"); err != nil {
 		t.Fatal(err)
 	}
 	if directory.searches[0].Filter != "(sAMAccountName=a\\2a\\29\\28objectClass=\\2a\\29)" {

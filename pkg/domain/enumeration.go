@@ -496,11 +496,11 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 		if entry == nil {
 			continue
 		}
-		group, err := d.enumeratedGroup(entry)
+		group, ok, err := d.enumeratedGroup(entry)
 		if err != nil {
 			return nil, err
 		}
-		if group != nil {
+		if ok {
 			groups = append(groups, group)
 		}
 	}
@@ -514,25 +514,25 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 	return groups, nil
 }
 
-func (d *Domain) enumeratedGroup(entry *ldap.Entry) (*ldapattr.GroupInfo, error) {
+func (d *Domain) enumeratedGroup(entry *ldap.Entry) (*ldapattr.GroupInfo, bool, error) {
 	attrs := entryAttrsToLowerMap(entry)
 	rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
 	if !isEligibleListGroupRecord(d.logger, rec) {
 		if sam := firstNonEmpty(attrs[attrKeySAMAccountName]); sam != "" {
 			d.idx.clearListGroupSAM(sam)
 		}
-		return nil, nil
+		return nil, false, nil
 	}
 	d.cfg.CacheWriter.SaveEntry(d.dnsDomain, entry)
 	d.idx.MaybeIndexRecord(rec)
 
 	group, err := ldapattr.EntryToGroupInfo(entry)
 	if err != nil {
-		return nil, fmt.Errorf("decode directory group during enumeration: %w", err)
+		return nil, false, fmt.Errorf("decode directory group during enumeration: %w", err)
 	}
 	name := strings.TrimSpace(group.Name)
 	if name == "" {
-		return nil, nil
+		return nil, false, nil
 	}
-	return &ldapattr.GroupInfo{Name: strings.ToLower(name), DN: strings.TrimSpace(group.DN)}, nil
+	return &ldapattr.GroupInfo{Name: strings.ToLower(name), DN: strings.TrimSpace(group.DN)}, true, nil
 }

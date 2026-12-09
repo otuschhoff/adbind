@@ -134,7 +134,7 @@ func (p *Publisher) openPublicationState(ctx context.Context, created bool) erro
 	if err != nil {
 		return err
 	}
-	p.pending, err = p.loadJournal(ctx)
+	p.pending, _, err = p.loadJournal(ctx)
 	if err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (p *Publisher) State(ctx context.Context) (PublicationState, error) {
 	if err != nil {
 		return PublicationState{}, err
 	}
-	pending, err := p.loadJournal(ctx)
+	pending, _, err := p.loadJournal(ctx)
 	if err != nil {
 		return PublicationState{}, err
 	}
@@ -574,11 +574,11 @@ func (p *Publisher) Plan(ctx context.Context, g *Generation) (*PublicationPlan, 
 	if p.pending != nil {
 		return nil, ErrRecoveryRequired
 	}
-	onDisk, err := p.loadJournal(ctx)
+	onDisk, ok, err := p.loadJournal(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if onDisk != nil {
+	if ok {
 		p.pending = onDisk
 		return nil, ErrRecoveryRequired
 	}
@@ -803,7 +803,7 @@ func (p *Publisher) Recover(ctx context.Context) (*PublicationTransaction, error
 	if err != nil {
 		return nil, err
 	}
-	j, err := p.loadJournal(ctx)
+	j, _, err := p.loadJournal(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -833,7 +833,7 @@ func (p *Publisher) Recover(ctx context.Context) (*PublicationTransaction, error
 		if err := p.finish(ctx, tx); err != nil {
 			return nil, err
 		}
-		return nil, nil
+		return nil, nil //nolint:nilnil // Exported Recover returns (nil, nil) when no pending transaction remains.
 	}
 	return tx, nil
 }
@@ -860,7 +860,7 @@ func (p *Publisher) transaction(ctx context.Context, tx *PublicationTransaction)
 	if err := p.lease(ctx); err != nil {
 		return err
 	}
-	onDisk, err := p.loadJournal(ctx)
+	onDisk, _, err := p.loadJournal(ctx)
 	if err != nil {
 		return err
 	}
@@ -1072,7 +1072,7 @@ func (p *Publisher) finish(ctx context.Context, tx *PublicationTransaction) erro
 		if err := p.lease(ctx); err != nil {
 			return err
 		}
-		journal, err := p.loadJournal(ctx)
+		journal, _, err := p.loadJournal(ctx)
 		if err != nil {
 			return err
 		}
@@ -1108,7 +1108,7 @@ func (p *Publisher) auditNoop(ctx context.Context, tx *PublicationTransaction) e
 	if err := p.lease(ctx); err != nil {
 		return err
 	}
-	pending, err := p.loadJournal(ctx)
+	pending, _, err := p.loadJournal(ctx)
 	if err != nil {
 		return err
 	}

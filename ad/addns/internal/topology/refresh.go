@@ -167,18 +167,48 @@ func mergeDCRecord(found map[string]host, record *net.SRV, now time.Time, local 
 	return nil
 }
 
-func (owner *Owner) produce(ctx context.Context) (err error) {
-	started := owner.options.Now()
+func (owner *Owner) beginRefresh(started time.Time) (map[string]host, map[netip.AddrPort]Server, error) {
 	owner.mu.Lock()
+	defer owner.mu.Unlock()
 	if owner.closed {
-		owner.mu.Unlock()
-		return dns.ErrClosed
+		return nil, nil, dns.ErrClosed
 	}
 	owner.state.LastAttempt = started
 	owner.state.LastAttempts = 0
-	oldHosts := maps.Clone(owner.hosts)
-	oldServers := cloneServers(owner.servers)
+	return maps.Clone(owner.hosts), cloneServers(owner.servers), nil
+}
+
+func (owner *Owner) finalizeProduce(
+	ctx context.Context,
+	found map[string]host,
+	next map[netip.AddrPort]Server,
+	complete bool,
+	discoveryIssues []Issue,
+	issues *[]Issue,
+) error {
+	unverified := owner.countUnverified(found, next)
+	owner.mu.Lock()
+	owner.state.Unverified = unverified
+	eligible := len(owner.planLocked().Servers)
 	owner.mu.Unlock()
+	if unverified > 0 {
+		*issues = append(*issues, Issue{Stage: "unverified", Cause: fmt.Errorf("%d candidate addresses remain unqualified", unverified)})
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("refresh topology: %w", ctxErr)
+	}
+	if eligible == 0 || !complete || len(discoveryIssues) > 0 || hasFailures(*issues) {
+		return errors.Join(dns.ErrUnavailable, issueErrors(*issues))
+	}
+	return nil
+}
+
+func (owner *Owner) produce(ctx context.Context) (err error) {
+	started := owner.options.Now()
+	oldHosts, oldServers, err := owner.beginRefresh(started)
+	if err != nil {
+		return err
+	}
 	hints := &dnswire.TTLHints{}
 	var issues []Issue
 	var probes int
@@ -215,22 +245,7 @@ func (owner *Owner) produce(ctx context.Context) (err error) {
 	probes = len(outcomes)
 	issues = append(issues, owner.applyProbeResults(next, outcomes)...)
 	owner.publish(found, next, complete)
-
-	unverified := owner.countUnverified(found, next)
-	owner.mu.Lock()
-	owner.state.Unverified = unverified
-	eligible := len(owner.planLocked().Servers)
-	owner.mu.Unlock()
-	if unverified > 0 {
-		issues = append(issues, Issue{Stage: "unverified", Cause: fmt.Errorf("%d candidate addresses remain unqualified", unverified)})
-	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("refresh topology: %w", ctxErr)
-	}
-	if eligible == 0 || !complete || len(discoveryIssues) > 0 || hasFailures(issues) {
-		return errors.Join(dns.ErrUnavailable, issueErrors(issues))
-	}
-	return nil
+	return owner.finalizeProduce(ctx, found, next, complete, discoveryIssues, &issues)
 }
 
 func (owner *Owner) finishRefresh(

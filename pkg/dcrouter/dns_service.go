@@ -233,40 +233,37 @@ func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain
 	if len(addrs) == 0 {
 		return "", fmt.Errorf("no Kerberos SRV records found for %s", service)
 	}
+	if err := o.recordDiscoveredKDCs(ctx, dnsDomain, addrs); err != nil {
+		return "", err
+	}
+	kdc := addrs[0]
+	port := uint16(serviceport.Kerberos)
+	if kdc.Port != 0 {
+		port = kdc.Port
+	}
+	return fmt.Sprintf("%s:%d", strings.TrimSuffix(kdc.Target, "."), port), nil
+}
 
-	// Mark all discovered KDCs as KRB-capable
+func (o *Owner) recordDiscoveredKDCs(ctx context.Context, dnsDomain string, addrs []*net.SRV) error {
 	router := o.GetDomainRouter(dnsDomain)
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
 			continue
 		}
-
 		port := uint16(serviceport.Kerberos)
 		if addr.Port != 0 {
 			port = addr.Port
 		}
-
 		if ctx.Err() != nil {
-			return "", fmt.Errorf("finish KDC candidate resolution: %w", ctx.Err())
+			return fmt.Errorf("finish KDC candidate resolution: %w", ctx.Err())
 		}
 		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, func(host string, port uint16) bool {
 			return o.canDialTCPContext(ctx, host, port)
 		})
 		router.SetPreference(host, DCRoleKRB, addr.Priority, addr.Weight)
 	}
-
-	// Use the first KDC
-	kdc := addrs[0]
-	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
-
-	// Use port from SRV record, default to 88 if not specified
-	port := uint16(serviceport.Kerberos)
-	if kdc.Port != 0 {
-		port = kdc.Port
-	}
-
-	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
+	return nil
 }
 
 func (o *Owner) canDialTCPContext(ctx context.Context, host string, port uint16) bool {

@@ -359,7 +359,7 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 func (p *Publisher) privateRenameFlag(ctx context.Context, name string) (uint, error) {
 	switch name {
 	case "pending.json":
-		onDisk, err := p.loadJournal(ctx)
+		onDisk, _, err := p.loadJournal(ctx)
 		if err != nil {
 			return 0, err
 		}
@@ -511,26 +511,26 @@ func (p *Publisher) loadManifest(ctx context.Context) (Manifest, error) {
 	return doc.Manifest, nil
 }
 
-func (p *Publisher) loadJournal(ctx context.Context) (*publicationJournal, error) {
+func (p *Publisher) loadJournal(ctx context.Context) (*publicationJournal, bool, error) {
 	entry, err := p.read(ctx, p.state, "pending.json", modeFileSecret, MaxJournalBytes)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !entry.exists {
-		return nil, nil
+		return nil, false, nil
 	}
 	var doc journalDocument
 	if journalDecodeErr := strictJSON(entry.data, &doc); journalDecodeErr != nil {
-		return nil, errors.Join(ErrRecoveryRequired, &operationError{"decode private journal", journalDecodeErr})
+		return nil, false, errors.Join(ErrRecoveryRequired, &operationError{"decode private journal", journalDecodeErr})
 	}
 	sum, err := digest(doc.Journal)
 	if err != nil || sum != doc.Checksum || doc.Journal.Version != 1 || !validTransactionID(doc.Journal.ID) {
-		return nil, ErrRecoveryRequired
+		return nil, false, ErrRecoveryRequired
 	}
 	if validationErr := validateJournal(ctx, &doc.Journal); validationErr != nil {
-		return nil, validationErr
+		return nil, false, validationErr
 	}
-	return &doc.Journal, nil
+	return &doc.Journal, true, nil
 }
 
 func validateJournal(ctx context.Context, journal *publicationJournal) error {

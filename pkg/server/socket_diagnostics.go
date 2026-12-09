@@ -44,81 +44,50 @@ func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 	return b.String()
 }
 
+//nolint:gochecknoglobals // Immutable socket-diagnostics command-name lookup table.
+var socketDiagCommandNames = map[uint32]string{
+	protocol.WinbindCmdNull:                  "WINBINDD_NULL",
+	protocol.WinbindCmdGetUserByName:         "WINBINDD_GETPWNAM",
+	protocol.WinbindCmdGetUserByUID:          "WINBINDD_GETPWUID",
+	protocol.WinbindCmdGetGroupByName:        "WINBINDD_GETGRNAM",
+	protocol.WinbindCmdGetGroupByGID:         "WINBINDD_GETGRGID",
+	protocol.WinbindCmdPAMAuth:               "WINBINDD_PAM_AUTH",
+	protocol.WinbindCmdGetGroups:             "WINBINDD_GETGROUPS",
+	protocol.WinbindCmdSetGroupEntries:       "WINBINDD_SETGRENT",
+	protocol.WinbindCmdGetUserSIDs:           "WINBINDD_GETUSERSIDS",
+	protocol.WinbindCmdLookupSID:             "WINBINDD_LOOKUPSID",
+	21:                                       "WINBINDD_LOOKUPSID",
+	protocol.WinbindCmdLookupName:            "WINBINDD_LOOKUPNAME",
+	22:                                       "WINBINDD_LOOKUPNAME",
+	protocol.WinbindCmdSIDToUID:              "WINBINDD_SID_TO_UID",
+	protocol.WinbindCmdSIDToGID:              "WINBINDD_SID_TO_GID",
+	protocol.WinbindCmdUIDToSID:              "WINBINDD_UID_TO_SID",
+	protocol.WinbindCmdGIDToSID:              "WINBINDD_GID_TO_SID",
+	protocol.WinbindCmdAllocateUID:           "WINBINDD_ALLOCATE_UID",
+	protocol.WinbindCmdListUsers:             "WINBINDD_LIST_USERS",
+	protocol.WinbindCmdListGroups:            "WINBINDD_LIST_GROUPS",
+	protocol.WinbindCmdCheckMachineAccount:   "WINBINDD_LOOKUPRIDS",
+	protocol.WinbindCmdPing:                  "WINBINDD_PING",
+	protocol.WinbindCmdUnixIDsToSIDs:         "WINBINDD_XIDS_TO_SIDS",
+	protocol.WinbindCmdInfo:                  "WINBINDD_INFO",
+	protocol.WinbindCmdInterfaceVersion:      "WINBINDD_INTERFACE_VERSION_OP",
+	protocol.WinbindCmdDomainName:            "WINBINDD_DOMAIN_NAME",
+	protocol.WinbindCmdDomainInfo:            "WINBINDD_DOMAIN_INFO",
+	protocol.WinbindCmdDSGetDCName:           "WINBINDD_DSGETDCNAME",
+	protocol.WinbindCmdGetDCName:             "WINBINDD_GETDCNAME",
+	protocol.WinbindCmdNetBIOSName:           "WINBINDD_NETBIOS_NAME",
+	protocol.WinbindCmdGetGroupEntry:         "WINBINDD_GETGRENT",
+	protocol.WinbindCmdInterfaceVersionQuery: "WINBINDD_INTERFACE_VERSION_QUERY",
+	protocol.WinbindCmdGetUserEntry:          "WINBINDD_GETPWENT",
+	protocol.WinbindCmdListTrustedDomains:    "WINBINDD_LIST_TRUSTDOM",
+	protocol.WinbindCmdGetUserBySID:          "WINBINDD_GETPWSID",
+}
+
 func cmdName(cmd uint32) string {
-	switch cmd {
-	case protocol.WinbindCmdNull:
-		return "WINBINDD_NULL"
-	case protocol.WinbindCmdGetUserByName:
-		return "WINBINDD_GETPWNAM"
-	case protocol.WinbindCmdGetUserByUID:
-		return "WINBINDD_GETPWUID"
-	case protocol.WinbindCmdGetGroupByName:
-		return "WINBINDD_GETGRNAM"
-	case protocol.WinbindCmdGetGroupByGID:
-		return "WINBINDD_GETGRGID"
-	case protocol.WinbindCmdPAMAuth:
-		return "WINBINDD_PAM_AUTH"
-	case protocol.WinbindCmdGetGroups:
-		return "WINBINDD_GETGROUPS"
-	case protocol.WinbindCmdSetGroupEntries:
-		return "WINBINDD_SETGRENT"
-	case protocol.WinbindCmdGetUserSIDs:
-		return "WINBINDD_GETUSERSIDS"
-	case protocol.WinbindCmdLookupSID:
-		return "WINBINDD_LOOKUPSID"
-	case 21:
-		return "WINBINDD_LOOKUPSID"
-	case protocol.WinbindCmdLookupName:
-		return "WINBINDD_LOOKUPNAME"
-	case 22:
-		return "WINBINDD_LOOKUPNAME"
-	case protocol.WinbindCmdSIDToUID:
-		return "WINBINDD_SID_TO_UID"
-	case protocol.WinbindCmdSIDToGID:
-		return "WINBINDD_SID_TO_GID"
-	case protocol.WinbindCmdUIDToSID:
-		return "WINBINDD_UID_TO_SID"
-	case protocol.WinbindCmdGIDToSID:
-		return "WINBINDD_GID_TO_SID"
-	case protocol.WinbindCmdAllocateUID:
-		return "WINBINDD_ALLOCATE_UID"
-	case protocol.WinbindCmdListUsers:
-		return "WINBINDD_LIST_USERS"
-	case protocol.WinbindCmdListGroups:
-		return "WINBINDD_LIST_GROUPS"
-	case protocol.WinbindCmdCheckMachineAccount:
-		return "WINBINDD_LOOKUPRIDS"
-	case protocol.WinbindCmdPing:
-		return "WINBINDD_PING"
-	case protocol.WinbindCmdUnixIDsToSIDs:
-		return "WINBINDD_XIDS_TO_SIDS"
-	case protocol.WinbindCmdInfo:
-		return "WINBINDD_INFO"
-	case protocol.WinbindCmdInterfaceVersion:
-		return "WINBINDD_INTERFACE_VERSION_OP"
-	case protocol.WinbindCmdDomainName:
-		return "WINBINDD_DOMAIN_NAME"
-	case protocol.WinbindCmdDomainInfo:
-		return "WINBINDD_DOMAIN_INFO"
-	case protocol.WinbindCmdDSGetDCName:
-		return "WINBINDD_DSGETDCNAME"
-	case protocol.WinbindCmdGetDCName:
-		return "WINBINDD_GETDCNAME"
-	case protocol.WinbindCmdNetBIOSName:
-		return "WINBINDD_NETBIOS_NAME"
-	case protocol.WinbindCmdGetGroupEntry:
-		return "WINBINDD_GETGRENT"
-	case protocol.WinbindCmdInterfaceVersionQuery:
-		return "WINBINDD_INTERFACE_VERSION_QUERY"
-	case protocol.WinbindCmdGetUserEntry:
-		return "WINBINDD_GETPWENT"
-	case protocol.WinbindCmdListTrustedDomains:
-		return "WINBINDD_LIST_TRUSTDOM"
-	case protocol.WinbindCmdGetUserBySID:
-		return "WINBINDD_GETPWSID"
-	default:
-		return fmt.Sprintf("UNKNOWN_%d", cmd)
+	if name, ok := socketDiagCommandNames[cmd]; ok {
+		return name
 	}
+	return fmt.Sprintf("UNKNOWN_%d", cmd)
 }
 
 func cmdNameForRequest(req *protocol.WinbinddRequest) string {

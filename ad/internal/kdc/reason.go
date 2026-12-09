@@ -11,10 +11,10 @@ import (
 
 // ErrorReason returns the redacted RFC 4120 symbolic name for a KRB5 error code.
 func ErrorReason(code int32) string {
-	if reason := kdcErrorReason(code); reason != "" {
-		return reason
+	if code == errorcode.KDC_ERR_NONE {
+		return ""
 	}
-	if reason := apErrorReason(code); reason != "" {
+	if reason, ok := krbErrorReasons[code]; ok {
 		return reason
 	}
 	if code > 0 {
@@ -23,126 +23,61 @@ func ErrorReason(code int32) string {
 	return ""
 }
 
-func kdcErrorReason(code int32) string {
-	switch code {
-	case errorcode.KDC_ERR_NONE:
-		return ""
-	case errorcode.KDC_ERR_NAME_EXP:
-		return "KDC_ERR_NAME_EXP"
-	case errorcode.KDC_ERR_SERVICE_EXP:
-		return "KDC_ERR_SERVICE_EXP"
-	case errorcode.KDC_ERR_BAD_PVNO:
-		return "KDC_ERR_BAD_PVNO"
-	case errorcode.KDC_ERR_C_OLD_MAST_KVNO:
-		return "KDC_ERR_C_OLD_MAST_KVNO"
-	case errorcode.KDC_ERR_S_OLD_MAST_KVNO:
-		return "KDC_ERR_S_OLD_MAST_KVNO"
-	case errorcode.KDC_ERR_C_PRINCIPAL_UNKNOWN:
-		return "KDC_ERR_C_PRINCIPAL_UNKNOWN"
-	case errorcode.KDC_ERR_S_PRINCIPAL_UNKNOWN:
-		return "KDC_ERR_S_PRINCIPAL_UNKNOWN"
-	case errorcode.KDC_ERR_PRINCIPAL_NOT_UNIQUE:
-		return "KDC_ERR_PRINCIPAL_NOT_UNIQUE"
-	case errorcode.KDC_ERR_NULL_KEY:
-		return "KDC_ERR_NULL_KEY"
-	case errorcode.KDC_ERR_CANNOT_POSTDATE:
-		return "KDC_ERR_CANNOT_POSTDATE"
-	case errorcode.KDC_ERR_NEVER_VALID:
-		return "KDC_ERR_NEVER_VALID"
-	case errorcode.KDC_ERR_POLICY:
-		return "KDC_ERR_POLICY"
-	case errorcode.KDC_ERR_BADOPTION:
-		return "KDC_ERR_BADOPTION"
-	case errorcode.KDC_ERR_ETYPE_NOSUPP:
-		return "KDC_ERR_ETYPE_NOSUPP"
-	case errorcode.KDC_ERR_SUMTYPE_NOSUPP:
-		return "KDC_ERR_SUMTYPE_NOSUPP"
-	case errorcode.KDC_ERR_PADATA_TYPE_NOSUPP:
-		return "KDC_ERR_PADATA_TYPE_NOSUPP"
-	case errorcode.KDC_ERR_TRTYPE_NOSUPP:
-		return "KDC_ERR_TRTYPE_NOSUPP"
-	case errorcode.KDC_ERR_CLIENT_REVOKED:
-		return "KDC_ERR_CLIENT_REVOKED"
-	case errorcode.KDC_ERR_SERVICE_REVOKED:
-		return "KDC_ERR_SERVICE_REVOKED"
-	case errorcode.KDC_ERR_TGT_REVOKED:
-		return "KDC_ERR_TGT_REVOKED"
-	case errorcode.KDC_ERR_CLIENT_NOTYET:
-		return "KDC_ERR_CLIENT_NOTYET"
-	case errorcode.KDC_ERR_SERVICE_NOTYET:
-		return "KDC_ERR_SERVICE_NOTYET"
-	case errorcode.KDC_ERR_KEY_EXPIRED:
-		return "KDC_ERR_KEY_EXPIRED"
-	case errorcode.KDC_ERR_PREAUTH_FAILED:
-		return "KDC_ERR_PREAUTH_FAILED"
-	case errorcode.KDC_ERR_PREAUTH_REQUIRED:
-		return "KDC_ERR_PREAUTH_REQUIRED"
-	case errorcode.KDC_ERR_SERVER_NOMATCH:
-		return "KDC_ERR_SERVER_NOMATCH"
-	case errorcode.KDC_ERR_MUST_USE_USER2USER:
-		return "KDC_ERR_MUST_USE_USER2USER"
-	case errorcode.KDC_ERR_PATH_NOT_ACCEPTED:
-		return "KDC_ERR_PATH_NOT_ACCEPTED"
-	case errorcode.KDC_ERR_SVC_UNAVAILABLE:
-		return "KDC_ERR_SVC_UNAVAILABLE"
-	case errorcode.KDC_ERR_WRONG_REALM:
-		return "KDC_ERR_WRONG_REALM"
-	default:
-		return ""
-	}
-}
-
-func apErrorReason(code int32) string {
-	switch code {
-	case errorcode.KRB_AP_ERR_BAD_INTEGRITY:
-		return "KRB_AP_ERR_BAD_INTEGRITY"
-	case errorcode.KRB_AP_ERR_TKT_EXPIRED:
-		return "KRB_AP_ERR_TKT_EXPIRED"
-	case errorcode.KRB_AP_ERR_TKT_NYV:
-		return "KRB_AP_ERR_TKT_NYV"
-	case errorcode.KRB_AP_ERR_REPEAT:
-		return "KRB_AP_ERR_REPEAT"
-	case errorcode.KRB_AP_ERR_NOT_US:
-		return "KRB_AP_ERR_NOT_US"
-	case errorcode.KRB_AP_ERR_BADMATCH:
-		return "KRB_AP_ERR_BADMATCH"
-	case errorcode.KRB_AP_ERR_SKEW:
-		return "KRB_AP_ERR_SKEW"
-	case errorcode.KRB_AP_ERR_BADADDR:
-		return "KRB_AP_ERR_BADADDR"
-	case errorcode.KRB_AP_ERR_BADVERSION:
-		return "KRB_AP_ERR_BADVERSION"
-	case errorcode.KRB_AP_ERR_MSG_TYPE:
-		return "KRB_AP_ERR_MSG_TYPE"
-	case errorcode.KRB_AP_ERR_MODIFIED:
-		return "KRB_AP_ERR_MODIFIED"
-	case errorcode.KRB_AP_ERR_BADORDER:
-		return "KRB_AP_ERR_BADORDER"
-	case errorcode.KRB_AP_ERR_BADKEYVER:
-		return "KRB_AP_ERR_BADKEYVER"
-	case errorcode.KRB_AP_ERR_NOKEY:
-		return "KRB_AP_ERR_NOKEY"
-	case errorcode.KRB_AP_ERR_MUT_FAIL:
-		return "KRB_AP_ERR_MUT_FAIL"
-	case errorcode.KRB_AP_ERR_BADDIRECTION:
-		return "KRB_AP_ERR_BADDIRECTION"
-	case errorcode.KRB_AP_ERR_METHOD:
-		return "KRB_AP_ERR_METHOD"
-	case errorcode.KRB_AP_ERR_BADSEQ:
-		return "KRB_AP_ERR_BADSEQ"
-	case errorcode.KRB_AP_ERR_INAPP_CKSUM:
-		return "KRB_AP_ERR_INAPP_CKSUM"
-	case errorcode.KRB_AP_PATH_NOT_ACCEPTED:
-		return "KRB_AP_PATH_NOT_ACCEPTED"
-	case errorcode.KRB_ERR_RESPONSE_TOO_BIG:
-		return "KRB_ERR_RESPONSE_TOO_BIG"
-	case errorcode.KRB_ERR_GENERIC:
-		return "KRB_ERR_GENERIC"
-	case errorcode.KRB_ERR_FIELD_TOOLONG:
-		return "KRB_ERR_FIELD_TOOLONG"
-	default:
-		return ""
-	}
+//nolint:gochecknoglobals // Immutable RFC 4120 KRB5 error-code lookup table.
+var krbErrorReasons = map[int32]string{
+	errorcode.KDC_ERR_NAME_EXP:             "KDC_ERR_NAME_EXP",
+	errorcode.KDC_ERR_SERVICE_EXP:          "KDC_ERR_SERVICE_EXP",
+	errorcode.KDC_ERR_BAD_PVNO:             "KDC_ERR_BAD_PVNO",
+	errorcode.KDC_ERR_C_OLD_MAST_KVNO:      "KDC_ERR_C_OLD_MAST_KVNO",
+	errorcode.KDC_ERR_S_OLD_MAST_KVNO:      "KDC_ERR_S_OLD_MAST_KVNO",
+	errorcode.KDC_ERR_C_PRINCIPAL_UNKNOWN:  "KDC_ERR_C_PRINCIPAL_UNKNOWN",
+	errorcode.KDC_ERR_S_PRINCIPAL_UNKNOWN:  "KDC_ERR_S_PRINCIPAL_UNKNOWN",
+	errorcode.KDC_ERR_PRINCIPAL_NOT_UNIQUE: "KDC_ERR_PRINCIPAL_NOT_UNIQUE",
+	errorcode.KDC_ERR_NULL_KEY:             "KDC_ERR_NULL_KEY",
+	errorcode.KDC_ERR_CANNOT_POSTDATE:      "KDC_ERR_CANNOT_POSTDATE",
+	errorcode.KDC_ERR_NEVER_VALID:          "KDC_ERR_NEVER_VALID",
+	errorcode.KDC_ERR_POLICY:               "KDC_ERR_POLICY",
+	errorcode.KDC_ERR_BADOPTION:            "KDC_ERR_BADOPTION",
+	errorcode.KDC_ERR_ETYPE_NOSUPP:         "KDC_ERR_ETYPE_NOSUPP",
+	errorcode.KDC_ERR_SUMTYPE_NOSUPP:       "KDC_ERR_SUMTYPE_NOSUPP",
+	errorcode.KDC_ERR_PADATA_TYPE_NOSUPP:   "KDC_ERR_PADATA_TYPE_NOSUPP",
+	errorcode.KDC_ERR_TRTYPE_NOSUPP:        "KDC_ERR_TRTYPE_NOSUPP",
+	errorcode.KDC_ERR_CLIENT_REVOKED:       "KDC_ERR_CLIENT_REVOKED",
+	errorcode.KDC_ERR_SERVICE_REVOKED:      "KDC_ERR_SERVICE_REVOKED",
+	errorcode.KDC_ERR_TGT_REVOKED:          "KDC_ERR_TGT_REVOKED",
+	errorcode.KDC_ERR_CLIENT_NOTYET:        "KDC_ERR_CLIENT_NOTYET",
+	errorcode.KDC_ERR_SERVICE_NOTYET:       "KDC_ERR_SERVICE_NOTYET",
+	errorcode.KDC_ERR_KEY_EXPIRED:          "KDC_ERR_KEY_EXPIRED",
+	errorcode.KDC_ERR_PREAUTH_FAILED:       "KDC_ERR_PREAUTH_FAILED",
+	errorcode.KDC_ERR_PREAUTH_REQUIRED:     "KDC_ERR_PREAUTH_REQUIRED",
+	errorcode.KDC_ERR_SERVER_NOMATCH:       "KDC_ERR_SERVER_NOMATCH",
+	errorcode.KDC_ERR_MUST_USE_USER2USER:   "KDC_ERR_MUST_USE_USER2USER",
+	errorcode.KDC_ERR_PATH_NOT_ACCEPTED:    "KDC_ERR_PATH_NOT_ACCEPTED",
+	errorcode.KDC_ERR_SVC_UNAVAILABLE:      "KDC_ERR_SVC_UNAVAILABLE",
+	errorcode.KDC_ERR_WRONG_REALM:          "KDC_ERR_WRONG_REALM",
+	errorcode.KRB_AP_ERR_BAD_INTEGRITY:     "KRB_AP_ERR_BAD_INTEGRITY",
+	errorcode.KRB_AP_ERR_TKT_EXPIRED:       "KRB_AP_ERR_TKT_EXPIRED",
+	errorcode.KRB_AP_ERR_TKT_NYV:           "KRB_AP_ERR_TKT_NYV",
+	errorcode.KRB_AP_ERR_REPEAT:            "KRB_AP_ERR_REPEAT",
+	errorcode.KRB_AP_ERR_NOT_US:            "KRB_AP_ERR_NOT_US",
+	errorcode.KRB_AP_ERR_BADMATCH:          "KRB_AP_ERR_BADMATCH",
+	errorcode.KRB_AP_ERR_SKEW:              "KRB_AP_ERR_SKEW",
+	errorcode.KRB_AP_ERR_BADADDR:           "KRB_AP_ERR_BADADDR",
+	errorcode.KRB_AP_ERR_BADVERSION:        "KRB_AP_ERR_BADVERSION",
+	errorcode.KRB_AP_ERR_MSG_TYPE:          "KRB_AP_ERR_MSG_TYPE",
+	errorcode.KRB_AP_ERR_MODIFIED:          "KRB_AP_ERR_MODIFIED",
+	errorcode.KRB_AP_ERR_BADORDER:          "KRB_AP_ERR_BADORDER",
+	errorcode.KRB_AP_ERR_BADKEYVER:         "KRB_AP_ERR_BADKEYVER",
+	errorcode.KRB_AP_ERR_NOKEY:             "KRB_AP_ERR_NOKEY",
+	errorcode.KRB_AP_ERR_MUT_FAIL:          "KRB_AP_ERR_MUT_FAIL",
+	errorcode.KRB_AP_ERR_BADDIRECTION:      "KRB_AP_ERR_BADDIRECTION",
+	errorcode.KRB_AP_ERR_METHOD:            "KRB_AP_ERR_METHOD",
+	errorcode.KRB_AP_ERR_BADSEQ:            "KRB_AP_ERR_BADSEQ",
+	errorcode.KRB_AP_ERR_INAPP_CKSUM:       "KRB_AP_ERR_INAPP_CKSUM",
+	errorcode.KRB_AP_PATH_NOT_ACCEPTED:     "KRB_AP_PATH_NOT_ACCEPTED",
+	errorcode.KRB_ERR_RESPONSE_TOO_BIG:     "KRB_ERR_RESPONSE_TOO_BIG",
+	errorcode.KRB_ERR_GENERIC:              "KRB_ERR_GENERIC",
+	errorcode.KRB_ERR_FIELD_TOOLONG:        "KRB_ERR_FIELD_TOOLONG",
 }
 
 // ReplyReason extracts a redacted KRB5 error code name when data is a KRB-ERROR reply.

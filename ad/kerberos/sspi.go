@@ -206,6 +206,22 @@ func (c *nativeContext) DeleteSecContext() error {
 	return err //nolint:wrapcheck // Preserve the native cleanup error recorded by the reference.
 }
 
+func nativeChannelBindings(request string, state *tls.ConnectionState) ([]byte, bool, error) {
+	if state == nil {
+		return nil, false, nil
+	}
+	const hostSPNComponents = 2
+	parts := strings.Split(request, "/")
+	if len(parts) != hostSPNComponents {
+		return nil, false, errors.New("SSPI TLS channel binding requires a host service principal")
+	}
+	bindings, err := sspi.ChannelBindings(state, parts[1])
+	if err != nil {
+		return nil, false, err //nolint:wrapcheck // Preserve the channel-binding validation error.
+	}
+	return bindings, true, nil
+}
+
 //nolint:ireturn // Match the opaque public security-context boundary.
 func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, state *tls.ConnectionState) (_ SecurityContext, resultErr error) {
 	ctx, observed := lease.owner.options.Hooks.StartOSOperation(ctx, "security_context")
@@ -221,19 +237,11 @@ func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, s
 	if hasRealm && !strings.EqualFold(supplied, identity.Realm) {
 		return nil, errors.New("SSPI service realm differs from the credential realm")
 	}
-	var bindings []byte
-	if state != nil {
-		const hostSPNComponents = 2
-		parts := strings.Split(request, "/")
-		if len(parts) != hostSPNComponents {
-			return nil, errors.New("SSPI TLS channel binding requires a host service principal")
-		}
-		bindings, err = sspi.ChannelBindings(state, parts[1])
-		if err != nil {
-			return nil, err //nolint:wrapcheck // Preserve the channel-binding validation error.
-		}
-		defer clear(bindings)
+	bindings, _, err := nativeChannelBindings(request, state)
+	if err != nil {
+		return nil, err
 	}
+	defer clear(bindings)
 	ref, err := lease.owner.reserveNative(true)
 	if err != nil {
 		return nil, err

@@ -348,12 +348,16 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 	if err := client.connect(ctx); err != nil {
 		return result, err
 	}
+	return client.executeMutation(ctx, prepared, started)
+}
+
+func (client *Client) executeMutation(ctx context.Context, prepared preparedMutation, started time.Time) (MutationResult, error) {
 	client.mutation.Begin(prepared.request, prepared.response, prepared.controls)
 	stop := conn.CloseOnCancel(ctx, client.raw)
 	client.session.SetTimeout(0)
 	event := client.exchangeEvent(prepared.name)
 	work, trace := client.options.Hooks.StartAttempt(ctx, observe.ExchangeTrace, event)
-	resultErr = prepared.run(client.session)
+	resultErr := prepared.run(client.session)
 	stop()
 	if client.readError != nil {
 		if recorded := client.readError.Load(); recorded != nil {
@@ -372,7 +376,7 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 	if errors.Is(resultErr, ErrMutationReferral) {
 		resultErr = errors.Join(resultErr, ErrReferralRejected)
 	}
-	result, resultErr = client.mutationOutcome(sent, replied, code, resultErr)
+	result, resultErr := client.mutationOutcome(sent, replied, code, resultErr)
 	observedErr := transport.ObserveError(resultErr)
 	trace(event.Address, replied, observedErr)
 	client.options.Hooks.Exchanged(ctx, event, started, observedErr)

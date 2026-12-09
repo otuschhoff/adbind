@@ -174,6 +174,19 @@ func (racer *RaceClient) admitRead() error {
 	return nil
 }
 
+func (racer *RaceClient) releaseReadSlot() {
+	racer.mu.Lock()
+	racer.active--
+	close(racer.changed)
+	racer.changed = make(chan struct{})
+	racer.mu.Unlock()
+	racer.parent.mu.Lock()
+	racer.parent.active--
+	close(racer.parent.changed)
+	racer.parent.changed = make(chan struct{})
+	racer.parent.mu.Unlock()
+}
+
 func (racer *RaceClient) begin(ctx context.Context) (context.Context, func(error) error, error) {
 	if ctx == nil {
 		return nil, nil, errors.New("AD racing operation context is nil")
@@ -210,20 +223,11 @@ func (racer *RaceClient) begin(ctx context.Context) (context.Context, func(error
 			err = errors.Join(err, callerErr, context.Cause(ctx))
 		}
 		cancel()
-		racer.mu.Lock()
-		racer.active--
-		close(racer.changed)
-		racer.changed = make(chan struct{})
-		racer.mu.Unlock()
-		racer.parent.mu.Lock()
-		racer.parent.active--
-		close(racer.parent.changed)
-		racer.parent.changed = make(chan struct{})
-		racer.parent.mu.Unlock()
+		racer.releaseReadSlot()
 		return err
 	}
 	var err error
-	auth, err = racer.parent.acquireAuthentication(work)
+	auth, _, err = racer.parent.acquireAuthentication(work)
 	if err == nil && auth != nil {
 		err = racer.parent.acceptAuthentication(auth)
 	}

@@ -74,7 +74,7 @@ func read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 	if host {
 		profile, nameAttribute, validate = hostProfile(), "dNSHostName", ValidateHosts
 	}
-	records, err := directoryquery.Read(ctx, appLogger, session, base, profile, func(entry *ldap.Entry) (*Record, error) {
+	records, err := directoryquery.Read(ctx, appLogger, session, base, profile, func(entry *ldap.Entry) (projectedRecord, error) {
 		return projectRecord(entry, nameAttribute, host, validate)
 	})
 	if err != nil {
@@ -82,23 +82,28 @@ func read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 	}
 	result := make([]Record, 0, len(records))
 	for _, record := range records {
-		if record != nil {
-			result = append(result, *record)
+		if record.include {
+			result = append(result, record.record)
 		}
 	}
 	return validate(result)
 }
 
-func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate func([]Record) ([]Record, error)) (*Record, error) {
+type projectedRecord struct {
+	record  Record
+	include bool
+}
+
+func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate func([]Record) ([]Record, error)) (projectedRecord, error) {
 	// AD computer derives from user; never expose its keys as user keys.
 	if !host && slices.ContainsFunc(entry.GetEqualFoldAttributeValues(schema.AttrObjectClass), func(class string) bool {
 		return strings.EqualFold(class, "computer")
 	}) {
-		return nil, nil
+		return projectedRecord{}, nil
 	}
 	name, err := ldapattr.SingleAttribute(entry, nameAttribute)
 	if err != nil {
-		return nil, fmt.Errorf("read SSH key entry name: %w", err)
+		return projectedRecord{}, fmt.Errorf("read SSH key entry name: %w", err)
 	}
 	item := Record{Name: name}
 	if host {
@@ -106,18 +111,18 @@ func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate 
 	}
 	values := entry.GetEqualFoldAttributeValues("sshPublicKey")
 	if len(values) > MaxKeys {
-		return nil, ErrTooLarge
+		return projectedRecord{}, ErrTooLarge
 	}
 	for _, value := range values {
 		key, parseErr := Parse(value)
 		if parseErr != nil {
-			return nil, parseErr
+			return projectedRecord{}, parseErr
 		}
 		item.Keys = append(item.Keys, key)
 	}
 	valid, err := validate([]Record{item})
 	if err != nil {
-		return nil, err
+		return projectedRecord{}, err
 	}
-	return &valid[0], nil
+	return projectedRecord{record: valid[0], include: true}, nil
 }

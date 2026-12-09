@@ -19,15 +19,15 @@ type pagePin struct {
 	timer  *time.Timer
 }
 
-func (c *connection) takePage(q *Query) (*pagePin, error) {
+func (c *connection) takePage(q *Query) (*pagePin, bool, error) {
 	if q.Page == nil || len(q.Page.Cookie) == 0 {
 		if q.Page != nil && q.Page.Size == 0 {
-			return nil, denied(2, "paging abandonment requires an owning cookie")
+			return nil, false, denied(2, "paging abandonment requires an owning cookie")
 		}
-		return nil, nil
+		return nil, false, nil
 	}
 	if len(q.Page.Cookie) != 32 {
-		return nil, denied(53, "paging cookie is not owned by this connection")
+		return nil, false, denied(53, "paging cookie is not owned by this connection")
 	}
 	var token [32]byte
 	copy(token[:], q.Page.Cookie)
@@ -35,7 +35,7 @@ func (c *connection) takePage(q *Query) (*pagePin, error) {
 	pin := c.pages[token]
 	if pin == nil || pin.key != queryKey(*q) {
 		c.mu.Unlock()
-		return nil, denied(53, "paging cookie is expired, replayed or belongs to another query")
+		return nil, false, denied(53, "paging cookie is expired, replayed or belongs to another query")
 	}
 	delete(c.pages, token)
 	pin.timer.Stop()
@@ -43,15 +43,15 @@ func (c *connection) takePage(q *Query) (*pagePin, error) {
 	c.work.Release(pageCredit)
 	if !pin.result.lease.Current() {
 		pin.result.close()
-		return nil, denied(52, "paging owner is no longer available")
+		return nil, false, denied(52, "paging owner is no longer available")
 	}
 	page, ok := ldap.FindControl(pin.result.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
 	if !ok || page == nil {
 		pin.result.close()
-		return nil, denied(12, "upstream did not return bounded paging state")
+		return nil, false, denied(12, "upstream did not return bounded paging state")
 	}
 	q.Page.Cookie = append([]byte(nil), page.Cookie...)
-	return pin, nil
+	return pin, true, nil
 }
 
 func (c *connection) pinPageLocked(q Query, read *readResult, total int) ([]byte, error) {

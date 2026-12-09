@@ -542,11 +542,11 @@ func resolveAliasMemberFilter(ctx context.Context, base string, members []string
 			continue
 		}
 		seenSID[sid] = true
-		entry, err := resolveAliasMember(base, sid, search)
+		entry, found, err := resolveAliasMember(base, sid, search)
 		if err != nil {
 			return nil, "", err
 		}
-		if entry == nil {
+		if !found || entry == nil {
 			continue
 		}
 		dn, _ := ldap.ParseDN(entry.DN)
@@ -560,23 +560,23 @@ func resolveAliasMemberFilter(ctx context.Context, base string, members []string
 	return dns, filter, nil
 }
 
-func resolveAliasMember(base, sid string, search nativeMembershipSearch) (*ldap.Entry, error) {
+func resolveAliasMember(base, sid string, search nativeMembershipSearch) (*ldap.Entry, bool, error) {
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2,
 		nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")", []string{schema.AttrObjectSID, attrObjectClass}, nil))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if result != nil && len(result.Entries) == 0 && len(result.Referrals) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 	entry, actualSID, err := membershipEntry(result, "", base)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if actualSID != sid {
-		return nil, membershipFailure("alias member SID")
+		return nil, false, membershipFailure("alias member SID")
 	}
-	return entry, nil
+	return entry, true, nil
 }
 
 type nativeAliasWalk struct {

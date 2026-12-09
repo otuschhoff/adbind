@@ -308,13 +308,28 @@ func (c *Collector) StartPeriodicDCStatsLoggerWithInterval(interval time.Duratio
 func (c *Collector) logDCStatsSnapshot() {
 	observedDCs := &c.dcs
 	observedDCs.mu.Lock()
+	defer observedDCs.mu.Unlock()
 	if len(observedDCs.totals) == 0 {
-		observedDCs.mu.Unlock()
 		return
 	}
 
-	keys := make([]dcOpKey, 0, len(observedDCs.totals))
-	for k := range observedDCs.totals {
+	keys := sortedDCStatsKeys(observedDCs.totals)
+	logger := c.logger
+	logger.Infof("[DC-STATS] cumulative averages")
+	logger.Infof("%s", dcStatsHeaderLine("all"))
+	for _, key := range keys {
+		agg := observedDCs.totals[key]
+		logger.Infof("%s", dcStatsDataLine(
+			"all", key.DC, key.Category, key.Method, key.Op,
+			agg.Count, agg.Errors, formatDCAvgDurationMs(agg.TotalNS, agg.Count),
+		))
+	}
+	c.logDCStatsDeltaLocked(keys, observedDCs)
+}
+
+func sortedDCStatsKeys(totals map[dcOpKey]dcOpAggregate) []dcOpKey {
+	keys := make([]dcOpKey, 0, len(totals))
+	for k := range totals {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -329,24 +344,11 @@ func (c *Collector) logDCStatsSnapshot() {
 		}
 		return keys[i].Op < keys[j].Op
 	})
+	return keys
+}
 
+func (c *Collector) logDCStatsDeltaLocked(keys []dcOpKey, observedDCs *dcObservations) {
 	logger := c.logger
-	logger.Infof("[DC-STATS] cumulative averages")
-	logger.Infof("%s", dcStatsHeaderLine("all"))
-	for _, key := range keys {
-		agg := observedDCs.totals[key]
-		logger.Infof("%s", dcStatsDataLine(
-			"all",
-			key.DC,
-			key.Category,
-			key.Method,
-			key.Op,
-			agg.Count,
-			agg.Errors,
-			formatDCAvgDurationMs(agg.TotalNS, agg.Count),
-		))
-	}
-
 	logger.Infof("[DC-STATS] interval averages (since last print)")
 	logger.Infof("%s", dcStatsHeaderLine("delta"))
 	for _, key := range keys {
@@ -356,27 +358,17 @@ func (c *Collector) logDCStatsSnapshot() {
 		if deltaCount == 0 {
 			continue
 		}
-		deltaErrors := cur.Errors - prev.Errors
-		deltaNS := cur.TotalNS - prev.TotalNS
 		logger.Infof("%s", dcStatsDataLine(
-			"delta",
-			key.DC,
-			key.Category,
-			key.Method,
-			key.Op,
-			deltaCount,
-			deltaErrors,
-			formatDCAvgDurationMs(deltaNS, deltaCount),
+			"delta", key.DC, key.Category, key.Method, key.Op,
+			deltaCount, cur.Errors-prev.Errors, formatDCAvgDurationMs(cur.TotalNS-prev.TotalNS, deltaCount),
 		))
 		observedDCs.last[key] = cur
 	}
-
 	for key, cur := range observedDCs.totals {
 		if _, ok := observedDCs.last[key]; !ok {
 			observedDCs.last[key] = cur
 		}
 	}
-	observedDCs.mu.Unlock()
 }
 
 func dcStatsHeaderLine(kind string) string {

@@ -224,6 +224,11 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if !capacity {
 		return ErrCapacity
 	}
+	commitFailed, err = manager.prepareAndPublishReload(ctx, source, snapshot)
+	return err
+}
+
+func (manager *Manager) prepareAndPublishReload(ctx context.Context, source Source, snapshot Snapshot) (_ bool, err error) {
 	candidate, err := manager.prepare(ctx, snapshot.Config.Snapshot())
 	owned := true
 	defer func() {
@@ -232,16 +237,15 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		}
 	}()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if validationErr := manager.checkPreparedCandidate(snapshot.Config, candidate); validationErr != nil {
-		return validationErr
+		return false, validationErr
 	}
 	if verifyErr := verifyReloadSnapshot(ctx, source, snapshot); verifyErr != nil {
-		return verifyErr
+		return false, verifyErr
 	}
-	commitFailed, err = manager.publishReload(ctx, snapshot, candidate, &owned)
-	return err
+	return manager.publishReload(ctx, snapshot, candidate, &owned)
 }
 
 func verifyReloadSnapshot(ctx context.Context, source Source, snapshot Snapshot) error {

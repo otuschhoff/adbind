@@ -117,7 +117,7 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	if err != nil {
 		return nil, nil, err
 	}
-	verifiedTLS, err := dialProtection(endpoint, trust, bind, machine)
+	verifiedTLS, _, err := dialProtection(endpoint, trust, bind, machine)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -153,30 +153,30 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	return conn, raw, nil
 }
 
-func dialProtection(endpoint *url.URL, trust *tls.Config, bind *SealedBind, machine *MachineBind) (*tls.Config, error) {
+func dialProtection(endpoint *url.URL, trust *tls.Config, bind *SealedBind, machine *MachineBind) (*tls.Config, bool, error) {
 	host := endpoint.Hostname()
 	if bind != nil {
 		index := strings.LastIndexByte(bind.SPN, '@')
 		if index < 0 || index == len(bind.SPN)-1 || !strings.EqualFold(bind.SPN[:index], "ldap/"+strings.TrimSuffix(host, ".")) {
-			return nil, &ProtectionError{Host: host, Err: errors.New("sealed LDAP SPN must identify the connected DC and target realm")}
+			return nil, false, &ProtectionError{Host: host, Err: errors.New("sealed LDAP SPN must identify the connected DC and target realm")}
 		}
 	}
 	if machine != nil {
 		if err := validateMachineSPN(machine.SPN, host); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	useTLS := bind == nil && (machine == nil || machine.Protection == protectionTLS)
 	if !useTLS {
 		if endpoint.Scheme != schemeLDAP {
-			return nil, &ProtectionError{Host: host, Err: errors.New("GSS-only LDAP requires ldap://; select tls for ldaps://")}
+			return nil, false, &ProtectionError{Host: host, Err: errors.New("GSS-only LDAP requires ldap://; select tls for ldaps://")}
 		}
-		return nil, nil
+		return nil, false, nil
 	}
 	if err := validateDialTrust(host, trust); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return trust, nil
+	return trust, true, nil
 }
 
 // EndpointAddress returns the socket address for a validated LDAP URL.

@@ -251,15 +251,36 @@ func (d *Domain) updateState(state State, apply func() bool) {
 	d.stateAt = now
 	snap := StateSnapshot{Domain: d.dnsDomain, State: nextState, At: now, Generation: d.stateGeneration}
 
-	stateHooks := make([]func(StateSnapshot), 0)
+	stateHooks := make([]func(StateSnapshot), 0, len(d.stateHooks[nextState]))
 	for _, hook := range d.stateHooks[nextState] {
 		stateHooks = append(stateHooks, hook)
 	}
+	targetNotifs, waiters := d.collectTargetNotificationsLocked(prevTarget, nextState, now)
+	waiters = d.collectStoppedWaitersLocked(waiters)
+	d.stateMu.Unlock()
 
-	targetCalls := make([]TargetSnapshot, 0)
-	targetFns := make([]func(TargetSnapshot), 0)
-	waiters := make([]chan struct{}, 0)
-	seenTargets := make(map[Target]struct{})
+	for _, hook := range stateHooks {
+		callback := hook
+		d.dispatchHook(snap.Generation, nextState == StateStopped, func() { callback(snap) })
+	}
+	for _, notif := range targetNotifs {
+		n := notif
+		d.dispatchHook(n.snap.Generation, false, func() { n.fn(n.snap) })
+	}
+	for _, ch := range waiters {
+		close(ch)
+	}
+}
+
+type targetNotification struct {
+	fn   func(TargetSnapshot)
+	snap TargetSnapshot
+}
+
+func (d *Domain) collectTargetNotificationsLocked(prevTarget map[Target]bool, nextState State, now time.Time) ([]targetNotification, []chan struct{}) {
+	var targetNotifs []targetNotification
+	var waiters []chan struct{}
+	seenTargets := make(map[Target]struct{}, len(d.targetHooks)+len(d.targetWaiters))
 	for target := range d.targetHooks {
 		seenTargets[target] = struct{}{}
 	}
@@ -271,27 +292,15 @@ func (d *Domain) updateState(state State, apply func() bool) {
 			continue
 		}
 		for _, hook := range d.targetHooks[target] {
-			targetFns = append(targetFns, hook)
-			targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: nextState, At: now, Generation: d.stateGeneration})
+			targetNotifs = append(targetNotifs, targetNotification{
+				fn:   hook,
+				snap: TargetSnapshot{Domain: d.dnsDomain, Target: target, State: nextState, At: now, Generation: d.stateGeneration},
+			})
 		}
 		waiters = append(waiters, d.targetWaiters[target]...)
 		delete(d.targetWaiters, target)
 	}
-	waiters = d.collectStoppedWaitersLocked(waiters)
-	d.stateMu.Unlock()
-
-	for _, hook := range stateHooks {
-		callback := hook
-		d.dispatchHook(snap.Generation, nextState == StateStopped, func() { callback(snap) })
-	}
-	for i, hook := range targetFns {
-		snap := targetCalls[i]
-		callback := hook
-		d.dispatchHook(snap.Generation, false, func() { callback(snap) })
-	}
-	for _, ch := range waiters {
-		close(ch)
-	}
+	return targetNotifs, waiters
 }
 
 func (d *Domain) collectStoppedWaitersLocked(waiters []chan struct{}) []chan struct{} {

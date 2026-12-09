@@ -323,8 +323,8 @@ func (client *Client) prepareOperation(work context.Context, cancel context.Canc
 	if endpoint, ok := client.PinnedEndpoint(); ok {
 		work = context.WithValue(work, endpointKey{}, endpoint)
 	}
-	auth, err := client.acquireAuthentication(work)
-	if err == nil && auth != nil {
+	auth, hasAuth, err := client.acquireAuthentication(work)
+	if err == nil && hasAuth && auth != nil {
 		err = client.acceptAuthentication(auth)
 	}
 	if err != nil {

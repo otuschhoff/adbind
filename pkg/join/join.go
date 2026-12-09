@@ -148,14 +148,8 @@ func runJoinOperation(ctx context.Context, appLogger *logging.Logger, opts Optio
 		return nil, err
 	}
 	if existing != nil {
-		currentCandidate, stageErr := stageCurrentMachineKeytab(resolved.KeytabPath)
-		if stageErr != nil {
-			return nil, stageErr
-		}
-		defer removeCandidate(currentCandidate, &resultErr)
-		identity, proofErr := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
-		if recordErr := recordJoinAccountProof(tx, resolved, existing, identity, proofErr); recordErr != nil {
-			return nil, recordErr
+		if proofErr := verifyExistingJoinAccount(ctx, tx, resolved, dependencies, ldapURL, ldapHost, baseDN, existing, &resultErr); proofErr != nil {
+			return nil, proofErr
 		}
 	}
 	if stageErr := stageProvisionalJoinArtifacts(tx, resolved, dependencies); stageErr != nil {
@@ -167,6 +161,24 @@ func runJoinOperation(ctx context.Context, appLogger *logging.Logger, opts Optio
 	}
 	target := joinTarget{ldapURL: ldapURL, ldapHost: ldapHost, baseDN: baseDN, netbiosName: netbiosName, computerDN: computerDN}
 	return verifyAndPublishJoin(directory, resolved, dependencies, target, kvno, identityPath, opts.Verbose)
+}
+
+func verifyExistingJoinAccount(
+	ctx context.Context,
+	tx *joinTransaction,
+	resolved *resolvedOptions,
+	dependencies joinOperationDependencies,
+	ldapURL, ldapHost, baseDN string,
+	existing *ldap.Entry,
+	resultErr *error,
+) error {
+	currentCandidate, stageErr := stageCurrentMachineKeytab(resolved.KeytabPath)
+	if stageErr != nil {
+		return stageErr
+	}
+	defer removeCandidate(currentCandidate, resultErr)
+	identity, proofErr := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
+	return recordJoinAccountProof(tx, resolved, existing, identity, proofErr)
 }
 
 type joinTarget struct {
@@ -273,7 +285,7 @@ func lookupJoinAccount(directory operationDirectory, resolved *resolvedOptions, 
 	}
 	verbosef(verbose, "domain metadata baseDN=%s netbios=%s", baseDN, netbiosName)
 
-	existing, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
+	existing, _, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -385,11 +397,11 @@ func verifyJoinCandidate(directory operationDirectory, resolved *resolvedOptions
 	if err != nil {
 		return keytabutil.JoinIdentity{}, fmt.Errorf("AD password updated, active artifacts not published; protected candidate identity verification failed: %w", err)
 	}
-	adminIdentity, err := findExistingComputer(directory, target.baseDN, resolved.ComputerAccount)
+	adminIdentity, found, err := findExistingComputer(directory, target.baseDN, resolved.ComputerAccount)
 	if err != nil {
 		return keytabutil.JoinIdentity{}, err
 	}
-	if adminIdentity == nil || !sameDistinguishedName(adminIdentity.DN, target.computerDN) {
+	if !found || adminIdentity == nil || !sameDistinguishedName(adminIdentity.DN, target.computerDN) {
 		return keytabutil.JoinIdentity{}, errors.New("computer object changed during join; refuse publication")
 	}
 	if sameComputerIdentityErr := sameComputerIdentity(adminIdentity, identity); sameComputerIdentityErr != nil {
@@ -492,23 +504,31 @@ func resolveComputerPassword(password string) (string, error) {
 	return generateMachinePassword(rand.Reader, generatedMachinePasswordLength)
 }
 
+func resolveJoinHostIdentity(opts Options, readHostname func() (string, error)) (string, string, error) {
+	hostname, err := readHostname()
+	if err != nil {
+		return "", "", fmt.Errorf("read hostname: %w", err)
+	}
+	hostname = strings.TrimSuffix(hostname, ".")
+	if hostname == "" {
+		return "", "", errors.New("system hostname is empty")
+	}
+	if hostnameErr := validateHostname(hostname); hostnameErr != nil {
+		return "", "", hostnameErr
+	}
+	computerShort, err := resolveComputerName(hostname, opts.ComputerName)
+	if err != nil {
+		return "", "", err
+	}
+	return hostname, computerShort, nil
+}
+
 func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts Options, readHostname func() (string, error)) (*resolvedOptions, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("resolve join options: %w", ctxErr)
 	}
 	domain := domainname.Normalize(opts.Domain)
-	hostname, err := readHostname()
-	if err != nil {
-		return nil, fmt.Errorf("read hostname: %w", err)
-	}
-	hostname = strings.TrimSuffix(hostname, ".")
-	if hostname == "" {
-		return nil, errors.New("system hostname is empty")
-	}
-	if hostnameErr := validateHostname(hostname); hostnameErr != nil {
-		return nil, hostnameErr
-	}
-	computerShort, err := resolveComputerName(hostname, opts.ComputerName)
+	hostname, computerShort, err := resolveJoinHostIdentity(opts, readHostname)
 	if err != nil {
 		return nil, err
 	}
@@ -731,7 +751,7 @@ func discoverDomainMetadata(conn interface {
 }
 
 func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolvedOptions, netbiosName string) (string, error) {
-	entry, err := findExistingComputer(conn, baseDN, opts.ComputerAccount)
+	entry, _, err := findExistingComputer(conn, baseDN, opts.ComputerAccount)
 	if err != nil {
 		return "", err
 	}
@@ -830,7 +850,7 @@ func createComputerAccount(conn computerDirectory, opts *resolvedOptions, baseDN
 		return nil, fmt.Errorf("create computer account %s: %w", computerDN, err)
 	}
 	verbosef(opts.Verbose, "phase 1 complete: computer account created")
-	entry, err := findExistingComputer(conn, baseDN, opts.ComputerAccount)
+	entry, _, err := findExistingComputer(conn, baseDN, opts.ComputerAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -931,7 +951,7 @@ func verbosef(enabled bool, format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "[adctl join] "+format+"\n", args...)
 }
 
-func findExistingComputer(conn computerDirectory, baseDN string, computerAccount string) (*ldap.Entry, error) {
+func findExistingComputer(conn computerDirectory, baseDN string, computerAccount string) (*ldap.Entry, bool, error) {
 	searchReq := ldap.NewSearchRequest(
 		baseDN,
 		ldap.ScopeWholeSubtree,
@@ -945,21 +965,21 @@ func findExistingComputer(conn computerDirectory, baseDN string, computerAccount
 	)
 	result, err := conn.Search(searchReq)
 	if err != nil {
-		return nil, fmt.Errorf("search computer account %s: %w", computerAccount, err)
+		return nil, false, fmt.Errorf("search computer account %s: %w", computerAccount, err)
 	}
 	if result == nil {
-		return nil, errors.New("computer lookup returned no complete LDAP result")
+		return nil, false, errors.New("computer lookup returned no complete LDAP result")
 	}
 	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
 		if len(result.Entries) == 0 && len(result.Referrals) == 0 {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, errors.New("computer account lookup is ambiguous or referred; refuse modification")
+		return nil, false, errors.New("computer account lookup is ambiguous or referred; refuse modification")
 	}
 	if err := validateComputerObject(result.Entries[0], computerAccount); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return result.Entries[0], nil
+	return result.Entries[0], true, nil
 }
 
 func setComputerPassword(conn computerDirectory, computerDN string, password string) error {

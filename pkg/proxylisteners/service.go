@@ -142,7 +142,7 @@ func prepareLDAP(appLogger *logging.Logger, cfg *config.Config, listener config.
 	if !listener.Enabled {
 		return nil, nil, nil
 	}
-	backend, err := prepareLDAPBackend(appLogger, cfg, forwarders.LDAPDomain)
+	backend, _, err := prepareLDAPBackend(appLogger, cfg, forwarders.LDAPDomain)
 	if err != nil {
 		return nil, backend, err
 	}
@@ -153,19 +153,19 @@ func prepareLDAP(appLogger *logging.Logger, cfg *config.Config, listener config.
 	return server, backend, nil
 }
 
-func prepareLDAPBackend(appLogger *logging.Logger, cfg *config.Config, account *domain.Domain) (*ldapproxy.Backend, error) {
+func prepareLDAPBackend(appLogger *logging.Logger, cfg *config.Config, account *domain.Domain) (*ldapproxy.Backend, bool, error) {
 	if account == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	policy, err := cfg.CacheLimits.LDAPPolicy()
 	if err != nil {
-		return nil, fmt.Errorf("resolve LDAP listener cache policy: %w", err)
+		return nil, false, fmt.Errorf("resolve LDAP listener cache policy: %w", err)
 	}
 	backend, err := ldapproxy.NewBackendWithCachePolicy(appLogger, account, policy)
 	if err != nil {
-		return backend, fmt.Errorf("initialize LDAP listener backend: %w", err)
+		return backend, false, fmt.Errorf("initialize LDAP listener backend: %w", err)
 	}
-	return backend, nil
+	return backend, true, nil
 }
 
 func proxyEndpoints(dnsListener, kerberos, ldap config.EffectiveListener) ([]listeners.Endpoint, []netip.AddrPort, error) {

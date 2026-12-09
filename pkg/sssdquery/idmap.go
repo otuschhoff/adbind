@@ -50,6 +50,10 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 	if err != nil {
 		return nil, fmt.Errorf("resolve SSSD ID mapping: %w", err)
 	}
+	return encodeIDMapResponse(query, account, id, original)
+}
+
+func encodeIDMapResponse(query lookup, account identityquery.Account, id identityquery.UnixID, original identityquery.OriginalIdentity) ([]byte, error) {
 	var e encoder
 	e.word(1)
 	e.word(0)

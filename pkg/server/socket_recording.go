@@ -18,22 +18,22 @@ type socketConversationRecorder struct {
 	started time.Time
 }
 
-func newSocketConversationRecorder(dir string, conn net.Conn, records *logging.RecordRegistry) (*socketConversationRecorder, error) {
+func newSocketConversationRecorder(dir string, conn net.Conn, records *logging.RecordRegistry) (*socketConversationRecorder, bool, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	f, err := records.NewPrivateRecord(dir, "conversation")
 	if err != nil {
-		return nil, fmt.Errorf("open socket conversation recording: %w", err)
+		return nil, false, fmt.Errorf("open socket conversation recording: %w", err)
 	}
 	rec := &socketConversationRecorder{file: f, started: time.Now().UTC()}
 	if err := rec.writeHeader(conn); err != nil {
 		if closeErr := f.Close(); closeErr != nil {
-			return nil, errors.Join(err, fmt.Errorf("close incomplete conversation recording: %w", closeErr))
+			return nil, false, errors.Join(err, fmt.Errorf("close incomplete conversation recording: %w", closeErr))
 		}
-		return nil, err
+		return nil, false, err
 	}
-	return rec, nil
+	return rec, true, nil
 }
 
 func (r *socketConversationRecorder) writeHeader(conn net.Conn) error {

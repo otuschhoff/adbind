@@ -138,7 +138,7 @@ func StartFromApp(ctx context.Context, appLogger *logging.Logger, cfg *config.Co
 	}
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Exported API returns (nil, nil) when domain is disabled in config.
 	}
 
 	if domainCfg.Routing == nil {
@@ -362,7 +362,7 @@ func StartProtectedGeneration(ctx context.Context, appLogger *logging.Logger, cf
 	opts.ExternalInfrastructure = true
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Exported API returns (nil, nil) when domain is disabled in config.
 	}
 	if opts.ProxyMachine {
 		if err := configureMachineProxyLDAP(cfg, &domainCfg); err != nil {
@@ -396,7 +396,7 @@ func StartProtectedGeneration(ctx context.Context, appLogger *logging.Logger, cf
 func startWithExternalInfrastructure(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Helper preserves StartFromApp's (nil, nil) disabled-domain contract.
 	}
 	domain, err := New(appLogger, domainCfg)
 	if err != nil {

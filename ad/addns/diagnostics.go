@@ -483,6 +483,22 @@ func minTime(a, b time.Time) time.Time {
 	return b
 }
 
+func (client *Client) buildDiagnosticQuestion() (dnsmessage.Question, FailureKind, error) {
+	label, err := dnswire.RandomLabel()
+	if err != nil {
+		return dnsmessage.Question{}, FailureUnknown, fmt.Errorf("generate diagnostic label: %w", err)
+	}
+	kind := dnsmessage.TypeA
+	if client.options.DNS.HostPolicies.Diagnostic.Preference == dns.PreferIPv6 {
+		kind = dnsmessage.TypeAAAA
+	}
+	query, err := dnswire.Question(label+"."+client.options.RecursionProbeZone, kind)
+	if err != nil {
+		return dnsmessage.Question{}, FailureInvalid, fmt.Errorf("build diagnostic question: %w", err)
+	}
+	return query, "", nil
+}
+
 func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResult, plan topology.Plan) DiagnosticResult {
 	ctx = dns.WithPurpose(ctx, dns.PurposeDiagnostic)
 	var observedErr error
@@ -495,20 +511,10 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 		result.Skip = diagnosticContextSkip(err)
 		return result
 	}
-	label, err := dnswire.RandomLabel()
+	query, failureClass, err := client.buildDiagnosticQuestion()
 	if err != nil {
 		observedErr = err
-		result.Outcome, result.ProbeFailure, result.Skip = DiagnosticFailed, FailureUnknown, DiagnosticLocalFailure
-		return result
-	}
-	kind := dnsmessage.TypeA
-	if client.options.DNS.HostPolicies.Diagnostic.Preference == dns.PreferIPv6 {
-		kind = dnsmessage.TypeAAAA
-	}
-	query, err := dnswire.Question(label+"."+client.options.RecursionProbeZone, kind)
-	if err != nil {
-		observedErr = err
-		result.Outcome, result.ProbeFailure, result.Skip = DiagnosticFailed, FailureInvalid, DiagnosticLocalFailure
+		result.Outcome, result.ProbeFailure, result.Skip = DiagnosticFailed, failureClass, DiagnosticLocalFailure
 		return result
 	}
 	counts := &dnswire.AttemptCounts{}
@@ -539,6 +545,20 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 	if err := client.topology.Validate(plan); err != nil {
 		result.Skip = DiagnosticRetired
 	}
+	client.emitDiagnosticObservations(ctx, result, plan, query, message, wireErr, probeErr, summaryOutcome, started)
+	return result
+}
+
+func (client *Client) emitDiagnosticObservations(
+	ctx context.Context,
+	result DiagnosticResult,
+	plan topology.Plan,
+	query dnsmessage.Question,
+	message *dnsmessage.Message,
+	wireErr, probeErr error,
+	summaryOutcome dns.SummaryOutcome,
+	started time.Time,
+) {
 	if hook := client.options.DNS.Observe; hook != nil {
 		hook(dns.Event{
 			Stage: "diagnostic_attempt", Kind: query.Type, Server: result.Server,
@@ -548,7 +568,7 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 	if wireErr == nil {
 		client.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{
 			Protocol: "dns", Request: "diagnostic_recursion",
-			Server: result.Server.String(), Address: peer.Address, Transport: peer.Transport,
+			Server: result.Server.String(), Address: result.Address, Transport: result.Transport,
 		}, started, nil)
 	}
 	if hook := client.options.DNS.Summary; hook != nil {
@@ -558,12 +578,11 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 			Duration: time.Since(started), ServersQueried: result.ServersQueried, Attempts: result.Attempts,
 		}
 		if message != nil {
-			event.Winner = dns.SummaryResponse{Server: result.Server, Address: peer.Address, Transport: peer.Transport, RCode: message.RCode}
+			event.Winner = dns.SummaryResponse{Server: result.Server, Address: result.Address, Transport: result.Transport, RCode: message.RCode}
 			event.Responses = []dns.SummaryResponse{event.Winner}
 		}
 		hook(event)
 	}
-	return result
 }
 
 func classifyDiagnosticProbe(result *DiagnosticResult, query dnsmessage.Question, message *dnsmessage.Message, wireErr, probeErr error) dns.SummaryOutcome {

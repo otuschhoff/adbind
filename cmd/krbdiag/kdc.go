@@ -167,15 +167,20 @@ func (t *diagnosticKDCTransport) RoundTrip(req *http.Request) (*http.Response, e
 		return nil, errors.Join(err, closeDiagnosticEnvelope(req))
 	}
 
-	resp, wireErr, err := t.relay(t.active, req)
-	t.wireErr = errors.Join(wireErr, err)
-	return resp, err
+	res, err := t.relay(t.active, req)
+	t.wireErr = errors.Join(res.wireErr, err)
+	return res.resp, err
 }
 
-func (t *diagnosticKDCTransport) relay(ctx context.Context, req *http.Request) (*http.Response, error, error) {
+type diagnosticRelayResult struct {
+	resp    *http.Response
+	wireErr error
+}
+
+func (t *diagnosticKDCTransport) relay(ctx context.Context, req *http.Request) (diagnosticRelayResult, error) {
 	envelope, payload, err := readDiagnosticEnvelope(req)
 	if err != nil {
-		return nil, nil, err
+		return diagnosticRelayResult{}, err
 	}
 
 	// The exchange destination can differ from the requested service realm.
@@ -187,7 +192,7 @@ func (t *diagnosticKDCTransport) relay(ctx context.Context, req *http.Request) (
 		}
 	}
 	if address == "" {
-		return nil, nil, fmt.Errorf("no diagnostic kdc for realm %q", envelope.TargetDomain)
+		return diagnosticRelayResult{}, fmt.Errorf("no diagnostic kdc for realm %q", envelope.TargetDomain)
 	}
 	started := time.Now()
 	reply, wireErr := exchangeDiagnosticKDC(ctx, address, payload, t.preference)
@@ -198,28 +203,31 @@ func (t *diagnosticKDCTransport) relay(ctx context.Context, req *http.Request) (
 		Address:  address,
 	}, started, wireErr)
 	if len(reply) == 0 {
-		return nil, nil, wireErr
+		return diagnosticRelayResult{}, wireErr
 	}
 	if _, isKRBError := errors.AsType[messages.KRBError](wireErr); wireErr != nil && !isKRBError {
-		return nil, nil, wireErr
+		return diagnosticRelayResult{}, wireErr
 	}
 	proxyReply, err := types.NewKDCProxyMessage(reply, envelope.TargetDomain, 0)
 	if err != nil {
-		return nil, wireErr, fmt.Errorf("frame diagnostic kerberos reply: %w", err)
+		return diagnosticRelayResult{wireErr: wireErr}, fmt.Errorf("frame diagnostic kerberos reply: %w", err)
 	}
 	encoded, err := proxyReply.Marshal()
 	if err != nil {
-		return nil, wireErr, fmt.Errorf("encode diagnostic kerberos reply: %w", err)
+		return diagnosticRelayResult{wireErr: wireErr}, fmt.Errorf("encode diagnostic kerberos reply: %w", err)
 	}
 	if len(encoded) > diagnosticKDCMax {
-		return nil, wireErr, errors.New("oversized diagnostic kerberos reply envelope")
+		return diagnosticRelayResult{wireErr: wireErr}, errors.New("oversized diagnostic kerberos reply envelope")
 	}
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": {"application/kerberos"}},
-		Body:       io.NopCloser(bytes.NewReader(encoded)),
-		Request:    req,
-	}, wireErr, nil
+	return diagnosticRelayResult{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/kerberos"}},
+			Body:       io.NopCloser(bytes.NewReader(encoded)),
+			Request:    req,
+		},
+		wireErr: wireErr,
+	}, nil
 }
 
 func readDiagnosticEnvelope(req *http.Request) (types.KDCProxyMessage, []byte, error) {

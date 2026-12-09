@@ -112,7 +112,7 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 	l.journalEnabled = l.useJournal
 	l.journalConnected = l.useJournal
 
-	fileOptions, err := resolveFileOptions(opts)
+	fileOptions, _, err := resolveFileOptions(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -142,17 +142,17 @@ func (l *Logger) warnPlaintextSyslog(opts *SyslogOptions) error {
 	})
 }
 
-func resolveFileOptions(opts Options) (*FileOptions, error) {
+func resolveFileOptions(opts Options) (*FileOptions, bool, error) {
 	path := strings.TrimSpace(opts.MirrorFilePath)
 	if opts.File != nil {
 		if path != "" {
-			return nil, errors.New("choose either File or MirrorFilePath logging options")
+			return nil, false, errors.New("choose either File or MirrorFilePath logging options")
 		}
 		options := *opts.File
-		return &options, nil
+		return &options, true, nil
 	}
 	if path == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	familyPath := ""
 	if opts.AutoSuffixFile {
@@ -161,15 +161,15 @@ func resolveFileOptions(opts Options) (*FileOptions, error) {
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {
-		return nil, fmt.Errorf("resolve active mirror log path: %w", err)
+		return nil, false, fmt.Errorf("resolve active mirror log path: %w", err)
 	}
 	if familyPath != "" {
 		familyPath, err = filepath.Abs(familyPath)
 		if err != nil {
-			return nil, fmt.Errorf("resolve mirror log family path: %w", err)
+			return nil, false, fmt.Errorf("resolve mirror log family path: %w", err)
 		}
 	}
-	return &FileOptions{Path: path, FamilyPath: familyPath}, nil
+	return &FileOptions{Path: path, FamilyPath: familyPath}, true, nil
 }
 
 func (l *Logger) configureDispatcher(opts Options, fileOptions *FileOptions) error {
