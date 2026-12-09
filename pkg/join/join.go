@@ -563,8 +563,7 @@ func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts 
 	if adminUser == "" {
 		return nil, errors.New("admin user is required")
 	}
-	adminPassword := opts.AdminPassword
-	if adminPassword == "" {
+	if opts.AdminPassword == "" {
 		return nil, errors.New("admin password is required")
 	}
 
@@ -572,14 +571,19 @@ func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts 
 	if _, err := validatedComputerDN(computerShort, computerOU, domaininfo.DomainToBaseDN(domain)); err != nil {
 		return nil, err
 	}
+	return buildResolvedOptions(opts, domain, realm, fqdn, computerShort, computerAccount, computerPrincipal, password, adminUser, computerOU, routing, resolver), nil
+}
 
-	keytabPath := cmp.Or(strings.TrimSpace(opts.KeytabPath), defaultKeytabPath)
-	krb5ConfPath := cmp.Or(strings.TrimSpace(opts.Krb5ConfPath), defaultKrb5ConfPath)
-
+func buildResolvedOptions(
+	opts Options,
+	domain, realm, fqdn, computerShort, computerAccount, computerPrincipal, password, adminUser, computerOU string,
+	routing *dcrouter.Owner,
+	resolver *dns.CachingResolver,
+) *resolvedOptions {
 	return &resolvedOptions{
 		Domain:            domain,
 		Realm:             realm,
-		AdminPassword:     adminPassword,
+		AdminPassword:     opts.AdminPassword,
 		LDAPServer:        strings.TrimSpace(opts.LDAPServer),
 		TLSCAPath:         strings.TrimSpace(opts.TLSCAPath),
 		BindUser:          normalizeAdminBindUser(adminUser, domain),
@@ -588,15 +592,15 @@ func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts 
 		ComputerAccount:   computerAccount,
 		ComputerPrincipal: computerPrincipal,
 		ComputerPassword:  password,
-		KeytabPath:        keytabPath,
-		Krb5ConfPath:      krb5ConfPath,
+		KeytabPath:        cmp.Or(strings.TrimSpace(opts.KeytabPath), defaultKeytabPath),
+		Krb5ConfPath:      cmp.Or(strings.TrimSpace(opts.Krb5ConfPath), defaultKrb5ConfPath),
 		FQDN:              fqdn,
 		HostSPNs:          buildComputerSPNs(computerShort, fqdn),
 		KeytabPrincipals:  buildKeytabPrincipals(computerShort, fqdn),
 		Verbose:           opts.Verbose,
 		resolver:          resolver,
 		routing:           routing,
-	}, nil
+	}
 }
 
 func resolveJoinDomain(ctx context.Context, appLogger *logging.Logger, routing *dcrouter.Owner, hostname, domain string) (string, *dns.CachingResolver, error) {

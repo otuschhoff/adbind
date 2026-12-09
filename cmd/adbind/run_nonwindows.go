@@ -22,51 +22,28 @@ import (
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
-func runLinuxRuntime(appLogger *logging.Logger, cmd *cobra.Command, path string, cfg *config.Config, opts linuxRuntimeOptions,
-	template ldapclient.Config, bootstrap domain.BootstrapOptions, spn, fallback string,
-	authRace, passwordCache, logDuration, logStats bool, statsInterval time.Duration,
-) (err error) {
-	path, err = filepath.Abs(path)
-	if err != nil {
-		return fmt.Errorf("resolve daemon configuration path: %w", err)
-	}
-	opts.ConfigPath = path
-	opts.StartupLogger = appLogger
+func validateLinuxRuntimeArgs(cfg *config.Config, opts linuxRuntimeOptions, template ldapclient.Config, logDuration, logStats bool) error {
 	if template.AllowAnonymousRootBind {
 		return errors.New("--ldap-anonymous-root-bind is unsupported in the shared runtime; a protected generation must positively authenticate")
 	}
 	if !cfg.WinbindEnabled() && (logDuration || logStats || opts.RecordSocketDirectory != "" || opts.DebugSocket || opts.DebugRequests) {
 		return errors.New("winbind debug, recording and statistics flags require winbind.enabled: true")
 	}
-	override := linuxRuntimeOverrides(spn, fallback, opts.Logger.MirrorFilePath)
-	override(cfg)
-	settings, err := cfg.EffectiveLinuxSettings()
-	if err != nil {
-		return fmt.Errorf("resolve Linux runtime settings: %w", err)
-	}
-	checkRisk := linuxRuntimeRiskCheck(authRace, passwordCache)
-	if checkRiskErr := checkRisk(cfg); checkRiskErr != nil {
-		return checkRiskErr
-	}
-	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
-	startupSource := checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(appLogger, path, override, func() any {
-		return runtimeTopology(nil)
-	}), checkRisk)
-	initial, err := startupSource(runCtx)
-	if err != nil {
-		return fmt.Errorf("validate Linux runtime input: %w", err)
-	}
-	if snapshotErr := cfg.ValidateReload(initial.Config); snapshotErr != nil {
-		return fmt.Errorf("validate initial reload snapshot: %w", snapshotErr)
-	}
-	cfg = initial.Config
-	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
-	bootstrap.ExternalInfrastructure = true
-	runtimeSource := startupSource
-	opts.Source = func(ctx context.Context) (reconfigure.Snapshot, error) { return runtimeSource(ctx) }
-	opts.Factory = func(engine *linuxEngine) reconfigure.Prepare {
-		runtimeSource = checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(engine.logger, path, override, func() any {
+	return nil
+}
+
+func makeLinuxRuntimeFactory(
+	path string,
+	override func(*config.Config),
+	checkRisk func(*config.Config) error,
+	runtimeSource *reconfigure.Source,
+	template ldapclient.Config,
+	bootstrap domain.BootstrapOptions,
+	logDuration, logStats bool,
+	statsInterval time.Duration,
+) func(*linuxEngine) reconfigure.Prepare {
+	return func(engine *linuxEngine) reconfigure.Prepare {
+		*runtimeSource = checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(engine.logger, path, override, func() any {
 			return runtimeTopology(engine.routing)
 		}), checkRisk)
 		if bootstrap.DebugDCRouter {
@@ -84,6 +61,63 @@ func runLinuxRuntime(appLogger *logging.Logger, cmd *cobra.Command, path string,
 		return generationFactory(engine.logger, template, bootstrap, nil, engine.host, logDuration, logStats, statsInterval,
 			engine.state, engine.infrastructureReadiness, &engine.enumeration)
 	}
+}
+
+func loadInitialLinuxSnapshot(
+	ctx context.Context,
+	appLogger *logging.Logger,
+	path string,
+	cfg *config.Config,
+	override func(*config.Config),
+	checkRisk func(*config.Config) error,
+) (reconfigure.Source, *config.Config, error) {
+	startupSource := checkedLinuxRuntimeSource(reconfigure.LinuxFileSource(appLogger, path, override, func() any {
+		return runtimeTopology(nil)
+	}), checkRisk)
+	initial, err := startupSource(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("validate Linux runtime input: %w", err)
+	}
+	if snapshotErr := cfg.ValidateReload(initial.Config); snapshotErr != nil {
+		return nil, nil, fmt.Errorf("validate initial reload snapshot: %w", snapshotErr)
+	}
+	return startupSource, initial.Config, nil
+}
+
+func runLinuxRuntime(appLogger *logging.Logger, cmd *cobra.Command, path string, cfg *config.Config, opts linuxRuntimeOptions,
+	template ldapclient.Config, bootstrap domain.BootstrapOptions, spn, fallback string,
+	authRace, passwordCache, logDuration, logStats bool, statsInterval time.Duration,
+) (err error) {
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve daemon configuration path: %w", err)
+	}
+	opts.ConfigPath = path
+	opts.StartupLogger = appLogger
+	if valErr := validateLinuxRuntimeArgs(cfg, opts, template, logDuration, logStats); valErr != nil {
+		return valErr
+	}
+	override := linuxRuntimeOverrides(spn, fallback, opts.Logger.MirrorFilePath)
+	override(cfg)
+	settings, err := cfg.EffectiveLinuxSettings()
+	if err != nil {
+		return fmt.Errorf("resolve Linux runtime settings: %w", err)
+	}
+	checkRisk := linuxRuntimeRiskCheck(authRace, passwordCache)
+	if checkRiskErr := checkRisk(cfg); checkRiskErr != nil {
+		return checkRiskErr
+	}
+	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	runtimeSource, loadedCfg, err := loadInitialLinuxSnapshot(runCtx, appLogger, path, cfg, override, checkRisk)
+	if err != nil {
+		return err
+	}
+	cfg = loadedCfg
+	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
+	bootstrap.ExternalInfrastructure = true
+	opts.Source = func(ctx context.Context) (reconfigure.Snapshot, error) { return runtimeSource(ctx) }
+	opts.Factory = makeLinuxRuntimeFactory(path, override, checkRisk, &runtimeSource, template, bootstrap, logDuration, logStats, statsInterval)
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)

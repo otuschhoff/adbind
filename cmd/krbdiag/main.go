@@ -91,6 +91,11 @@ func newDiagnosticCommand(
 	}
 	tgsCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
 
+	rootCmd.AddCommand(legacyCmd, tgsCmd, newCCacheCommand())
+	return rootCmd
+}
+
+func newCCacheCommand() *cobra.Command {
 	var ccacheOverride string
 	ccacheCmd := &cobra.Command{
 		Use:   "ccache",
@@ -109,12 +114,7 @@ func newDiagnosticCommand(
 		},
 	}
 	ccacheCmd.Flags().StringVar(&ccacheOverride, "override", "", "Explicit FILE credential cache override")
-
-	rootCmd.AddCommand(legacyCmd)
-	rootCmd.AddCommand(tgsCmd)
-	rootCmd.AddCommand(ccacheCmd)
-
-	return rootCmd
+	return ccacheCmd
 }
 
 type kdcDiscovery func(context.Context, string) (string, error)

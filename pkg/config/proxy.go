@@ -546,6 +546,14 @@ func (c *Config) validateProxyPaths(settings *ProxySettings) error {
 	return nil
 }
 
+func parseListenerAddress(name, address string) (netip.Addr, error) {
+	ip, err := netip.ParseAddr(address)
+	if err != nil || ip.Zone() != "" || ip.Is4In6() || ip.IsMulticast() || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return netip.Addr{}, fmt.Errorf("listeners.%s.address must be an explicit unicast or wildcard IP without a zone", name)
+	}
+	return ip, nil
+}
+
 func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, enabled bool) (EffectiveListener, error) {
 	cfg := ListenerConfig{}
 	if raw != nil {
@@ -565,9 +573,9 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 		Transports: transports, AllowedClients: slices.Clone(cfg.AllowedClients),
 		TLSCertificate: cfg.TLSCertificate, TLSPrivateKey: cfg.TLSPrivateKey,
 	}
-	ip, err := netip.ParseAddr(result.Address)
-	if err != nil || ip.Zone() != "" || ip.Is4In6() || ip.IsMulticast() || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
-		return result, fmt.Errorf("listeners.%s.address must be an explicit unicast or wildcard IP without a zone", name)
+	ip, err := parseListenerAddress(name, result.Address)
+	if err != nil {
+		return result, err
 	}
 	result.Address = ip.String()
 	if result.Port < 1 || result.Port > 65535 || len(transports) == 0 {
@@ -734,6 +742,39 @@ func effectiveLogging(raw *LoggingConfig, domain string) (EffectiveLogging, erro
 	return effectiveProxyLogging(raw, domain, WindowsProxyProfile)
 }
 
+func validateEffectiveLoggingLimits(result EffectiveLogging) error {
+	if result.MaxSizeMiB < 1 || result.MaxSizeMiB > 1024 || result.MaxRetainedFiles < 1 || result.MaxRetainedFiles > 1000 {
+		return errors.New("logging limits exceed supported ranges")
+	}
+	if result.MaxQueueEvents < 1 || result.MaxQueueEvents > 65536 || result.MaxQueueBytes < 65536 || result.MaxQueueBytes > 64<<20 {
+		return errors.New("logging limits exceed supported ranges")
+	}
+	return nil
+}
+
+func validateEffectiveSyslog(syslog SyslogConfig, result *EffectiveLogging, domain string) error {
+	if result.SyslogTransport != "tcp" && result.SyslogTransport != "tls" {
+		return errors.New("logging.syslog.transport must be tcp or tls")
+	}
+	if result.SyslogAddress == "" {
+		port := "514"
+		if result.SyslogTransport == "tls" {
+			port = "6514"
+		}
+		result.SyslogAddress = net.JoinHostPort("syslog."+domain, port)
+	}
+	if addressErr := validateProxySyslogAddress(result.SyslogAddress); addressErr != nil {
+		return addressErr
+	}
+	if (syslog.TLSCertificate == "") != (syslog.TLSPrivateKey == "") {
+		return errors.New("logging.syslog requires both client certificate and private key")
+	}
+	if result.SyslogTransport != "tls" && (syslog.TLSCAFile != "" || syslog.TLSCertificate != "" || syslog.TLSPrivateKey != "") {
+		return errors.New("logging.syslog TLS settings require transport: tls")
+	}
+	return nil
+}
+
 func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (EffectiveLogging, error) {
 	cfg := LoggingConfig{}
 	if raw != nil {
@@ -754,31 +795,14 @@ func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (Effectiv
 		MaxQueueEvents:   *cmp.Or(cfg.MaxQueueEvents, new(1024)),
 		MaxQueueBytes:    *cmp.Or(cfg.MaxQueueBytes, new(int64(4<<20))),
 	}
-	if result.SyslogTransport != "tcp" && result.SyslogTransport != "tls" {
-		return result, errors.New("logging.syslog.transport must be tcp or tls")
-	}
-	if result.SyslogAddress == "" {
-		port := "514"
-		if result.SyslogTransport == "tls" {
-			port = "6514"
-		}
-		result.SyslogAddress = net.JoinHostPort("syslog."+domain, port)
-	}
-	if addressErr := validateProxySyslogAddress(result.SyslogAddress); addressErr != nil {
-		return result, addressErr
-	}
-	if (syslog.TLSCertificate == "") != (syslog.TLSPrivateKey == "") {
-		return result, errors.New("logging.syslog requires both client certificate and private key")
-	}
-	if result.SyslogTransport != "tls" && (syslog.TLSCAFile != "" || syslog.TLSCertificate != "" || syslog.TLSPrivateKey != "") {
-		return result, errors.New("logging.syslog TLS settings require transport: tls")
+	if err := validateEffectiveSyslog(syslog, &result, domain); err != nil {
+		return result, err
 	}
 	if !result.NativeLocalEnabled && !result.EventLogEnabled && !result.FileEnabled {
 		return result, errors.New("logging requires a local Event Log or file diagnostic channel")
 	}
-	if result.MaxSizeMiB < 1 || result.MaxSizeMiB > 1024 || result.MaxRetainedFiles < 1 || result.MaxRetainedFiles > 1000 ||
-		result.MaxQueueEvents < 1 || result.MaxQueueEvents > 65536 || result.MaxQueueBytes < 65536 || result.MaxQueueBytes > 64<<20 {
-		return result, errors.New("logging limits exceed supported ranges")
+	if err := validateEffectiveLoggingLimits(result); err != nil {
+		return result, err
 	}
 	return result, nil
 }

@@ -131,6 +131,53 @@ func serveLDAPRequests(secure *tls.Conn, handler func(*ber.Packet) []byte) {
 	}
 }
 
+type protocolServerState struct {
+	server      *Server
+	certificate tls.Certificate
+	serve       func(*Server, net.Conn, tls.Certificate)
+	wg          sync.WaitGroup
+	mu          sync.Mutex
+	connections map[net.Conn]bool
+	stopped     bool
+}
+
+func (st *protocolServerState) isStopped() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.stopped
+}
+
+func (st *protocolServerState) acceptLoop(t testing.TB, listener net.Listener) {
+	for {
+		raw, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		st.mu.Lock()
+		if st.stopped {
+			st.mu.Unlock()
+			closeFixtureSocket(t, raw)
+			return
+		}
+		st.connections[raw] = true
+		st.mu.Unlock()
+		st.server.Active.Add(1)
+		st.wg.Go(func() {
+			defer func() {
+				closeFixtureSocket(t, raw)
+				st.mu.Lock()
+				delete(st.connections, raw)
+				st.mu.Unlock()
+				st.server.Active.Add(-1)
+				st.server.Closed.Add(1)
+			}()
+			if setFixtureDeadline(t, raw, st.isStopped) {
+				st.serve(st.server, raw, st.certificate)
+			}
+		})
+	}
+}
+
 func startProtocolServer(appLogger *logging.Logger, t testing.TB, host string, serve func(*Server, net.Conn, tls.Certificate)) *Server {
 	t.Helper()
 	authority := testcert.NewAuthority(t, nil)
@@ -143,54 +190,17 @@ func startProtocolServer(appLogger *logging.Logger, t testing.TB, host string, s
 	}
 	listener, port := listenProtocolServer(t)
 	s := &Server{URL: "ldap://" + net.JoinHostPort(host, port), Trust: trust, CAPEM: authority.PEM(), Address: listener.Addr().String()}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	connections := make(map[net.Conn]bool)
-	stopped := false
-	isStopped := func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return stopped
-	}
-	wg.Go(func() {
-		for {
-			raw, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			if stopped {
-				mu.Unlock()
-				closeFixtureSocket(t, raw)
-				return
-			}
-			connections[raw] = true
-			mu.Unlock()
-			s.Active.Add(1)
-			wg.Go(func() {
-				defer func() {
-					closeFixtureSocket(t, raw)
-					mu.Lock()
-					delete(connections, raw)
-					mu.Unlock()
-					s.Active.Add(-1)
-					s.Closed.Add(1)
-				}()
-				if setFixtureDeadline(t, raw, isStopped) {
-					serve(s, raw, certificate)
-				}
-			})
-		}
-	})
+	st := &protocolServerState{server: s, certificate: certificate, serve: serve, connections: make(map[net.Conn]bool)}
+	st.wg.Go(func() { st.acceptLoop(t, listener) })
 	t.Cleanup(func() {
-		mu.Lock()
-		stopped = true
-		mu.Unlock()
+		st.mu.Lock()
+		st.stopped = true
+		st.mu.Unlock()
 		closeFixtureSocket(t, listener)
-		mu.Lock()
-		closeFixtureConnections(t, connections)
-		mu.Unlock()
-		awaitFixtureDrain(t, &wg)
+		st.mu.Lock()
+		closeFixtureConnections(t, st.connections)
+		st.mu.Unlock()
+		awaitFixtureDrain(t, &st.wg)
 	})
 	return s
 }

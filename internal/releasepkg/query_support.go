@@ -160,16 +160,42 @@ func readQueryReference(root *os.Root, id, artifact, digest string) (queryRefere
 	return reference, binaries, nil
 }
 
+type queryCatalogProfile struct {
+	ID, Distro, Artifact, SHA256 string
+	ClientABI                    string `json:"client_abi"`
+	ServerABI                    string `json:"server_abi"`
+	NSSErrorMode                 string `json:"nss_error_mode"`
+}
+
+func buildQueryTuple(root *os.Root, entry queryCatalogProfile, seen map[string]bool, nslcd, userdb map[string]queryClient) (queryTuple, error) {
+	profile, profileErr := protocol.NativeWinbindProfileByID(entry.ID)
+	if profileErr != nil {
+		return queryTuple{}, fmt.Errorf("resolve catalog winbind profile: %w", profileErr)
+	}
+	if seen[entry.ID] || entry.ClientABI != profile.ClientABI() || entry.ServerABI != "amd64" ||
+		entry.Distro == "" || entry.Artifact != entry.ID+".json" || path.Base(entry.Artifact) != entry.Artifact ||
+		!queryDigest(entry.SHA256) {
+		return queryTuple{}, fmt.Errorf("invalid frozen query profile %s", entry.ID)
+	}
+	seen[entry.ID] = true
+	reference, binaries, referenceErr := readQueryReference(root, entry.ID, entry.Artifact, entry.SHA256)
+	if referenceErr != nil {
+		return queryTuple{}, referenceErr
+	}
+	return queryTuple{
+		ID: entry.ID, Distro: entry.Distro, ClientABI: entry.ClientABI,
+		Libc: reference.Libc, Samba: reference.Samba, SSSD: reference.SSSD,
+		WinbindInterface: profile.InterfaceVersion(), NSSErrorMode: entry.NSSErrorMode,
+		ReferenceSHA256: entry.SHA256, BinarySHA256: binaries,
+		NSLCD: nslcd[entry.ID], UserDB: userdb[entry.ID],
+	}, nil
+}
+
 func buildQuerySupport(root *os.Root) ([]byte, error) {
 	var catalog struct {
 		Schema   int
 		Status   string
-		Profiles []struct {
-			ID, Distro, Artifact, SHA256 string
-			ClientABI                    string `json:"client_abi"`
-			ServerABI                    string `json:"server_abi"`
-			NSSErrorMode                 string `json:"nss_error_mode"`
-		}
+		Profiles []queryCatalogProfile
 	}
 	if _, catalogErr := queryReadJSON(root, queryReferenceRoot+"catalog.json", &catalog); catalogErr != nil {
 		return nil, catalogErr
@@ -192,27 +218,11 @@ func buildQuerySupport(root *os.Root) ([]byte, error) {
 	}
 	seen := make(map[string]bool)
 	for _, entry := range catalog.Profiles {
-		profile, profileErr := protocol.NativeWinbindProfileByID(entry.ID)
-		if profileErr != nil {
-			return nil, fmt.Errorf("resolve catalog winbind profile: %w", profileErr)
+		tuple, tupleErr := buildQueryTuple(root, entry, seen, nslcd, userdb)
+		if tupleErr != nil {
+			return nil, tupleErr
 		}
-		if seen[entry.ID] || entry.ClientABI != profile.ClientABI() || entry.ServerABI != "amd64" ||
-			entry.Distro == "" || entry.Artifact != entry.ID+".json" || path.Base(entry.Artifact) != entry.Artifact ||
-			!queryDigest(entry.SHA256) {
-			return nil, fmt.Errorf("invalid frozen query profile %s", entry.ID)
-		}
-		seen[entry.ID] = true
-		reference, binaries, referenceErr := readQueryReference(root, entry.ID, entry.Artifact, entry.SHA256)
-		if referenceErr != nil {
-			return nil, referenceErr
-		}
-		result.Tuples = append(result.Tuples, queryTuple{
-			ID: entry.ID, Distro: entry.Distro, ClientABI: entry.ClientABI,
-			Libc: reference.Libc, Samba: reference.Samba, SSSD: reference.SSSD,
-			WinbindInterface: profile.InterfaceVersion(), NSSErrorMode: entry.NSSErrorMode,
-			ReferenceSHA256: entry.SHA256, BinarySHA256: binaries,
-			NSLCD: nslcd[entry.ID], UserDB: userdb[entry.ID],
-		})
+		result.Tuples = append(result.Tuples, tuple)
 	}
 	slices.SortFunc(result.Tuples, func(a, b queryTuple) int { return cmp.Compare(a.ID, b.ID) })
 	body, err := json.MarshalIndent(result, "", "  ")

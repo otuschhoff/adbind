@@ -10,25 +10,35 @@ import (
 // Object contains RT_MESSAGETABLE/1/en-US, with one UTF-16 insertion template
 // for each contiguous stable event ID. The relocation fixes its data-entry RVA.
 func Object(arch string, first, last uint32) ([]byte, error) {
-	machine, relocation := uint16(0), uint16(0)
-	switch arch {
-	case "amd64":
-		machine, relocation = 0x8664, 3
-	case "arm64":
-		machine, relocation = 0xaa64, 2
-	case "386":
-		machine, relocation = 0x14c, 7
-	default:
-		return nil, errors.New("unsupported Windows resource architecture")
+	machine, relocation, err := coffTarget(arch)
+	if err != nil {
+		return nil, err
 	}
 	if first == 0 || last < first || last-first > 32 {
 		return nil, errors.New("invalid Windows message ID range")
 	}
+	data := buildMessageTableData(first, last)
+	return wrapCOFFResource(machine, relocation, data), nil
+}
+
+func coffTarget(arch string) (uint16, uint16, error) {
+	switch arch {
+	case "amd64":
+		return 0x8664, 3, nil
+	case "arm64":
+		return 0xaa64, 2, nil
+	case "386":
+		return 0x14c, 7, nil
+	default:
+		return 0, 0, errors.New("unsupported Windows resource architecture")
+	}
+}
+
+func buildMessageTableData(first, last uint32) []byte {
 	count := last - first + 1
 	// Resource tree (88), MESSAGE_RESOURCE_DATA block (16), and 16-byte
 	// aligned MESSAGE_RESOURCE_ENTRY values containing "%1\r\n\0".
 	const treeSize = 88
-	const sectionOffset = 60
 	dataSize := treeSize + 16 + count*16
 	data := make([]byte, dataSize)
 	put16 := func(offset uint32, value uint16) { binary.LittleEndian.PutUint16(data[offset:], value) }
@@ -59,6 +69,12 @@ func Object(arch string, first, last uint32) ([]byte, error) {
 			textOffset += 2
 		}
 	}
+	return data
+}
+
+func wrapCOFFResource(machine, relocation uint16, data []byte) []byte {
+	const sectionOffset = 60
+	dataSize := uint32(len(data)) //nolint:gosec // Message table data is bounded by <= 33 entries.
 	relocationOffset := sectionOffset + dataSize
 	symbolOffset := relocationOffset + 10
 	result := make([]byte, symbolOffset+18+4)
@@ -80,5 +96,5 @@ func Object(arch string, first, last uint32) ([]byte, error) {
 	le.PutUint16(result[symbolOffset+12:], 1)
 	result[symbolOffset+16] = 3               // static section symbol
 	le.PutUint32(result[symbolOffset+18:], 4) // empty COFF string table
-	return result, nil
+	return result
 }

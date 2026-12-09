@@ -50,96 +50,107 @@ func decoderMain() int {
 	return 0
 }
 
-func newCommand(appLogger *logging.Logger) *decoderCommand {
-	var filePath string
-	var refFilePath string
-	var packetFilter string
-	var cmdFilter string
-	var ignoreCmdMismatchFilter string
-	var noWaitForWrite bool
-	var enableTextFilter bool
-	var dumpPacketHex bool
-	replay := replayOptions{logger: appLogger, timeout: defaultReplayTimeout}
+type decoderFlags struct {
+	filePath                string
+	refFilePath             string
+	packetFilter            string
+	cmdFilter               string
+	ignoreCmdMismatchFilter string
+	noWaitForWrite          bool
+	enableTextFilter        bool
+	dumpPacketHex           bool
+	replay                  replayOptions
+}
 
+func newCommand(appLogger *logging.Logger) *decoderCommand {
+	opts := &decoderFlags{replay: replayOptions{logger: appLogger, timeout: defaultReplayTimeout}}
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
 		Short: "Decode wbinfo strace recordings",
 	}
 	command := &decoderCommand{Command: rootCmd}
+	showCmd := opts.newShowCommand(command)
+	compareCmd := opts.newCompareCommand(command)
+	liveTestCmd := opts.newLiveTestCommand(command)
 
-	showCmd := &cobra.Command{
+	rootCmd.PersistentFlags().StringVar(&opts.filePath, "file", "", "Path to the strace recording file")
+	rootCmd.PersistentFlags().StringVar(&opts.packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
+	rootCmd.PersistentFlags().StringVar(&opts.cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
+	rootCmd.PersistentFlags().StringVar(&opts.ignoreCmdMismatchFilter, "ignore-cmd-mismatch", "", "Do not halt on response mismatches for these cmd IDs (e.g., '46,100-105'); mismatches are logged and execution continues")
+	rootCmd.PersistentFlags().BoolVar(&opts.noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
+	rootCmd.PersistentFlags().BoolVar(&opts.enableTextFilter, "text-filter", false, "Filter out text-like read data")
+	rootCmd.PersistentFlags().BoolVar(&opts.dumpPacketHex, "dump-packet", false, "Print full packet hexdumps in decode output")
+	compareCmd.Flags().StringVar(&opts.refFilePath, "ref-file", "", "Path to the reference strace recording file")
+	liveTestCmd.Flags().StringVar(&opts.replay.socket, "socket", "", "Explicit absolute Unix socket to replay against (mutually exclusive with --config)")
+	liveTestCmd.Flags().StringVar(&opts.replay.config, "config", "", "Explicit configuration supplying the replay socket; invalid files fail without fallback")
+	liveTestCmd.Flags().DurationVar(&opts.replay.timeout, "timeout", defaultReplayTimeout, "Dial and per-request I/O budget (positive, at most 1m)")
+	liveTestCmd.Flags().BoolVar(&opts.replay.allowSensitive, "allow-sensitive-replay", false, "Explicitly permit credential-bearing or ambiguous commands; output stays redacted and requests are never retried")
+
+	rootCmd.AddCommand(showCmd, compareCmd, liveTestCmd)
+	return command
+}
+
+func (opts *decoderFlags) newShowCommand(command *decoderCommand) *cobra.Command {
+	return &cobra.Command{
 		Use:   "show",
 		Short: "Show decoded strace recording",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(filePath) == "" {
+			if strings.TrimSpace(opts.filePath) == "" {
 				return errors.New("--file is required")
 			}
-			filter, cmdNums, _, err := parseDecoderFilters(packetFilter, cmdFilter, ignoreCmdMismatchFilter)
+			filter, cmdNums, _, err := parseDecoderFilters(opts.packetFilter, opts.cmdFilter, opts.ignoreCmdMismatchFilter)
 			if err != nil {
 				return err
 			}
-			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
-			reportErr := report.run(cmd.Context(), filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: opts.dumpPacketHex}
+			reportErr := report.run(cmd.Context(), opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter)
 			return finishDecoderReport(cmd, report, reportErr)
 		},
 	}
+}
 
-	compareCmd := &cobra.Command{
+func (opts *decoderFlags) newCompareCommand(command *decoderCommand) *cobra.Command {
+	return &cobra.Command{
 		Use:   "compare",
 		Short: "Compare two strace recordings",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(filePath) == "" {
+			if strings.TrimSpace(opts.filePath) == "" {
 				return errors.New("--file is required")
 			}
-			if strings.TrimSpace(refFilePath) == "" {
+			if strings.TrimSpace(opts.refFilePath) == "" {
 				return errors.New("--ref-file is required")
 			}
-			filter, cmdNums, _, err := parseDecoderFilters(packetFilter, cmdFilter, ignoreCmdMismatchFilter)
+			filter, cmdNums, _, err := parseDecoderFilters(opts.packetFilter, opts.cmdFilter, opts.ignoreCmdMismatchFilter)
 			if err != nil {
 				return err
 			}
-			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
-			reportErr := report.compareStrace(cmd.Context(), refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: opts.dumpPacketHex}
+			reportErr := report.compareStrace(cmd.Context(), opts.refFilePath, opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter)
 			return finishDecoderReport(cmd, report, reportErr)
 		},
 	}
+}
 
-	liveTestCmd := &cobra.Command{
+func (opts *decoderFlags) newLiveTestCommand(command *decoderCommand) *cobra.Command {
+	return &cobra.Command{
 		Use:          "live-test",
 		Short:        "Test live winbind against reference strace",
 		Long:         "Send requests from strace to the live winbind pipe and compare responses against the reference strace",
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(filePath) == "" {
+			if strings.TrimSpace(opts.filePath) == "" {
 				return errors.New("--file is required")
 			}
-			filter, cmdNums, ignoreCmdMismatches, err := parseDecoderFilters(packetFilter, cmdFilter, ignoreCmdMismatchFilter)
+			filter, cmdNums, ignoreCmdMismatches, err := parseDecoderFilters(opts.packetFilter, opts.cmdFilter, opts.ignoreCmdMismatchFilter)
 			if err != nil {
 				return err
 			}
-			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: dumpPacketHex}
+			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: opts.dumpPacketHex}
 			return report.liveTest(
-				cmd.Context(), replay, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches,
+				cmd.Context(), opts.replay, opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter, ignoreCmdMismatches,
 			)
 		},
 	}
-
-	rootCmd.PersistentFlags().StringVar(&filePath, "file", "", "Path to the strace recording file")
-	rootCmd.PersistentFlags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
-	rootCmd.PersistentFlags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
-	rootCmd.PersistentFlags().StringVar(&ignoreCmdMismatchFilter, "ignore-cmd-mismatch", "", "Do not halt on response mismatches for these cmd IDs (e.g., '46,100-105'); mismatches are logged and execution continues")
-	rootCmd.PersistentFlags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
-	rootCmd.PersistentFlags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
-	rootCmd.PersistentFlags().BoolVar(&dumpPacketHex, "dump-packet", false, "Print full packet hexdumps in decode output")
-	compareCmd.Flags().StringVar(&refFilePath, "ref-file", "", "Path to the reference strace recording file")
-	liveTestCmd.Flags().StringVar(&replay.socket, "socket", "", "Explicit absolute Unix socket to replay against (mutually exclusive with --config)")
-	liveTestCmd.Flags().StringVar(&replay.config, "config", "", "Explicit configuration supplying the replay socket; invalid files fail without fallback")
-	liveTestCmd.Flags().DurationVar(&replay.timeout, "timeout", defaultReplayTimeout, "Dial and per-request I/O budget (positive, at most 1m)")
-	liveTestCmd.Flags().BoolVar(&replay.allowSensitive, "allow-sensitive-replay", false, "Explicitly permit credential-bearing or ambiguous commands; output stays redacted and requests are never retried")
-
-	rootCmd.AddCommand(showCmd, compareCmd, liveTestCmd)
-
-	return command
 }
 
 func parseDecoderFilters(packet, command, ignore string) (rangeFilter[int], map[uint32]bool, rangeFilter[uint32], error) {

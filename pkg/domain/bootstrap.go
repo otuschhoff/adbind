@@ -52,67 +52,52 @@ type BootstrapOptions struct {
 // BuildConfigFromApp translates app config + runtime flags to domain config.
 // The bool return value indicates whether domain lifecycle is enabled.
 func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool) {
-	if cfg == nil || cfg.Kerberos == nil {
+	if cfg == nil || cfg.Kerberos == nil ||
+		cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" || cfg.Domain.DNSDomain == "" {
 		return Config{}, false
 	}
-	if cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" || cfg.Domain.DNSDomain == "" {
-		return Config{}, false
-	}
-
 	pollInterval := opts.PollInterval
 	if pollInterval <= 0 {
 		pollInterval = 1 * time.Minute
 	}
-
-	return Config{
-		Routing:                   opts.Routing,
-		Metrics:                   opts.Metrics,
-		Resolver:                  opts.Resolver,
-		CacheWriter:               opts.CacheWriter,
-		MachineService:            opts.MachineService,
-		KerberosOwner:             opts.KerberosOwner,
-		CredentialBackend:         cfg.CredentialBackend(),
-		ServiceLimits:             cfg.ServiceLimits,
-		WatchedDNLimit:            cfg.CacheLimits.WatchedDNLimit,
-		DNSDomain:                 cfg.Domain.DNSDomain,
-		HomeDirBasePath:           cfg.LDAP.HomeDirBase,
-		KerberosKeytab:            cfg.Kerberos.Keytab,
-		KerberosPrincipal:         cfg.Kerberos.Principal,
-		JoinIdentity:              cfg.Kerberos.JoinIdentity,
-		KerberosServiceSPN:        cfg.Kerberos.ServiceSPN,
-		KerberosKDCOverride:       cfg.Kerberos.KDCOverride,
-		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride,
-		LDAPPageSize:              cfg.LDAP.PageSize,
-		LDAPProxyReads:            cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryDirectoryReadsEnabled(),
-		LDAPBaseDN:                cfg.LDAP.BaseDN,
-		LDAPServer:                cfg.LDAP.Server,
-		UseTLS:                    cfg.LDAP.UseTLS,
-		TLSCAFile:                 cfg.LDAP.TLSCAFile,
-		TLSRevocation:             cfg.LDAP.TLSRevocation,
-		Protection:                cfg.LDAP.Protection,
-		LDAPTrust:                 cfg.LDAPTrust(),
-		ExternalInfrastructure:    opts.ExternalInfrastructure,
-		IsolatedKerberos:          opts.ExternalInfrastructure,
-		DisableLDAPReadHedge:      cfg.LDAP.DisableReadHedge,
-		DebugLDAP:                 opts.DebugLDAP,
-		Records:                   opts.Records,
+	domainCfg := Config{
+		Routing: opts.Routing, Metrics: opts.Metrics, Resolver: opts.Resolver,
+		CacheWriter: opts.CacheWriter, MachineService: opts.MachineService, KerberosOwner: opts.KerberosOwner,
+		CredentialBackend: cfg.CredentialBackend(), ServiceLimits: cfg.ServiceLimits,
+		WatchedDNLimit: cfg.CacheLimits.WatchedDNLimit, DNSDomain: cfg.Domain.DNSDomain,
+		HomeDirBasePath: cfg.LDAP.HomeDirBase, KerberosKeytab: cfg.Kerberos.Keytab,
+		KerberosPrincipal: cfg.Kerberos.Principal, JoinIdentity: cfg.Kerberos.JoinIdentity,
+		KerberosServiceSPN: cfg.Kerberos.ServiceSPN, KerberosKDCOverride: cfg.Kerberos.KDCOverride,
+		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride, LDAPPageSize: cfg.LDAP.PageSize,
+		LDAPProxyReads: cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryDirectoryReadsEnabled(),
+		LDAPBaseDN:     cfg.LDAP.BaseDN, LDAPServer: cfg.LDAP.Server,
+		UseTLS: cfg.LDAP.UseTLS, TLSCAFile: cfg.LDAP.TLSCAFile, TLSRevocation: cfg.LDAP.TLSRevocation,
+		Protection: cfg.LDAP.Protection, LDAPTrust: cfg.LDAPTrust(),
+		ExternalInfrastructure: opts.ExternalInfrastructure, IsolatedKerberos: opts.ExternalInfrastructure,
+		DisableLDAPReadHedge: cfg.LDAP.DisableReadHedge, Records: opts.Records,
 		NegativeDNSCacheTTL:       time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		DNSFallbackWait:           time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 		DNSBootstrapFallback:      strings.TrimSpace(opts.DNSBootstrapFallback),
-		DebugKrb5:                 opts.DebugKrb5,
-		DebugKrb5Cache:            opts.DebugKrb5Cache,
-		DebugGSSAPI:               opts.DebugGSSAPI,
-		DebugGSSAPISPN:            opts.DebugGSSAPISPN,
-		DebugDNSCache:             opts.DebugDNSCache,
-		DebugDNSLookups:           opts.DebugDNSLookups,
-		DebugDNSMgr:               opts.DebugDNSMgr,
 		PollInterval:              pollInterval,
 		TrustDomainRescanInterval: time.Duration(cfg.Domain.TrustDomainRescanMins) * time.Minute,
 		DCRescanInterval:          time.Duration(cfg.Domain.DCRescanMins) * time.Minute,
 		SiteRescanInterval:        time.Duration(cfg.Domain.SiteRescanMins) * time.Minute,
 		EnableCLDAP:               cfg.Domain.EnableCLDAP,
 		DisableLDAPAutoRefresh:    opts.NoLDAPAutoRefresh,
-	}, true
+	}
+	applyBootstrapDebugFlags(&domainCfg, opts)
+	return domainCfg, true
+}
+
+func applyBootstrapDebugFlags(domainCfg *Config, opts BootstrapOptions) {
+	domainCfg.DebugLDAP = opts.DebugLDAP
+	domainCfg.DebugKrb5 = opts.DebugKrb5
+	domainCfg.DebugKrb5Cache = opts.DebugKrb5Cache
+	domainCfg.DebugGSSAPI = opts.DebugGSSAPI
+	domainCfg.DebugGSSAPISPN = opts.DebugGSSAPISPN
+	domainCfg.DebugDNSCache = opts.DebugDNSCache
+	domainCfg.DebugDNSLookups = opts.DebugDNSLookups
+	domainCfg.DebugDNSMgr = opts.DebugDNSMgr
 }
 
 // StartFromApp constructs and starts a Domain from application config.
@@ -197,6 +182,26 @@ type InfrastructureForwarders struct {
 	Kerberos func(context.Context, []byte, string) ([]byte, string, string, error)
 }
 
+func infrastructureResolver(appLogger *logging.Logger, cfg *config.Config, opts BootstrapOptions, dnsLimits dns.CacheLimits) *dns.CachingResolver {
+	if opts.Resolver != nil {
+		return opts.Resolver
+	}
+	return dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
+		LoopGuard:            opts.Routing.LoopGuard(),
+		Metrics:              opts.Metrics,
+		Persistence:          opts.CacheWriter.State.Persistence(),
+		CacheLimits:          dnsLimits,
+		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+		DebugCache:           opts.DebugDNSCache,
+		DebugLookups:         opts.DebugDNSLookups,
+		DebugManager:         opts.DebugDNSMgr,
+		PrimaryDomain:        cfg.Domain.DNSDomain,
+		Topology:             opts.Routing.DNSProvider(cfg.Domain.DNSDomain),
+		BootstrapFallbackDNS: opts.DNSBootstrapFallback,
+	})
+}
+
 // StartInfrastructureWithForwarders configures the legacy runtime's caches and
 // starts its loopback DNS and Kerberos listeners. Configuration errors are
 // returned; listener failures are logged and do not prevent partial startup.
@@ -227,23 +232,7 @@ func StartInfrastructureWithForwarders(appLogger *logging.Logger, cfg *config.Co
 	if dnsLimitsErr != nil {
 		return nil, fmt.Errorf("configure infrastructure dns cache: %w", dnsLimitsErr)
 	}
-	resolver := opts.Resolver
-	if resolver == nil {
-		resolver = dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
-			LoopGuard:            opts.Routing.LoopGuard(),
-			Metrics:              opts.Metrics,
-			Persistence:          opts.CacheWriter.State.Persistence(),
-			CacheLimits:          dnsLimits,
-			NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-			FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
-			DebugCache:           opts.DebugDNSCache,
-			DebugLookups:         opts.DebugDNSLookups,
-			DebugManager:         opts.DebugDNSMgr,
-			PrimaryDomain:        cfg.Domain.DNSDomain,
-			Topology:             opts.Routing.DNSProvider(cfg.Domain.DNSDomain),
-			BootstrapFallbackDNS: opts.DNSBootstrapFallback,
-		})
-	}
+	resolver := infrastructureResolver(appLogger, cfg, opts, dnsLimits)
 	restoreDNSRouting(appLogger, opts.Routing, opts.CacheWriter.State.Persistence(), resolver)
 	if opts.KerberosOwner == nil {
 		opts.KerberosOwner = krb5.NewOwnerWithPersistence(appLogger, opts.CacheWriter.State.Persistence(), resolver, krb5.RoutingTopology{Routing: opts.Routing})

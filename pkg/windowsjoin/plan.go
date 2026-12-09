@@ -62,6 +62,32 @@ func dnsName(name string) bool {
 	return true
 }
 
+func resolvePlanMode(o Options) (string, error) {
+	mode := "create"
+	modes := 0
+	if o.AdoptExisting {
+		mode = "adopt"
+		modes++
+	}
+	if o.Rotate {
+		mode = "rotate"
+		modes++
+	}
+	if o.Resume != "" {
+		mode = "resume"
+		modes++
+	}
+	if modes > 1 {
+		return "", errors.New("adopt-existing, rotate and resume are mutually exclusive")
+	}
+	return mode, nil
+}
+
+func validResumeOptions(o Options) bool {
+	return operationID.MatchString(o.Resume) && o.Account == "" && o.OU == "" && o.Keytab == "" &&
+		o.AccountGUID == "" && o.AccountSID == "" && !o.AcknowledgeAccountChange && o.OwnershipRecord != ""
+}
+
 // BuildPlan is pure. The caller additionally validates paths and confirms the
 // Windows host's remote SID/GUID before acquiring any mutation capability.
 func BuildPlan(o Options, hostShort string) (Plan, error) {
@@ -84,25 +110,13 @@ func BuildPlan(o Options, hostShort string) (Plan, error) {
 	if p.Authority == "" || len(p.Authority) > 256 || strings.ContainsAny(p.Authority, "\x00\r\n") {
 		return Plan{}, errors.New("explicit delegated authority user is required; do not supply a password")
 	}
-	modes := 0
-	if o.AdoptExisting {
-		p.Mode = "adopt"
-		modes++
+	mode, err := resolvePlanMode(o)
+	if err != nil {
+		return Plan{}, err
 	}
-	if o.Rotate {
-		p.Mode = "rotate"
-		modes++
-	}
-	if o.Resume != "" {
-		p.Mode = "resume"
-		modes++
-	}
-	if modes > 1 {
-		return Plan{}, errors.New("adopt-existing, rotate and resume are mutually exclusive")
-	}
+	p.Mode = mode
 	if p.Mode == "resume" {
-		if !operationID.MatchString(o.Resume) || o.Account != "" || o.OU != "" || o.Keytab != "" ||
-			o.AccountGUID != "" || o.AccountSID != "" || o.AcknowledgeAccountChange || o.OwnershipRecord == "" {
+		if !validResumeOptions(o) {
 			return Plan{}, errors.New("resume requires an operation ID and ownership record, without new-operation options")
 		}
 		return p, nil

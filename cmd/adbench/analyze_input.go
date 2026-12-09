@@ -175,13 +175,18 @@ func parseLimits(body []byte) (evidenceLimits, error) {
 	return limits, nil
 }
 
+func (limits evidenceLimits) validCoreBounds() bool {
+	return limits.Schema == "adbind-daemon-limits-v1" &&
+		limits.MinDurationNS > 0 && limits.MaxSampleGapNS > 0 &&
+		limits.MaxRSSBytes != 0 && limits.MaxHeapBytes != 0 &&
+		finiteNonnegative(limits.MaxCPU) && limits.MaxCPU != 0 &&
+		limits.MaxGoroutines > 0 && limits.MaxConnections > 0 && limits.MaxWorkers > 0 &&
+		limits.MaxReservedBytes > 0 && limits.MaxRetired >= 0 && limits.MaxRecoveryNS > 0 &&
+		len(limits.Services) > 0 && len(limits.Services) <= 3
+}
+
 func (limits evidenceLimits) valid() bool {
-	if limits.Schema != "adbind-daemon-limits-v1" ||
-		limits.MinDurationNS <= 0 || limits.MaxSampleGapNS <= 0 ||
-		limits.MaxRSSBytes == 0 || limits.MaxHeapBytes == 0 || !finiteNonnegative(limits.MaxCPU) || limits.MaxCPU == 0 ||
-		limits.MaxGoroutines <= 0 || limits.MaxConnections <= 0 || limits.MaxWorkers <= 0 ||
-		limits.MaxReservedBytes <= 0 || limits.MaxRetired < 0 || limits.MaxRecoveryNS <= 0 ||
-		len(limits.Services) == 0 || len(limits.Services) > 3 {
+	if !limits.validCoreBounds() {
 		return false
 	}
 	switch limits.Platform {
@@ -230,16 +235,23 @@ func parseSample(body []byte, limits evidenceLimits) (evidenceSample, error) {
 	return sample, checkSampleRequests(sample, observation["requests"], limits)
 }
 
-func (sample evidenceSample) valid(platform string) bool {
+func (sample evidenceSample) validCoreFields() bool {
 	status := sample.Observation
 	process, admission := status.Process, status.Admission
 	if sample.Schema != "adbind-daemon-sample-v1" || len(sample.Instance) < 1 || len(sample.Instance) > 128 ||
-		sample.ElapsedNS < 0 || process.RSSBytes == 0 || process.HeapBytes == 0 || process.Goroutines <= 0 ||
-		!finiteNonnegative(process.UserCPUSeconds) || !finiteNonnegative(process.SystemCPUSeconds) ||
-		admission.Connections < 0 || admission.Workers < 0 || admission.ReservedBytes < 0 || admission.QueueDepth < 0 ||
-		status.Retired < 0 || len(status.Requests) > 3 {
+		sample.ElapsedNS < 0 || process.RSSBytes == 0 || process.HeapBytes == 0 || process.Goroutines <= 0 {
 		return false
 	}
+	return finiteNonnegative(process.UserCPUSeconds) && finiteNonnegative(process.SystemCPUSeconds) &&
+		admission.Connections >= 0 && admission.Workers >= 0 && admission.ReservedBytes >= 0 && admission.QueueDepth >= 0 &&
+		status.Retired >= 0 && len(status.Requests) <= 3
+}
+
+func (sample evidenceSample) valid(platform string) bool {
+	if !sample.validCoreFields() {
+		return false
+	}
+	process := sample.Observation.Process
 	switch platform {
 	case "linux":
 		return process.FDs > 0 && process.Handles == 0

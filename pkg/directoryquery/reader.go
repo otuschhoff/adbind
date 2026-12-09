@@ -129,41 +129,48 @@ func ValidateBase(baseDN, domain string) error {
 	return nil
 }
 
+func readSchemaNamingContext(search searcher) (string, *ldap.DN, error) {
+	root, err := search.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 0, false, "(objectClass=*)", []string{"schemaNamingContext"}, nil))
+	if err != nil {
+		return "", nil, err
+	}
+	if root == nil || len(root.Entries) != 1 || root.Entries[0] == nil || root.Entries[0].DN != "" || len(root.Referrals) != 0 {
+		return "", nil, ErrSchema
+	}
+	namingContext, err := ldapattr.SingleAttribute(root.Entries[0], "schemaNamingContext")
+	if err != nil || len(namingContext) > MaxDNBytes || strings.ContainsAny(namingContext, "\x00\r\n") {
+		return "", nil, ErrSchema
+	}
+	base, err := ldap.ParseDN(namingContext)
+	if err != nil || len(base.RDNs) == 0 {
+		return "", nil, ErrSchema
+	}
+	return namingContext, base, nil
+}
+
 // VerifySchema certifies that the directory schema matches profile before a query runs.
 func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 	if ctx == nil || session == nil || profile.Class == "" || profile.ClassOID == "" {
 		return ErrSchema
 	}
 	search := searcher{ctx, session}
-	root, err := search.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		1, 0, false, "(objectClass=*)", []string{"schemaNamingContext"}, nil))
+	namingContext, base, err := readSchemaNamingContext(search)
 	if err != nil {
 		return err
 	}
-	if root == nil || len(root.Entries) != 1 || root.Entries[0] == nil || root.Entries[0].DN != "" || len(root.Referrals) != 0 {
-		return ErrSchema
-	}
-	context, err := ldapattr.SingleAttribute(root.Entries[0], "schemaNamingContext")
-	if err != nil || len(context) > MaxDNBytes || strings.ContainsAny(context, "\x00\r\n") {
-		return ErrSchema
-	}
-	base, err := ldap.ParseDN(context)
-	if err != nil || len(base.RDNs) == 0 {
-		return ErrSchema
-	}
-	filter := "(|(&(objectClass=classSchema)(lDAPDisplayName=" + ldap.EscapeFilter(profile.Class) + "))"
-	var filterSb155 strings.Builder
+	var filter strings.Builder
+	filter.WriteString("(|(&(objectClass=classSchema)(lDAPDisplayName=" + ldap.EscapeFilter(profile.Class) + "))")
 	for name := range profile.Attributes {
-		filterSb155.WriteString("(&(objectClass=attributeSchema)(lDAPDisplayName=" + ldap.EscapeFilter(name) + "))")
+		filter.WriteString("(&(objectClass=attributeSchema)(lDAPDisplayName=" + ldap.EscapeFilter(name) + "))")
 	}
-	filter += filterSb155.String()
-	filter += ")"
+	filter.WriteByte(')')
 	schemaAttributes := []string{"objectClass", "lDAPDisplayName", "governsID", "attributeID"}
 	if len(profile.Types) != 0 {
 		schemaAttributes = append(schemaAttributes, "attributeSyntax", "oMSyntax", "oMObjectClass", "isSingleValued")
 	}
-	result, err := search.Search(ldap.NewSearchRequest(context, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
-		len(profile.Attributes)+1, 0, false, filter, schemaAttributes, nil))
+	result, err := search.Search(ldap.NewSearchRequest(namingContext, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+		len(profile.Attributes)+1, 0, false, filter.String(), schemaAttributes, nil))
 	if err != nil {
 		return err
 	}

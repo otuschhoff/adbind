@@ -152,28 +152,39 @@ func confirmRoot(conn *ldap.Conn, p Plan) error {
 	return nil
 }
 
-func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
-	var i Identity
-	if entry == nil {
-		return i, errors.New("computer object is missing")
-	}
+func parseObjectGUIDAndSID(entry *ldap.Entry) (string, string, error) {
 	guid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
 	sid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectSID)
 	if len(guid) != 1 || len(guid[0]) != 16 || len(sid) != 1 || len(sid[0]) != 28 {
-		return i, errors.New("computer GUID/SID proof is invalid")
+		return "", "", errors.New("computer GUID/SID proof is invalid")
 	}
 	bytes := append([]byte(nil), guid[0]...)
 	if string(bytes) == string(make([]byte, 16)) {
-		return i, errors.New("computer object has an empty GUID")
+		return "", "", errors.New("computer object has an empty GUID")
 	}
 	for _, pair := range [][2]int{{0, 3}, {1, 2}, {4, 5}, {6, 7}} {
 		bytes[pair[0]], bytes[pair[1]] = bytes[pair[1]], bytes[pair[0]]
 	}
 	text := hex.EncodeToString(bytes)
-	i.GUID = text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
-	i.SID = ldapattr.ExtractSID(string(sid[0]))
-	if !validSID(i.SID) {
-		return Identity{}, errors.New("computer object has an invalid domain SID")
+	guidText := text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
+	sidText := ldapattr.ExtractSID(string(sid[0]))
+	if !validSID(sidText) {
+		return "", "", errors.New("computer object has an invalid domain SID")
+	}
+	return guidText, sidText, nil
+}
+
+func isValidComputerUAC(flags uint64, allowDisabled bool) bool {
+	return flags&0x3000 == 0x1000 && flags&0x200 == 0 && (allowDisabled || flags&2 == 0)
+}
+
+func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
+	if entry == nil {
+		return Identity{}, errors.New("computer object is missing")
+	}
+	guidText, sidText, err := parseObjectGUIDAndSID(entry)
+	if err != nil {
+		return Identity{}, err
 	}
 	account, accountErr := oneValue(entry, schema.AttrSAMAccountName)
 	usn, usnErr := oneValue(entry, "uSNChanged")
@@ -184,17 +195,16 @@ func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
 		computer = computer || strings.EqualFold(class, "computer")
 	}
 	if accountErr != nil || usnErr != nil || uacErr != nil || flagErr != nil ||
-		!decimalVersion(usn) || !computer || flags&0x3000 != 0x1000 ||
-		flags&0x200 != 0 || !allowDisabled && flags&2 != 0 {
+		!decimalVersion(usn) || !computer || !isValidComputerUAC(flags, allowDisabled) {
 		return Identity{}, errors.New("computer object class, enabled state or version is invalid")
 	}
-	i.DN, i.Account, i.USN = entry.DN, strings.ToUpper(account), usn
-	var err error
-	i.KVNO, err = parseObjectKeyVersion(entry.GetEqualFoldAttributeValues("msDS-KeyVersionNumber"))
+	kvno, err := parseObjectKeyVersion(entry.GetEqualFoldAttributeValues("msDS-KeyVersionNumber"))
 	if err != nil {
 		return Identity{}, err
 	}
-	return i, nil
+	return Identity{
+		GUID: guidText, SID: sidText, DN: entry.DN, Account: strings.ToUpper(account), USN: usn, KVNO: kvno,
+	}, nil
 }
 
 func parseObjectKeyVersion(versions []string) (uint32, error) {
