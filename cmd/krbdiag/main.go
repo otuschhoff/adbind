@@ -13,16 +13,19 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/spf13/cobra"
 
+	sdkkerberos "github.com/otuschhoff/adbind/ad/kerberos"
+	sdkgssapi "github.com/otuschhoff/adbind/ad/kerberos/gssapi"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/krb5"
-	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -88,8 +91,28 @@ func newDiagnosticCommand(
 	}
 	tgsCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
 
+	var ccacheOverride string
+	ccacheCmd := &cobra.Command{
+		Use:   "ccache",
+		Short: "Inspect default Linux FILE credential cache resolution",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			res, err := sdkkerberos.ResolveFileCCacheDetailed(ccacheOverride)
+			if err != nil {
+				return fmt.Errorf("ccache resolution failed (source=%s reason=%s): %w", res.Source, res.Reason, err)
+			}
+			report := formatDiagnosticReport(
+				"CCache source: "+string(res.Source),
+				"CCache path: "+res.Path,
+			)
+			return reportDiagnosticResult(cmd.Context(), cmd.ErrOrStderr(), report)
+		},
+	}
+	ccacheCmd.Flags().StringVar(&ccacheOverride, "override", "", "Explicit FILE credential cache override")
+
 	rootCmd.AddCommand(legacyCmd)
 	rootCmd.AddCommand(tgsCmd)
+	rootCmd.AddCommand(ccacheCmd)
 
 	return rootCmd
 }
@@ -232,7 +255,7 @@ func (p *diagnosticProgress) runLegacyLDAPBind(
 		if err := diagnosticContextError(ctx); err != nil {
 			return err
 		}
-		gssClient := krb5.NewGSSAPIClient(krbClient.Client, ticket, sessionKey, debug)
+		gssClient := sdkgssapi.NewInitiator(krbClient.Client, ticket, sessionKey, nil)
 		if attemptErr := bindDiagnosticGSS(ctx, conn, gssClient, spn); attemptErr != nil {
 			return fmt.Errorf("GSSAPI bind: %w", attemptErr)
 		}
@@ -247,7 +270,7 @@ func (p *diagnosticProgress) runLegacyLDAPBind(
 	})
 }
 
-func (p *diagnosticProgress) getCrossRealmTGT(ctx context.Context, client *diagnosticKerberos, ticketCache krb5.TicketCache, targetRealm, principalRealm, kdc string) error {
+func (p *diagnosticProgress) getCrossRealmTGT(ctx context.Context, krbClient *diagnosticKerberos, targetRealm, principalRealm, kdc string) error {
 	if err := p.printf("[STEP 2] Getting cross-realm TGT"); err != nil {
 		return err
 	}
@@ -256,14 +279,13 @@ func (p *diagnosticProgress) getCrossRealmTGT(ctx context.Context, client *diagn
 	if err := p.printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdc); err != nil {
 		return err
 	}
-	if _, _, err := client.serviceTicket(ctx, spn); err != nil {
+	if _, _, err := krbClient.serviceTicket(ctx, spn); err != nil {
 		return fmt.Errorf("failed to get cross-realm TGT %s: %w", target, err)
 	}
 	if err := diagnosticContextError(ctx); err != nil {
 		return err
 	}
-	expires, _ := ticketCache.GetTicketExpiry(client.Client, spn)
-	expiry := ticketCache.FormatExpiry(expires)
+	expiry := formatDiagnosticExpiry(diagnosticTicketExpiry(krbClient.Client, spn))
 	if err := errors.Join(diagnosticContextError(ctx)); err != nil {
 		return err
 	}
@@ -271,6 +293,56 @@ func (p *diagnosticProgress) getCrossRealmTGT(ctx context.Context, client *diagn
 		return err
 	}
 	return p.printf("[STEP 3] Getting TGS ticket from target realm")
+}
+
+func diagnosticTGTExpiry(value *client.Client, realm string) time.Time {
+	if value == nil {
+		return time.Time{}
+	}
+	cache, err := value.CCache()
+	if err != nil || cache == nil {
+		return time.Time{}
+	}
+	now := time.Now()
+	for _, entry := range cache.Credentials {
+		if entry == nil {
+			continue
+		}
+		spn := entry.Server.PrincipalName.PrincipalNameString()
+		if strings.HasPrefix(spn, "krbtgt/") && strings.EqualFold(entry.Server.Realm, realm) && now.Before(entry.EndTime) {
+			return entry.EndTime
+		}
+	}
+	return time.Time{}
+}
+
+func diagnosticTicketExpiry(value *client.Client, spn string) time.Time {
+	if value == nil {
+		return time.Time{}
+	}
+	cache, err := value.CCache()
+	if err != nil || cache == nil {
+		return time.Time{}
+	}
+	request, realm := splitPrincipal(spn, "")
+	now := time.Now()
+	for _, entry := range cache.Credentials {
+		if entry == nil {
+			continue
+		}
+		entrySPN := entry.Server.PrincipalName.PrincipalNameString()
+		if strings.EqualFold(entrySPN, request) && (realm == "" || strings.EqualFold(entry.Server.Realm, realm)) && now.Before(entry.EndTime) {
+			return entry.EndTime
+		}
+	}
+	return time.Time{}
+}
+
+func formatDiagnosticExpiry(expiry time.Time) string {
+	if expiry.IsZero() {
+		return "unknown"
+	}
+	return expiry.UTC().Format(time.RFC3339)
 }
 
 func (p *diagnosticProgress) reportLDAPTracePolicy(debug bool) error {
@@ -326,21 +398,21 @@ func diagnosticServiceTicket(
 	return ticket, key, err
 }
 
-func dialDiagnosticLDAP(ctx context.Context, server string, trust *tls.Config, dialer ldaptransport.Dialer) (*ldap.Conn, net.Conn, error) {
+func dialDiagnosticLDAP(ctx context.Context, server string, trust *tls.Config, dialer adldap.Dialer) (*ldap.Conn, net.Conn, error) {
 	if err := diagnosticContextError(ctx); err != nil {
 		return nil, nil, fmt.Errorf("failed to connect to protected LDAP: %w", err)
 	}
-	conn, socket, err := ldaptransport.Dial(ctx, server, trust, dialer, nil)
+	conn, socket, err := (adldap.SocketDialer{Dialer: dialer}).DialTLS(ctx, server, trust, adldap.TLSUnbounded)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to connect to protected LDAP: %w", errors.Join(err, diagnosticContextError(ctx)))
+		return nil, nil, fmt.Errorf("failed to connect to protected LDAP: open TLS-protected LDAP connection: %w", errors.Join(err, diagnosticContextError(ctx)))
 	}
 	return conn, socket, nil
 }
 
 func prepareDiagnosticLDAPTLS(server string, buildTLS func(string) (*tls.Config, error)) (*tls.Config, error) {
-	endpoint, err := ldaptransport.Endpoint(server)
+	endpoint, err := adldap.ParseEndpoint(server)
 	if err != nil {
-		return nil, fmt.Errorf("prepare LDAP diagnostic endpoint: %w", err)
+		return nil, fmt.Errorf("prepare LDAP diagnostic endpoint: %w", fmt.Errorf("parse LDAP endpoint: %w", err))
 	}
 	config, err := buildTLS(endpoint.Hostname())
 	if err != nil {
@@ -486,7 +558,6 @@ func (discover kdcDiscovery) tgs(
 		return "", err
 	}
 	defer krbClient.Destroy()
-	ticketCache := krb5.NewTicketCache()
 
 	// Step 1: Get TGT for joined realm
 	if tgtProgressErr := progress.printf("[STEP 1] Getting TGT for joined realm"); tgtProgressErr != nil {
@@ -503,8 +574,7 @@ func (discover kdcDiscovery) tgs(
 	if ctxErr := diagnosticContextError(ctx); ctxErr != nil {
 		return "", ctxErr
 	}
-	expiry, _ := ticketCache.GetTGTExpiry(krbClient.Client, principalRealm)
-	tgtExpiry := ticketCache.FormatExpiry(expiry)
+	tgtExpiry := formatDiagnosticExpiry(diagnosticTGTExpiry(krbClient.Client, principalRealm))
 	if ctxErr := errors.Join(diagnosticContextError(ctx)); ctxErr != nil {
 		return "", ctxErr
 	}
@@ -519,7 +589,7 @@ func (discover kdcDiscovery) tgs(
 
 	// Step 2: If cross-realm, get cross-realm TGT
 	if isCrossRealm {
-		if crossRealmErr := progress.getCrossRealmTGT(ctx, krbClient, ticketCache, spnRealm, principalRealm, kdcJoined); crossRealmErr != nil {
+		if crossRealmErr := progress.getCrossRealmTGT(ctx, krbClient, spnRealm, principalRealm, kdcJoined); crossRealmErr != nil {
 			return "", crossRealmErr
 		}
 	} else {
@@ -545,8 +615,8 @@ func (discover kdcDiscovery) tgs(
 	if err := diagnosticContextError(ctx); err != nil {
 		return "", err
 	}
-	ticketExpiry, _ := ticketCache.GetTicketExpiry(krbClient.Client, ticketSPN)
-	report := formatTGSReport(spn, &ticket, etype.KeyType, ticketCache.FormatExpiry(ticketExpiry))
+	ticketExpiry := diagnosticTicketExpiry(krbClient.Client, ticketSPN)
+	report := formatTGSReport(spn, &ticket, etype.KeyType, formatDiagnosticExpiry(ticketExpiry))
 	if err := errors.Join(diagnosticContextError(ctx)); err != nil {
 		return "", err
 	}

@@ -23,8 +23,8 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/net/dns/dnsmessage"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -40,6 +40,7 @@ func TestDiagnosticCommand(t *testing.T) {
 		{name: "root-help", args: []string{"--help"}, want: "Kerberos diagnostics helper"},
 		{name: "legacy-help", args: []string{"legacy-discovery", "--help"}, want: "--debug"},
 		{name: "tgs-help", args: []string{"tgs", "--help"}, want: "tgs <spn>"},
+		{name: "ccache-help", args: []string{"ccache", "--help"}, want: "--override"},
 		{name: "missing-spn", args: []string{"tgs"}, want: "accepts 1 arg(s), received 0", fail: true},
 		{name: "extra-spn", args: []string{"tgs", "ldap/a", "ldap/b"}, want: "accepts 1 arg(s), received 2", fail: true},
 		{name: "unknown-command", args: []string{"not-a-command"}, want: "unknown command", fail: true},
@@ -389,7 +390,7 @@ func TestLegacyLDAPBindDiscoveryCancellation(t *testing.T) {
 
 func TestLegacyLDAPBindPinnedCancellation(t *testing.T) {
 	t.Parallel()
-	trust, err := ldaptransport.NewTrust(nil, ldaptransport.Policy{})
+	trust, err := adldap.NewTrust(adldap.TrustPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +543,7 @@ func TestDialDiagnosticLDAPStalledProtection(t *testing.T) {
 					t.Fatalf("diagnostic TLS peer: %v", peerErr)
 				}
 				if conn != nil || socket != nil || calls != 1 || !errors.Is(err, context.Canceled) || !errors.Is(err, cause) ||
-					errors.Is(err, ldaptransport.ErrProtection) || time.Since(started) != 0 {
+					errors.Is(err, adldap.ErrProtection) || time.Since(started) != 0 {
 					t.Fatalf("stalled setup conn=%v calls=%d elapsed=%v error=%v", conn, calls, time.Since(started), err)
 				}
 			})
@@ -734,7 +735,7 @@ func TestPrepareDiagnosticLDAPTLSBuilderFailures(t *testing.T) {
 
 func TestPrepareDiagnosticLDAPTLSRequiresTrust(t *testing.T) {
 	t.Parallel()
-	var trust *ldaptransport.Trust
+	var trust *adldap.Trust
 	config, err := prepareDiagnosticLDAPTLS("ldaps://dc.example.test", trust.TLSConfig)
 	if config != nil || err == nil {
 		t.Fatalf("missing immutable trust was accepted: config=%p error=%v", config, err)
