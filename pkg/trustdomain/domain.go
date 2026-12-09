@@ -2,6 +2,7 @@
 package trustdomain
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/go-ldap/ldap/v3"
@@ -49,44 +50,44 @@ func NewTrustDomain(searcher Searcher, connector Connector, baseDN string, dnsDo
 // This requires valid Kerberos credentials to authenticate to the trusted domain.
 func (td *TrustDomain) GetTrustedDomainGUID(trustedDNSDomain string) (string, error) {
 	if trustedDNSDomain == "" {
-		return "", fmt.Errorf("trusted domain DNS name is empty")
+		return "", errors.New("trusted domain DNS name is empty")
 	}
 	if td.keytab == "" || td.principal == "" {
-		return "", fmt.Errorf("kerberos credentials are required for trusted domain lookup")
+		return "", errors.New("kerberos credentials are required for trusted domain lookup")
 	}
 	if td.dnsDomain == "" {
-		return "", fmt.Errorf("joined domain DNS name is empty")
+		return "", errors.New("joined domain DNS name is empty")
 	}
 
 	// The actual DC discovery and connection binding is delegated back to ADClient
 	// via the connector interface. This keeps trust domain logic separate.
 	// For now, return a placeholder error - ADClient must provide full implementation
-	return "", fmt.Errorf("trusted domain operations require ADClient's connector implementation")
+	return "", errors.New("trusted domain operations require ADClient's connector implementation")
 }
 
 // GetTrustedDomainSites retrieves available AD sites in a trusted domain.
 // This requires valid Kerberos credentials to authenticate to the trusted domain.
 func (td *TrustDomain) GetTrustedDomainSites(trustedDNSDomain string) ([]string, error) {
 	if trustedDNSDomain == "" {
-		return nil, fmt.Errorf("domain DNS name is required")
+		return nil, errors.New("domain DNS name is required")
 	}
 	if td.keytab == "" || td.principal == "" {
-		return nil, fmt.Errorf("kerberos credentials are required for trusted domain lookup")
+		return nil, errors.New("kerberos credentials are required for trusted domain lookup")
 	}
 	if td.dnsDomain == "" {
-		return nil, fmt.Errorf("joined domain DNS name is empty")
+		return nil, errors.New("joined domain DNS name is empty")
 	}
 
 	// The actual DC discovery and connection binding is delegated back to ADClient
 	// via the connector interface. This keeps trust domain logic separate.
 	// For now, return a placeholder error - ADClient must provide full implementation
-	return nil, fmt.Errorf("trusted domain operations require ADClient's connector implementation")
+	return nil, errors.New("trusted domain operations require ADClient's connector implementation")
 }
 
 // ListTrustedDomains returns trusted domain details from the current directory.
 func (td *TrustDomain) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 	if td.baseDN == "" {
-		return nil, fmt.Errorf("base DN is not configured")
+		return nil, errors.New("base DN is not configured")
 	}
 
 	searchBase := "CN=System," + td.baseDN

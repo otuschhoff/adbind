@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -137,7 +138,7 @@ func (d *Domain) CheckMachineAccount(hostnameFallback string) (string, string, e
 		hostname = strings.TrimSpace(hostnameFallback)
 	}
 	if hostname == "" {
-		return domainSID, "", fmt.Errorf("computer hostname unavailable")
+		return domainSID, "", errors.New("computer hostname unavailable")
 	}
 	if idx := strings.Index(hostname, "."); idx != -1 {
 		hostname = hostname[:idx]

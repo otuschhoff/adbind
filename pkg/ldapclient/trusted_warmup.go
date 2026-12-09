@@ -1,6 +1,7 @@
 package ldapclient
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -90,7 +91,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, erro
 	joinedDomain := domainname.Normalize(c.dnsDomain)
 	targetDomain = domainname.Normalize(targetDomain)
 	if joinedDomain == "" || targetDomain == "" {
-		return "", fmt.Errorf("joined/target domain must be set")
+		return "", errors.New("joined/target domain must be set")
 	}
 
 	joinedRealm := strings.ToUpper(joinedDomain)
@@ -105,10 +106,10 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, erro
 
 	krb5Service := c.credentialService()
 	if krb5Service == nil {
-		return "", fmt.Errorf("LDAP Kerberos warmup requires a credential service")
+		return "", errors.New("LDAP Kerberos warmup requires a credential service")
 	}
 
-	crossRealmSPN := fmt.Sprintf("krbtgt/%s", targetRealm)
+	crossRealmSPN := "krbtgt/" + targetRealm
 	crossRealmTGT := fmt.Sprintf("%s@%s", crossRealmSPN, joinedRealm)
 	if _, _, _, err := krb5Service.GetServiceTicket(crossRealmSPN); err != nil {
 		return "", fmt.Errorf("failed to get cross-realm TGT %s: %w", crossRealmTGT, err)

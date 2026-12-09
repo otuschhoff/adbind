@@ -1,7 +1,7 @@
 package keytabfile
 
 import (
-	"fmt"
+	"errors"
 	"slices"
 	"strings"
 	"unicode"
@@ -26,7 +26,7 @@ func Matches(realm string, components []string, otherRealm string, otherComponen
 func SelectPrincipal(entries []EntryMetadata, explicit, shortName, realm string) (Selection, error) {
 	realm = strings.ToUpper(strings.TrimSpace(realm))
 	if realm == "" || strings.ContainsAny(realm, "/@\\\x00") || hasWhitespace(realm) {
-		return Selection{}, fmt.Errorf("machine principal selection requires a valid realm")
+		return Selection{}, errors.New("machine principal selection requires a valid realm")
 	}
 	if explicit != "" {
 		components, err := ParsePrincipal(explicit, realm)
@@ -39,7 +39,7 @@ func SelectPrincipal(entries []EntryMetadata, explicit, shortName, realm string)
 	shortName, _, _ = strings.Cut(strings.TrimSpace(shortName), ".")
 	shortName = strings.ToUpper(shortName)
 	if shortName == "" || strings.ContainsAny(shortName, "/@$\\\x00") || hasWhitespace(shortName) {
-		return Selection{}, fmt.Errorf("machine principal selection requires a valid computer short name")
+		return Selection{}, errors.New("machine principal selection requires a valid computer short name")
 	}
 	expected := []string{shortName + "$"}
 	for _, entry := range entries {
@@ -63,9 +63,9 @@ func selectIdentity(entries []EntryMetadata, components []string, realm string, 
 		}
 	}
 	if found {
-		return Selection{}, fmt.Errorf("selected keytab principal has no usable AES keys")
+		return Selection{}, errors.New("selected keytab principal has no usable AES keys")
 	}
-	return Selection{}, fmt.Errorf("selected principal is absent from keytab")
+	return Selection{}, errors.New("selected principal is absent from keytab")
 }
 
 func selectMachineAccount(entries []EntryMetadata, realm string) (Selection, error) {
@@ -84,10 +84,10 @@ func selectMachineAccount(entries []EntryMetadata, realm string) (Selection, err
 		candidates[strings.ToUpper(name)] = struct{}{}
 	}
 	if len(candidates) == 0 {
-		return Selection{}, fmt.Errorf("keytab has no machine-account principal in the AD realm; configure kerberos.principal")
+		return Selection{}, errors.New("keytab has no machine-account principal in the AD realm; configure kerberos.principal")
 	}
 	if len(candidates) != 1 {
-		return Selection{}, fmt.Errorf("keytab has ambiguous machine-account principals; configure kerberos.principal")
+		return Selection{}, errors.New("keytab has ambiguous machine-account principals; configure kerberos.principal")
 	}
 	for name := range candidates {
 		return selectIdentity(
@@ -97,23 +97,21 @@ func selectMachineAccount(entries []EntryMetadata, realm string) (Selection, err
 			Selection{Source: "keytab_machine", HostnameMismatch: true},
 		)
 	}
-	return Selection{}, fmt.Errorf("keytab principal selection failed")
+	return Selection{}, errors.New("keytab principal selection failed")
 }
 
 // ParsePrincipal accepts a fully qualified, unescaped principal in the given realm.
 func ParsePrincipal(explicit, realm string) ([]string, error) {
 	name, explicitRealm, ok := strings.Cut(explicit, "@")
 	if !ok || name == "" || explicitRealm == "" || strings.ContainsAny(explicit, "\\\x00") || hasWhitespace(explicit) || strings.Contains(explicitRealm, "@") {
-		return nil, fmt.Errorf("kerberos.principal must be a fully qualified principal without escapes")
+		return nil, errors.New("kerberos.principal must be a fully qualified principal without escapes")
 	}
 	components := strings.Split(name, "/")
-	for _, component := range components {
-		if component == "" {
-			return nil, fmt.Errorf("kerberos.principal has an empty component")
-		}
+	if slices.Contains(components, "") {
+		return nil, errors.New("kerberos.principal has an empty component")
 	}
 	if !strings.EqualFold(explicitRealm, realm) {
-		return nil, fmt.Errorf("kerberos.principal realm does not match the AD realm")
+		return nil, errors.New("kerberos.principal realm does not match the AD realm")
 	}
 	return components, nil
 }

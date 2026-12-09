@@ -15,8 +15,7 @@ type operationError struct {
 }
 
 func (e *operationError) Error() string {
-	var ldapError *ldap.Error
-	if errors.As(e.cause, &ldapError) {
+	if ldapError, ok := errors.AsType[*ldap.Error](e.cause); ok {
 		return fmt.Sprintf("%s failed (LDAP result %d)", e.operation, ldapError.ResultCode)
 	}
 	return e.operation + " failed"

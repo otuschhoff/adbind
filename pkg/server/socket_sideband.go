@@ -111,7 +111,7 @@ func isValidXIDsToSIDsSideband(data []byte) bool {
 		return false
 	}
 
-	for _, token := range strings.Split(trimmed, "\n") {
+	for token := range strings.SplitSeq(trimmed, "\n") {
 		token = strings.TrimSpace(token)
 		if token == "" {
 			continue

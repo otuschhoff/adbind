@@ -149,7 +149,7 @@ func startResolverService(appLogger *logging.Logger, addr string, limits netutil
 // StartResolverServiceWithHandler starts UDP and TCP listeners backed by query.
 func StartResolverServiceWithHandler(appLogger *logging.Logger, addr string, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
 	if query == nil {
-		return nil, fmt.Errorf("DNS packet handler is required")
+		return nil, errors.New("DNS packet handler is required")
 	}
 	return startResolverServiceWithHandler(appLogger, addr, limits, nil, query)
 }
@@ -382,7 +382,7 @@ func (s *ResolverService) handleDNSQuery(query []byte) ([]byte, error) {
 // QueryWithResolver decodes a DNS wire request and answers it with resolver.
 func QueryWithResolver(ctx context.Context, appLogger *logging.Logger, resolver Resolver, query []byte) ([]byte, error) {
 	if resolver == nil {
-		return nil, fmt.Errorf("validated DNS resolver is required")
+		return nil, errors.New("validated DNS resolver is required")
 	}
 	return (&ResolverService{logger: appLogger, resolver: resolver}).handleDNSQueryContext(ctx, query)
 }
@@ -686,11 +686,11 @@ func (s *ResolverService) qualifyQueryName(name string) string {
 func reverseLookupNameToIP(name string) (string, error) {
 	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
 
-	if strings.HasSuffix(name, ".in-addr.arpa") {
-		remainder := strings.TrimSuffix(name, ".in-addr.arpa")
+	if before, ok := strings.CutSuffix(name, ".in-addr.arpa"); ok {
+		remainder := before
 		parts := strings.Split(remainder, ".")
 		if len(parts) != 4 {
-			return "", fmt.Errorf("invalid in-addr.arpa name")
+			return "", errors.New("invalid in-addr.arpa name")
 		}
 		for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
 			parts[i], parts[j] = parts[j], parts[i]
@@ -698,11 +698,11 @@ func reverseLookupNameToIP(name string) (string, error) {
 		return strings.Join(parts, "."), nil
 	}
 
-	if strings.HasSuffix(name, ".ip6.arpa") {
-		remainder := strings.TrimSuffix(name, ".ip6.arpa")
+	if before, ok := strings.CutSuffix(name, ".ip6.arpa"); ok {
+		remainder := before
 		nibbles := strings.Split(remainder, ".")
 		if len(nibbles) != 32 {
-			return "", fmt.Errorf("invalid ip6.arpa name")
+			return "", errors.New("invalid ip6.arpa name")
 		}
 		for i, j := 0, len(nibbles)-1; i < j; i, j = i+1, j-1 {
 			nibbles[i], nibbles[j] = nibbles[j], nibbles[i]
@@ -715,7 +715,7 @@ func reverseLookupNameToIP(name string) (string, error) {
 		return strings.Join(ip, ":"), nil
 	}
 
-	return "", fmt.Errorf("unsupported PTR name")
+	return "", errors.New("unsupported PTR name")
 }
 
 func isClosedNetErr(err error) bool {

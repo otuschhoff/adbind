@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
@@ -23,6 +23,6 @@ func (c *Config) validateTLSRevocation() error {
 	case "", "none", "strict":
 		return nil
 	default:
-		return fmt.Errorf("ldap.tls_revocation must be none or strict")
+		return errors.New("ldap.tls_revocation must be none or strict")
 	}
 }

@@ -67,8 +67,9 @@ func Wire(appLogger *logging.Logger, cfg *config.Config, current *domain.Domain,
 		return current.Close()
 	}
 	candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
-		var health []dcrouter.HealthSnapshot
-		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
+		roles := []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP}
+		health := make([]dcrouter.HealthSnapshot, 0, len(roles))
+		for _, role := range roles {
 			health = append(health, current.ProxyRuntimeHealth(role))
 		}
 		return health, backend.Metrics()

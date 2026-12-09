@@ -5,6 +5,7 @@ package ldapcache
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -115,7 +116,7 @@ func NormalizePolicy(policy Policy) (Policy, error) {
 		policy.MaxRecordBytes = defaults.MaxRecordBytes
 	}
 	if policy.TTL < MinTTL || policy.MaxEntries < MinEntries || policy.MaxBytes < MinBytes || policy.MaxRecordBytes < MinRecordBytes || policy.MaxRecordBytes > policy.MaxBytes {
-		return Policy{}, fmt.Errorf("invalid LDAP cache policy")
+		return Policy{}, errors.New("invalid LDAP cache policy")
 	}
 	return policy, nil
 }
@@ -263,7 +264,7 @@ func (s *State) IterateObjectRecordsFromStoreContext(ctx context.Context, store 
 func (s *State) IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store, domain string, onRecord func(ObjectRecord) error) error {
 	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if domain == "" {
-		return fmt.Errorf("LDAP cache domain is empty")
+		return errors.New("LDAP cache domain is empty")
 	}
 	return s.iterateObjectRecords(ctx, store, domain, onRecord)
 }
@@ -403,7 +404,7 @@ func (s *State) saveProjectedEntry(tx *persist.Transaction, dc string, entry *ld
 	dn := strings.TrimSpace(entry.DN)
 	if dn == "" {
 		s.debugf("write skipped reason=empty-dn")
-		return fmt.Errorf("LDAP cache DN is empty")
+		return errors.New("LDAP cache DN is empty")
 	}
 	dc = strings.ToLower(strings.TrimSpace(dc))
 	if dc == "" {
@@ -659,7 +660,7 @@ func (w Writer) DeleteRecords(dns []string) (err error) {
 	store := w.activeStore()
 	defer func() { w.report(store, persist.Delete, err) }()
 	if len(dns) == 0 || len(dns) > 128 {
-		return fmt.Errorf("LDAP cache deletion requires between 1 and 128 records")
+		return errors.New("LDAP cache deletion requires between 1 and 128 records")
 	}
 	defer w.State.InvalidateQueries()
 	if store == nil {

@@ -42,7 +42,7 @@ type Options struct {
 // ExtractRealm identifies an AS or TGS request and normalizes its realm.
 func ExtractRealm(payload []byte) (string, string, error) {
 	if len(payload) == 0 {
-		return "", "", fmt.Errorf("empty kerberos payload")
+		return "", "", errors.New("empty kerberos payload")
 	}
 	var asReq messages.ASReq
 	if err := asReq.Unmarshal(payload); err == nil {
@@ -56,7 +56,7 @@ func ExtractRealm(payload []byte) (string, string, error) {
 			return realm, "TGS-REQ", nil
 		}
 	}
-	return "", "", fmt.Errorf("unsupported kerberos request type or missing realm")
+	return "", "", errors.New("unsupported kerberos request type or missing realm")
 }
 
 // ReadFrame reads one length-prefixed Kerberos TCP payload, bounded by MaxFrame.
@@ -67,7 +67,7 @@ func ReadFrame(reader io.Reader) ([]byte, error) {
 	}
 	length := binary.BigEndian.Uint32(header[:])
 	if length == 0 || length > MaxFrame {
-		return nil, fmt.Errorf("invalid kerberos tcp frame length")
+		return nil, errors.New("invalid kerberos tcp frame length")
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(reader, payload); err != nil {
@@ -80,7 +80,7 @@ func ReadFrame(reader io.Reader) ([]byte, error) {
 func WriteFrame(writer io.Writer, payload []byte) error {
 	size := len(payload)
 	if size == 0 || size > MaxFrame {
-		return fmt.Errorf("empty kerberos payload")
+		return errors.New("empty kerberos payload")
 	}
 	frame := make([]byte, 4+size)
 	binary.BigEndian.PutUint32(frame[:4], uint32(size))
@@ -294,7 +294,7 @@ func (r candidateRace) selectReply(ctx context.Context, results <-chan candidate
 		}
 	}
 	if len(failures) == 0 {
-		failures = append(failures, fmt.Errorf("no KDC response"))
+		failures = append(failures, errors.New("no KDC response"))
 	}
 	return nil, errors.Join(failures...)
 }
@@ -310,7 +310,7 @@ func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(co
 		return nil, err //nolint:wrapcheck // Preserve the request body's reader error.
 	}
 	if len(encoded) > MaxFrame+4096 {
-		return nil, fmt.Errorf("oversized KDC proxy message")
+		return nil, errors.New("oversized KDC proxy message")
 	}
 	var message types.KDCProxyMessage
 	if decodeErr := message.Unmarshal(encoded); decodeErr != nil {

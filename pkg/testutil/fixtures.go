@@ -3,6 +3,7 @@ package testutil
 import (
 	"fmt"
 	"math"
+	"strconv"
 
 	goaldap "github.com/go-ldap/ldap/v3"
 
@@ -31,8 +32,8 @@ func NewUserBuilder(username string) *UserBuilder {
 		UID:      1000 + fixtureNameLength(username),
 		GID:      1000,
 		SID:      "S-1-5-21-921433537-112512025-969971156-1001",
-		Gecos:    fmt.Sprintf("Test User %s", username),
-		Home:     fmt.Sprintf("/home/%s", username),
+		Gecos:    "Test User " + username,
+		Home:     "/home/" + username,
 		Shell:    "/bin/bash",
 		DN:       fmt.Sprintf("cn=%s,ou=users,dc=example,dc=com", username),
 	}
@@ -190,12 +191,12 @@ func (e *LDAPEntryBuilder) AddAttribute(name string, values ...string) *LDAPEntr
 
 // AddUIDNumber sets uidNumber to a single decimal string and returns e.
 func (e *LDAPEntryBuilder) AddUIDNumber(uid uint32) *LDAPEntryBuilder {
-	return e.AddAttribute("uidNumber", fmt.Sprintf("%d", uid))
+	return e.AddAttribute("uidNumber", strconv.FormatUint(uint64(uid), 10))
 }
 
 // AddGIDNumber sets gidNumber to a single decimal string and returns e.
 func (e *LDAPEntryBuilder) AddGIDNumber(gid uint32) *LDAPEntryBuilder {
-	return e.AddAttribute("gidNumber", fmt.Sprintf("%d", gid))
+	return e.AddAttribute("gidNumber", strconv.FormatUint(uint64(gid), 10))
 }
 
 // AddObjectSID sets objectSid to the supplied text, not a binary SID, and returns e.

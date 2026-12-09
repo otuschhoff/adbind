@@ -486,9 +486,9 @@ func parseCommandFilter(filter string) (map[uint32]bool, error) {
 	}
 
 	result := make(map[uint32]bool)
-	parts := strings.Split(filter, ",")
+	parts := strings.SplitSeq(filter, ",")
 
-	for _, part := range parts {
+	for part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue

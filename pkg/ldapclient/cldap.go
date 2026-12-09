@@ -64,8 +64,7 @@ func cldapPing(ctx context.Context, dcAddr, clientAddr string,
 	response, err := netlogon.PingContext(ctx, dcAddr, netlogon.Options{
 		ClientAddress: clientAddr, LookupHost: lookup, DialContext: dial,
 	})
-	var result *netlogon.ResultError
-	if errors.As(err, &result) {
+	if result, ok := errors.AsType[*netlogon.ResultError](err); ok {
 		return nil, &ldap.Error{ResultCode: result.ResultCode, Err: errors.New("CLDAP search failed")}
 	}
 	if err != nil {

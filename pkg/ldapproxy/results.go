@@ -9,8 +9,7 @@ import (
 )
 
 func proxyError(err error) (uint16, string) {
-	var policy *refusal
-	if errors.As(err, &policy) {
+	if policy, ok := errors.AsType[*refusal](err); ok {
 		return policy.code, policy.message
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

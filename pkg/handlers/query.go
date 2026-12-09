@@ -27,7 +27,7 @@ import (
 type queryDurationsKey struct{}
 
 func userNameRecords(names []string) []*ldapattr.UserInfo {
-	var users []*ldapattr.UserInfo
+	users := make([]*ldapattr.UserInfo, 0, len(names))
 	for _, name := range names {
 		users = append(users, &ldapattr.UserInfo{Username: name})
 	}
@@ -35,7 +35,7 @@ func userNameRecords(names []string) []*ldapattr.UserInfo {
 }
 
 func groupNameRecords(names []string) []*ldapattr.GroupInfo {
-	var groups []*ldapattr.GroupInfo
+	groups := make([]*ldapattr.GroupInfo, 0, len(names))
 	for _, name := range names {
 		groups = append(groups, &ldapattr.GroupInfo{Name: name})
 	}
@@ -162,7 +162,7 @@ func NewDomainIdentityQueries(appLogger *logging.Logger, owner *domain.Domain, c
 // NewDomainIdentityQueriesWithEnumeration reports leases to the runtime's accounting owner.
 func NewDomainIdentityQueriesWithEnumeration(appLogger *logging.Logger, owner *domain.Domain, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
 	if owner == nil || cfg == nil {
-		return nil, fmt.Errorf("identity queries require a Domain owner and configuration")
+		return nil, errors.New("identity queries require a Domain owner and configuration")
 	}
 	var computerName string
 	switch {
@@ -188,7 +188,7 @@ func NewDomainIdentityQueriesWithEnumeration(appLogger *logging.Logger, owner *d
 
 func newDomainIdentityQueries(appLogger *logging.Logger, owner *domain.Domain, name, dnsName, computerName string, cfg *config.Config, accounting *identityquery.EnumerationAccounting) (*identityquery.Service, error) {
 	if dnsName != "" && !strings.EqualFold(strings.TrimSuffix(dnsName, "."), owner.DNSDomain()) {
-		return nil, fmt.Errorf("handler query scope does not match its Domain owner")
+		return nil, errors.New("handler query scope does not match its Domain owner")
 	}
 	var aliases []string
 	if name != "" && (cfg == nil || !cfg.Domain.NameAuto) {

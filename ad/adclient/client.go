@@ -156,7 +156,7 @@ func New(options Options) (*Client, error) {
 		return nil, policyErr //nolint:wrapcheck // Preserve the transport policy error unchanged.
 	}
 	if options.Protection == "tls" && options.Trust == nil {
-		return nil, fmt.Errorf("verified TLS trust snapshot required")
+		return nil, errors.New("verified TLS trust snapshot required")
 	}
 	if options.Hooks.Component() == "" {
 		options.Hooks = options.Hooks.WithComponent("adclient")
@@ -172,10 +172,10 @@ func normalizeClientOptions(options *Options) error {
 	}
 	options.ReadProfile = profile
 	if options.EnableMutations && (options.Endpoint == nil || options.Authentication == nil) {
-		return fmt.Errorf("AD mutations require an explicit endpoint and authentication broker")
+		return errors.New("AD mutations require an explicit endpoint and authentication broker")
 	}
 	if (options.Locator == nil && options.Endpoint == nil) || (options.Credentials == nil) == (options.Authentication == nil) {
-		return fmt.Errorf("explicit locator or endpoint and exactly one credential owner or authentication broker required")
+		return errors.New("explicit locator or endpoint and exactly one credential owner or authentication broker required")
 	}
 	if options.Endpoint != nil {
 		endpoint, endpointErr := normalizeEndpoint(*options.Endpoint, options.Resolver)
@@ -196,7 +196,7 @@ func normalizeClientOptions(options *Options) error {
 
 func newCredentialsBinder(options *Options) (*gssapi.Binder, error) {
 	if options.Principal != "" {
-		return nil, fmt.Errorf("configure principal constraints on the credential owner, not Options.Principal")
+		return nil, errors.New("configure principal constraints on the credential owner, not Options.Principal")
 	}
 	return gssapi.New(options.Credentials, options.Realm) //nolint:wrapcheck // Preserve the binder constructor error unchanged.
 }
@@ -204,7 +204,7 @@ func newCredentialsBinder(options *Options) (*gssapi.Binder, error) {
 func normalizeBrokerIdentity(options *Options) (operationBinder, error) {
 	principal, realm, identityErr := krbidentity.Normalize(options.Principal, options.Realm)
 	if identityErr != nil || options.Realm == "" || realm == "" {
-		return operationBinder{}, errors.Join(fmt.Errorf("broker authentication requires an explicit valid realm and optional principal"), identityErr)
+		return operationBinder{}, errors.Join(errors.New("broker authentication requires an explicit valid realm and optional principal"), identityErr)
 	}
 	options.Realm = realm
 	if principal != "" {
@@ -250,7 +250,7 @@ func NewKeytab(options KeytabOptions) (*Client, error) {
 }
 
 func nilOperationContext() error {
-	return fmt.Errorf("AD operation context is nil")
+	return errors.New("AD operation context is nil")
 }
 
 func (client *Client) begin(ctx context.Context) (context.Context, func(error) error, error) {
@@ -689,7 +689,7 @@ func (dialer addressDialer) dialConnection(ctx context.Context, network string, 
 // A canceled cleanup still stops work; a later Close can finish the drain.
 func (client *Client) Close(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("AD cleanup context is nil")
+		return errors.New("AD cleanup context is nil")
 	}
 	client.mu.Lock()
 	client.closed = true

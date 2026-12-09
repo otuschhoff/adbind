@@ -24,7 +24,7 @@ const checkpointPrefix = "ldap:checkpoint:v2:"
 func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
 	store := d.identityStore()
 	if store == nil {
-		return time.Time{}, fmt.Errorf("refresh requires durable cache persistence")
+		return time.Time{}, errors.New("refresh requires durable cache persistence")
 	}
 	var checkpoint refreshCheckpoint
 	found, err := store.GetCBOR(checkpointPrefix+d.dnsDomain+":"+strings.ToLower(host)+":"+strings.ToLower(d.baseDN), &checkpoint)
@@ -33,7 +33,7 @@ func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("read last full refresh checkpoint: %w", err)
 	}
 	if !found || checkpoint.Version != 2 || checkpoint.LastFullAt.IsZero() || checkpoint.LastFullAt.After(time.Now()) {
-		return time.Time{}, fmt.Errorf("missing full refresh checkpoint")
+		return time.Time{}, errors.New("missing full refresh checkpoint")
 	}
 	return checkpoint.LastFullAt, nil
 }
@@ -73,7 +73,7 @@ func refreshProjection() []string {
 }
 
 func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.ADClient) error {
-	_, err, _ := d.refreshFlights.Do(ctx, host, func(work context.Context) (interface{}, error) {
+	_, err, _ := d.refreshFlights.Do(ctx, host, func(work context.Context) (any, error) {
 		work, cancel := context.WithTimeout(work, 5*time.Second)
 		defer cancel()
 		if d.lifecycleCtx != nil {
@@ -88,7 +88,7 @@ func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			if d.dcClients[host] != client {
-				return fmt.Errorf("obsolete refresh connection")
+				return errors.New("obsolete refresh connection")
 			}
 			if err := ldapContextError(work); err != nil {
 				return err
@@ -130,7 +130,7 @@ func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN strin
 		return "", 0, fmt.Errorf("refresh root DSE: %w", err)
 	}
 	if !strings.EqualFold(namingContext, baseDN) {
-		return "", 0, fmt.Errorf("naming context changed")
+		return "", 0, errors.New("naming context changed")
 	}
 	rawUSN, err := refreshIdentityScalar(root, refreshHighestUSN)
 	if err != nil {
@@ -277,7 +277,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	commit := d.refreshCommitGuard(ctx, current, guards)
 	store := d.identityStore()
 	if store == nil {
-		return fmt.Errorf("refresh requires durable cache persistence")
+		return errors.New("refresh requires durable cache persistence")
 	}
 	key := checkpointPrefix + d.dnsDomain + ":" + strings.ToLower(host) + ":" + strings.ToLower(d.baseDN)
 	var previous refreshCheckpoint
@@ -326,7 +326,7 @@ func (d *Domain) finishRefresh(ctx context.Context, scan refreshScan, store *per
 		return err
 	}
 	if verified != checkpoint.Invocation || committed < checkpoint.USN {
-		return fmt.Errorf("DC identity changed during refresh")
+		return errors.New("DC identity changed during refresh")
 	}
 	return scan.commit(func() error {
 		if full {
@@ -348,7 +348,7 @@ func checkRefreshConnection(ctx context.Context, current func() bool) error {
 		return err
 	}
 	if !current() {
-		return fmt.Errorf("obsolete refresh connection")
+		return errors.New("obsolete refresh connection")
 	}
 	return nil
 }
@@ -383,7 +383,7 @@ type refreshScan struct {
 func (d *Domain) scanRefreshPages(ctx context.Context, scan refreshScan) error {
 	paging := ldap.NewControlPaging(500)
 	cookies := make(map[string]bool)
-	for page := 0; page < 100; page++ {
+	for range 100 {
 		control, err := d.readRefreshPage(ctx, scan, paging, cookies)
 		if err != nil {
 			return err
@@ -394,7 +394,7 @@ func (d *Domain) scanRefreshPages(ctx context.Context, scan refreshScan) error {
 		cookies[string(control.Cookie)] = true
 		paging.SetCookie(append([]byte(nil), control.Cookie...))
 	}
-	return fmt.Errorf("refresh page budget exceeded")
+	return errors.New("refresh page budget exceeded")
 }
 
 func (d *Domain) readRefreshPage(ctx context.Context, scan refreshScan, paging *ldap.ControlPaging, cookies map[string]bool) (*ldap.ControlPaging, error) {
@@ -411,10 +411,10 @@ func (d *Domain) readRefreshPage(ctx context.Context, scan refreshScan, paging *
 		return nil, connectionErr
 	}
 	if result == nil {
-		return nil, fmt.Errorf("missing refresh page")
+		return nil, errors.New("missing refresh page")
 	}
 	if len(result.Entries) > 500 {
-		return nil, fmt.Errorf("refresh page exceeds entry budget")
+		return nil, errors.New("refresh page exceeds entry budget")
 	}
 	control, err := validateRefreshPage(result, cookies)
 	if err != nil {

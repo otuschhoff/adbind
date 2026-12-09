@@ -47,7 +47,7 @@ func NewCached(client *addns.Client, options CacheOptions) (*Resolver, error) {
 
 func newCached(client *addns.Client, options CacheOptions, now func() time.Time) (*Resolver, error) {
 	if client == nil {
-		return nil, fmt.Errorf("explicit AD DNS owner required")
+		return nil, errors.New("explicit AD DNS owner required")
 	}
 	entries, bytes := options.MaxEntries, options.MaxBytes
 	if entries == 0 {
@@ -90,7 +90,7 @@ type cachedResult struct {
 
 func (resolver *Resolver) lookupCached(ctx context.Context, name string, srv bool) (cachedResult, error) {
 	if ctx == nil {
-		return cachedResult{}, fmt.Errorf("DNS context is nil")
+		return cachedResult{}, errors.New("DNS context is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return cachedResult{}, err //nolint:wrapcheck // Preserve the caller's exact context error.
@@ -179,7 +179,7 @@ func cloneRecords(records []*net.SRV) []*net.SRV {
 // not close the borrowed DNS client. Later Close may finish a timed-out drain.
 func (resolver *Resolver) Close(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("discovery cache cleanup context is nil")
+		return errors.New("discovery cache cleanup context is nil")
 	}
 	if resolver.cached == nil {
 		return nil

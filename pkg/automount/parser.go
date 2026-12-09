@@ -3,6 +3,7 @@ package automount
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -275,12 +276,7 @@ func validateOptionKind(dn, lower string, option Option, token Token, start int)
 }
 
 func containsOption(value string, names ...string) bool {
-	for _, name := range names {
-		if value == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(names, value)
 }
 
 // ParseMaster parses a Sun master entry's map reference and options.

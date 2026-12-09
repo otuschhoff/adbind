@@ -7,7 +7,7 @@ import (
 )
 
 // AssertEqual checks if two values are equal
-func AssertEqual(t *testing.T, expected, actual interface{}, msg string) {
+func AssertEqual(t *testing.T, expected, actual any, msg string) {
 	t.Helper()
 	if expected != actual {
 		t.Errorf("%s: expected %v, got %v", msg, expected, actual)
@@ -15,7 +15,7 @@ func AssertEqual(t *testing.T, expected, actual interface{}, msg string) {
 }
 
 // AssertNotEqual checks if two values are not equal
-func AssertNotEqual(t *testing.T, expected, actual interface{}, msg string) {
+func AssertNotEqual(t *testing.T, expected, actual any, msg string) {
 	t.Helper()
 	if expected == actual {
 		t.Errorf("%s: expected values to not be equal, got %v", msg, actual)
@@ -23,7 +23,7 @@ func AssertNotEqual(t *testing.T, expected, actual interface{}, msg string) {
 }
 
 // AssertNil checks if value is nil
-func AssertNil(t *testing.T, value interface{}, msg string) {
+func AssertNil(t *testing.T, value any, msg string) {
 	t.Helper()
 	if value != nil {
 		t.Errorf("%s: expected nil, got %v", msg, value)
@@ -31,7 +31,7 @@ func AssertNil(t *testing.T, value interface{}, msg string) {
 }
 
 // AssertNotNil checks if value is not nil
-func AssertNotNil(t *testing.T, value interface{}, msg string) {
+func AssertNotNil(t *testing.T, value any, msg string) {
 	t.Helper()
 	if value == nil {
 		t.Errorf("%s: expected non-nil value", msg)

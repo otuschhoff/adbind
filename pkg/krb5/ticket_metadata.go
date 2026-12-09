@@ -3,6 +3,7 @@ package krb5
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -24,11 +25,11 @@ type TicketInfo struct {
 // readTicketMetadata reports cached ticket information and the client identity.
 func readTicketMetadata(value *client.Client) ([]TicketInfo, string, error) {
 	if value == nil {
-		return nil, "", fmt.Errorf("kerberos client is nil")
+		return nil, "", errors.New("kerberos client is nil")
 	}
 	snapshot, err := value.CCache()
 	if err != nil {
-		return nil, "", fmt.Errorf("kerberos metadata unavailable")
+		return nil, "", errors.New("kerberos metadata unavailable")
 	}
 	defer eraseCredentialExport(snapshot)
 	entries := make([]TicketInfo, 0, len(snapshot.GetEntries()))
@@ -39,7 +40,7 @@ func readTicketMetadata(value *client.Client) ([]TicketInfo, string, error) {
 		}
 		var ticket messages.Ticket
 		if err := ticket.Unmarshal(credential.Ticket); err != nil {
-			return nil, "", fmt.Errorf("invalid exported Kerberos ticket metadata")
+			return nil, "", errors.New("invalid exported Kerberos ticket metadata")
 		}
 		parts := credential.Server.PrincipalName.NameString
 		realm := credential.Server.Realm

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -567,10 +567,7 @@ func describePamAuthFieldValue(payload []byte, field pamAuthFieldDef) string {
 	if field.offset < 0 || field.offset >= len(payload) {
 		return ""
 	}
-	end := field.offset + field.size
-	if end > len(payload) {
-		end = len(payload)
-	}
+	end := min(field.offset+field.size, len(payload))
 	if end <= field.offset {
 		return ""
 	}
@@ -582,7 +579,7 @@ func describePamAuthFieldValue(payload []byte, field pamAuthFieldDef) string {
 		if text == "" {
 			return "text=\"\""
 		}
-		return fmt.Sprintf("text=%s", strconv.Quote(text))
+		return "text=" + strconv.Quote(text)
 	case "u32":
 		if len(value) >= 4 {
 			return fmt.Sprintf("u32=%d (0x%08X)", binary.LittleEndian.Uint32(value[:4]), binary.LittleEndian.Uint32(value[:4]))
@@ -602,10 +599,10 @@ func describePamAuthFieldValue(payload []byte, field pamAuthFieldDef) string {
 			return fmt.Sprintf("time64=0x%016X", v)
 		}
 	case "bytes":
-		return fmt.Sprintf("hex=%s", hex.EncodeToString(value))
+		return "hex=" + hex.EncodeToString(value)
 	}
 
-	return fmt.Sprintf("hex=%s", hex.EncodeToString(value))
+	return "hex=" + hex.EncodeToString(value)
 }
 
 func parsePamAuthExtraEntries(lines []string) ([]pamAuthExtraEntry, int) {
@@ -697,7 +694,7 @@ func formatPamAuthAttrCounts(entries []pamAuthExtraEntry) string {
 	for mask := range counts {
 		masks = append(masks, mask)
 	}
-	sort.Slice(masks, func(i, j int) bool { return masks[i] < masks[j] })
+	slices.Sort(masks)
 	parts := make([]string, 0, len(masks))
 	for _, mask := range masks {
 		parts = append(parts, fmt.Sprintf("0x%08X=%d", mask, counts[mask]))

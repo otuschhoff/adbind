@@ -30,9 +30,7 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 	}
 
 	d.dcScanOnce.Do(func() {
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
+		d.wg.Go(func() {
 			d.logger.Infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
 			d.RefreshDomainDCs()
 			d.logger.Infof("[DOMAIN] Initial DC lookup scan completed (domain=%s)", d.dnsDomain)
@@ -48,7 +46,7 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 					return
 				}
 			}
-		}()
+		})
 	})
 }
 

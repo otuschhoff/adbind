@@ -152,8 +152,7 @@ func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context
 	p.deps.Guard = PublicationGuardFunc(func(ctx context.Context, c PublicationChanges) error {
 		r := &Reconciler{manager: manager, confirmed: true}
 		err := r.checkPublication(ctx, c)
-		var pending *pendingActiveError
-		if errors.As(err, &pending) {
+		if pending, ok := errors.AsType[*pendingActiveError](err); ok {
 			result.PendingTargets = slices.Clone(pending.targets)
 			return nil
 		}

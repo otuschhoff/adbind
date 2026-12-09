@@ -116,7 +116,7 @@ func ValidateBase(baseDN, domain string) error {
 	}
 	domain = strings.TrimSuffix(strings.TrimSpace(domain), ".")
 	var parts []string
-	for _, label := range strings.Split(domain, ".") {
+	for label := range strings.SplitSeq(domain, ".") {
 		if label == "" {
 			return errors.New("directory query provider requires a DNS domain")
 		}
@@ -152,9 +152,11 @@ func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 		return ErrSchema
 	}
 	filter := "(|(&(objectClass=classSchema)(lDAPDisplayName=" + ldap.EscapeFilter(profile.Class) + "))"
+	var filterSb155 strings.Builder
 	for name := range profile.Attributes {
-		filter += "(&(objectClass=attributeSchema)(lDAPDisplayName=" + ldap.EscapeFilter(name) + "))"
+		filterSb155.WriteString("(&(objectClass=attributeSchema)(lDAPDisplayName=" + ldap.EscapeFilter(name) + "))")
 	}
+	filter += filterSb155.String()
 	filter += ")"
 	schemaAttributes := []string{"objectClass", "lDAPDisplayName", "governsID", "attributeID"}
 	if len(profile.Types) != 0 {
@@ -474,7 +476,7 @@ func projectCensus[T any](entries []*ldap.Entry, base *ldap.DN, profile Profile,
 			return nil, err
 		}
 		if dns[id.key] || guids[id.GUID] {
-			return nil, fmt.Errorf("duplicate directory query source identity")
+			return nil, errors.New("duplicate directory query source identity")
 		}
 		dns[id.key], guids[id.GUID] = true, true
 		value, err := project(entry)

@@ -2,6 +2,7 @@
 package domainsid
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -36,7 +37,7 @@ func NewDomainSID(conn Searcher, baseDN string) *DomainSID {
 // RID-based UIDs/GIDs or for other domain-wide operations.
 func (ds *DomainSID) GetDomainSID() (string, error) {
 	if ds.baseDN == "" {
-		return "", fmt.Errorf("base DN is not configured")
+		return "", errors.New("base DN is not configured")
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -60,7 +61,7 @@ func (ds *DomainSID) GetDomainSID() (string, error) {
 		return "", err
 	}
 	if sid == "" {
-		return "", fmt.Errorf("domain SID is empty")
+		return "", errors.New("domain SID is empty")
 	}
 
 	return sid, nil
@@ -72,10 +73,10 @@ func (ds *DomainSID) GetDomainSID() (string, error) {
 // The returned SID can be used to identify the computer in domain operations.
 func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
 	if ds.baseDN == "" {
-		return "", fmt.Errorf("base DN is not configured")
+		return "", errors.New("base DN is not configured")
 	}
 	if hostname == "" {
-		return "", fmt.Errorf("hostname is empty")
+		return "", errors.New("hostname is empty")
 	}
 
 	account := strings.ToUpper(hostname) + "$"
@@ -101,7 +102,7 @@ func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
 		return "", err
 	}
 	if sid == "" {
-		return "", fmt.Errorf("computer SID is empty")
+		return "", errors.New("computer SID is empty")
 	}
 
 	return sid, nil

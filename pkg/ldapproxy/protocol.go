@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"unicode/utf8"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
@@ -139,10 +140,8 @@ func text(data []byte, limit int) (string, error) {
 	if len(data) > limit || !utf8.Valid(data) {
 		return "", errors.New("invalid bounded LDAP string")
 	}
-	for _, octet := range data {
-		if octet == 0 {
-			return "", errors.New("LDAP string contains NUL")
-		}
+	if slices.Contains(data, 0) {
+		return "", errors.New("LDAP string contains NUL")
 	}
 	return string(data), nil
 }
@@ -223,8 +222,7 @@ func (e *refusal) Error() string               { return e.message }
 func denied(code uint16, message string) error { return &refusal{code: code, message: message} }
 
 func errorResult(err error) (uint16, string) {
-	var refusal *refusal
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*refusal](err); ok {
 		return refusal.code, refusal.message
 	}
 	return 2, fmt.Sprintf("invalid LDAP request: %s", err)

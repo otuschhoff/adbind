@@ -1,6 +1,7 @@
 package netutil
 
 import (
+	"errors"
 	"fmt"
 	"net"
 )
@@ -20,7 +21,7 @@ func GetLocalIPv4() (net.IP, error) {
 
 	localAddr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok {
-		return nil, fmt.Errorf("outbound connection did not report a UDP address")
+		return nil, errors.New("outbound connection did not report a UDP address")
 	}
 	return localAddr.IP, nil
 }

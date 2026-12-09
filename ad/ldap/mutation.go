@@ -3,7 +3,6 @@ package ldap
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -317,7 +316,7 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 		return result, ErrMutationDisabled
 	}
 	if ctx == nil {
-		return result, fmt.Errorf("LDAP operation context is nil")
+		return result, errors.New("LDAP operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err //nolint:wrapcheck // Preserve the exact caller context error before tracing or dialing.

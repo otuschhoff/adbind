@@ -293,12 +293,12 @@ func splitTarget(target string) (string, string) {
 
 func unmarshalWrapToken(token *krb5gssapi.WrapToken, input []byte, acceptor bool) error {
 	if len(input) < krb5gssapi.HdrLen || input[2]&^byte(5) != 0 {
-		return fmt.Errorf("invalid unsealed wrap token")
+		return errors.New("invalid unsealed wrap token")
 	}
 	encoded := append([]byte(nil), input...)
 	body := encoded[krb5gssapi.HdrLen:]
 	if len(body) == 0 {
-		return fmt.Errorf("empty wrap token")
+		return errors.New("empty wrap token")
 	}
 	rotation := int(binary.BigEndian.Uint16(encoded[6:8])) % len(body)
 	if rotation != 0 {

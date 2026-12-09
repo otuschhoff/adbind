@@ -1,7 +1,6 @@
 package krb5
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -103,7 +102,7 @@ func (cb *MemoryConfigBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 
 // MakeCacheKey creates a stable cache key for a principal.
 func (cb *MemoryConfigBuilder) MakeCacheKey(principal string) string {
-	return fmt.Sprintf("principal=%s", principal)
+	return "principal=" + principal
 }
 
 // SetDebug enables/disables debug logging for config operations.

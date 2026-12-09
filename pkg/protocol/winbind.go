@@ -5,6 +5,7 @@ package protocol
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -167,10 +168,7 @@ func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
 		return ""
 	}
 
-	end := offset + length
-	if end > len(allData) {
-		end = len(allData)
-	}
+	end := min(offset+length, len(allData))
 
 	return ExtractString(allData[offset:end])
 }
@@ -234,7 +232,7 @@ type WinbinddDCInfo struct {
 // It returns an error if the data is too short or malformed.
 func ParseRequest(data []byte) (*WinbinddRequest, error) {
 	if len(data) < 1824 || len(data) > WinbindMaxExtraData {
-		return nil, fmt.Errorf("invalid fixed request frame size")
+		return nil, errors.New("invalid fixed request frame size")
 	}
 
 	req := &WinbinddRequest{
@@ -246,7 +244,7 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 		ExtraLen: binary.LittleEndian.Uint32(data[20:24]),
 	}
 	if req.Length != 0 && (req.Length < 1824 || uint64(req.Length) > uint64(len(data))) {
-		return nil, fmt.Errorf("declared request frame is unavailable")
+		return nil, errors.New("declared request frame is unavailable")
 	}
 	dataOffset, extraOffset, native := NativeRequestLayout(req.Length)
 	if native {
@@ -268,7 +266,7 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 
 	// Read extra data if present
 	if req.ExtraLen > WinbindMaxExtraData || int64(req.ExtraLen) > int64(len(data)-extraStart) {
-		return nil, fmt.Errorf("declared request extra data is unavailable")
+		return nil, errors.New("declared request extra data is unavailable")
 	}
 	if req.ExtraLen > 0 {
 		req.ExtraData = append([]byte(nil), data[extraStart:extraStart+int(req.ExtraLen)]...)
@@ -352,7 +350,7 @@ func (r *WinbinddResponse) EncodeHeader() ([8]byte, error) {
 	var header [8]byte
 	extraLen := len(r.ExtraData)
 	if extraLen > WinbindMaxExtraData {
-		return header, fmt.Errorf("response extra data exceeds limit")
+		return header, errors.New("response extra data exceeds limit")
 	}
 
 	r.Length = uint32(len(header) + len(r.Data) + extraLen)
@@ -370,11 +368,11 @@ func (r *WinbinddResponse) EncodeHeader() ([8]byte, error) {
 // ExtractString extracts a null-terminated string from a fixed-size byte array.
 // It returns the string up to the first null byte, or the entire array if no null byte is found.
 func ExtractString(b []byte) string {
-	n := bytes.IndexByte(b, 0)
-	if n < 0 {
+	before, _, ok := bytes.Cut(b, []byte{0})
+	if !ok {
 		return string(b)
 	}
-	return string(b[:n])
+	return string(before)
 }
 
 // SetString copies a string into a fixed-size byte array and null-terminates it.

@@ -59,7 +59,7 @@ func run(args []string, out io.Writer) error {
 		return fmt.Errorf("decode analyzer configuration: %w", decodeErr)
 	}
 	if config.Linters.Default != "none" || len(config.Linters.Enable) == 0 {
-		return fmt.Errorf("report configuration must explicitly select analyzers")
+		return errors.New("report configuration must explicitly select analyzers")
 	}
 	body, err = os.ReadFile(*reportPath)
 	if err != nil {
@@ -69,11 +69,12 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("invalid analyzer report %s: %w", *reportPath, err)
 	}
-	summary := fmt.Sprintf("Validated report-only inventory: %s\n", *reportPath)
+	var summary strings.Builder
+	fmt.Fprintf(&summary, "Validated report-only inventory: %s\n", *reportPath)
 	for _, name := range config.Linters.Enable {
-		summary += fmt.Sprintf("%s: %d\n", name, counts[name])
+		fmt.Fprintf(&summary, "%s: %d\n", name, counts[name])
 	}
-	if _, writeErr := io.Copy(out, strings.NewReader(summary)); writeErr != nil {
+	if _, writeErr := io.WriteString(out, summary.String()); writeErr != nil {
 		return fmt.Errorf("write analyzer inventory: %w", writeErr)
 	}
 	return nil
@@ -98,7 +99,7 @@ func validateReport(body []byte, expected []string) (map[string]int, error) {
 		return nil, fmt.Errorf("decode JSON: %w", err)
 	}
 	if report.Issues == nil || report.Report == nil {
-		return nil, fmt.Errorf("missing complete issues/report envelope")
+		return nil, errors.New("missing complete issues/report envelope")
 	}
 	if report.Report.Error != "" {
 		return nil, fmt.Errorf("analyzer error: %s", report.Report.Error)

@@ -114,7 +114,7 @@ func DeleteSPN(ctx context.Context, appLogger *logging.Logger, opts DeleteSPNOpt
 
 	spnValue := strings.TrimSpace(opts.SPN)
 	if spnValue == "" {
-		return nil, fmt.Errorf("spn is required")
+		return nil, errors.New("spn is required")
 	}
 
 	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
@@ -198,7 +198,7 @@ func AddSPN(ctx context.Context, appLogger *logging.Logger, opts AddSPNOptions) 
 
 	spnValue := strings.TrimSpace(opts.SPN)
 	if spnValue == "" {
-		return nil, fmt.Errorf("spn is required")
+		return nil, errors.New("spn is required")
 	}
 
 	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
@@ -274,10 +274,10 @@ func AddSPN(ctx context.Context, appLogger *logging.Logger, opts AddSPNOptions) 
 func connectSPNDirectory(ctx context.Context, appLogger *logging.Logger, tx *joinTransaction, resolved *joinedHostConfig, adminUser, adminPassword, server string) (*ldap.Conn, string, error) {
 	adminUser = strings.TrimSpace(adminUser)
 	if adminUser == "" {
-		return nil, "", fmt.Errorf("admin user is required")
+		return nil, "", errors.New("admin user is required")
 	}
 	if adminPassword == "" {
-		return nil, "", fmt.Errorf("admin password is required")
+		return nil, "", errors.New("admin password is required")
 	}
 	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
 
@@ -394,7 +394,7 @@ func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, 
 		domain = domainname.Normalize(strings.ToLower(realm))
 	}
 	if domain == "" {
-		return nil, fmt.Errorf("host is not joined: could not determine AD domain from config or principal")
+		return nil, errors.New("host is not joined: could not determine AD domain from config or principal")
 	}
 
 	return &joinedHostConfig{
@@ -630,12 +630,12 @@ func parseSPNKeytabPrincipal(spn string, fallbackRealm string) (string, string) 
 func splitPrincipal(principal string) (string, string, error) {
 	idx := strings.LastIndex(principal, "@")
 	if idx <= 0 || idx == len(principal)-1 {
-		return "", "", fmt.Errorf("expected USER@REALM format")
+		return "", "", errors.New("expected USER@REALM format")
 	}
 	user := strings.TrimSpace(principal[:idx])
 	realm := strings.ToUpper(strings.TrimSpace(principal[idx+1:]))
 	if user == "" || realm == "" {
-		return "", "", fmt.Errorf("expected USER@REALM format")
+		return "", "", errors.New("expected USER@REALM format")
 	}
 	return user, realm, nil
 }

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -272,7 +273,7 @@ func packUserGroupIDs(gids []uint32) (*protocol.WinbinddResponse, error) {
 		return nil, err
 	}
 	if len(gids) > math.MaxInt/4 || count > math.MaxUint32/4 {
-		return nil, fmt.Errorf("group ID list exceeds the wire size limit")
+		return nil, errors.New("group ID list exceeds the wire size limit")
 	}
 	extraData := make([]byte, len(gids)*4)
 	for i, gid := range gids {

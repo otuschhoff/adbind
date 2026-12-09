@@ -106,14 +106,14 @@ func (r *NativeWinbindRequest) Clear() {
 // NativeWinbindString rejects unterminated or invalid text instead of silently
 // truncating a native fixed-width C string.
 func NativeWinbindString(field []byte) (string, error) {
-	end := bytes.IndexByte(field, 0)
-	if end < 0 {
+	before, _, ok := bytes.Cut(field, []byte{0})
+	if !ok {
 		return "", errors.New("unterminated native winbind string")
 	}
-	if !utf8.Valid(field[:end]) {
+	if !utf8.Valid(before) {
 		return "", errors.New("invalid native winbind string encoding")
 	}
-	return string(field[:end]), nil
+	return string(before), nil
 }
 
 // ReadRequest reads one little-endian request for the registered layout. It

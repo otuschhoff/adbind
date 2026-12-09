@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -821,7 +822,7 @@ func (r *reportOutput) decodeDomainInfo(payload []byte) error {
 func (r *reportOutput) decodeGetDCName(payload []byte, extra []byte) error {
 	dcName, dcIP := parseGetDCNameResult(payload, extra)
 	if dcName == "" {
-		return fmt.Errorf("missing dc_name")
+		return errors.New("missing dc_name")
 	}
 
 	r.printf("  dc_info:\n")

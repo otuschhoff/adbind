@@ -429,9 +429,7 @@ func (owner *Owner) publish(hosts map[string]host, servers map[netip.AddrPort]Se
 
 func cloneServers(input map[netip.AddrPort]Server) map[netip.AddrPort]Server {
 	result := make(map[netip.AddrPort]Server, len(input))
-	for address, server := range input {
-		result[address] = server
-	}
+	maps.Copy(result, input)
 	return result
 }
 
@@ -463,7 +461,7 @@ func hasFailures(issues []Issue) bool {
 }
 
 func issueErrors(issues []Issue) error {
-	var causes []error
+	causes := make([]error, 0, len(issues))
 	for _, issue := range issues {
 		causes = append(causes, issue.Cause)
 	}

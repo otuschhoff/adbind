@@ -67,7 +67,7 @@ func authenticate(login *client.Client, config *krbconfig.Config, recorded *reco
 	if expiry.IsZero() {
 		value.Destroy()
 		EraseCredentialExport(snapshot)
-		return nil, nil, fmt.Errorf("authenticated Kerberos snapshot has no TGT expiry")
+		return nil, nil, errors.New("authenticated Kerberos snapshot has no TGT expiry")
 	}
 	return value, &Control{Transport: recorded, Snapshot: snapshot, Expires: expiry}, nil
 }

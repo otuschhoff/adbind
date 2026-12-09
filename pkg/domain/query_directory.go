@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -49,7 +50,7 @@ func (d *Domain) readDirectoryCheckpoint(ctx context.Context, generation string)
 		return directoryCheckpoint{}, err
 	}
 	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || result.Entries[0].DN != "" || len(result.Referrals) != 0 {
-		return directoryCheckpoint{}, fmt.Errorf("directory enumeration source checkpoint unavailable")
+		return directoryCheckpoint{}, errors.New("directory enumeration source checkpoint unavailable")
 	}
 	usn, err := ldapattr.SingleAttribute(result.Entries[0], "highestCommittedUSN")
 	if err != nil {

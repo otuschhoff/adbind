@@ -2,7 +2,7 @@ package domain
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -28,7 +28,7 @@ func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr
 	d = d.WithContext(ctx)
 	username = strings.TrimSpace(username)
 	if username == "" {
-		return nil, fmt.Errorf("username is required")
+		return nil, errors.New("username is required")
 	}
 
 	if user, found, err := d.cachedUser(schema.AttrSAMAccountName, username); found || err != nil {
@@ -63,7 +63,7 @@ func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.Gr
 	d = d.WithContext(ctx)
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return nil, fmt.Errorf("group name is required")
+		return nil, errors.New("group name is required")
 	}
 
 	if group, found, err := d.cachedGroup(schema.AttrSAMAccountName, name); found || err != nil {

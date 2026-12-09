@@ -101,7 +101,7 @@ func (search policySearcher) Search(ctx context.Context, request *ldap.SearchReq
 
 func searchRequest(request *ldap.SearchRequest, options SearchOptions) (*ldap.SearchRequest, error) {
 	if request == nil {
-		return nil, fmt.Errorf("explicit LDAP search request required")
+		return nil, errors.New("explicit LDAP search request required")
 	}
 	private := *request
 	private.Attributes = slices.Clone(request.Attributes)
@@ -109,7 +109,7 @@ func searchRequest(request *ldap.SearchRequest, options SearchOptions) (*ldap.Se
 	found := false
 	for _, control := range request.Controls {
 		if !isExplicitSearchControl(control) {
-			return nil, fmt.Errorf("explicit non-paging LDAP controls required; paging is managed internally")
+			return nil, errors.New("explicit non-paging LDAP controls required; paging is managed internally")
 		}
 		if options.SingleNamingContext && control.GetControlType() == domainScopeOID {
 			equivalent, ok := control.(*ldap.ControlString)

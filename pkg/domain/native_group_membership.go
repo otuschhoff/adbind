@@ -591,7 +591,7 @@ type nativeAliasWalk struct {
 
 func (w *nativeAliasWalk) read(ctx context.Context) ([]string, error) {
 	var cookie []byte
-	for page := 0; page < 64; page++ {
+	for range 64 {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("read native alias membership page: %w", err)
 		}

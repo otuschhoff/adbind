@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 
@@ -102,7 +101,7 @@ func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuth
 		return nil, err //nolint:wrapcheck // Preserve the broker's exact acquisition error.
 	}
 	if lease == nil {
-		return nil, fmt.Errorf("authentication broker returned no lease")
+		return nil, errors.New("authentication broker returned no lease")
 	}
 	valid := false
 	defer func() {
@@ -122,7 +121,7 @@ func (client *Client) acquireAuthentication(ctx context.Context) (*operationAuth
 	value.Principal, value.Realm = user+"@"+realm, realm
 	validity := lease.Context()
 	if validity == nil || validity.Done() == nil {
-		return nil, fmt.Errorf("authentication lease requires a cancellable generation context")
+		return nil, errors.New("authentication lease requires a cancellable generation context")
 	}
 	auth := &operationAuthentication{lease: lease, identity: value, validity: validity}
 	if err := auth.err(); err != nil {
@@ -142,7 +141,7 @@ func (binder operationBinder) SPN(host string) (string, error) {
 func (binder operationBinder) NewContext(ctx context.Context, host string, state *tls.ConnectionState) (adldap.SecurityContext, error) {
 	auth, _ := ctx.Value(authenticationKey{}).(*operationAuthentication)
 	if auth == nil {
-		return nil, fmt.Errorf("operation authentication lease required")
+		return nil, errors.New("operation authentication lease required")
 	}
 	if err := auth.err(); err != nil {
 		return nil, err

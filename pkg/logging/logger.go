@@ -282,7 +282,7 @@ func (l *Logger) Info(msg string) {
 }
 
 // Infof logs a formatted info-level message
-func (l *Logger) Infof(format string, args ...interface{}) {
+func (l *Logger) Infof(format string, args ...any) {
 	if l != nil {
 		l.infoLog.Printf(format, args...)
 	}
@@ -296,7 +296,7 @@ func (l *Logger) Warn(msg string) {
 }
 
 // Warnf logs a formatted warn-level message
-func (l *Logger) Warnf(format string, args ...interface{}) {
+func (l *Logger) Warnf(format string, args ...any) {
 	if l != nil {
 		l.warnLog.Printf(format, args...)
 	}
@@ -310,7 +310,7 @@ func (l *Logger) Error(msg string) {
 }
 
 // Errorf logs a formatted error-level message
-func (l *Logger) Errorf(format string, args ...interface{}) {
+func (l *Logger) Errorf(format string, args ...any) {
 	if l != nil {
 		l.errorLog.Printf(format, args...)
 	}
@@ -324,7 +324,7 @@ func (l *Logger) Debug(msg string) {
 }
 
 // Debugf logs a formatted debug-level message (only if debug is enabled)
-func (l *Logger) Debugf(format string, args ...interface{}) {
+func (l *Logger) Debugf(format string, args ...any) {
 	if l != nil && l.debugEnabled {
 		l.debugLog.Printf(format, args...)
 	}

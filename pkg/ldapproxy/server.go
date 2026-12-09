@@ -294,7 +294,7 @@ func (c *connection) cancelOperations() {
 		op.cancel()
 		delete(c.ops, id)
 	}
-	var pages []*pagePin
+	pages := make([]*pagePin, 0, len(c.pages))
 	for token, pin := range c.pages {
 		pin.timer.Stop()
 		pages = append(pages, pin)
@@ -500,13 +500,11 @@ func (c *connection) searchRequest(req request) bool {
 	c.mu.Lock()
 	c.ops[req.id] = op
 	c.mu.Unlock()
-	c.workers.Add(1)
-	go func() {
-		defer c.workers.Done()
+	c.workers.Go(func() {
 		defer c.work.Release(credit)
 		defer cancel()
 		c.completeSearch(ctx, req.id, op, q, user, pin)
-	}()
+	})
 	return true
 }
 

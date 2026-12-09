@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -557,8 +558,8 @@ func (r *Resolver) LookupAddr(ctx context.Context, address string) ([]string, er
 		name = fmt.Sprintf("%d.%d.%d.%d.in-addr.arpa.", ipv4[3], ipv4[2], ipv4[1], ipv4[0])
 	} else {
 		var builder strings.Builder
-		for index := len(ip) - 1; index >= 0; index-- {
-			fmt.Fprintf(&builder, "%x.%x.", ip[index]&15, ip[index]>>4)
+		for _, i := range slices.Backward(ip) {
+			fmt.Fprintf(&builder, "%x.%x.", i&15, i>>4)
 		}
 		name = builder.String() + "ip6.arpa."
 	}

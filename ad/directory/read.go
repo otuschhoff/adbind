@@ -61,7 +61,7 @@ func GroupBySAM(name string) (Selector, error) {
 func UserByPrincipal(principal, realm string) (Selector, error) {
 	if len(principal) > 1024 || realm == "" || len(realm) > 254 || strings.Count(principal, "@") != 1 || !utf8.ValidString(principal) ||
 		!utf8.ValidString(realm) || strings.ContainsFunc(principal, unicode.IsControl) {
-		return Selector{}, fmt.Errorf("bounded fully qualified user principal and matching realm required")
+		return Selector{}, errors.New("bounded fully qualified user principal and matching realm required")
 	}
 	name, _, err := krbidentity.Normalize(principal, realm)
 	if err != nil {
@@ -77,7 +77,7 @@ func UserByPrincipal(principal, realm string) (Selector, error) {
 
 func accountSelector(name, prefix string) (Selector, error) {
 	if name == "" || len(name) > 1024 || strings.ContainsRune(name, 0) {
-		return Selector{}, fmt.Errorf("bounded account name required")
+		return Selector{}, errors.New("bounded account name required")
 	}
 	return Selector{filter: prefix + "(" + schema.AttrSAMAccountName + "=" + ldap.EscapeFilter(name) + "))"}, nil
 }
@@ -86,7 +86,7 @@ func accountSelector(name, prefix string) (Selector, error) {
 // snapshot only when the search succeeds and returns exactly one valid entry.
 func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*adldap.Entry, error) {
 	if ctx == nil || searcher == nil || base == "" || selector.filter == "" {
-		return nil, fmt.Errorf("explicit bounded unique-read inputs required")
+		return nil, errors.New("explicit bounded unique-read inputs required")
 	}
 	limit := ldapread.ProjectionLimit(ctx)
 	if !ldapread.HasProfile(ctx) {
@@ -95,14 +95,14 @@ func FindUnique(ctx context.Context, searcher Searcher, base string, selector Se
 		}
 	}
 	if len(attributes) > limit {
-		return nil, fmt.Errorf("explicit bounded unique-read inputs required")
+		return nil, errors.New("explicit bounded unique-read inputs required")
 	}
 	if _, err := ldap.ParseDN(base); err != nil {
 		return nil, fmt.Errorf("invalid directory base: %w", err)
 	}
 	for _, name := range attributes {
 		if name == "" || len(name) > 256 || strings.ContainsAny(name, "\x00\r\n ()") {
-			return nil, fmt.Errorf("invalid LDAP attribute selector")
+			return nil, errors.New("invalid LDAP attribute selector")
 		}
 	}
 	request := ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 0, false, selector.filter, append([]string(nil), attributes...), nil)
@@ -167,7 +167,7 @@ func SingleValue(entry *adldap.Entry, name string) (string, error) {
 // naming context from a realm. No referrals or POSIX attributes are required.
 func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {
 	if ctx == nil || searcher == nil {
-		return nil, fmt.Errorf("directory metadata inputs required")
+		return nil, errors.New("directory metadata inputs required")
 	}
 	entries, err := searcher.Search(ctx, rootDSERequest())
 	if err != nil {

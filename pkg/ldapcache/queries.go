@@ -2,6 +2,7 @@ package ldapcache
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -191,7 +192,7 @@ func rawValues(attribute *ldap.EntryAttribute) [][]byte {
 
 func snapshotBytes(snapshot QuerySnapshot) (int, error) {
 	if snapshot.Result == nil || len(snapshot.Result.Controls) != 0 || len(snapshot.Result.Referrals) != 0 {
-		return 0, fmt.Errorf("query cache requires a complete control-free result")
+		return 0, errors.New("query cache requires a complete control-free result")
 	}
 	size := 256 + len(snapshot.MissingDN)
 	for _, attr := range snapshot.Projection {
@@ -199,12 +200,12 @@ func snapshotBytes(snapshot QuerySnapshot) (int, error) {
 	}
 	for _, entry := range snapshot.Result.Entries {
 		if entry == nil {
-			return 0, fmt.Errorf("query cache received a nil entry")
+			return 0, errors.New("query cache received a nil entry")
 		}
 		size += len(entry.DN) + 128
 		for _, attribute := range entry.Attributes {
 			if attribute == nil {
-				return 0, fmt.Errorf("query cache received a nil attribute")
+				return 0, errors.New("query cache received a nil attribute")
 			}
 			size += len(attribute.Name) + 96
 			for _, value := range rawValues(attribute) {
@@ -252,7 +253,7 @@ func EqualFoldKey(value string) string {
 func dnKey(dn *ldap.DN) string {
 	var key strings.Builder
 	for _, rdn := range dn.RDNs {
-		var attributes []string
+		attributes := make([]string, 0, len(rdn.Attributes))
 		for _, attr := range rdn.Attributes {
 			name, value := EqualFoldKey(attr.Type), EqualFoldKey(attr.Value)
 			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
@@ -328,11 +329,11 @@ func indexSnapshotEntries(entries []*ldap.Entry) (map[string]*ldap.Entry, error)
 	for _, entry := range entries {
 		dn, err := ldap.ParseDN(entry.DN)
 		if err != nil {
-			return nil, fmt.Errorf("query cache received invalid DN")
+			return nil, errors.New("query cache received invalid DN")
 		}
 		key := dnKey(dn)
 		if index[key] != nil {
-			return nil, fmt.Errorf("query cache received duplicate object DN")
+			return nil, errors.New("query cache received duplicate object DN")
 		}
 		index[key] = entry
 	}

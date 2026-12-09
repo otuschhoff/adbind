@@ -3,6 +3,7 @@
 package stats
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -19,7 +20,7 @@ func processAccounting(result *ProcessSnapshot) error {
 	}
 	fields := strings.Fields(string(raw))
 	if len(fields) < 2 {
-		return fmt.Errorf("invalid proc statm")
+		return errors.New("invalid proc statm")
 	}
 	pages, err := strconv.ParseUint(fields[1], 10, 64)
 	if err != nil {
@@ -27,10 +28,10 @@ func processAccounting(result *ProcessSnapshot) error {
 	}
 	pageSize := os.Getpagesize()
 	if pageSize <= 0 {
-		return fmt.Errorf("invalid system page size")
+		return errors.New("invalid system page size")
 	}
 	if pages > math.MaxUint64/uint64(pageSize) {
-		return fmt.Errorf("resident byte count overflows uint64")
+		return errors.New("resident byte count overflows uint64")
 	}
 	result.RSSBytes = pages * uint64(pageSize)
 	files, err := os.ReadDir("/proc/self/fd")

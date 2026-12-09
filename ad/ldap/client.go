@@ -185,10 +185,10 @@ func validateProtection(options Options, endpoint *url.URL) error {
 		return err //nolint:wrapcheck // Preserve the original policy error.
 	}
 	if options.Protection == "tls" && options.Trust == nil {
-		return fmt.Errorf("verified TLS trust snapshot required")
+		return errors.New("verified TLS trust snapshot required")
 	}
 	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
-		return fmt.Errorf("gss_seal requires an explicit binder and ldap:// endpoint")
+		return errors.New("gss_seal requires an explicit binder and ldap:// endpoint")
 	}
 	return nil
 }
@@ -229,7 +229,7 @@ func legacyReadProfile(options Options) (ReadProfile, error) {
 
 func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
 	if ctx == nil {
-		return nil, nil, fmt.Errorf("LDAP operation context is nil")
+		return nil, nil, errors.New("LDAP operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err //nolint:wrapcheck // Preserve the context sentinel.
@@ -286,7 +286,7 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ldap_search", started, transport.ObserveError(resultErr)) }()
 	if request == nil {
-		return nil, fmt.Errorf("LDAP search request required")
+		return nil, errors.New("LDAP search request required")
 	}
 	if validationErr := ldapread.ValidatePagingControls(request); validationErr != nil {
 		return nil, validationErr //nolint:wrapcheck // Preserve the shared request-validation error.
@@ -474,7 +474,7 @@ func (client *Client) newSecurityContext(ctx context.Context, state *tls.Connect
 		return nil, err
 	}
 	if security == nil {
-		return nil, errors.Join(ErrProtection, fmt.Errorf("binder returned no security context"))
+		return nil, errors.Join(ErrProtection, errors.New("binder returned no security context"))
 	}
 	if client.options.Protection == "gss_seal" {
 		if requireErr := security.RequireConfidentiality(); requireErr != nil {
@@ -500,7 +500,7 @@ func (client *Client) disconnect() error {
 // A canceled cleanup still stops work; a later Close may complete the drain.
 func (client *Client) Close(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("LDAP cleanup context is nil")
+		return errors.New("LDAP cleanup context is nil")
 	}
 	client.mu.Lock()
 	client.closed = true

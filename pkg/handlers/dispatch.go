@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,10 +13,10 @@ func (h *Handler) handleResolvedRequest(request *protocol.WinbinddRequest) (*pro
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
 	}
 	if request == nil {
-		return failed(fmt.Errorf("nil request"))
+		return failed(errors.New("nil request"))
 	}
 	if len(request.ExtraData) > protocol.WinbindMaxExtraData {
-		return failed(fmt.Errorf("request sideband exceeds limit"))
+		return failed(errors.New("request sideband exceeds limit"))
 	}
 	info, err := protocol.ResolveCommand(h.EffectiveProtocolVersion(), request)
 	if err != nil {

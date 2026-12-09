@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/automountmap"
@@ -23,7 +24,7 @@ func (c *Config) EffectiveQueryAutomount() (QueryAutomountConfig, error) {
 		policy = c.IdentityQueries.Automount
 	}
 	if policy.Enabled && (policy.Schema == "" || policy.BaseDN == "" || policy.MasterMap == "") {
-		return policy, fmt.Errorf("identity_queries.automount requires explicit schema, base_dn and master_map")
+		return policy, errors.New("identity_queries.automount requires explicit schema, base_dn and master_map")
 	}
 	if policy.MasterMap != "" {
 		if _, err := automountmap.Validate([]automountmap.Map{{Name: policy.MasterMap}}); err != nil {

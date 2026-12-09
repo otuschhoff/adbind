@@ -34,7 +34,7 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 		return nil, ErrMalformed
 	}
 	if options.Strict && ((!options.Unpaged && options.PageSize <= 0) || options.MaxEntries <= 0 || options.MaxBytes <= 0) {
-		return nil, fmt.Errorf("strict complete paging requires positive page, record and byte bounds")
+		return nil, errors.New("strict complete paging requires positive page, record and byte bounds")
 	}
 	request := *searchRequest
 	baseObject := options.Strict && request.Scope == ldap.ScopeBaseObject

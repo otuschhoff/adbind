@@ -4,7 +4,6 @@ package discovery
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"strings"
 	"time"
@@ -26,7 +25,7 @@ type Provider struct {
 // The explicit realm is the only supported scope, including referral requests.
 func New(locator *locate.Locator, realm string, hooks observe.Hooks) (*Provider, error) {
 	if locator == nil || realm == "" || strings.TrimSpace(realm) != realm {
-		return nil, fmt.Errorf("locator and explicit Kerberos realm required")
+		return nil, errors.New("locator and explicit Kerberos realm required")
 	}
 	return &Provider{locator: locator, realm: strings.ToUpper(realm), hooks: hooks}, nil
 }
@@ -34,7 +33,7 @@ func New(locator *locate.Locator, realm string, hooks observe.Hooks) (*Provider,
 // KDCs returns the locator's ordered KDC addresses for the configured realm.
 func (provider *Provider) KDCs(ctx context.Context, realm string) ([]string, error) {
 	if !strings.EqualFold(realm, provider.realm) {
-		return nil, fmt.Errorf("locator adapter does not route this Kerberos realm")
+		return nil, errors.New("locator adapter does not route this Kerberos realm")
 	}
 	result, err := provider.locator.Locate(ctx, locate.Request{Role: locate.RoleKerberos})
 	if err != nil {

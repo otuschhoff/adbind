@@ -23,8 +23,8 @@ func verifyCredentials(ctx context.Context, path string) (err error) {
 		return fmt.Errorf("open root for credential verification: %w", err)
 	}
 	defer func() { err = errors.Join(err, unix.Close(fd)) }()
-	parts := strings.Split(path[1:], "/")
-	for _, part := range parts {
+	parts := strings.SplitSeq(path[1:], "/")
+	for part := range parts {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("inspect credential path components: %w", err)
 		}

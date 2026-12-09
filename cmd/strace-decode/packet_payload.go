@@ -33,7 +33,7 @@ func (e checkMachAccEntry) summary() string {
 		if e.RID != 0 {
 			return fmt.Sprintf("rid=%d samaccountname=%s", e.RID, formatString(e.SAMAccountName))
 		}
-		return fmt.Sprintf("samaccountname=%s", formatString(e.SAMAccountName))
+		return "samaccountname=" + formatString(e.SAMAccountName)
 	}
 	if e.RID != 0 {
 		return fmt.Sprintf("rid=%d", e.RID)
@@ -276,10 +276,10 @@ func describePamAuthDataRegion(data []byte) string {
 		return "hex="
 	}
 	if isASCIITextRegion(data) {
-		return fmt.Sprintf("text=%s", strconv.Quote(string(data)))
+		return "text=" + strconv.Quote(string(data))
 	}
 
-	parts := []string{fmt.Sprintf("hex=%s", hex.EncodeToString(data))}
+	parts := []string{"hex=" + hex.EncodeToString(data)}
 	if len(data)%4 == 0 && len(data) <= 64 {
 		values := parseUint32ListLE(data)
 		if len(values) > 0 {
@@ -339,10 +339,7 @@ func extractTrailingNonZeroSuffix(payload []byte, startOffset int) (int, []byte)
 
 	rawLen := lastNonZero - start + 1
 	alignedLen := ((rawLen + 3) / 4) * 4
-	end := start + alignedLen
-	if end > len(payload) {
-		end = len(payload)
-	}
+	end := min(start+alignedLen, len(payload))
 
 	return start, payload[start:end]
 }

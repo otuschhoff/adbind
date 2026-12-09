@@ -1,6 +1,7 @@
 package ldap
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
@@ -76,7 +77,7 @@ func (u *DirectoryUserSearcher) ListUsers() ([]*UserInfo, error) {
 
 // Authenticate rejects password authentication; use the verified TLS backend.
 func (u *DirectoryUserSearcher) Authenticate(_, _ string) error {
-	return fmt.Errorf("password authentication requires the ADClient verified TLS backend; LDAP query facade does not own an authentication endpoint")
+	return errors.New("password authentication requires the ADClient verified TLS backend; LDAP query facade does not own an authentication endpoint")
 }
 
 // SetDebug controls diagnostic logging for user queries.

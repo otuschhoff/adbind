@@ -51,13 +51,13 @@ func run(appLogger *logging.Logger, args []string, stdout, stderr io.Writer) err
 		}
 	}
 	if modes > 1 || ((*finalize || *verify) && *target != "") {
-		return fmt.Errorf("select one mode; delivery validation requires all targets")
+		return errors.New("select one mode; delivery validation requires all targets")
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected positional arguments")
+		return errors.New("unexpected positional arguments")
 	}
 	if (*query || *verifyQuery) && (*target != "" || *version != "" || *input != "") {
-		return fmt.Errorf("query support is source metadata, not a target/version artifact")
+		return errors.New("query support is source metadata, not a target/version artifact")
 	}
 	switch {
 	case *query:

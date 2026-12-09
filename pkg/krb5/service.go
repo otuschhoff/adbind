@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -135,11 +136,11 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 // GetGSSAPIClientContext acquires a GSSAPI client for desiredSPN within ctx.
 func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string) (*gssapiClient, error) {
 	if request, _ := splitSPNRealm(desiredSPN); request == "" || len(desiredSPN) > 1024 {
-		return nil, fmt.Errorf("invalid service principal name")
+		return nil, errors.New("invalid service principal name")
 	}
 	cfg, ok := s.getClientConfig()
 	if !ok {
-		return nil, fmt.Errorf("kerberos service client config not set")
+		return nil, errors.New("kerberos service client config not set")
 	}
 	lease, _, err := s.AcquireClient(ctx, cfg, "", false)
 	if err != nil {
@@ -161,7 +162,7 @@ func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string)
 // GetOrCreateClient borrows or creates a raw client owned by the service.
 func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool) (*client.Client, bool, error) {
 	if s.operationCtx == nil {
-		return nil, false, fmt.Errorf("raw Kerberos clients require an operation-owned service; use AcquireClient")
+		return nil, false, errors.New("raw Kerberos clients require an operation-owned service; use AcquireClient")
 	}
 	lease, cached, err := s.AcquireClient(s.operationCtx, cfg, kdcAddr, replaceKDC)
 	if err != nil {
@@ -190,7 +191,7 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 // AcquireClient returns a bounded lease for a configured Kerberos client.
 func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string, replaceKDC bool) (*ClientLease, bool, error) {
 	if ctx == nil {
-		return nil, false, fmt.Errorf("kerberos context is nil")
+		return nil, false, errors.New("kerberos context is nil")
 	}
 	ctx, finish := s.operationContext(ctx)
 	defer finish()
@@ -198,11 +199,11 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 		return nil, false, fmt.Errorf("acquire Kerberos client: %w", err)
 	}
 	if cfg.Keytab == "" || cfg.Principal == "" || len(cfg.Principal) > 1024 || len(cfg.DNSDomain) > 254 {
-		return nil, false, fmt.Errorf("invalid keytab or principal configuration")
+		return nil, false, errors.New("invalid keytab or principal configuration")
 	}
 	cache, ok := s.cache.(*MemoryClientCache)
 	if !ok {
-		return nil, false, fmt.Errorf("kerberos service requires a managed client cache")
+		return nil, false, errors.New("kerberos service requires a managed client cache")
 	}
 	s.mu.Lock()
 	readGeneration := s.credentialGeneration
@@ -217,11 +218,11 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 		username = username[:separator]
 	}
 	if username == "" || realm == "" {
-		return nil, false, fmt.Errorf("invalid Kerberos principal")
+		return nil, false, errors.New("invalid Kerberos principal")
 	}
 	path, err := filepath.Abs(cfg.Keytab)
 	if err != nil {
-		return nil, false, fmt.Errorf("invalid keytab path")
+		return nil, false, errors.New("invalid keytab path")
 	}
 	generation, epoch, err := s.recordKeytab(path, digest, readGeneration)
 	if err != nil {
@@ -262,12 +263,12 @@ func clientKeytabDigest(path string) ([32]byte, error) {
 		return [32]byte{}, fmt.Errorf("failed to load keytab: %w", err)
 	}
 	if kt == nil {
-		return [32]byte{}, fmt.Errorf("missing loaded keytab")
+		return [32]byte{}, errors.New("missing loaded keytab")
 	}
 	defer eraseClientKeytab(kt)
 	encoded, err := kt.Marshal()
 	if err != nil {
-		return [32]byte{}, fmt.Errorf("failed to fingerprint keytab")
+		return [32]byte{}, errors.New("failed to fingerprint keytab")
 	}
 	digest := sha256.Sum256(encoded)
 	clear(encoded)
@@ -321,7 +322,7 @@ func (s *Service) recordKeytab(path string, digest [32]byte, readGeneration uint
 	}
 	cache, ok := s.cache.(*MemoryClientCache)
 	if !ok || cache == nil {
-		return 0, 0, fmt.Errorf("kerberos service requires a managed client cache")
+		return 0, 0, errors.New("kerberos service requires a managed client cache")
 	}
 	if s.keytabDigests == nil {
 		s.keytabDigests = map[string][32]byte{}
@@ -389,7 +390,7 @@ func (s *Service) operationContext(ctx context.Context) (context.Context, func()
 func (s *Service) borrowClient(value *client.Client) (*ClientLease, error) {
 	cache, ok := s.cache.(*MemoryClientCache)
 	if !ok || value == nil {
-		return nil, fmt.Errorf("kerberos client unavailable")
+		return nil, errors.New("kerberos client unavailable")
 	}
 	return cache.borrowExisting(value)
 }
@@ -411,7 +412,7 @@ func (s *Service) GetServiceTicketContext(ctx context.Context, spn string) (mess
 
 func (s *Service) serviceTicket(ctx context.Context, lease *ClientLease, spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
 	if ctx == nil {
-		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos context is nil")
+		return messages.Ticket{}, types.EncryptionKey{}, false, errors.New("kerberos context is nil")
 	}
 	ctx, finish := s.operationContext(ctx)
 	defer finish()
@@ -515,7 +516,7 @@ func (s *Service) EnsureRealmKDC(realm, kdcAddr string, _ bool) {
 	defer lease.Release()
 	_ = lease.Use(s.requestContext(), func(value *client.Client) error {
 		if len(value.Config.Realms) >= 64 {
-			return fmt.Errorf("kerberos realm capacity exhausted")
+			return errors.New("kerberos realm capacity exhausted")
 		}
 		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL})
 		return nil
@@ -534,7 +535,7 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 	defer lease.Release()
 	if err := lease.Use(s.requestContext(), func(value *client.Client) error {
 		if len(value.Config.Realms) >= 64 {
-			return fmt.Errorf("kerberos realm capacity exhausted")
+			return errors.New("kerberos realm capacity exhausted")
 		}
 		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL})
 		return nil
@@ -555,7 +556,7 @@ type clientIdentityPolicy struct {
 func fingerprintClient(policy clientIdentityPolicy) (string, error) {
 	encoded, err := json.Marshal(policy)
 	if err != nil {
-		return "", fmt.Errorf("invalid Kerberos client policy")
+		return "", errors.New("invalid Kerberos client policy")
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }

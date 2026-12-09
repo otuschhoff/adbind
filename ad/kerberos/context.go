@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -51,7 +50,7 @@ func (lease *Lease) newSecurityContext(ctx context.Context, service string, stat
 	}
 
 	if lease == nil || lease.value == nil {
-		return nil, fmt.Errorf("invalid Kerberos lease")
+		return nil, errors.New("invalid Kerberos lease")
 	}
 	gssapiHooks := lease.owner.options.Hooks.WithComponent("gssapi")
 	ctx, observed := gssapiHooks.StartOperation(ctx, "security_context")

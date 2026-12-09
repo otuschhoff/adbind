@@ -56,10 +56,10 @@ func (hist *histogram) percentile(percent uint64) uint64 {
 func benchmarkWorkerCount(config settings) (uint64, error) {
 	workerCount := config.Workers
 	if workerCount < 1 || workerCount > 64 {
-		return 0, fmt.Errorf("invalid bounded duration/workers/entries/warmup")
+		return 0, errors.New("invalid bounded duration/workers/entries/warmup")
 	}
 	if config.Duration <= 0 || config.Duration > 48*time.Hour || config.Entries < 1 || config.Entries > 100000 || config.Warmup < 0 || config.Warmup >= config.Duration {
-		return 0, fmt.Errorf("invalid bounded duration/workers/entries/warmup")
+		return 0, errors.New("invalid bounded duration/workers/entries/warmup")
 	}
 	return uint64(workerCount), nil
 }
@@ -117,11 +117,9 @@ func measureBenchmark(
 	var workers sync.WaitGroup
 	store := summary.store
 	for worker := range workerCount {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
+		workers.Go(func() {
 			counters.runWorker(budget, store, keys, worker, started, config.Warmup)
-		}()
+		})
 	}
 	done := make(chan struct{})
 	go func() { workers.Wait(); close(done) }()
@@ -274,7 +272,7 @@ func (c *benchmarkCounters) writeSummary(ctx context.Context, encoder *json.Enco
 		return fmt.Errorf("run benchmark: %w", err)
 	}
 	if !successful {
-		return fmt.Errorf("component latency/resource/cardinality checks failed")
+		return errors.New("component latency/resource/cardinality checks failed")
 	}
 	return nil
 }

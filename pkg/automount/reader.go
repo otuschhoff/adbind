@@ -149,7 +149,7 @@ func (r *Reader) readStable(ctx context.Context, session Session, sequence uint6
 		return nil, ErrSession
 	}
 	var previous *Snapshot
-	for scan := 0; scan < 4; scan++ {
+	for range 4 {
 		next, err := r.scan(ctx, session, current)
 		if err != nil {
 			return nil, err

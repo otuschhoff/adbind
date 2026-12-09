@@ -105,7 +105,7 @@ func (s *Server) SetRecordSocketDir(dir string, records *logging.RecordRegistry)
 		return nil
 	}
 	if records == nil {
-		return fmt.Errorf("socket recording requires a registry")
+		return errors.New("socket recording requires a registry")
 	}
 	absDir, err := filepath.Abs(dir)
 	if err != nil {

@@ -40,7 +40,7 @@ func (d *Domain) ProxyReadHedgeEnabled() bool {
 func (d *Domain) ProxyReadCacheGeneration() string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	var hosts []string
+	hosts := make([]string, 0, len(d.dcClients))
 	for host := range d.dcClients {
 		hosts = append(hosts, host)
 	}

@@ -3,6 +3,7 @@
 package sitedetect
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -43,11 +44,11 @@ func NewSubnetDetector(subnets []SiteSubnet) *SubnetDetector {
 // Matching uses the most specific (longest) prefix match.
 func (sd *SubnetDetector) DetectSite(ip net.IP) (string, error) {
 	if ip == nil {
-		return "", fmt.Errorf("client IP is empty")
+		return "", errors.New("client IP is empty")
 	}
 	clientIP := ip.To4()
 	if clientIP == nil {
-		return "", fmt.Errorf("client IP is not IPv4")
+		return "", errors.New("client IP is not IPv4")
 	}
 
 	bestSite := ""

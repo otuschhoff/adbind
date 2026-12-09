@@ -3,7 +3,6 @@ package windowsjoin
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"regexp"
 	"strings"
@@ -196,7 +195,7 @@ func (i Identity) Validate(p Plan, host Identity) error {
 	dn, err := ldap.ParseDN(i.DN)
 	ou, ouErr := ldap.ParseDN(p.OU)
 	if err != nil || ouErr != nil || !ou.AncestorOfFold(dn) || len(dn.RDNs) != len(ou.RDNs)+1 {
-		return fmt.Errorf("dedicated object is not directly in the approved container")
+		return errors.New("dedicated object is not directly in the approved container")
 	}
 	return nil
 }

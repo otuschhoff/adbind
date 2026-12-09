@@ -503,7 +503,7 @@ func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts 
 	}
 	hostname = strings.TrimSuffix(hostname, ".")
 	if hostname == "" {
-		return nil, fmt.Errorf("system hostname is empty")
+		return nil, errors.New("system hostname is empty")
 	}
 	if hostnameErr := validateHostname(hostname); hostnameErr != nil {
 		return nil, hostnameErr
@@ -541,11 +541,11 @@ func resolveOptionsContext(ctx context.Context, appLogger *logging.Logger, opts 
 
 	adminUser := strings.TrimSpace(opts.AdminUser)
 	if adminUser == "" {
-		return nil, fmt.Errorf("admin user is required")
+		return nil, errors.New("admin user is required")
 	}
 	adminPassword := opts.AdminPassword
 	if adminPassword == "" {
-		return nil, fmt.Errorf("admin password is required")
+		return nil, errors.New("admin password is required")
 	}
 
 	computerOU := cmp.Or(strings.TrimSpace(opts.ComputerOU), defaultComputerContainer)
@@ -592,7 +592,7 @@ func resolveJoinDomain(ctx context.Context, appLogger *logging.Logger, routing *
 		return "", nil, fmt.Errorf("discover join domain: %w", err)
 	}
 	if domain == "" {
-		return "", nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
+		return "", nil, errors.New("could not determine Active Directory domain from host name or reverse DNS")
 	}
 	if err := validateHostname(domain); err != nil {
 		return "", nil, fmt.Errorf("AD DNS domain: %w", err)
@@ -615,7 +615,7 @@ func chooseLDAPServer(routing *dcrouter.Owner, domain, configured string) (strin
 func normalizeLDAPURL(raw string) (string, string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return "", "", fmt.Errorf("ldap server is empty")
+		return "", "", errors.New("ldap server is empty")
 	}
 	if !strings.Contains(raw, "://") {
 		raw = "ldap://" + raw
@@ -1199,7 +1199,7 @@ func encodeUnicodePassword(password string) string {
 func generateMachinePassword(random io.Reader, length int) (string, error) {
 	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 	if length <= 0 {
-		return "", fmt.Errorf("password length must be positive")
+		return "", errors.New("password length must be positive")
 	}
 	raw := make([]byte, length)
 	defer clear(raw)

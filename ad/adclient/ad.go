@@ -3,7 +3,6 @@ package adclient
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"strings"
 	"time"
@@ -74,7 +73,7 @@ func normalizeADOptions(options *ADOptions) error {
 		}
 	}
 	if summaryCount > 1 {
-		return fmt.Errorf("set at most one of DNSSummary, DNSSummaryContext, DNS.DNS.Summary, or DNS.DNS.SummaryContext")
+		return errors.New("set at most one of DNSSummary, DNSSummaryContext, DNS.DNS.Summary, or DNS.DNS.SummaryContext")
 	}
 	if options.DNSSummary != nil {
 		options.DNS.DNS.Summary = options.DNSSummary
@@ -84,14 +83,14 @@ func normalizeADOptions(options *ADOptions) error {
 	}
 	service := options.Discovery
 	if service.Domain != "" && !strings.EqualFold(strings.TrimSuffix(service.Domain, "."), strings.TrimSuffix(options.DNS.Domain, ".")) {
-		return fmt.Errorf("service discovery and AD DNS domains differ")
+		return errors.New("service discovery and AD DNS domains differ")
 	}
 	if service.Resolver != nil || len(service.DNSServers) != 0 || len(service.FallbackDNSServers) != 0 ||
 		service.DialContext != nil || service.FallbackDelay != 0 {
-		return fmt.Errorf("AD composition requires one AD DNS path")
+		return errors.New("AD composition requires one AD DNS path")
 	}
 	if options.Credentials.KDCProvider != nil || options.Credentials.DialContext != nil {
-		return fmt.Errorf("composed numeric KDC routing required")
+		return errors.New("composed numeric KDC routing required")
 	}
 	if options.Credentials.Realm == "" {
 		options.Credentials.Realm = strings.ToUpper(strings.TrimSuffix(options.DNS.Domain, "."))
@@ -152,7 +151,7 @@ func NewAD(options ADOptions) (*Client, error) {
 // Legacy constructors retain their existing DNS policy and return an error.
 func (client *Client) DNS() (*addns.Client, error) {
 	if client.dns == nil {
-		return nil, fmt.Errorf("AD-aware DNS requires NewAD")
+		return nil, errors.New("AD-aware DNS requires NewAD")
 	}
 	return client.dns, nil
 }

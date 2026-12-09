@@ -4,6 +4,7 @@ package dcroute
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/netip"
@@ -190,17 +191,13 @@ func (r *Router) Fork() *Router {
 	fork.order = append([]string(nil), r.order...)
 	fork.topologyGeneration, fork.domainAuthoritative = r.topologyGeneration, r.domainAuthoritative
 	fork.domainHosts = make(map[string]bool, len(r.domainHosts))
-	for host, known := range r.domainHosts {
-		fork.domainHosts[host] = known
-	}
+	maps.Copy(fork.domainHosts, r.domainHosts)
 
 	for host, entry := range r.entries {
 		cloned := *entry
 		cloned.dc.IPs = append([]netip.Addr(nil), entry.dc.IPs...)
 		cloned.preferences = make(map[DCRole]srvPreference, len(entry.preferences))
-		for role, preference := range entry.preferences {
-			cloned.preferences[role] = preference
-		}
+		maps.Copy(cloned.preferences, entry.preferences)
 		fork.entries[host] = &cloned
 	}
 	return fork

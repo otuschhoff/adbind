@@ -289,14 +289,14 @@ func NewADClientContext(ctx context.Context, appLogger *logging.Logger, config C
 func validateADClientConfig(config Config) error {
 	if config.JoinIdentity != nil {
 		if config.AllowAnonymousRootBind || config.KerberosKeytab == "" {
-			return fmt.Errorf("joined identity verification requires machine-key authentication, not an anonymous root session")
+			return errors.New("joined identity verification requires machine-key authentication, not an anonymous root session")
 		}
 		if err := config.JoinIdentity.Validate(); err != nil {
 			return fmt.Errorf("validate joined LDAP identity: %w", err)
 		}
 		if !strings.EqualFold(config.KerberosPrincipal, config.JoinIdentity.Principal) ||
 			!strings.EqualFold(config.DNSDomain, config.JoinIdentity.Domain) {
-			return fmt.Errorf("LDAP machine configuration conflicts with joined identity")
+			return errors.New("LDAP machine configuration conflicts with joined identity")
 		}
 	}
 	if err := credentialbackend.RequireAvailable(config.CredentialBackend); err != nil {
@@ -304,7 +304,7 @@ func validateADClientConfig(config Config) error {
 	}
 	if config.MachineService != nil {
 		if config.AllowAnonymousRootBind {
-			return fmt.Errorf("anonymous LDAP cannot borrow a machine credential owner")
+			return errors.New("anonymous LDAP cannot borrow a machine credential owner")
 		}
 		if err := config.MachineService.ValidateMachineConfig(toKrb5Config(config), config.KerberosKDCOverride); err != nil {
 			return fmt.Errorf("validate LDAP machine credential configuration: %w", err)
@@ -318,7 +318,7 @@ func selectADServer(appLogger *logging.Logger, config Config) (string, error) {
 		return config.Server, nil
 	}
 	if config.DNSDomain == "" {
-		return "", fmt.Errorf("either server or dns_domain must be specified")
+		return "", errors.New("either server or dns_domain must be specified")
 	}
 	router := config.Routing.GetDomainRouter(config.DNSDomain)
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
@@ -353,7 +353,7 @@ func resolveADTarget(appLogger *logging.Logger, config Config) (adTarget, error)
 	serverHost := strings.TrimSuffix(endpoint.Hostname(), ".")
 	sealed := config.Protection == "gss_seal"
 	if sealed && config.AllowAnonymousRootBind {
-		return adTarget{logger: appLogger}, fmt.Errorf("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
+		return adTarget{logger: appLogger}, errors.New("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
 	}
 	policy := ldaptransport.Policy{Protection: config.Protection, CAFile: config.TLSCAFile, Revocation: config.TLSRevocation}
 	if policyErr := ldaptransport.ValidatePolicy(policy); policyErr != nil {
@@ -361,7 +361,7 @@ func resolveADTarget(appLogger *logging.Logger, config Config) (adTarget, error)
 	}
 	security := config.Trust
 	if security != nil && !security.Matches(policy) {
-		return adTarget{logger: appLogger}, fmt.Errorf("LDAP trust snapshot does not match connection security policy")
+		return adTarget{logger: appLogger}, errors.New("LDAP trust snapshot does not match connection security policy")
 	}
 	if security == nil {
 		security, err = ldaptransport.NewTrust(appLogger, policy)
@@ -567,12 +567,12 @@ func bindGSSAPIContext(ctx context.Context, appLogger *logging.Logger, conn *lda
 // by using domain DCs instead of OS-supplied DNS servers.
 func (c *ADClient) OptimizeDNSServersForDomain() error {
 	if c.dnsDomain == "" {
-		return fmt.Errorf("domain DNS name is required for DNS optimization")
+		return errors.New("domain DNS name is required for DNS optimization")
 	}
 
 	// Query the Sites/Configuration container for server objects.
 	// This is the correct way to discover domain controllers from the AD topology.
-	sitesPath := fmt.Sprintf("CN=Sites,CN=Configuration,%s", c.baseDN)
+	sitesPath := "CN=Sites,CN=Configuration," + c.baseDN
 
 	searchRequest := &ldap.SearchRequest{
 		BaseDN:       sitesPath,
@@ -595,7 +595,7 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 
 	if len(sr.Entries) == 0 {
 		c.logger.Warnf("No domain controllers found for DNS optimization")
-		return fmt.Errorf("no domain controllers found")
+		return errors.New("no domain controllers found")
 	}
 
 	// Extract DNS names and resolve them to IPs
@@ -609,13 +609,13 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 
 	if len(availableServers) == 0 {
 		c.logger.Warnf("No DNS hostnames found in domain controllers")
-		return fmt.Errorf("no DNS hostnames found")
+		return errors.New("no DNS hostnames found")
 	}
 
 	resolvedIPs := resolveDNSHostnames(c.logger, availableServers)
 	if len(resolvedIPs) == 0 {
 		c.logger.Warnf("Could not resolve any domain controller hostnames")
-		return fmt.Errorf("could not resolve domain controller hostnames")
+		return errors.New("could not resolve domain controller hostnames")
 	}
 
 	// Set discovered DCs as the preferred DNS servers for the domain
@@ -684,11 +684,11 @@ func (c *ADClient) optimizeSiteDNS(
 		return fmt.Errorf("start site dns optimization: %w", err)
 	}
 	if c.dnsDomain == "" {
-		return fmt.Errorf("domain DNS name is required for DNS optimization")
+		return errors.New("domain DNS name is required for DNS optimization")
 	}
 
 	if siteName == "" {
-		return fmt.Errorf("site name is required for site-specific DNS optimization")
+		return errors.New("site name is required for site-specific DNS optimization")
 	}
 
 	// Query for servers in the specific site
@@ -729,7 +729,7 @@ func (c *ADClient) optimizeSiteDNS(
 		return err
 	}
 	if tiers == nil {
-		return fmt.Errorf("dns resolver is not initialized")
+		return errors.New("dns resolver is not initialized")
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("publish site dns tiers: %w", err)
@@ -784,7 +784,7 @@ func resolveSiteDNS(ctx context.Context, appLogger *logging.Logger, domain strin
 	}
 
 	if len(resolvedIPs) == 0 {
-		return nil, fmt.Errorf("could not resolve site-local server hostnames")
+		return nil, errors.New("could not resolve site-local server hostnames")
 	}
 	return resolvedIPs, nil
 }
@@ -893,7 +893,7 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	if strings.TrimSpace(password) == "" {
-		return fmt.Errorf("authentication failed: empty password")
+		return errors.New("authentication failed: empty password")
 	}
 	// First get user DN
 	dn, err := c.WithContext(ctx).queryExecutor.UserDNByName(username)
@@ -957,10 +957,10 @@ func (c *ADClient) openAuthBindConn() (*authBindConn, error) {
 
 func (c *ADClient) openAuthBindConnContext(ctx context.Context) (*authBindConn, error) {
 	if c == nil || strings.TrimSpace(c.serverHost) == "" {
-		return nil, fmt.Errorf("missing LDAP server host")
+		return nil, errors.New("missing LDAP server host")
 	}
 	if !c.useTLS {
-		return nil, fmt.Errorf("password authentication requires verified TLS; enable ldap.use_tls and trust the domain CA")
+		return nil, errors.New("password authentication requires verified TLS; enable ldap.use_tls and trust the domain CA")
 	}
 	host := strings.TrimSpace(c.serverHost)
 	trust := c.tlsConfig
@@ -1000,7 +1000,7 @@ func dialAuthBindConn(server string, config *tls.Config) (*authBindConn, error) 
 
 func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Config, dialer ContextDialer, guard *netutil.LoopGuard) (*authBindConn, error) {
 	if config == nil || config.InsecureSkipVerify || config.ServerName == "" {
-		return nil, fmt.Errorf("password authentication requires TLS certificate and hostname verification")
+		return nil, errors.New("password authentication requires TLS certificate and hostname verification")
 	}
 	config = config.Clone()
 	if config.MinVersion < tls.VersionTLS12 {
@@ -1190,7 +1190,7 @@ func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string,
 
 func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(context.Context, string, string) (*NetlogonResponse, error)) (string, string, error) {
 	if c == nil {
-		return "", "", fmt.Errorf("site detection requires an AD client")
+		return "", "", errors.New("site detection requires an AD client")
 	}
 	ctx := c.ctx
 	if ctx == nil {
@@ -1220,7 +1220,7 @@ func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(contex
 
 	// Fallback to LDAP via sitequery package
 	if c.siteQuery == nil {
-		return "", "", errors.Join(cldapErr, fmt.Errorf("LDAP site query unavailable"))
+		return "", "", errors.Join(cldapErr, errors.New("LDAP site query unavailable"))
 	}
 	method, site, err := c.siteQuery.GetClientSiteWithFallback(c.serverHost, clientAddr)
 	if canceled := ctx.Err(); canceled != nil {

@@ -2,7 +2,7 @@ package discovery
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net"
 	"strconv"
 
@@ -17,7 +17,7 @@ import (
 //nolint:nonamedreturns // Preserve the frozen public SDK declaration.
 func (provider *Provider) DialContext(ctx context.Context, network, address string) (connection net.Conn, resultErr error) {
 	if ctx == nil || network != "udp" && network != "tcp" {
-		return nil, fmt.Errorf("bounded UDP/TCP dial context required")
+		return nil, errors.New("bounded UDP/TCP dial context required")
 	}
 	snapshot, err := provider.locator.Snapshot(locate.RoleKerberos)
 	if err != nil {
@@ -33,7 +33,7 @@ func (provider *Provider) DialContext(ctx context.Context, network, address stri
 		}
 	}
 	if len(addresses) == 0 {
-		return nil, fmt.Errorf("KDC address is not in the locator snapshot")
+		return nil, errors.New("KDC address is not in the locator snapshot")
 	}
 	return endpointdial.DialObserved(ctx, network, addresses, kdc.DialTimeout, nil, provider.hooks, "kerberos") //nolint:wrapcheck // Preserve socket and cancellation errors for caller classification.
 }

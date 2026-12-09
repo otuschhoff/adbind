@@ -91,5 +91,5 @@ func runGSSAPICandidates(appLogger *logging.Logger, candidates []string, success
 		return fmt.Errorf("GSSAPI bind failed: %w", err)
 	}
 
-	return fmt.Errorf("GSSAPI bind failed: unknown error")
+	return errors.New("GSSAPI bind failed: unknown error")
 }

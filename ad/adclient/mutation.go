@@ -3,7 +3,6 @@ package adclient
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -68,7 +67,7 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 		return result, provenance, ErrMutationDisabled
 	}
 	if ctx == nil {
-		return result, provenance, fmt.Errorf("AD operation context is nil")
+		return result, provenance, errors.New("AD operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
 		return result, provenance, err //nolint:wrapcheck // Preserve the caller's context error.

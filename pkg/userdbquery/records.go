@@ -25,7 +25,7 @@ func normalizedPath(value string) bool {
 	if value == "" || strings.Contains(value, "//") {
 		return false
 	}
-	for _, component := range strings.Split(value, "/") {
+	for component := range strings.SplitSeq(value, "/") {
 		if component == "." || component == ".." {
 			return false
 		}

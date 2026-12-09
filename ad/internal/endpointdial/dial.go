@@ -4,7 +4,6 @@ package endpointdial
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -52,7 +51,7 @@ func Dial(
 	dial func(context.Context, string, string) (net.Conn, error),
 ) (net.Conn, error) {
 	if ctx == nil || len(addresses) == 0 || timeout <= 0 || network != "udp" && network != "tcp" {
-		return nil, fmt.Errorf("explicit bounded UDP/TCP addresses required")
+		return nil, errors.New("explicit bounded UDP/TCP addresses required")
 	}
 	if dial == nil {
 		dial = (&net.Dialer{}).DialContext

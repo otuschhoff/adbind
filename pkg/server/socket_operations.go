@@ -38,10 +38,7 @@ type socketCommandOutput struct{ body []byte }
 
 func (output *socketCommandOutput) Write(body []byte) (int, error) {
 	const maximumOutput = 8 << 10
-	remaining := maximumOutput - len(output.body)
-	if remaining > len(body) {
-		remaining = len(body)
-	}
+	remaining := min(maximumOutput-len(output.body), len(body))
 	output.body = append(output.body, body[:remaining]...)
 	return len(body), nil
 }

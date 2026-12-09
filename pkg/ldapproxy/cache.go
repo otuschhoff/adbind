@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,10 +67,8 @@ func cacheEligible(q Query) bool {
 		}
 		return strings.HasPrefix(name, "tokengroups") || strings.Contains(name, ";")
 	}
-	for _, name := range q.Attributes {
-		if volatile(name) {
-			return false
-		}
+	if slices.ContainsFunc(q.Attributes, volatile) {
+		return false
 	}
 	filter, rest, err := take(q.Filter)
 	if err != nil || len(rest) != 0 {

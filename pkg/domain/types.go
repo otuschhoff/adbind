@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -108,20 +109,20 @@ func ParseSID(value any) (SID, error) {
 	case []byte:
 		s := strings.TrimSpace(ldapattr.ExtractSID(string(v)))
 		if s == "" {
-			return "", fmt.Errorf("invalid SID bytes")
+			return "", errors.New("invalid SID bytes")
 		}
 		return SID(s), nil
 	case string:
 		s := strings.TrimSpace(v)
 		if s == "" {
-			return "", fmt.Errorf("sid is empty")
+			return "", errors.New("sid is empty")
 		}
 		if strings.HasPrefix(strings.ToUpper(s), "S-") {
 			return SID(s), nil
 		}
 		decoded := strings.TrimSpace(ldapattr.ExtractSID(s))
 		if decoded == "" {
-			return "", fmt.Errorf("invalid SID string")
+			return "", errors.New("invalid SID string")
 		}
 		return SID(decoded), nil
 	default:
@@ -137,7 +138,7 @@ func ParseGUID(raw []byte) (GUID, error) {
 	}
 	g := strings.TrimSpace(ldapattr.FormatGUID(raw[:16]))
 	if g == "" {
-		return "", fmt.Errorf("invalid GUID bytes")
+		return "", errors.New("invalid GUID bytes")
 	}
 	return GUID(g), nil
 }
@@ -148,7 +149,7 @@ func ParseGUID(raw []byte) (GUID, error) {
 func ParseGeneralizedTime(value string) (AdDateTime, error) {
 	v := strings.TrimSpace(value)
 	if v == "" {
-		return AdDateTime{}, fmt.Errorf("generalized time is empty")
+		return AdDateTime{}, errors.New("generalized time is empty")
 	}
 
 	formats := []string{
@@ -173,7 +174,7 @@ func ParseGeneralizedTime(value string) (AdDateTime, error) {
 func ParseFileTime(value string) (AdDateTime, error) {
 	v := strings.TrimSpace(value)
 	if v == "" {
-		return AdDateTime{}, fmt.Errorf("filetime is empty")
+		return AdDateTime{}, errors.New("filetime is empty")
 	}
 
 	raw, err := strconv.ParseInt(v, 10, 64)
@@ -181,7 +182,7 @@ func ParseFileTime(value string) (AdDateTime, error) {
 		return AdDateTime{}, fmt.Errorf("invalid filetime value %q: %w", value, err)
 	}
 	if raw < 0 {
-		return AdDateTime{}, fmt.Errorf("filetime must be non-negative")
+		return AdDateTime{}, errors.New("filetime must be non-negative")
 	}
 	if raw == 0 || raw == 9223372036854775807 {
 		return AdDateTime{}, nil
