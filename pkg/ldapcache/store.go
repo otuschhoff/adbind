@@ -124,19 +124,10 @@ func NormalizePolicy(policy Policy) (Policy, error) {
 // DomainForDN joins the lowercase DC components of dn with dots.
 // It returns an empty string for an invalid DN or one with no DC components.
 func DomainForDN(dn string) string {
-	parsed, err := ldap.ParseDN(dn)
-	if err != nil {
-		return ""
+	if domain, ok := domainForDNFast(dn); ok {
+		return domain
 	}
-	var labels []string
-	for _, rdn := range parsed.RDNs {
-		for _, attr := range rdn.Attributes {
-			if strings.EqualFold(attr.Type, "dc") {
-				labels = append(labels, strings.ToLower(attr.Value))
-			}
-		}
-	}
-	return strings.Join(labels, ".")
+	return domainForDNSlow(dn)
 }
 
 func isVariantAttribute(name string) bool {
@@ -751,14 +742,19 @@ func (s *State) iterateObjectRecords(
 		prefix += domain + ":"
 	}
 	s.debugf("iterate start prefix=%q", prefix)
+	policy := s.CurrentPolicy()
 	var callbackErr error
-	newRecord := func() any { return new(ObjectRecord) }
+	var scratch ObjectRecord
+	newRecord := func() any {
+		scratch = ObjectRecord{}
+		return &scratch
+	}
 	err := store.IterateCBORPrefixContext(ctx, prefix, newRecord, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return persist.ErrCorrupt
 		}
-		visit, err := s.prepareScannedRecord(rec, key, domain)
+		visit, err := s.prepareScannedRecord(rec, key, domain, policy)
 		if err != nil || !visit {
 			return err
 		}
@@ -775,43 +771,44 @@ func (s *State) iterateObjectRecords(
 	return nil
 }
 
-func (s *State) prepareScannedRecord(rec *ObjectRecord, key, domain string) (bool, error) {
-	recordDomain, err := s.validatePersistedRecord(*rec, key)
-	if err != nil {
-		return false, err
+func (s *State) prepareScannedRecord(rec *ObjectRecord, key, domain string, policy Policy) (bool, error) {
+	now := time.Now()
+	trimmedDN := strings.TrimSpace(rec.DN)
+	recordDomain := DomainForDN(trimmedDN)
+	if !equalKeyForDN(key, recordDomain, trimmedDN) || !validRecordMetadataAt(*rec, now, policy.TTL) {
+		return false, persist.ErrCorrupt
 	}
-	if !s.freshRecord(*rec) {
+	if !freshRecordAt(*rec, now, policy.TTL) {
 		return false, nil
 	}
-	pruneStaleAttributes(rec)
+	pruneStaleAttributesAt(rec, now)
 	s.debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
 	if domain == "" {
 		return true, nil
 	}
 	// Storage keys trim the DN; the scope check historically used the raw DN.
-	if strings.TrimSpace(rec.DN) != rec.DN {
+	if trimmedDN != rec.DN {
 		recordDomain = DomainForDN(rec.DN)
 	}
 	return strings.EqualFold(recordDomain, domain), nil
 }
 
 func (s *State) freshRecord(record ObjectRecord) bool {
-	now := time.Now()
-	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(s.CurrentPolicy().TTL))
+	return freshRecordAt(record, time.Now(), s.CurrentPolicy().TTL)
 }
 
-func (s *State) validatePersistedRecord(record ObjectRecord, key string) (string, error) {
-	expectedKey, domain := keyAndDomainForDN(record.DN)
-	if expectedKey != key || !s.validRecordMetadata(record) {
-		return "", persist.ErrCorrupt
-	}
-	return domain, nil
+func freshRecordAt(record ObjectRecord, now time.Time, ttl time.Duration) bool {
+	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(ttl))
 }
 
 func (s *State) validRecordMetadata(record ObjectRecord) bool {
-	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(time.Now()) ||
+	return validRecordMetadataAt(record, time.Now(), s.CurrentPolicy().TTL)
+}
+
+func validRecordMetadataAt(record ObjectRecord, now time.Time, ttl time.Duration) bool {
+	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(now) ||
 		record.ExpiresAt.IsZero() || !record.ExpiresAt.After(record.UpdatedAt) ||
-		record.ExpiresAt.After(record.UpdatedAt.Add(s.CurrentPolicy().TTL))) {
+		record.ExpiresAt.After(record.UpdatedAt.Add(ttl))) {
 		return false
 	}
 	for _, expiry := range record.AttributeExpiry {
@@ -823,9 +820,13 @@ func (s *State) validRecordMetadata(record ObjectRecord) bool {
 }
 
 func pruneStaleAttributes(record *ObjectRecord) {
+	pruneStaleAttributesAt(record, time.Now())
+}
+
+func pruneStaleAttributesAt(record *ObjectRecord, now time.Time) {
 	for name := range record.Attributes {
 		expiry := record.AttributeExpiry[name]
-		if expiry.IsZero() || expiry.After(record.ExpiresAt) || !time.Now().Before(expiry) {
+		if expiry.IsZero() || expiry.After(record.ExpiresAt) || !now.Before(expiry) {
 			delete(record.Attributes, name)
 			delete(record.AttributeExpiry, name)
 		}

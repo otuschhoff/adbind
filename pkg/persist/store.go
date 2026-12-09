@@ -30,6 +30,9 @@ const CacheFilename = "adbind-cbor-v1.db"
 
 const bucketKV = "kv-cbor-v1"
 
+//nolint:gochecknoglobals // Immutable bucket name bytes shared across read/write transactions.
+var bucketKVBytes = []byte(bucketKV)
+
 // ErrIncompatibleFormat indicates that an explicit path names a legacy cache.
 var ErrIncompatibleFormat = errors.New("incompatible persistent cache format")
 
@@ -45,6 +48,7 @@ type Store struct {
 	pruneAfter []byte
 	writeMu    sync.Mutex
 	revision   atomic.Uint64
+	readCache  storeReadCache
 }
 
 // Owner manages the active persistent cache for one application runtime.
@@ -213,6 +217,7 @@ func (s *Store) Close() error {
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
 		s.revision.Add(1)
+		s.readCache.invalidate(true)
 		defer s.revision.Add(1)
 		s.closeErr = s.db.Close()
 	})
@@ -236,6 +241,7 @@ func (s *Store) update(fn func(*bolt.Tx) error) error {
 
 func (s *Store) updateLocked(fn func(*bolt.Tx) error) error {
 	s.revision.Add(1)
+	s.readCache.invalidate(false)
 	defer s.revision.Add(1)
 	if err := s.db.Update(fn); err != nil {
 		return fmt.Errorf("update cache database: %w", err)
@@ -266,20 +272,23 @@ func encodeValue(expiry time.Time, payload []byte) []byte {
 func decodeValue(v []byte) (time.Time, []byte) {
 	// The bytes store signed Unix nanoseconds in big-endian order; zero
 	// is the existing no-expiry marker.
-	var expNanos int64
-	n, err := binary.Decode(v, binary.BigEndian, &expNanos)
-	if err != nil {
+	if len(v) < 8 {
 		// Defensive fallback: treat as legacy/no-expiry payload.
 		return time.Time{}, v
 	}
+	expNanos := int64(binary.BigEndian.Uint64(v[:8])) //nolint:gosec // Preserves the signed UnixNano encoding used by encodeValue.
 	if expNanos == 0 {
-		return time.Time{}, v[n:]
+		return time.Time{}, v[8:]
 	}
-	return time.Unix(0, expNanos).UTC(), v[n:]
+	return time.Unix(0, expNanos).UTC(), v[8:]
 }
 
 func isExpired(expiry time.Time) bool {
 	return !expiry.IsZero() && time.Now().UTC().After(expiry)
+}
+
+func isExpiredAt(expiry, now time.Time) bool {
+	return !expiry.IsZero() && now.After(expiry)
 }
 
 // SetCBOR replaces key with a CBOR value that does not expire.
@@ -330,35 +339,53 @@ func (s *Store) GetCBOR(key string, out any) (bool, error) {
 	if s == nil || s.db == nil {
 		return false, nil
 	}
-	var payload []byte
-	found := false
-	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(bucketKV))
-		if b == nil {
-			return ErrUnavailable
+	revBefore := s.revision.Load()
+	if cached, ok := s.readCache.get(revBefore, key); ok {
+		if isExpired(cached.expiry) {
+			return false, nil
 		}
-		v := b.Get([]byte(key))
-		if v == nil {
-			return nil
+		if err := cacheDecoder.Unmarshal(cached.body, out); err != nil {
+			return false, fmt.Errorf("%w: %w", ErrCorrupt, err)
 		}
-		expiry, body := decodeValue(v)
-		if isExpired(expiry) {
-			return nil
-		}
-		payload = append([]byte(nil), body...)
-		found = true
-		return nil
-	})
+		return true, nil
+	}
+	return s.getCBORFromDB(revBefore, key, out)
+}
+
+func (s *Store) getCBORFromDB(revBefore uint64, key string, out any) (bool, error) {
+	tx, err := s.db.Begin(false)
 	if err != nil {
 		return false, fmt.Errorf("read cache record: %w", err)
 	}
-	if !found {
+	defer func() { _ = tx.Rollback() }()
+	b := tx.Bucket(bucketKVBytes)
+	if b == nil {
+		return false, fmt.Errorf("read cache record: %w", ErrUnavailable)
+	}
+	var keyBuf [128]byte
+	keyBytes := appendKeyBytes(keyBuf[:0], key)
+	v := b.Get(keyBytes)
+	if v == nil {
 		return false, nil
 	}
-	if err := cacheDecoder.Unmarshal(payload, out); err != nil {
+	expiry, body := decodeValue(v)
+	if isExpired(expiry) {
+		return false, nil
+	}
+	if err := cacheDecoder.Unmarshal(body, out); err != nil {
 		return false, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
+	if revBefore%2 == 0 && s.revision.Load() == revBefore {
+		s.readCache.put(revBefore, key, expiry, body)
+	}
 	return true, nil
+}
+
+func appendKeyBytes(buf []byte, key string) []byte {
+	if len(key) <= cap(buf) {
+		return append(buf, key...)
+	}
+	return []byte(key)
 }
 
 // Delete removes key if present. It does nothing on a nil or uninitialized Store.
@@ -414,17 +441,20 @@ func scanContextErr(ctx context.Context) error {
 const cacheScanPageSize = 128
 
 type cacheScanItem struct {
-	key  string
-	body []byte
+	key       string
+	bodyStart int
+	bodyEnd   int
 }
 
 type cacheScan struct {
-	prefix []byte
-	after  []byte
+	prefix   []byte
+	after    []byte
+	items    []cacheScanItem
+	bodySlab []byte
 }
 
 func (scan *cacheScan) readPage(ctx context.Context, tx *bolt.Tx) ([]cacheScanItem, bool, error) {
-	bucket := tx.Bucket([]byte(bucketKV))
+	bucket := tx.Bucket(bucketKVBytes)
 	if bucket == nil {
 		return nil, false, ErrUnavailable
 	}
@@ -433,7 +463,13 @@ func (scan *cacheScan) readPage(ctx context.Context, tx *bolt.Tx) ([]cacheScanIt
 		start = scan.after
 	}
 	cursor := bucket.Cursor()
-	items := make([]cacheScanItem, 0, cacheScanPageSize)
+	if cap(scan.items) < cacheScanPageSize {
+		scan.items = make([]cacheScanItem, 0, cacheScanPageSize)
+	} else {
+		scan.items = scan.items[:0]
+	}
+	scan.bodySlab = scan.bodySlab[:0]
+	now := time.Now().UTC()
 	examined := 0
 	key, value := cursor.Seek(start)
 	for ; key != nil && bytes.HasPrefix(key, scan.prefix) && examined < cacheScanPageSize; key, value = cursor.Next() {
@@ -446,20 +482,22 @@ func (scan *cacheScan) readPage(ctx context.Context, tx *bolt.Tx) ([]cacheScanIt
 		scan.after = append(scan.after[:0], key...)
 		examined++
 		expiry, body := decodeValue(value)
-		if !isExpired(expiry) {
-			items = append(items, cacheScanItem{key: string(key), body: append([]byte(nil), body...)})
+		if !isExpiredAt(expiry, now) {
+			bodyStart := len(scan.bodySlab)
+			scan.bodySlab = append(scan.bodySlab, body...)
+			scan.items = append(scan.items, cacheScanItem{key: string(key), bodyStart: bodyStart, bodyEnd: len(scan.bodySlab)})
 		}
 	}
-	return items, key == nil || !bytes.HasPrefix(key, scan.prefix), nil
+	return scan.items, key == nil || !bytes.HasPrefix(key, scan.prefix), nil
 }
 
-func deliverCachePage(ctx context.Context, items []cacheScanItem, dstFactory func() any, onItem func(string, any) error) error {
+func deliverCachePage(ctx context.Context, items []cacheScanItem, bodySlab []byte, dstFactory func() any, onItem func(string, any) error) error {
 	for _, item := range items {
 		if err := scanContextErr(ctx); err != nil {
 			return err
 		}
 		obj := dstFactory()
-		if err := cacheDecoder.Unmarshal(item.body, obj); err != nil {
+		if err := cacheDecoder.Unmarshal(bodySlab[item.bodyStart:item.bodyEnd], obj); err != nil {
 			return fmt.Errorf("%w: %w", ErrCorrupt, err)
 		}
 		if err := onItem(item.key, obj); err != nil {
@@ -495,7 +533,7 @@ func (s *Store) IterateCBORPrefixContext(ctx context.Context, prefix string, dst
 			return fmt.Errorf("read cache scan page: %w", err)
 		}
 
-		if err := deliverCachePage(ctx, items, dstFactory, onItem); err != nil {
+		if err := deliverCachePage(ctx, items, scan.bodySlab, dstFactory, onItem); err != nil {
 			return err
 		}
 		if exhausted {
