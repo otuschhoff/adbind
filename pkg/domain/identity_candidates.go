@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -230,7 +231,7 @@ func (s *identitySnapshot) indexAttributeValues(dn, class, attribute string, raw
 	seen := seenBuf[:0]
 	for _, raw := range raws {
 		value := identityValue(attribute, raw)
-		if value == "" || containsString(seen, value) {
+		if value == "" || slices.Contains(seen, value) {
 			continue
 		}
 		seen = append(seen, value)
@@ -239,15 +240,6 @@ func (s *identitySnapshot) indexAttributeValues(dn, class, attribute string, raw
 		}
 	}
 	return true
-}
-
-func containsString(items []string, target string) bool {
-	for _, item := range items {
-		if item == target {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *identitySnapshot) addIdentityKey(dn, class, attribute, value string, policy ldapcache.Policy) bool {

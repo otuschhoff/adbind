@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -264,8 +265,19 @@ func (d *Domain) localWinbindTrustEntries(netbiosName, domainSID, localSIDOverri
 	return entries
 }
 
+const localSIDLookupTimeout = 5 * time.Second
+
 func getLocalMachineSID() (string, error) {
-	output, err := exec.Command("net", "getlocalsid").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), localSIDLookupTimeout)
+	defer cancel()
+	netPath, err := exec.LookPath("net")
+	if err != nil {
+		return "", fmt.Errorf("locate net executable: %w", err)
+	}
+	if !filepath.IsAbs(netPath) {
+		return "", errors.New("net executable path must be absolute")
+	}
+	output, err := exec.CommandContext(ctx, netPath, "getlocalsid").Output() //nolint:gosec // Validated absolute executable path with fixed arguments.
 	if err != nil {
 		return "", fmt.Errorf("run net getlocalsid: %w", err)
 	}
