@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -20,6 +21,8 @@ const (
 	identityCandidateOverhead = 192
 	// Match the existing LDAP secondary-index fraction of the cache byte policy.
 	identityCandidateBudgetShare = 4
+	identityDNSlabChunk          = 1024
+	identityInitialMapHintCap    = 1024
 )
 
 type identityKey struct {
@@ -31,6 +34,7 @@ type identitySnapshot struct {
 	revision, queryRevision uint64
 	expires                 time.Time
 	keys                    map[identityKey][]string
+	dnSlab                  []string
 	records, bytes          int
 	overBudget              bool
 }
@@ -104,28 +108,55 @@ func identityValue(attribute, value string) string {
 	}
 	if attribute == attrKeyUIDNumber || attribute == attrKeyGIDNumber {
 		id, err := ldapattr.ParsePOSIXID(value, attribute)
-		if err == nil {
-			return strconv.FormatUint(uint64(id), 10)
+		if err != nil {
+			return ""
 		}
-		return ""
+		if isCanonicalPositiveDecimal(value) {
+			return value
+		}
+		return strconv.FormatUint(uint64(id), 10)
 	}
 	return ldapcache.EqualFoldKey(value)
+}
+
+func isCanonicalPositiveDecimal(s string) bool {
+	if s == "" || s[0] < '1' || s[0] > '9' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store) (*identitySnapshot, error) {
 	state := d.LDAPCacheState()
 	policy := state.CurrentPolicy()
+	initialHint := 0
+	if policy.MaxEntries > 0 {
+		initialHint = min(policy.MaxEntries, identityInitialMapHintCap) * 3
+	}
 	s := &identitySnapshot{
 		store: store, revision: store.Revision(), queryRevision: state.QueryRevision(),
-		expires: time.Now().Add(policy.TTL), keys: make(map[identityKey][]string),
+		expires: time.Now().Add(policy.TTL), keys: make(map[identityKey][]string, initialHint),
 	}
 	if s.revision%2 != 0 {
 		return nil, identityChanged()
 	}
-	err := d.WithContext(ctx).iterateCachedObjects(func(record ldapcache.ObjectRecord) error {
-		s.indexRecord(record, policy)
-		return nil
-	})
+	var err error
+	if domainname.Normalize(d.dnsDomain) == d.dnsDomain {
+		err = state.IterateDomainIdentityRecordsContext(ctx, store, d.dnsDomain, func(record ldapcache.IdentityRecord) error {
+			s.indexIdentityRecord(record, policy)
+			return nil
+		})
+	} else {
+		err = d.WithContext(ctx).iterateCachedObjects(func(record ldapcache.ObjectRecord) error {
+			s.indexRecord(record, policy)
+			return nil
+		})
+	}
 	if err != nil {
 		return nil, withIdentityStoreContextCause(ctx, err)
 	}
@@ -139,45 +170,108 @@ func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store
 }
 
 func (s *identitySnapshot) indexRecord(record ldapcache.ObjectRecord, policy ldapcache.Policy) {
-	s.records++
-	if record.ExpiresAt.Before(s.expires) {
-		s.expires = record.ExpiresAt
-	}
-	for _, expiry := range record.AttributeExpiry {
-		if expiry.Before(s.expires) {
-			s.expires = expiry
-		}
-	}
-	if s.overBudget || s.records > policy.MaxEntries {
-		s.keys, s.bytes, s.overBudget = nil, 0, true
+	if !s.beginRecord(record.ExpiresAt, record.AttributeExpiry, policy) {
 		return
 	}
-	seen := make(map[identityKey]bool)
+	classes := record.Attributes["objectclass"]
 	for _, class := range []string{objectClassUser, objectClassGroup} {
-		if containsFold(record.Attributes["objectclass"], class) && !s.indexIdentityClass(record, class, policy, seen) {
+		if containsFold(classes, class) && !s.indexIdentityClass(record.DN, record.Attributes, class, policy) {
 			return
 		}
 	}
 }
 
-func (s *identitySnapshot) indexIdentityClass(record ldapcache.ObjectRecord, class string, policy ldapcache.Policy, seen map[identityKey]bool) bool {
-	for _, attribute := range []string{attrKeySAMAccountName, attrKeyUIDNumber, attrKeyGIDNumber, attrKeyObjectSID} {
-		for _, raw := range record.Attributes[attribute] {
-			value := identityValue(attribute, raw)
-			key := identityKey{class, attribute, value}
-			if value == "" || seen[key] {
-				continue
-			}
-			seen[key] = true
-			// Conservative accounting includes map/slice/string ownership.
-			s.bytes += identityCandidateOverhead + len(value) + len(record.DN)
-			if s.bytes > policy.MaxBytes/identityCandidateBudgetShare {
-				s.keys, s.bytes, s.overBudget = nil, 0, true
-				return false
-			}
-			s.keys[key] = append(s.keys[key], record.DN)
+func (s *identitySnapshot) indexIdentityRecord(record ldapcache.IdentityRecord, policy ldapcache.Policy) {
+	if !s.beginRecord(record.ExpiresAt, record.AttributeExpiry, policy) {
+		return
+	}
+	classes := record.Attributes["objectclass"]
+	for _, class := range []string{objectClassUser, objectClassGroup} {
+		if containsFold(classes, class) && !s.indexIdentityClass(record.DN, record.Attributes, class, policy) {
+			return
 		}
 	}
+}
+
+func (s *identitySnapshot) beginRecord(expiresAt time.Time, attrExpiry map[string]time.Time, policy ldapcache.Policy) bool {
+	s.records++
+	if expiresAt.Before(s.expires) {
+		s.expires = expiresAt
+	}
+	for _, expiry := range attrExpiry {
+		if expiry.Before(s.expires) {
+			s.expires = expiry
+		}
+	}
+	if s.overBudget || s.records > policy.MaxEntries {
+		s.keys, s.dnSlab, s.bytes, s.overBudget = nil, nil, 0, true
+		return false
+	}
+	return true
+}
+
+func (s *identitySnapshot) indexIdentityClass(dn string, attrs map[string][]string, class string, policy ldapcache.Policy) bool {
+	for _, attribute := range []string{attrKeySAMAccountName, attrKeyUIDNumber, attrKeyGIDNumber, attrKeyObjectSID} {
+		if !s.indexAttributeValues(dn, class, attribute, attrs[attribute], policy) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *identitySnapshot) indexAttributeValues(dn, class, attribute string, raws []string, policy ldapcache.Policy) bool {
+	if len(raws) == 0 {
+		return true
+	}
+	if len(raws) == 1 {
+		return s.addIdentityKey(dn, class, attribute, identityValue(attribute, raws[0]), policy)
+	}
+	var seenBuf [4]string
+	seen := seenBuf[:0]
+	for _, raw := range raws {
+		value := identityValue(attribute, raw)
+		if value == "" || containsString(seen, value) {
+			continue
+		}
+		seen = append(seen, value)
+		if !s.addIdentityKey(dn, class, attribute, value, policy) {
+			return false
+		}
+	}
+	return true
+}
+
+func containsString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *identitySnapshot) addIdentityKey(dn, class, attribute, value string, policy ldapcache.Policy) bool {
+	if value == "" {
+		return true
+	}
+	key := identityKey{class, attribute, value}
+	// Conservative accounting includes map/slice/string ownership.
+	s.bytes += identityCandidateOverhead + len(value) + len(dn)
+	if s.bytes > policy.MaxBytes/identityCandidateBudgetShare {
+		s.keys, s.dnSlab, s.bytes, s.overBudget = nil, nil, 0, true
+		return false
+	}
+	if existing := s.keys[key]; len(existing) == 0 {
+		idx := len(s.dnSlab)
+		if idx == cap(s.dnSlab) {
+			s.dnSlab = make([]string, 0, identityDNSlabChunk)
+			idx = 0
+		}
+		s.dnSlab = append(s.dnSlab, dn)
+		s.keys[key] = s.dnSlab[idx : idx+1 : idx+1]
+		return true
+	}
+	s.keys[key] = append(s.keys[key], dn)
 	return true
 }
 
