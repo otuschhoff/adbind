@@ -74,7 +74,7 @@ func (users *Users) FindBySAM(ctx context.Context, name string) (*User, error) {
 		return nil, err
 	}
 	entry, err := users.finder.FindUnique(ctx, selector, []string{
-		"objectClass", schema.AttrSAMAccountName, "userPrincipalName", "displayName", "mail", "proxyAddresses",
+		schema.AttrObjectClass, schema.AttrSAMAccountName, "userPrincipalName", "displayName", "mail", "proxyAddresses",
 	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the borrowed finder's error identity.
@@ -107,7 +107,7 @@ func (groups *Groups) FindBySAM(ctx context.Context, name string) (*Group, error
 		return nil, err
 	}
 	entry, err := groups.finder.FindUnique(ctx, selector, []string{
-		"objectClass", schema.AttrSAMAccountName, "displayName", "description", "mail", "proxyAddresses",
+		schema.AttrObjectClass, schema.AttrSAMAccountName, "displayName", "description", "mail", "proxyAddresses",
 	})
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the borrowed finder's error identity.
@@ -141,7 +141,7 @@ func object(entry *adldap.Entry, requested, class string) (*adldap.Entry, string
 	if !strings.EqualFold(account, requested) {
 		return nil, "", fmt.Errorf("%w: account does not match selector", ErrMalformed)
 	}
-	classes, err := attributeValues(entry, "objectClass")
+	classes, err := attributeValues(entry, schema.AttrObjectClass)
 	if err != nil {
 		return nil, "", err
 	}

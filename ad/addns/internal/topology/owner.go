@@ -343,6 +343,7 @@ func (owner *Owner) inventoryLocked() Plan {
 			plan.Servers = append(plan.Servers, server)
 		}
 	}
+	const defaultDNSPort = 53
 	ranks := make(map[netip.AddrPort]int)
 	for _, current := range owner.hosts {
 		rank := 0
@@ -353,7 +354,7 @@ func (owner *Owner) inventoryLocked() Plan {
 			rank++
 		}
 		for _, address := range current.addresses {
-			endpoint := netip.AddrPortFrom(address, 53)
+			endpoint := netip.AddrPortFrom(address, defaultDNSPort)
 			ranks[endpoint] = max(ranks[endpoint], rank)
 		}
 	}

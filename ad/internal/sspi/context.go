@@ -36,12 +36,21 @@ type Context struct {
 	metadata                          Metadata
 }
 
+const (
+	sspiContextTimeout = 5 * time.Second
+	saslLayerMask      = byte(7)
+	saslSizeHighShift  = 16
+	saslSizeMidShift   = 8
+	saslByteMask       = 255
+	cfxFlagsMask       = byte(7)
+)
+
 // NewContext starts a context for target. A non-nil context must be deleted even if an error is returned.
 func (c *Credential) NewContext(ctx context.Context, target string, bindings []byte) (*Context, error) {
 	if err := validateTarget(target); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, sspiContextTimeout)
 	value, err := c.newSession(ctx)
 	if value == nil {
 		cancel()
@@ -149,7 +158,7 @@ func (c *Context) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error
 	}
 	offer, _, err := c.owned.Unwrap(input, uint32(c.receiver))
 	defer clear(offer)
-	if err != nil || len(offer) != 4 || offer[0]&^byte(7) != 0 {
+	if err != nil || len(offer) != 4 || offer[0]&^saslLayerMask != 0 {
 		return nil, c.fail(errors.Join(err, errors.New("invalid SSPI SASL offer")))
 	}
 	c.receiver++
@@ -157,11 +166,11 @@ func (c *Context) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error
 	selection := []byte{1, 0, 0, 0}
 	if c.confidential {
 		layer = 4
-		c.sendLimit = min(int(offer[1])<<16|int(offer[2])<<8|int(offer[3]), maxToken)
+		c.sendLimit = min(int(offer[1])<<saslSizeHighShift|int(offer[2])<<saslSizeMidShift|int(offer[3]), maxToken)
 		if c.sendLimit <= c.overhead {
 			return nil, c.fail(errors.New("SSPI peer frame limit cannot carry a sealed message"))
 		}
-		selection = []byte{4, byte(maxToken >> 16), byte((maxToken >> 8) & 255), byte(maxToken & 255)}
+		selection = []byte{4, byte(maxToken >> saslSizeHighShift), byte((maxToken >> saslSizeMidShift) & saslByteMask), byte(maxToken & saslByteMask)}
 	}
 	if offer[0]&layer == 0 {
 		return nil, c.fail(errors.New("SSPI peer did not offer the required protection"))

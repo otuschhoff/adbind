@@ -47,11 +47,21 @@ type Profile struct {
 	KeepPermissionRejectedSession bool
 }
 
+const (
+	defaultProfilePageSize      = 256
+	defaultProfileMaxEntries    = 1000
+	defaultProfileMaxBytes      = 16 << 20
+	defaultProfileMaxAttributes = 128
+	defaultProfileMaxValues     = 8192
+	defaultProfileMaxFrameBytes = 1 << 20
+)
+
 // DefaultProfile returns the finite defaults for a complete read.
 func DefaultProfile() Profile {
 	return Profile{
-		PageSize: 256, MaxEntries: 1000, MaxBytes: 16 << 20,
-		MaxAttributes: 128, MaxValues: 8192, MaxFrameBytes: 1 << 20, OperationTimeout: OperationTimeout,
+		PageSize: defaultProfilePageSize, MaxEntries: defaultProfileMaxEntries, MaxBytes: defaultProfileMaxBytes,
+		MaxAttributes: defaultProfileMaxAttributes, MaxValues: defaultProfileMaxValues,
+		MaxFrameBytes: defaultProfileMaxFrameBytes, OperationTimeout: OperationTimeout,
 	}
 }
 

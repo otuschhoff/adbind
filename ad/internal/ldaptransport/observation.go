@@ -30,7 +30,7 @@ func handshakeTransport(connection net.Conn) net.Conn {
 
 func (connection *observedHandshake) startExchange(request string) func(bool, error) {
 	_, finish := connection.hooks.StartAttempt(connection.ctx, observe.ExchangeTrace,
-		observe.ExchangeEvent{Protocol: "ldap", Request: request, Server: connection.server, Transport: "tcp"})
+		observe.ExchangeEvent{Protocol: schemeLDAP, Request: request, Server: connection.server, Transport: "tcp"})
 	peer := ""
 	if connection.RemoteAddr() != nil {
 		peer = connection.RemoteAddr().String()

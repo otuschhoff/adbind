@@ -19,10 +19,11 @@ func Configure(config *krbconfig.Config) {
 	config.LibDefaults.DefaultTktEnctypeIDs = []int32{18, 17}
 	config.LibDefaults.PermittedEnctypeIDs = []int32{18, 17}
 	config.LibDefaults.Canonicalize = true
+	const defaultRenewLifetime = 24 * time.Hour
 	if config.LibDefaults.RenewLifetime == 0 {
 		config.LibDefaults.RenewLifetime = config.LibDefaults.TicketLifetime
 		if config.LibDefaults.RenewLifetime == 0 {
-			config.LibDefaults.RenewLifetime = 24 * time.Hour
+			config.LibDefaults.RenewLifetime = defaultRenewLifetime
 		}
 	}
 	config.LibDefaults.DNSLookupKDC = false

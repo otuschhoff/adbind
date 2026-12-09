@@ -89,9 +89,10 @@ func (owner *Owner) probeCandidates(hosts map[string]host, qualified map[netip.A
 
 	var known, unverified []candidate
 	seen := make(map[netip.AddrPort]bool)
+	const defaultDNSPort = 53
 	for _, entry := range ordered {
 		for _, ip := range owner.orderedProbeAddresses(entry.addresses) {
-			address := netip.AddrPortFrom(ip, 53)
+			address := netip.AddrPortFrom(ip, defaultDNSPort)
 			if seen[address] {
 				continue
 			}

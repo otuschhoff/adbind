@@ -152,10 +152,16 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 	return result, err
 }
 
+const (
+	defaultDialTimeout = 2 * time.Second
+	tcpLengthBytes     = 2
+	dnsHeaderBytes     = 12
+)
+
 // ExchangeWithPeer also returns the peer metadata of the last attempted transport.
 func ExchangeWithPeer(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (*dnsmessage.Message, connutil.Peer, error) {
 	if dial == nil {
-		dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+		dial = (&net.Dialer{Timeout: defaultDialTimeout}).DialContext
 	}
 	exchange := wireExchange{
 		server: server, question: question, dial: dial, limits: limits,
@@ -288,9 +294,9 @@ func exchangeTCP(conn net.Conn, packet []byte, maxBytes int, legacy bool) ([]byt
 	if packetSize < 0 || packetSize > math.MaxUint16 {
 		return nil, ErrCapacity
 	}
-	frame := make([]byte, 2+packetSize)
+	frame := make([]byte, tcpLengthBytes+packetSize)
 	binary.BigEndian.PutUint16(frame, uint16(packetSize))
-	copy(frame[2:], packet)
+	copy(frame[tcpLengthBytes:], packet)
 	if err := writePacket(conn, frame, legacy); err != nil {
 		return nil, err
 	}
@@ -328,7 +334,7 @@ func (x *wireExchange) checkBounds(response []byte) error {
 	if x.legacy {
 		return nil
 	}
-	if len(response) < 12 {
+	if len(response) < dnsHeaderBytes {
 		return errors.Join(ErrMalformed, io.ErrUnexpectedEOF)
 	}
 	if binary.BigEndian.Uint16(response[4:6]) != 1 {

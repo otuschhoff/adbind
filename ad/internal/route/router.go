@@ -106,14 +106,20 @@ func (r *Router) roleCandidateLessLocked(first, second DC, role DCRole) bool {
 	return firstPref.weight > secondPref.weight
 }
 
+const (
+	healthRankHealthy   = 0
+	healthRankUnknown   = 1
+	healthRankUnhealthy = 2
+)
+
 func roleHealthRank(state *endpointHealth) int {
 	if state == nil || state.Status == HealthUnknown {
-		return 1
+		return healthRankUnknown
 	}
 	if state.Status == HealthHealthy {
-		return 0
+		return healthRankHealthy
 	}
-	return 2
+	return healthRankUnhealthy
 }
 
 func (r *Router) _ensureEntry(host string) *dcEntry {

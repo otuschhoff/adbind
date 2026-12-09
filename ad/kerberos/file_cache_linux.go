@@ -14,7 +14,11 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/credentials"
 )
 
-const fileCCacheSupported = true
+const (
+	fileCCacheSupported     = true
+	ccacheReasonInvalidPath = "invalid_path"
+	ccacheFileMode          = 0o600
+)
 
 func resolveFileCCacheDetailed(override string) (CCacheResolution, error) {
 	return resolveFileCCacheWithDefaultProfile(override, "/etc/krb5.conf")
@@ -40,7 +44,7 @@ func resolveFileCCacheWithDefaultProfile(override, defaultProfile string) (CCach
 	source := mapCCacheSource(res.Source)
 	path, pathErr := absoluteFileCache(res.Path)
 	if pathErr != nil {
-		return CCacheResolution{Source: source, Reason: "invalid_path"}, ErrCCacheDestination
+		return CCacheResolution{Source: source, Reason: ccacheReasonInvalidPath}, ErrCCacheDestination
 	}
 	return CCacheResolution{Source: source, Path: path}, nil
 }
@@ -68,7 +72,7 @@ func mapCCacheResolutionError(err error) CCacheResolution {
 		}
 	}
 	if pathErr, ok := errors.AsType[*credentials.InvalidCCachePathError](err); ok {
-		reason := "invalid_path"
+		reason := ccacheReasonInvalidPath
 		if pathErr.Reason == "path is not absolute" {
 			reason = "relative_path"
 		}
@@ -93,7 +97,7 @@ func mapCCacheResolutionError(err error) CCacheResolution {
 			Reason: mapConfigResolutionReason(cfgErr),
 		}
 	}
-	return CCacheResolution{Source: CCacheSourceNone, Reason: "invalid_path"}
+	return CCacheResolution{Source: CCacheSourceNone, Reason: ccacheReasonInvalidPath}
 }
 
 func mapConfigResolutionReason(cfgErr *credentials.ConfigResolutionError) string {
@@ -137,7 +141,7 @@ func writeLeaseCCache(
 
 func publishFileCCache(dir int, name string, data []byte, commit func(func() error) error, existing *unix.Stat_t) error {
 	temp := ".ad-ccache-" + rand.Text()
-	fd, err := unix.Openat(dir, temp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	fd, err := unix.Openat(dir, temp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, ccacheFileMode)
 	if err != nil {
 		return ErrCCachePublish
 	}
@@ -176,13 +180,13 @@ func publishFileCCache(dir int, name string, data []byte, commit func(func() err
 }
 
 func writeFileCCache(file *os.File, data []byte) error {
-	if err := file.Chmod(0o600); err != nil {
+	if err := file.Chmod(ccacheFileMode); err != nil {
 		return err //nolint:wrapcheck // The public boundary redacts OS diagnostics.
 	}
 	var stat unix.Stat_t
 	uid := uint32(os.Geteuid()) // #nosec G115 -- Preserve the unsigned uid_t bit pattern.
 	if unix.Fstat(int(file.Fd()), &stat) != nil || stat.Uid != uid || stat.Nlink != 1 ||
-		stat.Mode != unix.S_IFREG|0o600 {
+		stat.Mode != unix.S_IFREG|ccacheFileMode {
 		return ErrCCachePublish
 	}
 	if _, err := file.Write(data); err != nil {

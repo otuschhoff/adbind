@@ -13,7 +13,13 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
-const maxSASLFrame = 1 << 20
+const (
+	maxSASLFrame         = 1 << 20
+	saslLengthPrefixSize = 4
+	saslStepFirst        = 1
+	saslStepSecond       = 2
+	saslStepThird        = 3
+)
 
 // RFC 4120 section 5.5.1 APOptions bit 2 requests mutual authentication.
 const apOptionMutualRequired = 2
@@ -42,7 +48,7 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 	if err != nil || !more {
 		return nil, errors.Join(err, errors.New("sealed LDAP requires mutual context establishment"))
 	}
-	reply, err := saslExchange(conn, 1, token, 14)
+	reply, err := saslExchange(conn, saslStepFirst, token, ldapResultSASLInProg)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +56,7 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 	if err != nil || more {
 		return nil, errors.Join(err, errors.New("sealed LDAP mutual context did not complete"))
 	}
-	offer, err := saslExchange(conn, 2, token, 14)
+	offer, err := saslExchange(conn, saslStepSecond, token, ldapResultSASLInProg)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +64,7 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Expose the SASL client's typed negotiation error unchanged.
 	}
-	if _, exchangeErr := saslExchange(conn, 3, selection, 0); exchangeErr != nil {
+	if _, exchangeErr := saslExchange(conn, saslStepThird, selection, ldapResultSuccess); exchangeErr != nil {
 		return nil, exchangeErr
 	}
 	send, receive, err := client.SealLimits()
@@ -75,9 +81,9 @@ func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, 
 	request := ber.NewSequence("LDAPMessage")
 	request.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(id), "messageID"))
 	bind := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 0, nil, "BindRequest")
-	bind.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 3, "version"))
+	bind.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, ldapVersion3, "version"))
 	bind.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "name"))
-	sasl := ber.Encode(ber.ClassContext, ber.TypeConstructed, 3, nil, "SASL")
+	sasl := ber.Encode(ber.ClassContext, ber.TypeConstructed, ldapBindAuthSASL, nil, "SASL")
 	sasl.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "GSSAPI", "mechanism"))
 	credentials := ber.Encode(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, nil, "credentials")
 	credentials.Data.Write(token)
@@ -115,19 +121,19 @@ func exchangeSASLFrame(conn net.Conn, frame []byte) ([]byte, bool, error) {
 }
 
 func saslResponse(body []byte, id, expected byte) ([]byte, error) {
-	messageID, rest, err := takeElement(body, 2)
+	messageID, rest, err := takeElement(body, berTagInteger)
 	value, integerErr := responseInteger(messageID)
 	if err != nil || integerErr != nil || value != uint32(id) {
 		return nil, errors.New("unexpected SASL message ID")
 	}
-	response, rest, err := takeElement(rest, 0x61)
+	response, rest, err := takeElement(rest, berTagBindResp)
 	if err != nil {
 		return nil, err
 	}
 	if !validSASLControls(rest) {
 		return nil, errors.New("invalid SASL response controls")
 	}
-	code, response, err := takeElement(response, 0x0a)
+	code, response, err := takeElement(response, berTagEnumerated)
 	result, integerErr := responseInteger(code)
 	if err != nil || integerErr != nil {
 		return nil, errors.New("invalid SASL result code")
@@ -142,26 +148,26 @@ func validSASLControls(rest []byte) bool {
 	if len(rest) == 0 {
 		return true
 	}
-	_, remaining, err := takeElement(rest, 0xa0)
+	_, remaining, err := takeElement(rest, berTagControls)
 	return err == nil && len(remaining) == 0
 }
 
 func saslServerCredentials(response []byte, expected byte) ([]byte, error) {
 	var err error
 	for range 2 {
-		_, response, err = takeElement(response, 4)
+		_, response, err = takeElement(response, berTagOctetString)
 		if err != nil {
 			return nil, err
 		}
 	}
 	var token []byte
 	if len(response) > 0 {
-		token, response, err = takeElement(response, 0x87)
+		token, response, err = takeElement(response, berTagSASLCreds)
 		if err != nil {
 			return nil, err
 		}
 	}
-	if len(response) != 0 || (expected == 14 && len(token) == 0) || (expected == 0 && len(token) != 0) {
+	if len(response) != 0 || (expected == ldapResultSASLInProg && len(token) == 0) || (expected == ldapResultSuccess && len(token) != 0) {
 		return nil, errors.New("unexpected SASL server credentials")
 	}
 	return token, nil
@@ -257,9 +263,9 @@ func (c *sealedConn) Write(p []byte) (int, error) {
 			_ = c.Close()
 			return written, &ProtectionError{Err: errors.Join(err, errors.New("sealed LDAP record encryption failed"))}
 		}
-		record := make([]byte, 4+length)
+		record := make([]byte, saslLengthPrefixSize+length)
 		binary.BigEndian.PutUint32(record, uint32(length))
-		copy(record[4:], token)
+		copy(record[saslLengthPrefixSize:], token)
 		if n, err := c.Conn.Write(record); err != nil || n != len(record) {
 			_ = c.Close()
 			if err == nil {

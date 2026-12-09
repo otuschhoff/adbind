@@ -557,9 +557,13 @@ func (r *Resolver) LookupAddr(ctx context.Context, address string) ([]string, er
 	if ipv4 := ip.To4(); ipv4 != nil {
 		name = fmt.Sprintf("%d.%d.%d.%d.in-addr.arpa.", ipv4[3], ipv4[2], ipv4[1], ipv4[0])
 	} else {
+		const (
+			hexNibbleMask  = 0x0f
+			hexNibbleShift = 4
+		)
 		var builder strings.Builder
 		for _, i := range slices.Backward(ip) {
-			fmt.Fprintf(&builder, "%x.%x.", i&15, i>>4)
+			fmt.Fprintf(&builder, "%x.%x.", i&hexNibbleMask, i>>hexNibbleShift)
 		}
 		name = builder.String() + "ip6.arpa."
 	}

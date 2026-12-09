@@ -12,6 +12,31 @@ import (
 const (
 	startTLSOID         = "1.3.6.1.4.1.1466.20037"
 	maxStartTLSResponse = 64 << 10
+
+	berMinHeaderBytes    = 2
+	berMaxHeaderBytes    = 6
+	berLengthMask        = 0x7f
+	berLongLengthBit     = 0x80
+	berMaxLengthWidth    = 4
+	berOctetBits         = 8
+	berTagSequence       = 0x30
+	berTagInteger        = 0x02
+	berTagOctetString    = 0x04
+	berTagEnumerated     = 0x0a
+	berTagControls       = 0xa0
+	berTagExtendedReq    = 23
+	berTagExtendedResp   = 0x78
+	berTagExtendedOID    = 0x8a
+	berTagBindResp       = 0x61
+	berTagSASLCreds      = 0x87
+	berTagReferral       = 3
+	ldapVersion3         = 3
+	ldapBindAuthSASL     = 3
+	ldapResultSASLInProg = 14
+	ldapResultSuccess    = 0
+	ldapResultFields     = 3
+	ldapEnvelopeNoCtrl   = 2
+	ldapEnvelopeWithCtrl = 3
 )
 
 // Negotiate before creating the LDAP client so TLS and IO errors keep their
@@ -19,7 +44,7 @@ const (
 func negotiateStartTLS(conn net.Conn) (resultErr error) {
 	request := ber.NewSequence("LDAPMessage")
 	request.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 1, "messageID"))
-	extended := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 23, nil, "ExtendedRequest")
+	extended := ber.Encode(ber.ClassApplication, ber.TypeConstructed, berTagExtendedReq, nil, "ExtendedRequest")
 	extended.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, startTLSOID, "requestName"))
 	request.AppendChild(extended)
 	body := request.Bytes()
@@ -48,23 +73,23 @@ func readLDAPFrame(reader io.Reader, limit int) ([]byte, error) {
 }
 
 func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
-	header := make([]byte, 2, 6)
+	header := make([]byte, berMinHeaderBytes, berMaxHeaderBytes)
 	if n, err := io.ReadFull(reader, header); err != nil {
 		if n != 0 {
 			return nil, 0, ErrProxyProtocol
 		}
 		return nil, 0, err //nolint:wrapcheck // Preserve EOF before any bytes were read.
 	}
-	if header[0] != 0x30 {
+	if header[0] != berTagSequence {
 		return nil, 0, ErrProxyProtocol
 	}
-	if header[1]&0x80 != 0 {
-		width := int(header[1] & 0x7f)
-		if width == 0 || width > 4 {
+	if header[1]&berLongLengthBit != 0 {
+		width := int(header[1] & berLengthMask)
+		if width == 0 || width > berMaxLengthWidth {
 			return nil, 0, ErrProxyProtocol
 		}
 		header = append(header, make([]byte, width)...)
-		if _, err := io.ReadFull(reader, header[2:]); err != nil {
+		if _, err := io.ReadFull(reader, header[berMinHeaderBytes:]); err != nil {
 			return nil, 0, ErrProxyProtocol
 		}
 	}
@@ -85,19 +110,19 @@ func elementLength(body []byte) (int, int, error) {
 }
 
 func elementLengthLimit(body []byte, limit int) (int, int, error) {
-	if len(body) < 2 {
+	if len(body) < berMinHeaderBytes {
 		return 0, 0, errors.New("truncated LDAP BER element")
 	}
-	header, length := 2, int(body[1])
-	if body[1]&0x80 != 0 {
-		width := int(body[1] & 0x7f)
-		if width == 0 || width > 4 || len(body) < 2+width {
+	header, length := berMinHeaderBytes, int(body[1])
+	if body[1]&berLongLengthBit != 0 {
+		width := int(body[1] & berLengthMask)
+		if width == 0 || width > berMaxLengthWidth || len(body) < berMinHeaderBytes+width {
 			return 0, 0, errors.New("invalid LDAP BER length")
 		}
-		header = 2 + width
+		header = berMinHeaderBytes + width
 		var bounded int64
-		for _, octet := range body[2:header] {
-			bounded = bounded<<8 | int64(octet)
+		for _, octet := range body[berMinHeaderBytes:header] {
+			bounded = bounded<<berOctetBits | int64(octet)
 		}
 		if bounded > int64(limit) {
 			return 0, 0, errors.New("LDAP BER length exceeds bounded frame limit")
@@ -116,17 +141,17 @@ func takeElement(body []byte, expected byte) ([]byte, []byte, error) {
 }
 
 func validateStartTLSResponse(body []byte) error {
-	id, remaining, err := takeElement(body, 0x02)
+	id, remaining, err := takeElement(body, berTagInteger)
 	value, integerErr := responseInteger(id)
 	if err != nil || integerErr != nil || value != 1 {
 		return errors.New("StartTLS response has an unexpected message ID")
 	}
-	response, remaining, err := takeElement(remaining, 0x78)
+	response, remaining, err := takeElement(remaining, berTagExtendedResp)
 	if err != nil {
 		return err
 	}
 	if len(remaining) > 0 {
-		_, remaining, err = takeElement(remaining, 0xa0)
+		_, remaining, err = takeElement(remaining, berTagControls)
 		if err != nil || len(remaining) != 0 {
 			return errors.New("invalid StartTLS response controls")
 		}
@@ -135,23 +160,23 @@ func validateStartTLSResponse(body []byte) error {
 }
 
 func validateStartTLSResult(response []byte) error {
-	code, response, err := takeElement(response, 0x0a)
+	code, response, err := takeElement(response, berTagEnumerated)
 	result, integerErr := responseInteger(code)
 	if err != nil || integerErr != nil {
 		return errors.New("invalid StartTLS LDAP result code")
 	}
-	if result != 0 {
+	if result != ldapResultSuccess {
 		return fmt.Errorf("DC refused StartTLS (LDAP result code %d); verified TLS is required", result)
 	}
 	for range 2 {
-		_, response, err = takeElement(response, 0x04)
+		_, response, err = takeElement(response, berTagOctetString)
 		if err != nil {
 			return err
 		}
 	}
-	if len(response) > 0 && response[0] == 0x8a {
+	if len(response) > 0 && response[0] == berTagExtendedOID {
 		var name []byte
-		name, response, err = takeElement(response, 0x8a)
+		name, response, err = takeElement(response, berTagExtendedOID)
 		if err != nil || string(name) != startTLSOID {
 			return errors.New("StartTLS response has an unexpected responseName")
 		}
@@ -163,12 +188,12 @@ func validateStartTLSResult(response []byte) error {
 }
 
 func responseInteger(encoded []byte) (uint32, error) {
-	if len(encoded) == 0 || len(encoded) > 4 || encoded[0]&128 != 0 {
+	if len(encoded) == 0 || len(encoded) > berMaxLengthWidth || encoded[0]&berLongLengthBit != 0 {
 		return 0, errors.New("invalid bounded nonnegative LDAP integer")
 	}
 	var value uint32
 	for _, octet := range encoded {
-		value = value<<8 | uint32(octet)
+		value = value<<berOctetBits | uint32(octet)
 	}
 	return value, nil
 }

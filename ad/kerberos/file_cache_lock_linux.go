@@ -118,12 +118,14 @@ func reserveCCacheDescriptor(dir int, name string, write bool) (*os.File, func()
 	}, nil, nil
 }
 
+const ccacheLockPollInterval = 10 * time.Millisecond
+
 func lockCCache(ctx context.Context, fd int, write bool) error {
 	lock := unix.Flock_t{Type: unix.F_RDLCK, Whence: io.SeekStart}
 	if write {
 		lock.Type = unix.F_WRLCK
 	}
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(ccacheLockPollInterval)
 	defer ticker.Stop()
 	for {
 		if err := ctx.Err(); err != nil {

@@ -345,12 +345,14 @@ func validatedAddresses(evidence addressEvidence) ([]netip.Addr, error) {
 	return addresses, nil
 }
 
+const topologyDNSPort = 53
+
 func (owner *Owner) retainServers(found map[string]host, oldServers map[netip.AddrPort]Server) map[netip.AddrPort]Server {
 	next := make(map[netip.AddrPort]Server)
 	now := owner.options.Now()
 	for _, current := range found {
 		for _, address := range current.addresses {
-			endpoint := netip.AddrPortFrom(address, 53)
+			endpoint := netip.AddrPortFrom(address, topologyDNSPort)
 			previous, retained := oldServers[endpoint]
 			if !retained {
 				continue
@@ -388,7 +390,7 @@ func (owner *Owner) countUnverified(found map[string]host, next map[netip.AddrPo
 	unverified := 0
 	for _, current := range found {
 		for _, address := range current.addresses {
-			server, exists := next[netip.AddrPortFrom(address, 53)]
+			server, exists := next[netip.AddrPortFrom(address, topologyDNSPort)]
 			if !exists || !owner.options.Now().Before(server.Expires) {
 				unverified++
 			}

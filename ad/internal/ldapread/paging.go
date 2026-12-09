@@ -49,12 +49,14 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 	return collectPages(ctx, search, &request, pagingControl, budget)
 }
 
+const maxInitialPagePrealloc = 4096
+
 func collectPages(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error), request *ldap.SearchRequest, pagingControl *ldap.ControlPaging, budget *pageBudget) ([]*ldap.Entry, error) {
 	options := budget.options
 	var entries []*ldap.Entry
 	if pagingControl != nil {
 		// The wire page size is not a reason to reserve gigabytes up front.
-		entries = make([]*ldap.Entry, 0, min(options.PageSize, 4096))
+		entries = make([]*ldap.Entry, 0, min(options.PageSize, maxInitialPagePrealloc))
 	}
 	cookies := make(map[[sha256.Size]byte]bool)
 	for {
@@ -180,7 +182,7 @@ func (budget *pageBudget) accountControls(controls []ldap.Control) error {
 		if !ok || page == nil {
 			return fmt.Errorf("%w: unsupported response control", ErrMalformed)
 		}
-		size := len(page.Cookie) + 32
+		size := len(page.Cookie) + boundedControlOverhead
 		if size > budget.options.MaxBytes-budget.bytes {
 			return searchBudgetError("complete inventory exceeds control byte budget")
 		}

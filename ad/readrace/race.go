@@ -72,7 +72,8 @@ func Hedge[T any](ctx context.Context, next func() (func(context.Context) (T, er
 	if retryable == nil {
 		return Result[T]{}, ErrInvalidOptions
 	}
-	return run(ctx, next, 2, false, delay, retryable, discard)
+	const hedgeAttemptLimit = 2
+	return run(ctx, next, hedgeAttemptLimit, false, delay, retryable, discard)
 }
 
 func run[T any](ctx context.Context, next func() (func(context.Context) (T, error), bool), limit int, immediate bool,

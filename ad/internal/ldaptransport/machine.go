@@ -27,7 +27,7 @@ type MachineClient interface {
 // DialMachine runs native SASL only after verified TLS, or explicitly selects
 // GSS-only sealing. No LDAP reader starts before machine negotiation completes.
 func DialMachine(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind MachineBind) (*ldap.Conn, net.Conn, error) {
-	if bind.NewContext == nil || bind.SPN == "" || (bind.Protection != "tls" && bind.Protection != "gss_seal") {
+	if bind.NewContext == nil || bind.SPN == "" || (bind.Protection != protectionTLS && bind.Protection != protectionGSSSeal) {
 		return nil, nil, &ProtectionError{Err: errors.New("machine LDAP requires an exact SPN, context factory and explicit protection")}
 	}
 	return dialProxy(ctx, server, trust, dialer, wrap, nil, bind.Proxy, &bind)
@@ -51,7 +51,7 @@ func negotiateMachineBind(conn net.Conn, client MachineClient, spn, protection s
 	if err = exchangeMachineTokens(conn, client, spn); err != nil {
 		return nil, err
 	}
-	if protection == "tls" {
+	if protection == protectionTLS {
 		transferred = true
 		return &machineContextConn{Conn: handshakeTransport(conn), client: client}, nil
 	}
@@ -63,6 +63,8 @@ func negotiateMachineBind(conn net.Conn, client MachineClient, spn, protection s
 	return &sealedConn{Conn: handshakeTransport(conn), client: client, send: send, receive: receive}, nil
 }
 
+const maxMachineContextContinuations = 8
+
 func exchangeMachineTokens(conn net.Conn, client MachineClient, spn string) error {
 	output, more, err := client.InitSecContextWithOptions(spn, nil, []int{apOptionMutualRequired})
 	if err != nil || !more || len(output) == 0 || len(output) > maxSASLFrame {
@@ -71,10 +73,10 @@ func exchangeMachineTokens(conn net.Conn, client MachineClient, spn string) erro
 	}
 	id := byte(1)
 	for more {
-		if id > 8 {
+		if id > maxMachineContextContinuations {
 			return errors.New("machine LDAP exceeded the context continuation limit")
 		}
-		reply, exchangeErr := saslExchange(conn, id, output, 14)
+		reply, exchangeErr := saslExchange(conn, id, output, ldapResultSASLInProg)
 		clear(output)
 		if exchangeErr != nil {
 			return exchangeErr
@@ -91,7 +93,7 @@ func exchangeMachineTokens(conn net.Conn, client MachineClient, spn string) erro
 }
 
 func finishMachineTokens(conn net.Conn, client MachineClient, id byte, output []byte) error {
-	offer, err := saslExchange(conn, id, output, 14)
+	offer, err := saslExchange(conn, id, output, ldapResultSASLInProg)
 	clear(output)
 	if err != nil {
 		return err

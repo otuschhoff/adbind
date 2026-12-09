@@ -44,7 +44,7 @@ func (c *writeDeadlineConn) Write(body []byte) (int, error) {
 	defer c.mu.Unlock()
 	timeout := c.timeout
 	if timeout == 0 {
-		timeout = 2 * time.Second
+		timeout = defaultDialTimeout
 	}
 	if err := c.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return 0, err //nolint:wrapcheck // Preserve the connection's deadline error verbatim.

@@ -41,7 +41,7 @@ func (c *Initiator) SealLimits() (int, int, error) {
 
 func (c *Initiator) messageKey() (types.EncryptionKey, byte) {
 	if len(c.subkey.KeyValue) != 0 {
-		return c.subkey, 4
+		return c.subkey, cfxFlagAcceptorSubkey
 	}
 	if len(c.auth.SubKey.KeyValue) != 0 {
 		return c.auth.SubKey, 0
@@ -63,7 +63,7 @@ func (c *Initiator) Wrap(message []byte) ([]byte, error) {
 	}
 	key, flags := c.messageKey()
 	var header [16]byte
-	header[0], header[1], header[2], header[3] = 5, 4, flags|2, 255
+	header[0], header[1], header[2], header[3] = 5, 4, flags|cfxFlagSealed, 255
 	binary.BigEndian.PutUint64(header[8:], c.sender)
 	plaintext := make([]byte, len(message)+len(header))
 	copy(plaintext, message)

@@ -34,12 +34,14 @@ func appendFileTicket(ctx context.Context, path string, export *credentials.CCac
 	return appendLockedFileTicket(file, dir, name, stamp, original, export, commit)
 }
 
+const ccacheVersionV4 = 4
+
 func appendLockedFileTicket(file *os.File, dir int, name string, stamp unix.Stat_t, original []byte,
 	export *credentials.CCache, commit func(func() error) error,
 ) error {
 	var existing credentials.CCache
 	defer clearCCacheUpdate(&existing)
-	if original[1] != 4 {
+	if original[1] != ccacheVersionV4 {
 		return ErrCCacheUnsupported
 	}
 	if !decodeWritableCCache(original, &existing) {

@@ -30,7 +30,8 @@ func ResolveHosts(ctx context.Context, hosts []string, lookup func(context.Conte
 	var mu sync.Mutex
 	var workers sync.WaitGroup
 	jobs := make(chan string)
-	for range min(8, len(unique)) {
+	const maxHostResolveWorkers = 8
+	for range min(maxHostResolveWorkers, len(unique)) {
 		workers.Go(func() {
 			for host := range jobs {
 				var result HostResolution

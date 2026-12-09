@@ -18,18 +18,25 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/fileguard"
 )
 
+const (
+	maxHostCAFileBytes     = 16 << 20
+	maxHostCASnapshotBytes = 64 << 20
+	maxHostCAFiles         = 10000
+	ocspDirectChainLen     = 2
+)
+
 func systemRoots(diagnostic Diagnostic) (systemTrust, error) {
 	pool := x509.NewCertPool()
 	hash := sha256.New()
 	total, files := 0, 0
 	add := func(path string, required bool) error {
-		body, err := fileguard.ReadRegularFile(path, 16<<20)
+		body, err := fileguard.ReadRegularFile(path, maxHostCAFileBytes)
 		if err != nil {
 			return fmt.Errorf("read host CA input %s: %w", path, err)
 		}
 		total += len(body)
 		files++
-		if total > 64<<20 || files > 10000 {
+		if total > maxHostCASnapshotBytes || files > maxHostCAFiles {
 			return errors.New("host CA discovery exceeds bounded snapshot size")
 		}
 		if !pool.AppendCertsFromPEM(body) && required {
@@ -87,7 +94,7 @@ func loadHostCADirectory(directory string, diagnostic Diagnostic, add func(strin
 	if err != nil {
 		return fmt.Errorf("read host CA directory: %w", err)
 	}
-	if len(entries) > 10000 {
+	if len(entries) > maxHostCAFiles {
 		return errors.New("host CA directory exceeds bounded snapshot size")
 	}
 	for _, entry := range entries {
@@ -121,10 +128,10 @@ func (t *Trust) verify(state tls.ConnectionState, host string) error {
 		return nil
 	}
 	chain := chains[0]
-	if len(chain) > 2 {
+	if len(chain) > ocspDirectChainLen {
 		return errors.New("strict LDAP revocation cannot establish intermediate CA revocation from a leaf-only OCSP staple on this platform")
 	}
-	if len(chain) < 2 || len(state.OCSPResponse) == 0 {
+	if len(chain) < ocspDirectChainLen || len(state.OCSPResponse) == 0 {
 		return errors.New("strict LDAP revocation requires a valid stapled OCSP response on this platform")
 	}
 	response, err := ocsp.ParseResponseForCert(state.OCSPResponse, chain[0], chain[1])
