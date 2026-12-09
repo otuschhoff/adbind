@@ -13,6 +13,8 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/directory"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -50,7 +52,7 @@ func (r *ldapRemote) bounded(ctx context.Context, operation func() error) error 
 
 func objectAttributes() []string {
 	return []string{
-		"objectClass", schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrSAMAccountName, schema.AttrUserAccountControl,
+		schema.AttrObjectClass, schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrSAMAccountName, schema.AttrUserAccountControl,
 		"uSNChanged", "msDS-KeyVersionNumber", "msDS-SupportedEncryptionTypes", "description",
 	}
 }
@@ -122,15 +124,30 @@ func confirmRoot(conn *ldap.Conn, p Plan) error {
 	if root == nil {
 		return errors.New("verified DC rootDSE is missing")
 	}
-	naming, err := oneValue(root, schema.RootDSEDefaultNamingContext)
-	if err != nil {
-		return err
+	projected := adldap.Entry{DN: root.DN, Attributes: make([]adldap.Attribute, 0, len(root.Attributes))}
+	for _, attribute := range root.Attributes {
+		if !strings.EqualFold(attribute.Name, schema.RootDSEDefaultNamingContext) &&
+			!strings.EqualFold(attribute.Name, schema.RootDSEDNSHostName) {
+			continue
+		}
+		values := make([][]byte, 0, len(attribute.ByteValues))
+		if len(attribute.ByteValues) != 0 {
+			values = append(values, attribute.ByteValues...)
+		} else {
+			for _, value := range attribute.Values {
+				values = append(values, []byte(value))
+			}
+		}
+		projected.Attributes = append(projected.Attributes, adldap.Attribute{Name: attribute.Name, Values: values})
 	}
-	actual, err := ldap.ParseDN(naming)
-	expected, parseErr := ldap.ParseDN(p.BaseDN)
-	dc, hostErr := oneValue(root, schema.RootDSEDNSHostName)
-	if err != nil || parseErr != nil || hostErr != nil || !actual.EqualFold(expected) ||
-		!strings.EqualFold(dc, p.Server) || root.DN != "" {
+	metadata, err := directory.DecodeRootDSE(&projected)
+	if err != nil {
+		return errors.New("verified DC rootDSE does not confirm selected domain/DC")
+	}
+	actual, err := adldap.ParseDN(metadata.DefaultNamingContext)
+	expected, parseErr := adldap.ParseDN(p.BaseDN)
+	if err != nil || parseErr != nil || metadata.DNSHostName == "" || !actual.EqualFold(expected) ||
+		!strings.EqualFold(metadata.DNSHostName, p.Server) || root.DN != "" {
 		return errors.New("verified DC rootDSE does not confirm selected domain/DC")
 	}
 	return nil
@@ -164,7 +181,7 @@ func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
 	uac, uacErr := oneValue(entry, schema.AttrUserAccountControl)
 	flags, flagErr := strconv.ParseUint(uac, 10, 32)
 	computer := false
-	for _, class := range entry.GetEqualFoldAttributeValues("objectClass") {
+	for _, class := range entry.GetEqualFoldAttributeValues(schema.AttrObjectClass) {
 		computer = computer || strings.EqualFold(class, "computer")
 	}
 	if accountErr != nil || usnErr != nil || uacErr != nil || flagErr != nil ||
@@ -198,8 +215,8 @@ func parseObjectKeyVersion(versions []string) (uint32, error) {
 
 func (r *ldapRemote) preflightHost(p Plan) (Identity, error) {
 	entry, err := directorySearch(r.conn, p.BaseDN,
-		"(&(objectClass=computer)(|(sAMAccountName="+ldap.EscapeFilter(r.hostShort+"$")+
-			")(dNSHostName="+ldap.EscapeFilter(r.hostDNS)+")))", ldap.ScopeWholeSubtree, objectAttributes(), false)
+		"(&(objectClass=computer)(|(sAMAccountName="+adldap.EscapeFilter(r.hostShort+"$")+
+			")(dNSHostName="+adldap.EscapeFilter(r.hostDNS)+")))", ldap.ScopeWholeSubtree, objectAttributes(), false)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -226,11 +243,11 @@ func (r *ldapRemote) Preflight(ctx context.Context, p Plan) (Identity, *Identity
 			return err
 		}
 		container, err := directorySearch(r.conn, p.OU, "(|(objectClass=container)(objectClass=organizationalUnit))",
-			ldap.ScopeBaseObject, []string{"objectClass"}, false)
+			ldap.ScopeBaseObject, []string{schema.AttrObjectClass}, false)
 		if err != nil || container == nil {
 			return errors.New("approved OU/container could not be confirmed")
 		}
-		object, err := directorySearch(r.conn, p.BaseDN, "(sAMAccountName="+ldap.EscapeFilter(p.Account)+")",
+		object, err := directorySearch(r.conn, p.BaseDN, "(sAMAccountName="+adldap.EscapeFilter(p.Account)+")",
 			ldap.ScopeWholeSubtree, objectAttributes(), true)
 		if err != nil || object == nil {
 			return err

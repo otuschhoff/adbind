@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 // SchemaVersion identifies the on-disk and result schema emitted by this package.
@@ -133,13 +133,14 @@ func buildAccountPlan(p Plan, o Options, hostShort string) (Plan, error) {
 	return p, nil
 }
 
-func targetContainer(container, baseDN string) (*ldap.DN, error) {
-	ou, err := ldap.ParseDN(container)
-	base, baseErr := ldap.ParseDN(baseDN)
-	if err != nil || baseErr != nil || ou.EqualFold(base) || !base.AncestorOfFold(ou) {
+func targetContainer(container, baseDN string) (*adldap.DN, error) {
+	ou, err := adldap.ParseDN(container)
+	base, baseErr := adldap.ParseDN(baseDN)
+	if err != nil || baseErr != nil || ou.EqualFold(base) || !base.AncestorOf(ou) {
 		return nil, errors.New("explicit target OU/container must be beneath the selected domain naming context")
 	}
-	for _, rdn := range ou.RDNs[:len(ou.RDNs)-len(base.RDNs)] {
+	ouRDNs, baseRDNs := ou.RDNs(), base.RDNs()
+	for _, rdn := range ouRDNs[:len(ouRDNs)-len(baseRDNs)] {
 		if len(rdn.Attributes) != 1 || (!strings.EqualFold(rdn.Attributes[0].Type, "OU") &&
 			!strings.EqualFold(rdn.Attributes[0].Type, "CN")) {
 			return nil, errors.New("target must use single-valued OU/CN container components")
@@ -192,9 +193,9 @@ func (i Identity) Validate(p Plan, host Identity) error {
 		!guidText.MatchString(host.GUID) || !validSID(host.SID) {
 		return errors.New("dedicated object identity is missing, inconsistent or belongs to the Windows host")
 	}
-	dn, err := ldap.ParseDN(i.DN)
-	ou, ouErr := ldap.ParseDN(p.OU)
-	if err != nil || ouErr != nil || !ou.AncestorOfFold(dn) || len(dn.RDNs) != len(ou.RDNs)+1 {
+	dn, err := adldap.ParseDN(i.DN)
+	ou, ouErr := adldap.ParseDN(p.OU)
+	if err != nil || ouErr != nil || !ou.AncestorOf(dn) || len(dn.RDNs()) != len(ou.RDNs())+1 {
 		return errors.New("dedicated object is not directly in the approved container")
 	}
 	return nil
