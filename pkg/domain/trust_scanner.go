@@ -2,12 +2,9 @@ package domain
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -113,9 +110,6 @@ func (d *Domain) NormalizeDomainForLookup(domainRequested, netbiosName string) s
 
 func (d *Domain) localTrustSID(hostname, override string) string {
 	if sid := strings.TrimSpace(override); sid != "" {
-		return sid
-	}
-	if sid, err := getLocalMachineSID(); err == nil {
 		return sid
 	}
 	if sid, err := d.GetComputerSID(hostname); err == nil {
@@ -263,30 +257,6 @@ func (d *Domain) localWinbindTrustEntries(netbiosName, domainSID, localSIDOverri
 		TrustType: "Workstation", Inbound: true, Online: true,
 	})
 	return entries
-}
-
-const localSIDLookupTimeout = 5 * time.Second
-
-func getLocalMachineSID() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), localSIDLookupTimeout)
-	defer cancel()
-	netPath, err := exec.LookPath("net")
-	if err != nil {
-		return "", fmt.Errorf("locate net executable: %w", err)
-	}
-	if !filepath.IsAbs(netPath) {
-		return "", errors.New("net executable path must be absolute")
-	}
-	output, err := exec.CommandContext(ctx, netPath, "getlocalsid").Output() //nolint:gosec // Validated absolute executable path with fixed arguments.
-	if err != nil {
-		return "", fmt.Errorf("run net getlocalsid: %w", err)
-	}
-	for field := range strings.FieldsSeq(string(output)) {
-		if strings.HasPrefix(field, "S-1-5-") {
-			return strings.TrimSpace(field), nil
-		}
-	}
-	return "", errors.New("local SID not found in net getlocalsid output")
 }
 
 func normalizeRoutedTrustType(trustType string, netbiosName string) string {
