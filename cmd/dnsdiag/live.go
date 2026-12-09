@@ -6,21 +6,25 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	sdkdns "github.com/otuschhoff/adbind/ad/dns"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const (
-	successReport = "\nDNS lifecycle test completed successfully!\n"
-	queryTimeout  = 500 * time.Millisecond
-	siteName      = "DEFAULT-SITE"
+	successReport      = "\nDNS lifecycle test completed successfully!\n"
+	queryTimeout       = 500 * time.Millisecond
+	clientCloseTimeout = time.Second
+	siteName           = "DEFAULT-SITE"
 )
 
 type lookupSRV func(context.Context, string) (string, []*net.SRV, error)
@@ -174,9 +178,92 @@ func verifyPlan(tiers *dns.ServerTierManager, name string, servers []string) err
 }
 
 func freshLookup(appLogger *logging.Logger, tiers *dns.ServerTierManager) lookupSRV {
-	// Each stage must test its own route, not a cached answer from an earlier stage.
-	resolver := dns.NewResolver(dns.NewMemoryCache(appLogger, 0), dns.NewMemoryHostCache(appLogger, 0), tiers, &dns.Config{})
-	return resolver.LookupSRV
+	// Each stage must test its own route using a fresh, cache-free ad/dns client.
+	return func(ctx context.Context, name string) (string, []*net.SRV, error) {
+		preferred, _, _ := tiers.LookupPlanWithReason(name)
+		servers, err := parseAddrPorts(preferred)
+		if err != nil {
+			return "", nil, err
+		}
+		return lookupSRVWithSDK(ctx, name, servers, diagnosticDNSOptions(appLogger, nil, nil))
+	}
+}
+
+func diagnosticDNSOptions(
+	appLogger *logging.Logger,
+	hooks *observe.Hooks,
+	summary func(context.Context, sdkdns.SummaryEvent),
+) sdkdns.Options {
+	opts := sdkdns.Options{
+		Timeout:        queryTimeout,
+		AttemptTimeout: queryTimeout,
+		Hooks: observe.Hooks{
+			Exchange: func(_ context.Context, event observe.ExchangeEvent) {
+				if appLogger != nil {
+					appLogger.Debugf("DNS exchange protocol=%s request=%s server=%s address=%s transport=%s outcome=%s reason=%s duration=%s",
+						event.Protocol, event.Request, event.Server, event.Address, event.Transport, event.Outcome, event.Reason, event.Duration)
+				}
+			},
+		},
+		SummaryContext: func(ctx context.Context, event sdkdns.SummaryEvent) {
+			if appLogger != nil {
+				appLogger.Debugf("DNS summary operation=%s purpose=%s name=%s type=%s outcome=%s attempts=%d servers=%d duration=%s",
+					event.Operation, event.Purpose, event.Name, event.Type, event.Outcome, event.Attempts, event.ServersQueried, event.Duration)
+			}
+			if summary != nil {
+				summary(ctx, event)
+			}
+		},
+	}
+	if hooks != nil {
+		opts.Hooks = opts.Hooks.WithDiagnostics(*hooks)
+	}
+	return opts
+}
+
+func parseAddrPorts(endpoints []string) ([]netip.AddrPort, error) {
+	servers := make([]netip.AddrPort, 0, len(endpoints))
+	for _, raw := range endpoints {
+		ap, err := netip.ParseAddrPort(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid DNS server endpoint %q: %w", raw, err)
+		}
+		servers = append(servers, ap)
+	}
+	return servers, nil
+}
+
+func lookupSRVWithSDK(ctx context.Context, name string, servers []netip.AddrPort, opts sdkdns.Options) (string, []*net.SRV, error) {
+	opts.Servers = servers
+	client, err := sdkdns.New(opts)
+	if err != nil {
+		return "", nil, fmt.Errorf("create SDK DNS client: %w", err)
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), clientCloseTimeout)
+		defer cancel()
+		_ = client.Close(closeCtx)
+	}()
+	result, err := client.LookupSRV(ctx, name)
+	if err != nil {
+		if errors.Is(err, sdkdns.ErrNotFound) {
+			return "", nil, &net.DNSError{Err: "no such host", Name: name, IsNotFound: true}
+		}
+		if errors.Is(err, sdkdns.ErrNoData) {
+			return "", nil, &net.DNSError{Err: "no usable SRV records", Name: name, IsNotFound: true}
+		}
+		return "", nil, fmt.Errorf("SDK DNS SRV lookup: %w", err)
+	}
+	records := make([]*net.SRV, 0, len(result.Records))
+	for _, rec := range result.Records {
+		records = append(records, &net.SRV{
+			Target:   rec.Target,
+			Port:     rec.Port,
+			Priority: rec.Priority,
+			Weight:   rec.Weight,
+		})
+	}
+	return result.Canonical, records, nil
 }
 
 func queryStage(ctx context.Context, out io.Writer, name string, lookup lookupSRV) error {

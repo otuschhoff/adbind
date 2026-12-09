@@ -289,7 +289,21 @@ func serveDiagnosticProbes(probes []diagnosticProbe, fail, unusable bool) error 
 			case unusable:
 				setSRVAnswer(msg, ".")
 			default:
+				msg.Authoritative = true
 				msg.RCode = dnsmessage.RCodeNameError
+				msg.Authorities = []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{
+						Name:  dnsmessage.MustNewName("test."),
+						Type:  dnsmessage.TypeSOA,
+						Class: dnsmessage.ClassINET,
+						TTL:   60,
+					},
+					Body: &dnsmessage.SOAResource{
+						NS:     dnsmessage.MustNewName("ns.test."),
+						MBox:   dnsmessage.MustNewName("hostmaster.test."),
+						MinTTL: 60,
+					},
+				}}
 			}
 		})
 		if err != nil {
