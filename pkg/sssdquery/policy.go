@@ -35,7 +35,7 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 			continue
 		}
 		switch command {
-		case "GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":
+		case cmdGetPWNameEx, cmdGetPWUIDEx, cmdGetGRNameEx, cmdGetGRGIDEx, cmdInitGREx:
 			command += "(flags=0)"
 		}
 		result = append(result, command)
@@ -45,25 +45,25 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 
 func capabilityEnabled(command string, options Options) bool {
 	switch command {
-	case "GETNAMEBYCERT", "GETLISTBYCERT":
+	case cmdGetNameByCert, cmdGetListByCert:
 		return options.Certificates
-	case "GET_SUBID_RANGES":
+	case cmdGetSubIDRanges:
 		return options.SubIDs
-	case "GETSERVBYNAME", "GETSERVBYPORT", "SETSERVENT", "GETSERVENT", "ENDSERVENT":
+	case cmdGetServByName, cmdGetServByPort, cmdSetServEnt, cmdGetServEnt, cmdEndServEnt:
 		return options.Services
-	case "GETHOSTBYNAME2", "GETHOSTBYADDR", "SETHOSTENT", "GETHOSTENT", "ENDHOSTENT":
+	case cmdGetHostByName2, cmdGetHostByAddr, cmdSetHostEnt, cmdGetHostEnt, cmdEndHostEnt:
 		return options.Hosts
-	case "GETNETBYNAME", "GETNETBYADDR", "SETNETENT", "GETNETENT", "ENDNETENT":
+	case cmdGetNetByName, cmdGetNetByAddr, cmdSetNetEnt, cmdGetNetEnt, cmdEndNetEnt:
 		return options.Networks
-	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT":
+	case cmdSetPWEnt, cmdGetPWEnt, cmdEndPWEnt, cmdSetGREnt, cmdGetGREnt, cmdEndGREnt:
 		return options.Enumeration
-	case "SETNETGRENT":
+	case cmdSetNetGREnt:
 		return options.Netgroups
-	case "GET_VERSION", "GETPWNAM", "GETPWUID", "GETGRNAM", "GETGRGID", "INITGR",
-		"GETSIDBYNAME", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID",
-		"GETNAMEBYSID", "GETIDBYSID", "GETORIGBYNAME",
-		"GETORIGBYUSERNAME", "GETORIGBYGROUPNAME", "GETSIDBYUSERNAME", "GETSIDBYGROUPNAME",
-		"GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":
+	case cmdGetVersion, cmdGetPWName, cmdGetPWUID, cmdGetGRName, cmdGetGRGID, cmdInitGR,
+		cmdGetSIDByName, cmdGetSIDByID, cmdGetSIDByUID, cmdGetSIDByGID,
+		cmdGetNameBySID, cmdGetIDBySID, cmdGetOrigByName,
+		cmdGetOrigByUsername, cmdGetOrigByGroupname, cmdGetSIDByUsername, cmdGetSIDByGroupname,
+		cmdGetPWNameEx, cmdGetPWUIDEx, cmdGetGRNameEx, cmdGetGRGIDEx, cmdInitGREx:
 		return true
 	default:
 		return false

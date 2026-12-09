@@ -83,7 +83,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(&(objectClass=user)(!(objectClass=computer))(objectSid="+ldap.EscapeFilter(sid)+"))",
-		[]string{schema.AttrObjectSID, "objectClass"}, nil))
+		[]string{schema.AttrObjectSID, attrObjectClass}, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	}
 	result, err = search(ldap.NewSearchRequest(user.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(objectClass=*)",
-		[]string{schema.AttrObjectSID, "objectClass", "primaryGroupID", "tokenGroups"}, nil))
+		[]string{schema.AttrObjectSID, attrObjectClass, attrPrimaryGroupID, "tokenGroups"}, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 	expected, _ := ldap.ParseDN(user.DN)
 	actual, _ := ldap.ParseDN(token.DN)
 	if !expected.EqualFold(actual) {
-		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: attrDistinguishedName, Kind: ldapattr.ErrInvalidMapping}
 	}
 	sids, err := decodeNativeUserToken(token, sid)
 	if err != nil {
@@ -126,25 +126,25 @@ func readNativeUserToken(ctx context.Context, base, sid string, search func(*lda
 }
 
 func nativeTokenPrimarySID(token *ldap.Entry, sid string) (string, error) {
-	if rangeErr := ldapattr.RejectRangedAttributes(token, "tokenGroups", "primaryGroupID"); rangeErr != nil {
+	if rangeErr := ldapattr.RejectRangedAttributes(token, "tokenGroups", attrPrimaryGroupID); rangeErr != nil {
 		return "", fmt.Errorf("check membership token completeness: %w", rangeErr)
 	}
-	primary, err := ldapattr.SingleAttribute(token, "primaryGroupID")
+	primary, err := ldapattr.SingleAttribute(token, attrPrimaryGroupID)
 	if err != nil {
 		return "", fmt.Errorf("read primary group from user token: %w", err)
 	}
 	for _, ch := range primary {
 		if ch < '0' || ch > '9' {
-			return "", &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+			return "", &ldapattr.MappingError{Attribute: attrPrimaryGroupID, Kind: ldapattr.ErrInvalidMapping}
 		}
 	}
 	rid, err := strconv.ParseUint(primary, 10, 32)
 	if err != nil || rid == 0 {
-		return "", &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: attrPrimaryGroupID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	primarySID, err := ldapattr.CanonicalSID(sid[:strings.LastIndexByte(sid, '-')+1] + strconv.FormatUint(rid, 10))
 	if err != nil || primarySID == sid {
-		return "", &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: attrPrimaryGroupID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	return primarySID, nil
 }
@@ -189,7 +189,7 @@ func decodeNativeUserToken(token *ldap.Entry, sid string) ([]string, error) {
 }
 
 func nativeTokenIdentity(entry *ldap.Entry, sid, base string) error {
-	if _, err := membershipAttribute(entry, "objectClass"); err != nil {
+	if _, err := membershipAttribute(entry, attrObjectClass); err != nil {
 		return err
 	}
 	actualSID, err := ldapattr.EntrySID(entry)
@@ -199,8 +199,8 @@ func nativeTokenIdentity(entry *ldap.Entry, sid, base string) error {
 	dn, dnErr := ldap.ParseDN(entry.DN)
 	owner, ownerErr := ldap.ParseDN(base)
 	if actualSID != sid || dnErr != nil || ownerErr != nil || !owner.AncestorOfFold(dn) ||
-		!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
-		containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
+		!containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), objectClassUser) ||
+		containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), "computer") {
 		return &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
 	return nil

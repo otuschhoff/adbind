@@ -37,7 +37,7 @@ func (c *listReplyCache) get() (*protocol.WinbinddResponse, bool) {
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 		ExtraData:     append([]byte(nil), c.payload...),
 	}
 	binary.LittleEndian.PutUint32(resp.Data[:4], c.count)

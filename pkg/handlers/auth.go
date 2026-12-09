@@ -26,7 +26,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	}
 
 	if username == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("empty username in PAM auth request")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, errors.New("empty username in PAM auth request")
 	}
 
 	h.logger.Infof("PAM authentication request for user: %s", username)
@@ -36,7 +36,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		h.logger.Infof("Authentication failed for %s: %v", username, err)
 		resp := &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}
 		switch {
 		case isNoSuchUserAuthError(err):
@@ -57,7 +57,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 	}
 	setPamAuthResponseData(resp, 0, 0, "NT_STATUS_OK", "The operation completed successfully.")
 
@@ -560,17 +560,17 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 
 	h.logger.Infof("Machine account check requested")
 	if h.domainObj == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("domain object is required")
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, errors.New("domain object is required")
 	}
 
 	domainSID, computerSID, err := h.domainObj.CheckMachineAccount(h.domain)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("machine account check failed: %w", err)
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, fmt.Errorf("machine account check failed: %w", err)
 	}
 
 	h.logger.Infof("Machine account check ok: domainSID=%s computerSID=%s", domainSID, computerSID)
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 	}, nil
 }

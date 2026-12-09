@@ -31,18 +31,23 @@ func boundedReply(values []any) error {
 	case map[string]dbus.Variant:
 		return boundedProperties(value)
 	case dbus.Variant:
-		return boundedProperties(map[string]dbus.Variant{"value": value})
+		return boundedProperties(map[string]dbus.Variant{propValue: value})
 	case string, uint32, dbus.ObjectPath, []dbus.ObjectPath:
-		return boundedProperties(map[string]dbus.Variant{"value": dbus.MakeVariant(value)})
+		return boundedProperties(map[string]dbus.Variant{propValue: dbus.MakeVariant(value)})
 	default:
 		return projectionError(identityquery.InvalidMapping)
 	}
 }
 
+const (
+	projectionPropOverhead = 64
+	projectionPathOverhead = 16
+)
+
 func boundedProperties(values map[string]dbus.Variant) error {
 	size := 0
 	for name, variant := range values {
-		size += len(name) + 64
+		size += len(name) + projectionPropOverhead
 		switch value := variant.Value().(type) {
 		case string:
 			if err := validateProjectionText(value); err != nil {
@@ -90,7 +95,7 @@ func boundedPathListSize(paths []dbus.ObjectPath, size int) (int, error) {
 		if !validPublicPath(path) {
 			return 0, projectionError(identityquery.InvalidMapping)
 		}
-		size += len(path) + 16
+		size += len(path) + projectionPathOverhead
 		if size > MaxProjectionBytes {
 			return 0, projectionError(identityquery.TooLarge)
 		}
@@ -118,11 +123,11 @@ func userProperties(ctx context.Context, s *identityquery.Service, domain string
 	for _, field := range fields {
 		var value any
 		switch field {
-		case "name":
+		case propName:
 			value = user.Username + "@" + user.Domain
-		case "uidNumber":
+		case propUIDNumber:
 			value = user.UID
-		case "gidNumber":
+		case propGIDNumber:
 			value = user.GID
 		case "gecos":
 			value = user.Gecos
@@ -130,11 +135,11 @@ func userProperties(ctx context.Context, s *identityquery.Service, domain string
 			value = user.HomeDirectory
 		case "loginShell":
 			value = user.Shell
-		case "domain":
+		case kindDomain:
 			value = domainPath(user.Domain)
 		case "domainname":
 			value = user.Domain
-		case "groups":
+		case propGroups:
 			paths, err := userGroupPaths(ctx, s, user.Username+"@"+user.Domain)
 			if err != nil {
 				return nil, err
@@ -161,14 +166,14 @@ func userGroupPaths(ctx context.Context, s *identityquery.Service, name string) 
 		return nil, projectionError(identityquery.TooLarge)
 	}
 	paths := make([]dbus.ObjectPath, 0, len(ids))
-	size := len("groups") + 64
+	size := len(propGroups) + projectionPropOverhead
 	for _, gid := range ids {
 		group, err := s.GroupIdentityByGID(ctx, gid)
 		if err != nil {
 			return nil, fmt.Errorf("resolve InfoPipe membership group: %w", err)
 		}
 		path := groupPath(group.Domain, group.GID)
-		size += len(path) + 16
+		size += len(path) + projectionPathOverhead
 		if size > MaxProjectionBytes {
 			return nil, projectionError(identityquery.TooLarge)
 		}
@@ -189,11 +194,11 @@ func groupProperties(ctx context.Context, s *identityquery.Service, domain strin
 	for _, field := range fields {
 		var value any
 		switch field {
-		case "name":
+		case propName:
 			value = group.Name + "@" + group.Domain
-		case "gidNumber":
+		case propGIDNumber:
 			value = group.GID
-		case "users":
+		case propUsers:
 			paths, err := groupUserPaths(ctx, s, id)
 			if err != nil {
 				return nil, err
@@ -219,14 +224,14 @@ func groupUserPaths(ctx context.Context, s *identityquery.Service, id uint32) ([
 		return nil, projectionError(identityquery.TooLarge)
 	}
 	paths := make([]dbus.ObjectPath, 0, len(full.Members))
-	size := len("users") + 64
+	size := len(propUsers) + projectionPropOverhead
 	for _, member := range full.Members {
 		user, err := s.UserByName(ctx, member)
 		if err != nil {
 			return nil, fmt.Errorf("resolve InfoPipe member user: %w", err)
 		}
 		path := userPath(user.Domain, user.UID)
-		size += len(path) + 16
+		size += len(path) + projectionPathOverhead
 		if size > MaxProjectionBytes {
 			return nil, projectionError(identityquery.TooLarge)
 		}

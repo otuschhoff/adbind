@@ -89,7 +89,7 @@ func (m *planManager) Observe(ctx context.Context, names []string, load bool) ([
 	for _, name := range names {
 		u, exists := found[name]
 		if !exists {
-			u = UnitObservation{Name: name, LoadState: "not-found", ActiveState: "inactive"}
+			u = UnitObservation{Name: name, LoadState: unitLoadNotFound, ActiveState: unitStateInact}
 		}
 		result = append(result, u)
 	}
@@ -127,7 +127,7 @@ func (m *planManager) observeListed(ctx context.Context, wanted map[string]bool,
 
 func (m *planManager) observeListedUnit(ctx context.Context, row systemdListedUnit) (UnitObservation, error) {
 	u := UnitObservation{Name: row.Name, LoadState: row.LoadState, ActiveState: row.ActiveState, SubState: row.SubState, JobID: row.JobID}
-	if u.LoadState != "loaded" {
+	if u.LoadState != unitLoadLoaded {
 		return u, nil
 	}
 	_, suffix, _ := unitTarget(row.Name)

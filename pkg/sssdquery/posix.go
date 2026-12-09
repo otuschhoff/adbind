@@ -10,11 +10,11 @@ import (
 
 func posix(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
 	switch query.command {
-	case "GETPWNAM", "GETPWUID":
+	case cmdGetPWName, cmdGetPWUID:
 		return passwdResponse(ctx, service, query)
-	case "GETGRNAM", "GETGRGID":
+	case cmdGetGRName, cmdGetGRGID:
 		return groupResponse(ctx, service, query)
-	case "INITGR":
+	case cmdInitGR:
 		return membershipResponse(ctx, service, query.name)
 	default:
 		return nil, queryError(identityquery.Unsupported, "unsupported SSSD POSIX query")
@@ -24,7 +24,7 @@ func posix(ctx context.Context, service *identityquery.Service, query lookup) ([
 func passwdResponse(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
 	var user *ldapattr.UserInfo
 	var err error
-	if query.command == "GETPWUID" {
+	if query.command == cmdGetPWUID {
 		user, err = service.UserByUID(ctx, query.id)
 	} else {
 		user, err = service.UserByName(ctx, query.name)
@@ -42,7 +42,7 @@ func passwdResponse(ctx context.Context, service *identityquery.Service, query l
 func groupResponse(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
 	var group *ldapattr.GroupInfo
 	var err error
-	if query.command == "GETGRGID" {
+	if query.command == cmdGetGRGID {
 		group, err = service.NativeGroupByGID(ctx, query.id)
 	} else {
 		group, err = service.NativeGroupByName(ctx, query.name)

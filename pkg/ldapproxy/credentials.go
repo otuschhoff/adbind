@@ -417,12 +417,12 @@ func unsafeCredentialAttribute(attribute *ldap.EntryAttribute) bool {
 	case "pwdlastset", "usnchanged":
 		// An explicit password-state observation conservatively retires credentials.
 		return true
-	case "useraccountcontrol", "msds-user-account-control-computed", "lockouttime":
+	case "useraccountcontrol", "msds-user-account-control-computed", attrKeyLockoutTime:
 		if len(attribute.Values) != 1 {
 			return true
 		}
 		value, err := strconv.ParseUint(attribute.Values[0], 10, 64)
-		if name == "lockouttime" {
+		if name == attrKeyLockoutTime {
 			return err != nil || value != 0
 		}
 		return err != nil || value&(2|16) != 0

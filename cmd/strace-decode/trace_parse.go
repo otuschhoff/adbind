@@ -135,7 +135,7 @@ func parseExecveArgs(line string) ([]string, bool) {
 	if len(args) == 0 {
 		return nil, false
 	}
-	if args[0] != "wbinfo" && !strings.HasSuffix(args[0], "/wbinfo") {
+	if args[0] != agentWBInfo && !strings.HasSuffix(args[0], "/wbinfo") {
 		return nil, false
 	}
 	return args, true
@@ -217,11 +217,11 @@ func parsePacketLine(line string) (string, []byte, bool, error) {
 }
 
 func findPacketStringStart(line string) (string, int, bool) {
-	if start, ok := findPacketStringStartForOp(line, "write"); ok {
-		return "write", start, true
+	if start, ok := findPacketStringStartForOp(line, dirWrite); ok {
+		return dirWrite, start, true
 	}
-	if start, ok := findPacketStringStartForOp(line, "read"); ok {
-		return "read", start, true
+	if start, ok := findPacketStringStartForOp(line, dirRead); ok {
+		return dirRead, start, true
 	}
 	return "", 0, false
 }

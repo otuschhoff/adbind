@@ -198,9 +198,9 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	}
 	command, _ := r.profile.Command(request.Command)
 	_, databaseRequest := databaseKind(command)
-	snapshotRequest := command == "SETNETGRENT" || databaseRequest || enumeration != nil && isEnumeration(command)
+	snapshotRequest := command == cmdSetNetGREnt || databaseRequest || enumeration != nil && isEnumeration(command)
 	status := statusFor(err)
-	if command == "GETNAMEBYCERT" && identityquery.CodeOf(err) == identityquery.Ambiguous {
+	if command == cmdGetNameByCert && identityquery.CodeOf(err) == identityquery.Ambiguous {
 		status = errExists
 	}
 	if snapshotRequest && snapshotFailed(command, err) {
@@ -238,13 +238,13 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 	if _, known := databaseKind(command); known {
 		return r.parseDatabase(command, request.Body)
 	}
-	if command == "GET_SUBID_RANGES" {
+	if command == cmdGetSubIDRanges {
 		return r.parseSubID(request.Body)
 	}
-	if command == "GETNAMEBYCERT" || command == "GETLISTBYCERT" {
+	if command == cmdGetNameByCert || command == cmdGetListByCert {
 		return r.parseCertificate(command, request.Body)
 	}
-	if command == "SETNETGRENT" && !r.netgroups {
+	if command == cmdSetNetGREnt && !r.netgroups {
 		return lookup{}, queryError(identityquery.Unsupported, "SSSD netgroup provider is disabled")
 	}
 	command, body, err := parseExtendedFlags(command, request.Body)
@@ -270,18 +270,18 @@ func parseExtendedFlags(command string, body []byte) (string, []byte, error) {
 func parseNSSLookup(command string, body []byte) (lookup, error) {
 	result := lookup{command: command}
 	switch command {
-	case "GET_VERSION", "GETPWUID", "GETGRGID", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID", "GETPWENT", "GETGRENT":
+	case cmdGetVersion, cmdGetPWUID, cmdGetGRGID, cmdGetSIDByID, cmdGetSIDByUID, cmdGetSIDByGID, cmdGetPWEnt, cmdGetGREnt:
 		if len(body) != 4 {
 			return lookup{}, queryError(identityquery.InvalidRequest, "SSSD numeric request must contain one uint32")
 		}
 		result.id = binary.LittleEndian.Uint32(body)
-	case "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
+	case cmdSetPWEnt, cmdEndPWEnt, cmdSetGREnt, cmdEndGREnt:
 		if len(body) != 0 {
 			return lookup{}, queryError(identityquery.InvalidRequest, "unexpected enumeration control data")
 		}
-	case "GETPWNAM", "GETGRNAM", "INITGR", "GETSIDBYNAME", "GETNAMEBYSID",
-		"GETIDBYSID", "GETORIGBYNAME", "GETORIGBYUSERNAME", "GETORIGBYGROUPNAME",
-		"GETSIDBYUSERNAME", "GETSIDBYGROUPNAME", "SETNETGRENT":
+	case cmdGetPWName, cmdGetGRName, cmdInitGR, cmdGetSIDByName, cmdGetNameBySID,
+		cmdGetIDBySID, cmdGetOrigByName, cmdGetOrigByUsername, cmdGetOrigByGroupname,
+		cmdGetSIDByUsername, cmdGetSIDByGroupname, cmdSetNetGREnt:
 		if len(body) < 2 || len(body) > maxNameSize+1 || body[len(body)-1] != 0 ||
 			bytes.IndexByte(body[:len(body)-1], 0) >= 0 || !utf8.Valid(body[:len(body)-1]) {
 			return lookup{}, queryError(identityquery.InvalidRequest, "SSSD name must be one bounded terminated UTF-8 string")
@@ -312,17 +312,17 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 
 func (r *Responder) handleLookup(ctx context.Context, query lookup, enumeration *identityquery.EnumerationSession) ([]byte, error) {
 	switch query.command {
-	case "GET_VERSION":
+	case cmdGetVersion:
 		body := make([]byte, 4)
 		if query.id == protocol.SSSDNSSVersion {
 			binary.LittleEndian.PutUint32(body, protocol.SSSDNSSVersion)
 		}
 		return body, nil
-	case "SETNETGRENT":
+	case cmdSetNetGREnt:
 		return r.netgroup(ctx, query.name)
-	case "GET_SUBID_RANGES":
+	case cmdGetSubIDRanges:
 		return r.subID(ctx, query.name)
-	case "GETNAMEBYCERT", "GETLISTBYCERT":
+	case cmdGetNameByCert, cmdGetListByCert:
 		return r.certificate(ctx, query)
 	}
 	if _, known := databaseKind(query.command); known {
@@ -339,7 +339,7 @@ func (r *Responder) handleLookup(ctx context.Context, query lookup, enumeration 
 		return service.Atomic(ctx, func(ctx context.Context) error {
 			var operationErr error
 			switch query.command {
-			case "GETPWNAM", "GETPWUID", "GETGRNAM", "GETGRGID", "INITGR":
+			case cmdGetPWName, cmdGetPWUID, cmdGetGRName, cmdGetGRGID, cmdInitGR:
 				body, operationErr = posix(ctx, service, query)
 			default:
 				body, operationErr = idmap(ctx, service, query)

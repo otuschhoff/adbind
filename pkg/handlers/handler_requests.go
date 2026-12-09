@@ -44,7 +44,7 @@ const (
 // HandleRequest dispatches one legacy winbindd request without creating a request scope.
 func (h *Handler) HandleRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	if h.queryErr != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, h.queryErr
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, h.queryErr
 	}
 	return h.handleResolvedRequest(request)
 }
@@ -213,6 +213,6 @@ func isKnownWinbindClientTag(tag string) bool {
 func (h *Handler) handleNoop(_ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 	}, nil
 }

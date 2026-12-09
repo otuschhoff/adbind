@@ -14,15 +14,15 @@ import (
 
 func ifaceFor(obj object) string {
 	switch obj.kind {
-	case "root":
+	case kindRoot:
 		return Name
-	case "Users", "Groups":
+	case nodeUsers, nodeGroups:
 		return Name + "." + obj.kind
-	case "user":
+	case kindUser:
 		return Name + ".Users.User"
-	case "group":
+	case kindGroup:
 		return Name + ".Groups.Group"
-	case "domain":
+	case kindDomain:
 		return Name + ".Domains"
 	default:
 		return ""
@@ -31,12 +31,12 @@ func ifaceFor(obj object) string {
 
 func fieldsFor(obj object) []string {
 	switch obj.kind {
-	case "user":
-		return []string{"name", "uidNumber", "gidNumber", "gecos", "homeDirectory", "loginShell", "groups", "domain", "domainname"}
-	case "group":
-		return []string{"name", "gidNumber", "users"}
-	case "domain":
-		return []string{"name"}
+	case kindUser:
+		return []string{propName, propUIDNumber, propGIDNumber, "gecos", "homeDirectory", "loginShell", propGroups, kindDomain, "domainname"}
+	case kindGroup:
+		return []string{propName, propGIDNumber, propUsers}
+	case kindDomain:
+		return []string{propName}
 	default:
 		return nil
 	}
@@ -107,11 +107,11 @@ func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error
 		return nil, dbusError("UnknownInterface", "interface is outside the public InfoPipe allowlist")
 	}
 	switch {
-	case obj.kind == "root" && method == "ListDomains":
+	case obj.kind == kindRoot && method == "ListDomains":
 		return s.listDomains(ctx, msg.Body)
-	case obj.kind == "root" && method == "FindDomainByName":
+	case obj.kind == kindRoot && method == "FindDomainByName":
 		return s.findDomain(ctx, msg.Body)
-	case (obj.kind == "Users" || obj.kind == "Groups") && (method == "FindByName" || method == "FindByID"):
+	case (obj.kind == nodeUsers || obj.kind == nodeGroups) && (method == methodFindName || method == "FindByID"):
 		return s.findAccount(ctx, obj.kind, method, msg.Body)
 	default:
 		return nil, dbusError("UnknownMethod", "method is outside the public InfoPipe allowlist")
@@ -126,7 +126,7 @@ func (s *Service) introspect(ctx context.Context, obj object, method string, bod
 		return nil, err
 	}
 	switch obj.kind {
-	case "user", "group", "domain":
+	case kindUser, kindGroup, kindDomain:
 		if _, err := s.readProperties(ctx, obj, nil); err != nil {
 			return nil, err
 		}
@@ -182,7 +182,7 @@ func (s *Service) findDomain(ctx context.Context, body []any) ([]any, error) {
 }
 
 func (s *Service) findAccount(ctx context.Context, kind, method string, body []any) ([]any, error) {
-	if method == "FindByName" {
+	if method == methodFindName {
 		if err := signature(body, "s"); err != nil {
 			return nil, err
 		}
@@ -207,7 +207,7 @@ func (s *Service) findAccount(ctx context.Context, kind, method string, body []a
 }
 
 func findAccountByName(ctx context.Context, service *identityquery.Service, kind, name string) ([]any, error) {
-	if kind == "Users" {
+	if kind == nodeUsers {
 		u, err := service.UserByName(ctx, name)
 		if err != nil {
 			return nil, fmt.Errorf("find InfoPipe user by name: %w", err)
@@ -222,7 +222,7 @@ func findAccountByName(ctx context.Context, service *identityquery.Service, kind
 }
 
 func findAccountByID(ctx context.Context, service *identityquery.Service, kind string, id uint32) ([]any, error) {
-	if kind == "Users" {
+	if kind == nodeUsers {
 		u, err := service.UserByUID(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("find InfoPipe user by UID: %w", err)
@@ -239,10 +239,10 @@ func findAccountByID(ctx context.Context, service *identityquery.Service, kind s
 func (s *Service) propertyCall(ctx context.Context, obj object, method string, body []any) ([]any, error) {
 	want := "ss"
 	switch method {
-	case "Get":
-	case "GetAll":
+	case methodGet:
+	case methodGetAll:
 		want = "s"
-	case "Set":
+	case methodSet:
 		want = "ssv"
 	default:
 		return nil, dbusError("UnknownMethod", "unknown InfoPipe property method")
@@ -259,7 +259,7 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 	}
 	fields := fieldsFor(obj)
 	var field string
-	if method != "GetAll" {
+	if method != methodGetAll {
 		field, ok = body[1].(string)
 		if !ok {
 			return nil, dbusError("InvalidArgs", "invalid InfoPipe property name argument")
@@ -267,7 +267,7 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 		if !slices.Contains(fields, field) {
 			return nil, dbusError("UnknownProperty", "property is outside the public InfoPipe allowlist")
 		}
-		if method == "Set" {
+		if method == methodSet {
 			return nil, dbusError("PropertyReadOnly", "InfoPipe identity properties are read-only")
 		}
 		fields = []string{field}
@@ -276,7 +276,7 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 	if err != nil {
 		return nil, err
 	}
-	if method == "Get" {
+	if method == methodGet {
 		return []any{values[field]}, nil
 	}
 	return []any{values}, nil
@@ -290,11 +290,11 @@ func (s *Service) readProperties(ctx context.Context, obj object, fields []strin
 		}
 		var values map[string]dbus.Variant
 		switch obj.kind {
-		case "user":
+		case kindUser:
 			values, err = userProperties(ctx, service, domain, obj.id, fields)
-		case "group":
+		case kindGroup:
 			values, err = groupProperties(ctx, service, domain, obj.id, fields)
-		case "domain":
+		case kindDomain:
 			values = map[string]dbus.Variant{}
 			for _, field := range fields {
 				values[field] = dbus.MakeVariant(domain)

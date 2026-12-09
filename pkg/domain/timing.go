@@ -97,11 +97,11 @@ func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, e
 // GetUserByUIDTimed looks up a user by explicit uidNumber and measures the
 // cache lookup and any LDAP fallback separately.
 func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDurations, error) {
-	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+	if err := ldapattr.ValidatePOSIXID(uid, attrUIDNumber); err != nil {
 		return nil, CallDurations{}, fmt.Errorf("validate numeric user lookup: %w", err)
 	}
 	start := time.Now()
-	user, found, err := d.cachedUser("uidNumber", strconv.FormatUint(uint64(uid), 10))
+	user, found, err := d.cachedUser(attrUIDNumber, strconv.FormatUint(uint64(uid), 10))
 	dur := CallDurations{Cache: time.Since(start)}
 	if found || err != nil {
 		return user, dur, err
@@ -125,11 +125,11 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 // GetGroupByGIDTimed looks up a group by explicit gidNumber and measures the
 // cache lookup and any LDAP fallback separately.
 func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurations, error) {
-	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+	if err := ldapattr.ValidatePOSIXID(gid, attrGIDNumber); err != nil {
 		return nil, CallDurations{}, fmt.Errorf("validate numeric group lookup: %w", err)
 	}
 	start := time.Now()
-	group, found, err := d.cachedGroup("gidNumber", strconv.FormatUint(uint64(gid), 10))
+	group, found, err := d.cachedGroup(attrGIDNumber, strconv.FormatUint(uint64(gid), 10))
 	dur := CallDurations{Cache: time.Since(start)}
 	if found || err != nil {
 		return group, dur, err
@@ -180,10 +180,10 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 }
 
 func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
-	const memberAttribute = "memberOf"
+	const memberAttribute = attrMemberOf
 	ctx := d.queryContext()
 	revision := d.LDAPCacheState().QueryRevision()
-	users, err := d.cachedIdentityEntries("user", schema.AttrSAMAccountName, strings.TrimSpace(username))
+	users, err := d.cachedIdentityEntries(objectClassUser, schema.AttrSAMAccountName, strings.TrimSpace(username))
 	if err != nil || len(users) == 0 {
 		return nil, false, err
 	}
@@ -235,7 +235,7 @@ func (d *Domain) cachedMemberGIDs(ctx context.Context, memberOf []string, member
 		case other.EqualFold(memberNames[i]):
 			continue
 		default:
-			return nil, true, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+			return nil, true, &ldapattr.MappingError{Attribute: attrGIDNumber, Kind: ldapattr.ErrAmbiguousMapping}
 		}
 		found, err = d.verifyCachedMembershipGID(entry, gid)
 		if err != nil || !found {
@@ -249,11 +249,11 @@ func (d *Domain) cachedMemberGIDs(ctx context.Context, memberOf []string, member
 }
 
 func (d *Domain) verifyCachedMembershipGID(entry *ldap.Entry, gid uint32) (bool, error) {
-	mapped, found, err := d.cachedMappedEntry("group", "gidNumber", strconv.FormatUint(uint64(gid), 10))
+	mapped, found, err := d.cachedMappedEntry(objectClassGroup, attrGIDNumber, strconv.FormatUint(uint64(gid), 10))
 	if err != nil || !found {
 		return found, err
 	}
-	if err := ldapattr.SameIdentity(entry, mapped, "gidNumber"); err != nil {
+	if err := ldapattr.SameIdentity(entry, mapped, attrGIDNumber); err != nil {
 		return true, fmt.Errorf("verify cached membership GID mapping: %w", err)
 	}
 	return true, nil
@@ -269,23 +269,23 @@ func (d *Domain) cachedMembershipEntry(ctx context.Context, dn string, memberNam
 	}
 	recordDN, err := ldap.ParseDN(rec.DN)
 	if err != nil || !memberName.EqualFold(recordDN) || !strings.EqualFold(ldapcache.DomainForDN(rec.DN), d.dnsDomain) {
-		return nil, false, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+		return nil, false, &ldapattr.MappingError{Attribute: attrMemberOf, Kind: ldapattr.ErrInvalidMapping}
 	}
-	if !containsFold(rec.Attributes["objectclass"], "group") {
-		return nil, false, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+	if !containsFold(rec.Attributes["objectclass"], objectClassGroup) {
+		return nil, false, &ldapattr.MappingError{Attribute: attrObjectClass, Kind: ldapattr.ErrInvalidMapping}
 	}
 	return recordToEntry(rec), true, nil
 }
 
 func cachedMembershipGID(appLogger *logging.Logger, entry *ldap.Entry) (uint32, bool, error) {
-	if err := ldapattr.RejectRangedAttributes(entry, "groupType", "gidNumber"); err != nil {
+	if err := ldapattr.RejectRangedAttributes(entry, attrGroupType, attrGIDNumber); err != nil {
 		return 0, false, fmt.Errorf("check cached group attribute completeness: %w", err)
 	}
 	securityEnabled, err := cachedMembershipGroupType(entry)
 	if err != nil || !securityEnabled {
 		return 0, false, err
 	}
-	gid, err := ldapattr.POSIXID(entry, "gidNumber")
+	gid, err := ldapattr.POSIXID(entry, attrGIDNumber)
 	if errors.Is(err, ldapattr.ErrMissingMapping) {
 		appLogger.Debugf("[DOMAIN] Excluding non-POSIX membership: %v", err)
 		return 0, false, nil
@@ -302,7 +302,7 @@ func parseCachedMemberNames(dns []string) ([]*ldap.DN, error) {
 	for _, dn := range dns {
 		parsed, err := ldap.ParseDN(dn)
 		if err != nil || len(parsed.RDNs) == 0 {
-			return nil, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+			return nil, &ldapattr.MappingError{Attribute: attrMemberOf, Kind: ldapattr.ErrInvalidMapping}
 		}
 		parsedNames = append(parsedNames, parsed)
 	}
@@ -310,7 +310,7 @@ func parseCachedMemberNames(dns []string) ([]*ldap.DN, error) {
 }
 
 func cachedMembershipGroupType(entry *ldap.Entry) (bool, error) {
-	value, err := ldapattr.SingleAttribute(entry, "groupType")
+	value, err := ldapattr.SingleAttribute(entry, attrGroupType)
 	if errors.Is(err, ldapattr.ErrMissingMapping) {
 		return false, nil
 	}

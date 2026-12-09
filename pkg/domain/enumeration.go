@@ -54,11 +54,11 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 func (d *Domain) listUsersFromCachedObjects(ctx context.Context) ([]*ldapattr.UserInfo, error) {
 	users := make([]*ldapattr.UserInfo, 0)
 	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-		if !containsFold(rec.Attributes["objectclass"], "user") {
+		if !containsFold(rec.Attributes["objectclass"], objectClassUser) {
 			return nil
 		}
 		if !isEligibleListUserRecord(rec) {
-			if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
+			if sam := firstNonEmpty(rec.Attributes[attrKeySAMAccountName]); sam != "" {
 				d.idx.clearListUserSAM(sam)
 			}
 			return nil
@@ -136,7 +136,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		TimeLimit:    inventoryQuerySeconds,
 		TypesOnly:    false,
 		Filter:       "(&(objectClass=user)(objectCategory=person))",
-		Attributes:   []string{schema.AttrSAMAccountName, "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", schema.AttrObjectSID, "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
+		Attributes:   []string{schema.AttrSAMAccountName, attrUIDNumber, attrGIDNumber, "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", schema.AttrObjectSID, attrObjectClass, "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
 	entries, err := client.SearchWithPaging(req)
@@ -165,7 +165,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		}
 		eligible++
 
-		sam := strings.ToLower(strings.TrimSpace(firstNonEmpty(attrs["samaccountname"])))
+		sam := strings.ToLower(strings.TrimSpace(firstNonEmpty(attrs[attrKeySAMAccountName])))
 		dn := strings.TrimSpace(entry.DN)
 		if sam == "" || dn == "" {
 			continue
@@ -190,7 +190,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 
 func (d *Domain) admitEnumeratedUser(entry *ldap.Entry, rec ldapcache.ObjectRecord) bool {
 	if !isEligibleListUserWithPOSIXRecord(rec) {
-		if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
+		if sam := firstNonEmpty(rec.Attributes[attrKeySAMAccountName]); sam != "" {
 			d.idx.clearListUserSAM(sam)
 		}
 		return false
@@ -306,11 +306,11 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 func (d *Domain) listGroupsFromCachedObjects(ctx context.Context) ([]*ldapattr.GroupInfo, error) {
 	groups := make([]*ldapattr.GroupInfo, 0)
 	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-		if !containsFold(rec.Attributes["objectclass"], "group") {
+		if !containsFold(rec.Attributes["objectclass"], objectClassGroup) {
 			return nil
 		}
 		if !isEligibleListGroupRecord(d.logger, rec) {
-			if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
+			if sam := firstNonEmpty(rec.Attributes[attrKeySAMAccountName]); sam != "" {
 				d.idx.clearListGroupSAM(sam)
 			}
 			return nil
@@ -477,7 +477,7 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 		TimeLimit:    inventoryQuerySeconds,
 		TypesOnly:    false,
 		Filter:       "(objectClass=group)",
-		Attributes:   []string{schema.AttrSAMAccountName, "gidNumber", "groupType", "member", schema.AttrObjectSID, "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
+		Attributes:   []string{schema.AttrSAMAccountName, attrGIDNumber, attrGroupType, attrMember, schema.AttrObjectSID, attrObjectClass, "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
 	entries, err := client.SearchWithPaging(req)
@@ -518,7 +518,7 @@ func (d *Domain) enumeratedGroup(entry *ldap.Entry) (*ldapattr.GroupInfo, error)
 	attrs := entryAttrsToLowerMap(entry)
 	rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
 	if !isEligibleListGroupRecord(d.logger, rec) {
-		if sam := firstNonEmpty(attrs["samaccountname"]); sam != "" {
+		if sam := firstNonEmpty(attrs[attrKeySAMAccountName]); sam != "" {
 			d.idx.clearListGroupSAM(sam)
 		}
 		return nil, nil

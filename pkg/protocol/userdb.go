@@ -61,12 +61,12 @@ type UserDBProfile struct{ id, clientABI, version string }
 // UserDBProfiles returns the registered profiles in a caller-owned slice.
 func UserDBProfiles() []UserDBProfile {
 	return []UserDBProfile{
-		{"ubuntu2404-amd64", "amd64", "255.4-1ubuntu8.17"},
-		{"debian12-amd64", "amd64", "252.39-1~deb12u2"},
-		{"debian13-amd64", "amd64", "257.13-1~deb13u1"},
-		{"leap16-amd64", "amd64", "257.13-160000.4.1"},
-		{"fedora44-amd64", "amd64", "259.9-1.fc44"},
-		{"debian12-i386", "i386", "252.39-1~deb12u2"},
+		{profileUbuntu2404AMD64, clientABIAMD64, "255.4-1ubuntu8.17"},
+		{profileDebian12AMD64, clientABIAMD64, "252.39-1~deb12u2"},
+		{profileDebian13AMD64, clientABIAMD64, "257.13-1~deb13u1"},
+		{profileLeap16AMD64, clientABIAMD64, "257.13-160000.4.1"},
+		{profileFedora44AMD64, clientABIAMD64, "259.9-1.fc44"},
+		{profileDebian12I386, clientABII386, "252.39-1~deb12u2"},
 	}
 }
 

@@ -135,7 +135,7 @@ func (i *index) metaKey(prefix string) string {
 func (i *index) GetUserDNBySAM(sam string) string {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		return i.freshDN("samaccountname", sam, "user")
+		return i.freshDN(attrKeySAMAccountName, sam, objectClassUser)
 	}
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	if sam == "" {
@@ -154,7 +154,7 @@ func (i *index) GetUserDNBySAM(sam string) string {
 func (i *index) GetGroupDNBySAM(sam string) string {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		return i.freshDN("samaccountname", sam, "group")
+		return i.freshDN(attrKeySAMAccountName, sam, objectClassGroup)
 	}
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	if sam == "" {
@@ -173,7 +173,7 @@ func (i *index) GetGroupDNBySAM(sam string) string {
 func (i *index) GetUserDNBySID(sid string) string {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		return i.freshDN("objectsid", sid, "user")
+		return i.freshDN(attrKeyObjectSID, sid, objectClassUser)
 	}
 	sid = normalizeSIDKey(sid)
 	if sid == "" {
@@ -193,7 +193,7 @@ func (i *index) GetUserDNBySID(sid string) string {
 func (i *index) GetGroupDNBySID(sid string) string {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		return i.freshDN("objectsid", sid, "group")
+		return i.freshDN(attrKeyObjectSID, sid, objectClassGroup)
 	}
 	sid = normalizeSIDKey(sid)
 	if sid == "" {
@@ -213,10 +213,10 @@ func (i *index) GetGroupDNBySID(sid string) string {
 func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		dn := i.cacheState.FindDN(i.dnsDomain, "samaccountname", sam, i.metrics)
+		dn := i.cacheState.FindDN(i.dnsDomain, attrKeySAMAccountName, sam, i.metrics)
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
-			return recordPOSIXIDHint(i.logger, record, "gidNumber")
+			return recordPOSIXIDHint(i.logger, record, attrGIDNumber)
 		}
 		return 0
 	}
@@ -237,7 +237,7 @@ func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 func (i *index) GetUserDNByUID(uid uint32) string {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		return i.freshDN("uidnumber", strconv.FormatUint(uint64(uid), 10), "user")
+		return i.freshDN(attrKeyUIDNumber, strconv.FormatUint(uint64(uid), 10), objectClassUser)
 	}
 	if uid == 0 {
 		return ""
@@ -255,7 +255,7 @@ func (i *index) GetUserDNByUID(uid uint32) string {
 func (i *index) GetGroupDNByGID(gid uint32) string {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		return i.freshDN("gidnumber", strconv.FormatUint(uint64(gid), 10), "group")
+		return i.freshDN(attrKeyGIDNumber, strconv.FormatUint(uint64(gid), 10), objectClassGroup)
 	}
 	if gid == 0 {
 		return ""
@@ -273,9 +273,9 @@ func (i *index) GetGroupDNByGID(gid uint32) string {
 func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 	i.expireHints()
 	if store := i.activeStore(); store != nil {
-		dn := i.cacheState.FindDN(i.dnsDomain, "gidnumber", strconv.FormatUint(uint64(gid), 10), i.metrics)
+		dn := i.cacheState.FindDN(i.dnsDomain, attrKeyGIDNumber, strconv.FormatUint(uint64(gid), 10), i.metrics)
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
-		if !found || !containsFold(record.Attributes["objectclass"], "group") {
+		if !found || !containsFold(record.Attributes["objectclass"], objectClassGroup) {
 			return groupGIDSummary{}, false
 		}
 		group := recordToGroup(i.logger, record)
@@ -572,7 +572,7 @@ func (i *index) GetUIDByDN(dn string) uint32 {
 	if store := i.activeStore(); store != nil {
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
-			return recordPOSIXIDHint(i.logger, record, "uidNumber")
+			return recordPOSIXIDHint(i.logger, record, attrUIDNumber)
 		}
 		return 0
 	}
@@ -596,7 +596,7 @@ func (i *index) GetGIDByDN(dn string) uint32 {
 	if store := i.activeStore(); store != nil {
 		record, found, _ := i.cacheState.LoadObjectRecordByDN(dn, i.metrics)
 		if found {
-			return recordPOSIXIDHint(i.logger, record, "gidNumber")
+			return recordPOSIXIDHint(i.logger, record, attrGIDNumber)
 		}
 		return 0
 	}
@@ -641,7 +641,7 @@ func (i *index) samByDNContext(ctx context.Context, dn string) string {
 	if store := i.activeStore(); store != nil {
 		record, found, err := i.cacheState.LoadObjectRecordByDNFromStoreContext(ctx, store, dn, i.metrics)
 		if err == nil && found {
-			return strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"]))
+			return strings.ToLower(firstNonEmpty(record.Attributes[attrKeySAMAccountName]))
 		}
 		return ""
 	}
@@ -662,9 +662,9 @@ func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string,
 		if ldapcache.DomainForDN(record.DN) != i.dnsDomain {
 			return nil
 		}
-		class := "user"
+		class := objectClassUser
 		if groups {
-			class = "group"
+			class = objectClassGroup
 		}
 		if !containsFold(record.Attributes["objectclass"], class) {
 			return nil
@@ -672,7 +672,7 @@ func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string,
 		if eligible && ((!groups && !isEligibleListUserRecord(record)) || (groups && !isEligibleListGroupRecord(i.logger, record))) {
 			return nil
 		}
-		if name := strings.ToLower(firstNonEmpty(record.Attributes["samaccountname"])); name != "" {
+		if name := strings.ToLower(firstNonEmpty(record.Attributes[attrKeySAMAccountName])); name != "" {
 			names = append(names, name)
 		}
 		return nil

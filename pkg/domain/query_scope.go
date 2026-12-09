@@ -64,7 +64,7 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	}
 	parsed, err := ldap.ParseDN(dn)
 	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
-		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: attrMember, Kind: ldapattr.ErrInvalidMapping}
 	}
 	record, found, err := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
 	if err != nil {
@@ -75,11 +75,11 @@ func (d *Domain) ResolveMemberName(dn string) (string, error) {
 	}
 	read, readErr := withLDAPFailoverTimed(d, "member name lookup", "", func(client *ldapclient.ADClient) (string, error) {
 		result, err := client.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-			0, 0, false, "(objectClass=*)", []string{"objectClass", schema.AttrSAMAccountName}, nil))
+			0, 0, false, "(objectClass=*)", []string{attrObjectClass, schema.AttrSAMAccountName}, nil))
 		if err != nil {
 			return "", fmt.Errorf("query group member by DN: %w", err)
 		}
-		entry, err := ldapattr.EntryFromResult(result, "member")
+		entry, err := ldapattr.EntryFromResult(result, attrMember)
 		if err != nil {
 			return "", fmt.Errorf("select group member from DN lookup: %w", err)
 		}
@@ -93,13 +93,13 @@ func validatedMemberName(ctx context.Context, parsed *ldap.DN, entry *ldap.Entry
 		return "", err
 	}
 	if entry == nil {
-		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+		return "", &ldapattr.MappingError{Attribute: attrMember, Kind: ldapattr.ErrInvalidMapping}
 	}
 	actual, err := ldap.ParseDN(entry.DN)
 	if err != nil || !actual.EqualFold(parsed) ||
-		!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
-		containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
-		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+		!containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), objectClassUser) ||
+		containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), "computer") {
+		return "", &ldapattr.MappingError{Attribute: attrMember, Kind: ldapattr.ErrInvalidMapping}
 	}
 	name, err := ldapattr.SingleAttribute(entry, schema.AttrSAMAccountName)
 	if err != nil {

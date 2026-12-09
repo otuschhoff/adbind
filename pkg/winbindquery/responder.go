@@ -155,7 +155,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.NativeWinbind
 	if enumeration != nil && request != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
 		command, _ := r.profile.Command(request.Command)
 		switch command {
-		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+		case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
 			// Stock NSS treats every native ERROR as EOF. Close the session
 			// instead so provider/policy failures remain transport failures.
 			return nil, err
@@ -180,12 +180,12 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 		return nil, nil, queryError(identityquery.Unsupported, reason)
 	}
 	allowedFlags := uint32(fromNSS)
-	if command == "INTERFACE_VERSION" {
+	if command == protocol.CmdNameInterfaceVersion {
 		// Stock clients mark their recursive socket-version bootstrap this way;
 		// it grants neither private-pipe access nor internal dispatch.
 		allowedFlags |= 0x800
 	}
-	if request.WBFlags & ^allowedFlags != 0 || request.Flags != 0 && command != "DSGETDCNAME" {
+	if request.WBFlags & ^allowedFlags != 0 || request.Flags != 0 && command != protocol.CmdNameDSGetDCName {
 		return nil, nil, queryError(identityquery.Unsupported, "unsupported public request flags")
 	}
 	return r.dispatch(ctx, command, request, enumeration)
@@ -193,29 +193,29 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 
 func (r *Responder) dispatch(ctx context.Context, command string, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, []byte, error) {
 	switch command {
-	case "WINS_BYNAME", "WINS_BYIP":
+	case protocol.CmdNameWINSByName, protocol.CmdNameWINSByIP:
 		return r.winsQuery(ctx, command, request)
-	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+	case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
 		if len(request.Extra) != 0 || request.Domain != "" {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected enumeration selector or extra data")
 		}
 		return r.enumerate(ctx, command, request, enumeration)
-	case "INTERFACE_VERSION", "INFO", "PING":
+	case protocol.CmdNameInterfaceVersion, protocol.CmdNameInfo, protocol.CmdNamePing:
 		return r.bootstrapReply(command, request.Extra)
-	case "GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS":
+	case protocol.CmdNameGetPWName, protocol.CmdNameGetPWUID, protocol.CmdNameGetPWSID, protocol.CmdNameGetGRName, protocol.CmdNameGetGRGID, protocol.CmdNameGetGroups:
 		if len(request.Extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected lookup extra data")
 		}
-	case "LOOKUPSID", "LOOKUPNAME", "GETUSERSIDS", "GETUSERDOMGROUPS", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO", "GETDCNAME", "DSGETDCNAME":
+	case protocol.CmdNameLookupSID, protocol.CmdNameLookupName, protocol.CmdNameGetUserSIDs, protocol.CmdNameGetUserDomGroups, protocol.CmdNameDomainName, protocol.CmdNameNetBIOSName, protocol.CmdNameDomainInfo, protocol.CmdNameGetDCName, protocol.CmdNameDSGetDCName:
 		if len(request.Extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected SID lookup extra data")
 		}
-		if command == "DSGETDCNAME" {
+		if command == protocol.CmdNameDSGetDCName {
 			if _, err := nativeDCFlags(request); err != nil {
 				return nil, nil, err
 			}
 		}
-	case "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS", "GETSIDALIASES":
+	case protocol.CmdNameSIDsToXIDs, protocol.CmdNameXIDsToSIDs, protocol.CmdNameLookupRIDs, protocol.CmdNameLookupSIDs, protocol.CmdNameGetSIDAliases:
 		if len(request.Extra) > protocol.NativeWinbindMaxExtra {
 			return nil, nil, queryError(identityquery.TooLarge, "SID batch exceeds profile limit")
 		}
@@ -227,19 +227,19 @@ func (r *Responder) dispatch(ctx context.Context, command string, request *proto
 
 func (r *Responder) bootstrapReply(command string, extra []byte) ([]byte, []byte, error) {
 	switch command {
-	case "INTERFACE_VERSION":
+	case protocol.CmdNameInterfaceVersion:
 		if len(extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected version request data")
 		}
 		return nativeVersionReply(r.profile.InterfaceVersion())
-	case "INFO":
+	case protocol.CmdNameInfo:
 		if len(extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected info request data")
 		}
 		data := make([]byte, 1+fstringSize)
 		data[0] = '\\'
 		return data, nil, putString(data[1:], "adbind")
-	case "PING":
+	case protocol.CmdNamePing:
 		if len(extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected ping request data")
 		}
@@ -268,9 +268,9 @@ func (r *Responder) borrowIdentityReply(ctx context.Context, command string, req
 		return service.Atomic(ctx, func(ctx context.Context) error {
 			var err error
 			switch command {
-			case "GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS":
+			case protocol.CmdNameGetPWName, protocol.CmdNameGetPWUID, protocol.CmdNameGetPWSID, protocol.CmdNameGetGRName, protocol.CmdNameGetGRGID, protocol.CmdNameGetGroups:
 				data, extra, err = r.posix(ctx, service, command, request)
-			case "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO", "GETDCNAME", "DSGETDCNAME":
+			case protocol.CmdNameDomainName, protocol.CmdNameNetBIOSName, protocol.CmdNameDomainInfo, protocol.CmdNameGetDCName, protocol.CmdNameDSGetDCName:
 				data, extra, err = r.metadata(ctx, service, command, request)
 			default:
 				data, extra, err = r.sid(ctx, service, command, request)
@@ -314,11 +314,11 @@ func nativeName(ctx context.Context, service *identityquery.Service, domain, acc
 
 func (r *Responder) posix(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
 	switch command {
-	case "GETPWNAM", "GETPWUID", "GETPWSID":
+	case protocol.CmdNameGetPWName, protocol.CmdNameGetPWUID, protocol.CmdNameGetPWSID:
 		return nativePasswdReply(ctx, service, command, request)
-	case "GETGRNAM", "GETGRGID":
+	case protocol.CmdNameGetGRName, protocol.CmdNameGetGRGID:
 		return nativeGroupReply(ctx, service, command, request)
-	case "GETGROUPS":
+	case protocol.CmdNameGetGroups:
 		name, err := requestName(service, request)
 		if err != nil {
 			return nil, nil, err
@@ -346,9 +346,9 @@ func nativePasswdReply(ctx context.Context, service *identityquery.Service, comm
 	var user *ldapattr.UserInfo
 	var err error
 	switch command {
-	case "GETPWUID":
+	case protocol.CmdNameGetPWUID:
 		user, err = service.UserByUID(ctx, binary.LittleEndian.Uint32(request.Data))
-	case "GETPWSID":
+	case protocol.CmdNameGetPWSID:
 		sid, parseErr := protocol.NativeWinbindString(request.Data[:fstringSize])
 		if parseErr != nil {
 			return nil, nil, fmt.Errorf("look up winbind passwd entry: %w", parseErr)
@@ -377,7 +377,7 @@ func nativePasswdReply(ctx context.Context, service *identityquery.Service, comm
 func nativeGroupReply(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
 	var group *ldapattr.GroupInfo
 	var err error
-	if command == "GETGRGID" {
+	if command == protocol.CmdNameGetGRGID {
 		group, err = service.NativeGroupByGID(ctx, binary.LittleEndian.Uint32(request.Data))
 	} else {
 		name, nameErr := requestName(service, request)

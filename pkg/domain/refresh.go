@@ -49,13 +49,13 @@ type refreshSearch func(context.Context, *ldap.SearchRequest) (*ldap.SearchResul
 
 const (
 	refreshSIDAttribute          = schema.AttrObjectSID
-	refreshGroupTypeAttribute    = "groupType"
+	refreshGroupTypeAttribute    = attrGroupType
 	refreshDisplayNameAttribute  = "displayName"
 	refreshHomeAttribute         = "homeDirectory"
 	refreshUnixHomeAttribute     = "unixHomeDirectory"
 	refreshShellAttribute        = "loginShell"
-	refreshMemberAttribute       = "member"
-	refreshPrimaryGroupAttribute = "primaryGroupID"
+	refreshMemberAttribute       = attrMember
+	refreshPrimaryGroupAttribute = attrPrimaryGroupID
 	refreshWhenChangedAttribute  = "whenChanged"
 	refreshChangedUSNAttribute   = "uSNChanged"
 	refreshCreatedUSNAttribute   = "uSNCreated"
@@ -66,7 +66,7 @@ func refreshProjection() []string {
 		dnClassAttribute, "objectCategory", dnVerifyGUIDAttribute, refreshSIDAttribute, dnSAMAttribute,
 		dnVerifyUIDAttribute, dnVerifyGIDAttribute, refreshGroupTypeAttribute, "cn", refreshDisplayNameAttribute,
 		"gecos", refreshHomeAttribute, refreshUnixHomeAttribute, refreshShellAttribute,
-		refreshMemberAttribute, "memberUid", "msSFU30MemberUid", "memberOf",
+		refreshMemberAttribute, "memberUid", "msSFU30MemberUid", attrMemberOf,
 		refreshPrimaryGroupAttribute, schema.AttrUserAccountControl, refreshWhenChangedAttribute,
 		refreshChangedUSNAttribute, refreshCreatedUSNAttribute, "isDeleted", "lastKnownParent",
 	}
@@ -100,7 +100,7 @@ func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.
 }
 
 const (
-	refreshHighestUSN    = "highestCommittedUSN"
+	refreshHighestUSN    = attrHighestCommittedUSN
 	refreshServiceName   = "dsServiceName"
 	refreshInvocationID  = "invocationId"
 	refreshIdentityLimit = 2 // seconds
@@ -500,7 +500,7 @@ func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, se
 }
 
 func isRefreshObject(classes []string) bool {
-	return containsFold(classes, "user") || containsFold(classes, "group")
+	return containsFold(classes, objectClassUser) || containsFold(classes, objectClassGroup)
 }
 
 func (d *Domain) saveRefreshCheckpoint(ctx context.Context, store *persist.Store, key string, checkpoint refreshCheckpoint, full bool) error {

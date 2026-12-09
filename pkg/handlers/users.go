@@ -46,13 +46,13 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 	}
 
 	serialized := encodePasswdRecord(userInfo, 'x')
@@ -96,13 +96,13 @@ func (h *Handler) handleGetPwUID(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 	}
 
 	record := encodePasswdRecord(userInfo, 'x')
@@ -132,7 +132,7 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 		h.logger.Infof("Failed to list users: %v", err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
@@ -147,7 +147,7 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 		ExtraData:     []byte(userList.String()),
 	}
 
@@ -170,12 +170,12 @@ func (h *Handler) handleGetPwEnt(_ *protocol.WinbinddRequest) (*protocol.Winbind
 
 	users, err := h.enumerateUsers()
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, err
 	}
 
 	resp, packErr := packUserEnumeration(users)
 	if packErr != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, packErr
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, packErr
 	}
 	return resp, nil
 }
@@ -222,7 +222,7 @@ func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddRespon
 		extra = append(extra, record[:]...)
 	}
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2, ExtraData: extra}
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: protocol.WinbindResponseStructVersion, ExtraData: extra}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 	return resp, nil
 }
@@ -254,13 +254,13 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 	}
 
 	record := encodePasswdRecord(userInfo, '*')

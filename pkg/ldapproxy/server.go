@@ -223,7 +223,7 @@ func (c *connection) serveRequests() {
 		req, err := message(frame)
 		if err != nil {
 			clear(frame)
-			c.write(result(0, 0x78, 2, "invalid LDAPMessage", disconnectOID))
+			c.write(result(0, berTagExtendedResp, ldapResultProtocol, "invalid LDAPMessage", disconnectOID))
 			return
 		}
 		c.mu.Lock()
@@ -231,7 +231,7 @@ func (c *connection) serveRequests() {
 		c.mu.Unlock()
 		if duplicate {
 			clear(frame)
-			c.write(result(0, 0x78, 2, "duplicate outstanding message ID", disconnectOID))
+			c.write(result(0, berTagExtendedResp, ldapResultProtocol, "duplicate outstanding message ID", disconnectOID))
 			return
 		}
 		keep := c.dispatch(req)
@@ -245,7 +245,7 @@ func (c *connection) serveRequests() {
 func (c *connection) reportFrameError(err error) {
 	var network net.Error
 	if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, net.ErrClosed) && !errors.As(err, &network) {
-		c.write(result(0, 0x78, 2, "malformed or oversized LDAP frame", disconnectOID))
+		c.write(result(0, berTagExtendedResp, ldapResultProtocol, "malformed or oversized LDAP frame", disconnectOID))
 	}
 	if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 		c.logger.Debugf("[LDAP-SVC] bounded frame read failed: %v", err)
@@ -331,23 +331,23 @@ func (c *connection) dispatch(req request) bool {
 	}
 	if req.op.tag != 0x60 && c.bindPending() {
 		if req.op.tag == 0x63 {
-			return c.write(result(req.id, 0x65, 51, "Bind is still pending", ""))
+			return c.write(result(req.id, berTagSearchDone, ldapResultBusy, "Bind is still pending", ""))
 		}
-		return c.write(result(req.id, 0x78, 1, "Bind is still pending", ""))
+		return c.write(result(req.id, berTagExtendedResp, ldapResultOperations, "Bind is still pending", ""))
 	}
 	responseTag := byte(0)
 	switch req.op.tag {
 	case 0x60:
-		responseTag = 0x61
+		responseTag = berTagBindResponse
 		c.clearAuthorization()
 	case 0x63:
-		responseTag = 0x65
+		responseTag = berTagSearchDone
 	case 0x77:
-		responseTag = 0x78
+		responseTag = berTagExtendedResp
 	case 0x66, 0x68, 0x4a, 0x6c, 0x6e:
 		responseTag = req.op.tag + 1
 	default:
-		c.write(result(0, 0x78, 2, "unsupported LDAP operation", disconnectOID))
+		c.write(result(0, berTagExtendedResp, ldapResultProtocol, "unsupported LDAP operation", disconnectOID))
 		return false
 	}
 	if req.controls && (req.op.tag != 0x63 || c.server.backend == nil) {
@@ -372,7 +372,7 @@ func (c *connection) dispatch(req request) bool {
 func (c *connection) abandon(req request) bool {
 	id, err := integer(req.op.data)
 	if err != nil || id == 0 || req.controls {
-		c.write(result(0, 0x78, 2, "invalid Abandon request", disconnectOID))
+		c.write(result(0, berTagExtendedResp, ldapResultProtocol, "invalid Abandon request", disconnectOID))
 		return false
 	}
 	c.mu.Lock()
@@ -398,32 +398,32 @@ func (c *connection) bind(req request) bool {
 	version, rest, err := expected(req.op.data, 2)
 	value, valueErr := integer(version)
 	if err != nil || valueErr != nil || value != 3 {
-		return c.write(result(req.id, 0x61, 2, "only LDAPv3 Bind is supported", ""))
+		return c.write(result(req.id, berTagBindResponse, ldapResultProtocol, "only LDAPv3 Bind is supported", ""))
 	}
 	name, rest, err := expected(rest, 4)
 	if err != nil {
-		return c.write(result(req.id, 0x61, 2, "invalid Bind name", ""))
+		return c.write(result(req.id, berTagBindResponse, ldapResultProtocol, "invalid Bind name", ""))
 	}
 	username, err := text(name, 1024)
 	auth, rest, authErr := take(rest)
 	if err != nil || authErr != nil || len(rest) != 0 {
-		return c.write(result(req.id, 0x61, 2, "invalid Bind request", ""))
+		return c.write(result(req.id, berTagBindResponse, ldapResultProtocol, "invalid Bind request", ""))
 	}
 	if auth.tag != 0x80 {
-		return c.write(result(req.id, 0x61, 7, "inbound SASL authentication is not supported", ""))
+		return c.write(result(req.id, berTagBindResponse, ldapResultAuthMethod, "inbound SASL authentication is not supported", ""))
 	}
 	if len(auth.data) > 65536 {
-		return c.write(result(req.id, 0x61, 11, "password length limit exceeded", ""))
+		return c.write(result(req.id, berTagBindResponse, ldapResultAdminLimit, "password length limit exceeded", ""))
 	}
 	if username == "" && len(auth.data) == 0 {
 		if !c.local || !c.server.trusted {
-			return c.write(result(req.id, 0x61, 48, "anonymous machine-query access is disabled for this connection", ""))
+			return c.write(result(req.id, berTagBindResponse, ldapResultInappAuth, "anonymous machine-query access is disabled for this connection", ""))
 		}
 		c.trusted = true
-		return c.write(result(req.id, 0x61, 0, "", ""))
+		return c.write(result(req.id, berTagBindResponse, ldapResultSuccess, "", ""))
 	}
 	if username == "" || len(auth.data) == 0 {
-		return c.write(result(req.id, 0x61, 49, "unauthenticated password Bind is not permitted", ""))
+		return c.write(result(req.id, berTagBindResponse, ldapResultInvalidCrd, "unauthenticated password Bind is not permitted", ""))
 	}
 	return c.passwordBind(req.id, username, auth.data)
 }
@@ -431,16 +431,16 @@ func (c *connection) bind(req request) bool {
 func (c *connection) extended(req request) bool {
 	name, rest, err := expected(req.op.data, 0x80)
 	if err != nil || len(rest) != 0 || string(name) != StartTLSOID {
-		return c.write(result(req.id, 0x78, 2, "unsupported LDAP extended request", ""))
+		return c.write(result(req.id, berTagExtendedResp, ldapResultProtocol, "unsupported LDAP extended request", ""))
 	}
 	c.mu.Lock()
 	busy := len(c.ops) != 0
 	c.mu.Unlock()
 	if c.secure || busy {
-		return c.write(result(req.id, 0x78, 1, "StartTLS requires plaintext and no outstanding operations", ""))
+		return c.write(result(req.id, berTagExtendedResp, ldapResultOperations, "StartTLS requires plaintext and no outstanding operations", ""))
 	}
 	c.clearAuthorization()
-	if !c.write(result(req.id, 0x78, 0, "", StartTLSOID)) {
+	if !c.write(result(req.id, berTagExtendedResp, ldapResultSuccess, "", StartTLSOID)) {
 		return false
 	}
 	secure := tls.Server(c.raw, c.server.tls.Clone())
@@ -461,7 +461,7 @@ func (c *connection) searchRequest(req request) bool {
 	q, err := decodeSearch(req)
 	if err != nil {
 		code, diagnostic := errorResult(err)
-		return c.write(result(req.id, 0x65, code, diagnostic, ""))
+		return c.write(result(req.id, berTagSearchDone, code, diagnostic, ""))
 	}
 	if q.BaseDN == "" && q.Scope == 0 {
 		return c.rootDSE(req.id, q)
@@ -470,16 +470,16 @@ func (c *connection) searchRequest(req request) bool {
 	user := c.user
 	c.mu.Unlock()
 	if !c.trusted && user == nil {
-		return c.write(result(req.id, 0x65, 50, "no authorized directory-query context", ""))
+		return c.write(result(req.id, berTagSearchDone, ldapResultInsuffAcc, "no authorized directory-query context", ""))
 	}
 	if restrictErr := c.server.restrict(&q); restrictErr != nil {
 		code, diagnostic := errorResult(restrictErr)
-		return c.write(result(req.id, 0x65, code, diagnostic, ""))
+		return c.write(result(req.id, berTagSearchDone, code, diagnostic, ""))
 	}
 	pin, err := c.takePage(&q)
 	if err != nil {
 		code, diagnostic := proxyError(err)
-		return c.write(result(req.id, 0x65, code, diagnostic, ""))
+		return c.write(result(req.id, berTagSearchDone, code, diagnostic, ""))
 	}
 	credit := int64(bufferCredit)
 	if c.server.backend != nil && (!c.server.cacheOptions.enabled || c.server.backend.cache == nil || !cacheEligible(q)) {
@@ -492,7 +492,7 @@ func (c *connection) searchRequest(req request) bool {
 		if pin != nil {
 			pin.result.close()
 		}
-		return c.write(result(req.id, 0x65, 51, "LDAP request admission limit exceeded", ""))
+		return c.write(result(req.id, berTagSearchDone, ldapResultBusy, "LDAP request admission limit exceeded", ""))
 	}
 	timeout := min(c.work.Limits.RequestTimeout, time.Duration(q.Time)*time.Second)
 	ctx, cancel := context.WithTimeout(c.work.Context, timeout)
@@ -589,7 +589,7 @@ func (c *connection) completeSearch(ctx context.Context, id int32, op *operation
 		code, diagnostic = 3, "directory request deadline exceeded"
 	}
 	if code != 0 || read == nil {
-		c.writeLocked(result(id, 0x65, code, diagnostic, ""))
+		c.writeLocked(result(id, berTagSearchDone, code, diagnostic, ""))
 		return
 	}
 	packet, pinned := c.encodeSearchPageLocked(id, q, read, outcome.total)
@@ -603,7 +603,7 @@ func (c *connection) encodeSearchPageLocked(id int32, q Query, read *readResult,
 	cookie, err := c.pinPageLocked(q, read, total)
 	if err != nil {
 		code, diagnostic := proxyError(err)
-		c.writeLocked(result(id, 0x65, code, diagnostic, ""))
+		c.writeLocked(result(id, berTagSearchDone, code, diagnostic, ""))
 		return nil, false
 	}
 	packet, err := searchResult(id, read.result, cookie)
@@ -616,7 +616,7 @@ func (c *connection) encodeSearchPageLocked(id int32, q Query, read *readResult,
 			c.work.Release(pageCredit)
 		}
 		code, diagnostic := proxyError(err)
-		c.writeLocked(result(id, 0x65, code, diagnostic, ""))
+		c.writeLocked(result(id, berTagSearchDone, code, diagnostic, ""))
 		return nil, false
 	}
 	return packet, len(cookie) != 0
@@ -624,11 +624,11 @@ func (c *connection) encodeSearchPageLocked(id int32, q Query, read *readResult,
 
 func (c *connection) rootDSE(id int32, q Query) bool {
 	if q.Page != nil {
-		return c.write(result(id, 0x65, 12, "rootDSE does not support paging", ""))
+		return c.write(result(id, berTagSearchDone, ldapResultCritExt, "rootDSE does not support paging", ""))
 	}
 	filter, rest, err := take(q.Filter)
 	if err != nil || len(rest) != 0 || filter.tag != 0x87 || !strings.EqualFold(string(filter.data), "objectClass") {
-		return c.write(result(id, 0x65, 53, "rootDSE supports the objectClass presence filter only", ""))
+		return c.write(result(id, berTagSearchDone, ldapResultUnwilling, "rootDSE supports the objectClass presence filter only", ""))
 	}
 	attrs := map[string][]string{"objectclass": {"top"}, "supportedldapversion": {"3"}}
 	if c.server.backend != nil {
@@ -647,9 +647,9 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchResultEntry")
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "objectName"))
 	op.AppendChild(rootDSEAttributes(names, attrs, q.TypesOnly))
-	packet := append(envelope(id, op).Bytes(), result(id, 0x65, 0, "", "")...)
+	packet := append(envelope(id, op).Bytes(), result(id, berTagSearchDone, ldapResultSuccess, "", "")...)
 	if len(packet) > MaxFrame {
-		return c.write(result(id, 0x65, 11, "rootDSE response size limit exceeded", ""))
+		return c.write(result(id, berTagSearchDone, ldapResultAdminLimit, "rootDSE response size limit exceeded", ""))
 	}
 	return c.write(packet)
 }

@@ -181,7 +181,7 @@ func (r *reportOutput) run(ctx context.Context, path string, filter rangeFilter[
 	}
 
 	if len(args) > 0 {
-		r.printInvocation("wbinfo", args)
+		r.printInvocation(agentWBInfo, args)
 	}
 	if r.err != nil {
 		return r.err
@@ -223,18 +223,18 @@ func (r *reportOutput) run(ctx context.Context, path string, filter rangeFilter[
 
 func (r *reportOutput) printShowPacket(meta traceMetadata, pkt showPacket, commonIDs *uidGidInfo) {
 	var opText string
-	if pkt.op == "write" {
+	if pkt.op == dirWrite {
 		opText = color.New(color.Bold, color.Underline).Sprint("TX") + " " + color.New(color.FgGreen).Sprint("(write)")
 	} else {
 		opText = color.New(color.Bold, color.Underline).Sprint("RX") + " " + color.New(color.FgBlue).Sprint("(read)")
 	}
 	r.printf("\npacket %d: %s fd=3 len=%d line=%d\n", pkt.number, opText, len(pkt.data), pkt.line)
 	switch pkt.op {
-	case "write":
+	case dirWrite:
 		if err := r.decodeRequest(meta, pkt.data, commonIDs); err != nil {
 			r.printf("  decode error: %v\n", err)
 		}
-	case "read":
+	case dirRead:
 		if err := r.decodeResponse(meta, pkt.data, pkt.cmd, pkt.cmdName); err != nil {
 			r.printf("  decode error: %v\n", err)
 		}
@@ -349,7 +349,7 @@ func isValidWinbindResponse(data []byte) bool {
 func collectCommonUIDGID(meta traceMetadata, packets []stracePacket) *uidGidInfo {
 	var common *uidGidInfo
 	for i := 0; i < len(packets); i++ {
-		if packets[i].op != "write" {
+		if packets[i].op != dirWrite {
 			continue
 		}
 		req, consumedUntil := readIdentityRequest(meta, packets, i)

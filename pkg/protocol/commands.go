@@ -15,93 +15,157 @@ type CommandInfo struct {
 	Limitation string
 }
 
+// Canonical winbindd command names shared across protocol tables and responders.
+const (
+	CmdNameInterfaceVersion = "INTERFACE_VERSION"
+	CmdNameGetPWName        = "GETPWNAM"
+	CmdNameGetPWUID         = "GETPWUID"
+	CmdNameGetPWSID         = "GETPWSID"
+	CmdNameGetGRName        = "GETGRNAM"
+	CmdNameGetGRGID         = "GETGRGID"
+	CmdNameGetGroups        = "GETGROUPS"
+	CmdNameSetPWEnt         = "SETPWENT"
+	CmdNameEndPWEnt         = "ENDPWENT"
+	CmdNameGetPWEnt         = "GETPWENT"
+	CmdNameSetGREnt         = "SETGRENT"
+	CmdNameEndGREnt         = "ENDGRENT"
+	CmdNameGetGREnt         = "GETGRENT"
+	CmdNamePAMAuth          = "PAM_AUTH"
+	CmdNameListUsers        = "LIST_USERS"
+	CmdNameListGroups       = "LIST_GROUPS"
+	CmdNameListTrustDom     = "LIST_TRUSTDOM"
+	CmdNameLookupSID        = "LOOKUPSID"
+	CmdNameLookupName       = "LOOKUPNAME"
+	CmdNameLookupRIDs       = "LOOKUPRIDS"
+	CmdNameLookupSIDs       = "LOOKUPSIDS"
+	CmdNameSIDsToXIDs       = "SIDS_TO_XIDS"
+	CmdNameXIDsToSIDs       = "XIDS_TO_SIDS"
+	CmdNameAllocateUID      = "ALLOCATE_UID"
+	CmdNamePingDC           = "PING_DC"
+	CmdNamePing             = "PING"
+	CmdNameInfo             = "INFO"
+	CmdNameDomainName       = "DOMAIN_NAME"
+	CmdNameDomainInfo       = "DOMAIN_INFO"
+	CmdNameGetDCName        = "GETDCNAME"
+	CmdNameDSGetDCName      = "DSGETDCNAME"
+	CmdNameWINSByIP         = "WINS_BYIP"
+	CmdNameWINSByName       = "WINS_BYNAME"
+	CmdNameGetGRLst         = "GETGRLST"
+	CmdNameNetBIOSName      = "NETBIOS_NAME"
+	CmdNameGetUserSIDs      = "GETUSERSIDS"
+	CmdNameGetUserDomGroups = "GETUSERDOMGROUPS"
+	CmdNameGetSIDAliases    = "GETSIDALIASES"
+	CmdNameSIDToUID         = "SID_TO_UID"
+	CmdNameSIDToGID         = "SID_TO_GID"
+	CmdNameUIDToSID         = "UID_TO_SID"
+	CmdNameGIDToSID         = "GID_TO_SID"
+	CmdNameMachineMetadata  = "MACHINE_METADATA"
+)
+
+const (
+	nativeLayout32Size         = 2128
+	nativeLayout32DataOffset   = 312
+	nativeLayout32ExtraOffset  = 2120
+	nativeLayout64Size         = 2136
+	nativeLayout64DataOffset   = 320
+	nativeLayout64ExtraOffset  = 2128
+	legacyFixedRequestLength   = 2096
+	winbindStatLookupRIDs      = 23
+	winbindStatPingDC          = 31
+	winbindStatPing            = 32
+	winbindStatGetSIDAliases   = 46
+	native31ShowSequence       = 39
+	native31InitConnection     = 48
+	native31CommandCount       = 59
+	native32DeletedCommands    = 1
+	native33DeletedCommands    = 2
+	legacyCmdGetUserBySIDAlias = 3
+	legacyCmdGetUserSIDsAlias  = 44
+	legacyCmdGetUserDomAlias   = 45
+	legacyCmdGetSIDAliasAlt    = 47
+)
+
 // NativeRequestLayout returns the byte offsets of command data and the
 // extra-data length field, followed by whether the native fixed request size
 // was recognized.
 func NativeRequestLayout(size uint32) (int, int, bool) {
 	switch size {
-	case 2128:
-		return 312, 2120, true
-	case 2136:
-		return 320, 2128, true
+	case nativeLayout32Size:
+		return nativeLayout32DataOffset, nativeLayout32ExtraOffset, true
+	case nativeLayout64Size:
+		return nativeLayout64DataOffset, nativeLayout64ExtraOffset, true
 	default:
 		return 0, 0, false
 	}
 }
 
-const (
-	native31ShowSequence   = 39
-	native31InitConnection = 48
-	native31CommandCount   = 59
-)
-
 func commandStat(name string) (uint32, bool) {
 	switch name {
-	case "INTERFACE_VERSION":
+	case CmdNameInterfaceVersion:
 		return WinbindCmdInterfaceVersion, true
-	case "GETPWNAM":
+	case CmdNameGetPWName:
 		return WinbindCmdGetUserByName, true
-	case "GETPWUID":
+	case CmdNameGetPWUID:
 		return WinbindCmdGetUserByUID, true
-	case "GETPWSID":
+	case CmdNameGetPWSID:
 		return WinbindCmdGetUserBySID, true
-	case "GETGRNAM":
+	case CmdNameGetGRName:
 		return WinbindCmdGetGroupByName, true
-	case "GETGRGID":
+	case CmdNameGetGRGID:
 		return WinbindCmdGetGroupByGID, true
-	case "GETGROUPS":
+	case CmdNameGetGroups:
 		return WinbindCmdGetGroups, true
-	case "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
+	case CmdNameSetPWEnt, CmdNameEndPWEnt, CmdNameSetGREnt, CmdNameEndGREnt:
 		return WinbindCmdSetGroupEntries, true
-	case "GETPWENT":
+	case CmdNameGetPWEnt:
 		return WinbindCmdGetUserEntry, true
-	case "GETGRENT":
+	case CmdNameGetGREnt:
 		return WinbindCmdGetGroupEntry, true
-	case "PAM_AUTH":
+	case CmdNamePAMAuth:
 		return WinbindCmdPAMAuth, true
-	case "LIST_USERS":
+	case CmdNameListUsers:
 		return WinbindCmdListUsers, true
-	case "LIST_GROUPS":
+	case CmdNameListGroups:
 		return WinbindCmdListGroups, true
-	case "LIST_TRUSTDOM":
+	case CmdNameListTrustDom:
 		return WinbindCmdListTrustedDomains, true
-	case "LOOKUPSID":
+	case CmdNameLookupSID:
 		return WinbindCmdLookupSID, true
-	case "LOOKUPNAME":
+	case CmdNameLookupName:
 		return WinbindCmdLookupName, true
-	case "LOOKUPRIDS":
-		return 23, true
-	case "XIDS_TO_SIDS":
+	case CmdNameLookupRIDs:
+		return winbindStatLookupRIDs, true
+	case CmdNameXIDsToSIDs:
 		return WinbindCmdUnixIDsToSIDs, true
-	case "PING_DC":
-		return 31, true
-	case "PING":
-		return 32, true
-	case "INFO":
+	case CmdNamePingDC:
+		return winbindStatPingDC, true
+	case CmdNamePing:
+		return winbindStatPing, true
+	case CmdNameInfo:
 		return WinbindCmdInfo, true
-	case "DOMAIN_NAME":
+	case CmdNameDomainName:
 		return WinbindCmdDomainName, true
-	case "DOMAIN_INFO":
+	case CmdNameDomainInfo:
 		return WinbindCmdDomainInfo, true
-	case "GETDCNAME":
+	case CmdNameGetDCName:
 		return WinbindCmdGetDCName, true
-	case "DSGETDCNAME":
+	case CmdNameDSGetDCName:
 		return WinbindCmdDSGetDCName, true
-	case "NETBIOS_NAME":
+	case CmdNameNetBIOSName:
 		return WinbindCmdNetBIOSName, true
-	case "GETUSERSIDS", "GETUSERDOMGROUPS":
+	case CmdNameGetUserSIDs, CmdNameGetUserDomGroups:
 		return WinbindCmdGetUserSIDs, true
-	case "GETSIDALIASES":
-		return 46, true
-	case "SID_TO_UID":
+	case CmdNameGetSIDAliases:
+		return winbindStatGetSIDAliases, true
+	case CmdNameSIDToUID:
 		return WinbindCmdSIDToUID, true
-	case "SID_TO_GID":
+	case CmdNameSIDToGID:
 		return WinbindCmdSIDToGID, true
-	case "UID_TO_SID":
+	case CmdNameUIDToSID:
 		return WinbindCmdUIDToSID, true
-	case "GID_TO_SID":
+	case CmdNameGIDToSID:
 		return WinbindCmdGIDToSID, true
-	case "MACHINE_METADATA":
+	case CmdNameMachineMetadata:
 		return WinbindCmdCheckMachineAccount, true
 	default:
 		return 0, false
@@ -112,11 +176,11 @@ func commandInfo(raw uint32, name string) CommandInfo {
 	stats, supported := commandStat(name)
 	info := CommandInfo{Wire: raw, Name: name, Stats: stats, Supported: supported}
 	switch name {
-	case "GETPWENT", "GETGRENT", "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
+	case CmdNameGetPWEnt, CmdNameGetGREnt, CmdNameSetPWEnt, CmdNameEndPWEnt, CmdNameSetGREnt, CmdNameEndGREnt:
 		info.Limitation = "stateless batch snapshot; no connection-scoped enumeration cursor"
-	case "PING_DC":
+	case CmdNamePingDC:
 		info.Limitation = "selected DC metadata, not a NETLOGON ping"
-	case "MACHINE_METADATA":
+	case CmdNameMachineMetadata:
 		info.Limitation = "domain/computer SID resolution, not machine password verification"
 	default:
 		if !supported {
@@ -151,12 +215,12 @@ func NativeCommand(version int, raw uint32) (CommandInfo, bool) {
 
 func nativeCommandCount(version int) uint32 {
 	switch version {
-	case 31:
+	case ProtocolVersion31:
 		return native31CommandCount
-	case 32:
-		return native31CommandCount - 1
-	case 33:
-		return native31CommandCount - 2
+	case ProtocolVersion32:
+		return native31CommandCount - native32DeletedCommands
+	case ProtocolVersion33:
+		return native31CommandCount - native33DeletedCommands
 	default:
 		return 0
 	}
@@ -164,134 +228,77 @@ func nativeCommandCount(version int) uint32 {
 
 func nativeCommandName(version int, raw uint32) string {
 	// Undo the deletions in version-31 order before looking up the name.
-	if version >= 33 && raw >= native31ShowSequence {
+	if version >= ProtocolVersion33 && raw >= native31ShowSequence {
 		raw++
 	}
-	if version >= 32 && raw >= native31InitConnection {
+	if version >= ProtocolVersion32 && raw >= native31InitConnection {
 		raw++
 	}
-	switch raw {
-	case 0:
-		return "INTERFACE_VERSION"
-	case 1:
-		return "GETPWNAM"
-	case 2:
-		return "GETPWUID"
-	case 3:
-		return "GETPWSID"
-	case 4:
-		return "GETGRNAM"
-	case 5:
-		return "GETGRGID"
-	case 6:
-		return "GETGROUPS"
-	case 7:
-		return "SETPWENT"
-	case 8:
-		return "ENDPWENT"
-	case 9:
-		return "GETPWENT"
-	case 10:
-		return "SETGRENT"
-	case 11:
-		return "ENDGRENT"
-	case 12:
-		return "GETGRENT"
-	case 13:
-		return "PAM_AUTH"
-	case 14:
-		return "PAM_AUTH_CRAP"
-	case 15:
-		return "PAM_CHAUTHTOK"
-	case 16:
-		return "PAM_LOGOFF"
-	case 17:
-		return "PAM_CHNG_PSWD_AUTH_CRAP"
-	case 18:
-		return "LIST_USERS"
-	case 19:
-		return "LIST_GROUPS"
-	case 20:
-		return "LIST_TRUSTDOM"
-	case 21:
-		return "LOOKUPSID"
-	case 22:
-		return "LOOKUPNAME"
-	case 23:
-		return "LOOKUPRIDS"
-	case 24:
-		return "LOOKUPSIDS"
-	case 25:
-		return "SIDS_TO_XIDS"
-	case 26:
-		return "XIDS_TO_SIDS"
-	case 27:
-		return "ALLOCATE_UID"
-	case 28:
-		return "ALLOCATE_GID"
-	case 29:
-		return "CHECK_MACHACC"
-	case 30:
-		return "CHANGE_MACHACC"
-	case 31:
-		return "PING_DC"
-	case 32:
-		return "PING"
-	case 33:
-		return "INFO"
-	case 34:
-		return "DOMAIN_NAME"
-	case 35:
-		return "DOMAIN_INFO"
-	case 36:
-		return "GETDCNAME"
-	case 37:
-		return "DSGETDCNAME"
-	case 38:
-		return "DC_INFO"
-	case native31ShowSequence:
-		return "SHOW_SEQUENCE"
-	case 40:
-		return "WINS_BYIP"
-	case 41:
-		return "WINS_BYNAME"
-	case 42:
-		return "GETGRLST"
-	case 43:
-		return "NETBIOS_NAME"
-	case 44:
-		return "PRIV_PIPE_DIR"
-	case 45:
-		return "GETUSERSIDS"
-	case 46:
-		return "GETUSERDOMGROUPS"
-	case 47:
-		return "GETSIDALIASES"
-	case native31InitConnection:
-		return "INIT_CONNECTION"
-	case 49:
-		return "DUAL_SID2UID"
-	case 50:
-		return "DUAL_SID2GID"
-	case 51:
-		return "DUAL_SIDS2XIDS"
-	case 52:
-		return "DUAL_UID2SID"
-	case 53:
-		return "DUAL_GID2SID"
-	case 54:
-		return "DUAL_USERINFO"
-	case 55:
-		return "DUAL_GETSIDALIASES"
-	case 56:
-		return "DUAL_NDRCMD"
-	case 57:
-		return "CCACHE_NTLMAUTH"
-	case 58:
-		return "CCACHE_SAVE"
-	default:
+	names := [native31CommandCount]string{
+		CmdNameInterfaceVersion,
+		CmdNameGetPWName,
+		CmdNameGetPWUID,
+		CmdNameGetPWSID,
+		CmdNameGetGRName,
+		CmdNameGetGRGID,
+		CmdNameGetGroups,
+		CmdNameSetPWEnt,
+		CmdNameEndPWEnt,
+		CmdNameGetPWEnt,
+		CmdNameSetGREnt,
+		CmdNameEndGREnt,
+		CmdNameGetGREnt,
+		CmdNamePAMAuth,
+		"PAM_AUTH_CRAP",
+		"PAM_CHAUTHTOK",
+		"PAM_LOGOFF",
+		"PAM_CHNG_PSWD_AUTH_CRAP",
+		CmdNameListUsers,
+		CmdNameListGroups,
+		CmdNameListTrustDom,
+		CmdNameLookupSID,
+		CmdNameLookupName,
+		CmdNameLookupRIDs,
+		CmdNameLookupSIDs,
+		CmdNameSIDsToXIDs,
+		CmdNameXIDsToSIDs,
+		CmdNameAllocateUID,
+		"ALLOCATE_GID",
+		"CHECK_MACHACC",
+		"CHANGE_MACHACC",
+		CmdNamePingDC,
+		CmdNamePing,
+		CmdNameInfo,
+		CmdNameDomainName,
+		CmdNameDomainInfo,
+		CmdNameGetDCName,
+		CmdNameDSGetDCName,
+		"DC_INFO",
+		"SHOW_SEQUENCE",
+		CmdNameWINSByIP,
+		CmdNameWINSByName,
+		CmdNameGetGRLst,
+		CmdNameNetBIOSName,
+		"PRIV_PIPE_DIR",
+		CmdNameGetUserSIDs,
+		CmdNameGetUserDomGroups,
+		CmdNameGetSIDAliases,
+		"INIT_CONNECTION",
+		"DUAL_SID2UID",
+		"DUAL_SID2GID",
+		"DUAL_SIDS2XIDS",
+		"DUAL_UID2SID",
+		"DUAL_GID2SID",
+		"DUAL_USERINFO",
+		"DUAL_GETSIDALIASES",
+		"DUAL_NDRCMD",
+		"CCACHE_NTLMAUTH",
+		"CCACHE_SAVE",
+	}
+	if int(raw) >= len(names) {
 		return ""
 	}
+	return names[raw]
 }
 
 // ResolveCommand interprets the command using the interface version and fixed
@@ -304,22 +311,57 @@ func ResolveCommand(version int, request *WinbinddRequest) (CommandInfo, error) 
 	if version == 0 {
 		version = int(DefaultProtocolVersion)
 	}
-	if version != 31 && version != 32 && version != 33 {
+	if version != ProtocolVersion31 && version != ProtocolVersion32 && version != ProtocolVersion33 {
 		return CommandInfo{}, fmt.Errorf("unsupported protocol version %d", version)
 	}
 	_, _, native := NativeRequestLayout(request.Length)
-	if version == 31 || request.Length == 2096 || native {
+	if version == ProtocolVersion31 || request.Length == legacyFixedRequestLength || native {
 		if info, found := NativeCommand(version, request.Cmd); found {
 			return info, nil
 		}
 		return CommandInfo{}, fmt.Errorf("unknown native command %d", request.Cmd)
 	}
 	legacy := map[uint32]string{
-		0: "PING", 1: "GETPWNAM", 2: "GETPWUID", 3: "GETPWSID", 4: "GETGRNAM", 5: "GETGRGID", 6: "GETGROUPS", 7: "SETGRENT",
-		8: "PAM_AUTH", 10: "GETUSERSIDS", 12: "LOOKUPSID", 13: "LOOKUPNAME", 14: "SID_TO_UID", 15: "SID_TO_GID", 16: "UID_TO_SID", 17: "GID_TO_SID",
-		18: "LIST_USERS", 19: "LIST_GROUPS", 20: "LIST_TRUSTDOM", 21: "LOOKUPSID", 22: "LOOKUPNAME", 23: "MACHINE_METADATA", 25: "PING", 26: "XIDS_TO_SIDS",
-		27: "INTERFACE_VERSION", 31: "PING_DC", 32: "PING", 33: "INFO", 34: "DOMAIN_NAME", 35: "DOMAIN_INFO", 36: "GETPWENT", 37: "DSGETDCNAME", 38: "GETDCNAME",
-		42: "NETBIOS_NAME", 43: "ALLOCATE_UID", 44: "GETUSERSIDS", 45: "GETUSERDOMGROUPS", 46: "GETSIDALIASES", 47: "GETSIDALIASES", 49: "GETPWSID",
+		WinbindCmdNull:                  CmdNamePing,
+		WinbindCmdGetUserByName:         CmdNameGetPWName,
+		WinbindCmdGetUserByUID:          CmdNameGetPWUID,
+		legacyCmdGetUserBySIDAlias:      CmdNameGetPWSID,
+		WinbindCmdGetGroupByName:        CmdNameGetGRName,
+		WinbindCmdGetGroupByGID:         CmdNameGetGRGID,
+		WinbindCmdGetGroups:             CmdNameGetGroups,
+		WinbindCmdSetGroupEntries:       CmdNameSetGREnt,
+		WinbindCmdPAMAuth:               CmdNamePAMAuth,
+		WinbindCmdGetUserSIDs:           CmdNameGetUserSIDs,
+		WinbindCmdLookupSID:             CmdNameLookupSID,
+		WinbindCmdLookupName:            CmdNameLookupName,
+		WinbindCmdSIDToUID:              CmdNameSIDToUID,
+		WinbindCmdSIDToGID:              CmdNameSIDToGID,
+		WinbindCmdUIDToSID:              CmdNameUIDToSID,
+		WinbindCmdGIDToSID:              CmdNameGIDToSID,
+		WinbindCmdListUsers:             CmdNameListUsers,
+		WinbindCmdListGroups:            CmdNameListGroups,
+		WinbindCmdListTrustedDomains:    CmdNameListTrustDom,
+		21:                              CmdNameLookupSID,
+		22:                              CmdNameLookupName,
+		WinbindCmdCheckMachineAccount:   CmdNameMachineMetadata,
+		WinbindCmdPing:                  CmdNamePing,
+		WinbindCmdUnixIDsToSIDs:         CmdNameXIDsToSIDs,
+		WinbindCmdInterfaceVersion:      CmdNameInterfaceVersion,
+		WinbindCmdGetGroupEntry:         CmdNamePingDC,
+		WinbindCmdInterfaceVersionQuery: CmdNamePing,
+		WinbindCmdInfo:                  CmdNameInfo,
+		WinbindCmdDomainName:            CmdNameDomainName,
+		WinbindCmdDomainInfo:            CmdNameDomainInfo,
+		WinbindCmdGetUserEntry:          CmdNameGetPWEnt,
+		WinbindCmdDSGetDCName:           CmdNameDSGetDCName,
+		WinbindCmdGetDCName:             CmdNameGetDCName,
+		WinbindCmdNetBIOSName:           CmdNameNetBIOSName,
+		WinbindCmdAllocateUID:           CmdNameAllocateUID,
+		legacyCmdGetUserSIDsAlias:       CmdNameGetUserSIDs,
+		legacyCmdGetUserDomAlias:        CmdNameGetUserDomGroups,
+		winbindStatGetSIDAliases:        CmdNameGetSIDAliases,
+		legacyCmdGetSIDAliasAlt:         CmdNameGetSIDAliases,
+		WinbindCmdGetUserBySID:          CmdNameGetPWSID,
 	}
 	name, found := legacy[request.Cmd]
 	if !found {
@@ -327,14 +369,14 @@ func ResolveCommand(version int, request *WinbinddRequest) (CommandInfo, error) 
 	}
 	info := commandInfo(request.Cmd, name)
 	info.Stats = request.Cmd
-	if request.Cmd == 3 {
+	if request.Cmd == legacyCmdGetUserBySIDAlias {
 		info.Stats = WinbindCmdGetUserBySID
 	}
-	if request.Cmd == 44 || request.Cmd == 45 {
+	if request.Cmd == legacyCmdGetUserSIDsAlias || request.Cmd == legacyCmdGetUserDomAlias {
 		info.Stats = WinbindCmdGetUserSIDs
 	}
-	if request.Cmd == 47 {
-		info.Stats = 46
+	if request.Cmd == legacyCmdGetSIDAliasAlt {
+		info.Stats = winbindStatGetSIDAliases
 	}
 	return info, nil
 }

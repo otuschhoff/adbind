@@ -16,6 +16,34 @@ const (
 	// StartTLSOID identifies the LDAP StartTLS extended request and response.
 	StartTLSOID   = "1.3.6.1.4.1.1466.20037"
 	disconnectOID = "1.3.6.1.4.1.1466.20036"
+
+	berMinHeaderBytes    = 2
+	berMaxHeaderBytes    = 6
+	berLengthMask        = 127
+	berLongLengthBit     = 128
+	berMaxLengthWidth    = 4
+	berOctetBits         = 8
+	berTagInteger        = 0x02
+	berTagSequence       = 0x30
+	berTagBindResponse   = 0x61
+	berTagSearchDone     = 0x65
+	berTagExtendedResp   = 0x78
+	ldapResultSuccess    = 0
+	ldapResultOperations = 1
+	ldapResultProtocol   = 2
+	ldapResultAuthMethod = 7
+	ldapResultAdminLimit = 11
+	ldapResultCritExt    = 12
+	ldapResultInappAuth  = 48
+	ldapResultInvalidCrd = 49
+	ldapResultInsuffAcc  = 50
+	ldapResultBusy       = 51
+	ldapResultUnavail    = 52
+	ldapResultUnwilling  = 53
+
+	authModeSingleDC         = "single_dc"
+	attrKeyLockoutTime       = "lockouttime"
+	attrKeyDistinguishedName = "distinguishedname"
 )
 
 type element struct {
@@ -25,18 +53,18 @@ type element struct {
 }
 
 func take(input []byte) (element, []byte, error) {
-	if len(input) < 2 || input[0]&31 == 31 {
+	if len(input) < berMinHeaderBytes || input[0]&31 == 31 {
 		return element{}, nil, errors.New("invalid bounded LDAP BER tag")
 	}
-	header, size := 2, int64(input[1])
-	if input[1]&128 != 0 {
-		width := int(input[1] & 127)
-		if width == 0 || width > 4 || len(input) < 2+width {
+	header, size := berMinHeaderBytes, int64(input[1])
+	if input[1]&berLongLengthBit != 0 {
+		width := int(input[1] & berLengthMask)
+		if width == 0 || width > berMaxLengthWidth || len(input) < berMinHeaderBytes+width {
 			return element{}, nil, errors.New("invalid bounded LDAP BER length")
 		}
-		header, size = 2+width, 0
-		for _, octet := range input[2:header] {
-			size = size<<8 | int64(octet)
+		header, size = berMinHeaderBytes+width, 0
+		for _, octet := range input[berMinHeaderBytes:header] {
+			size = size<<berOctetBits | int64(octet)
 		}
 	}
 	if size > MaxFrame || size > int64(len(input)-header) {
@@ -55,12 +83,12 @@ func expected(input []byte, tag byte) ([]byte, []byte, error) {
 }
 
 func integer(data []byte) (int32, error) {
-	if len(data) == 0 || len(data) > 4 || data[0]&128 != 0 {
+	if len(data) == 0 || len(data) > berMaxLengthWidth || data[0]&berLongLengthBit != 0 {
 		return 0, errors.New("invalid nonnegative LDAP integer")
 	}
 	var value uint32
 	for _, octet := range data {
-		value = value<<8 | uint32(octet)
+		value = value<<berOctetBits | uint32(octet)
 	}
 	if value > 0x7fffffff {
 		return 0, errors.New("LDAP integer exceeds protocol range")
@@ -69,26 +97,26 @@ func integer(data []byte) (int32, error) {
 }
 
 func readFrame(reader io.Reader) ([]byte, error) {
-	header := make([]byte, 2, 6)
+	header := make([]byte, berMinHeaderBytes, berMaxHeaderBytes)
 	if _, err := io.ReadFull(reader, header); err != nil {
 		return nil, fmt.Errorf("read LDAP frame header: %w", err)
 	}
-	if header[0] != 0x30 {
+	if header[0] != berTagSequence {
 		return nil, errors.New("LDAP frame must be a sequence")
 	}
 	size := int64(header[1])
-	if header[1]&128 != 0 {
-		width := int(header[1] & 127)
-		if width == 0 || width > 4 {
+	if header[1]&berLongLengthBit != 0 {
+		width := int(header[1] & berLengthMask)
+		if width == 0 || width > berMaxLengthWidth {
 			return nil, errors.New("invalid LDAP frame length")
 		}
 		header = append(header, make([]byte, width)...)
-		if _, err := io.ReadFull(reader, header[2:]); err != nil {
+		if _, err := io.ReadFull(reader, header[berMinHeaderBytes:]); err != nil {
 			return nil, fmt.Errorf("read LDAP frame length: %w", err)
 		}
 		size = 0
-		for _, octet := range header[2:] {
-			size = size<<8 | int64(octet)
+		for _, octet := range header[berMinHeaderBytes:] {
+			size = size<<berOctetBits | int64(octet)
 		}
 	}
 	if size == 0 || size > int64(MaxFrame-len(header)) {
@@ -111,11 +139,11 @@ type request struct {
 }
 
 func message(frame []byte) (request, error) {
-	body, rest, err := expected(frame, 0x30)
+	body, rest, err := expected(frame, berTagSequence)
 	if err != nil || len(rest) != 0 {
 		return request{}, errors.New("invalid LDAPMessage")
 	}
-	id, body, err := expected(body, 2)
+	id, body, err := expected(body, berTagInteger)
 	value, valueErr := integer(id)
 	if err != nil || valueErr != nil || value == 0 {
 		return request{}, errors.New("LDAP request message ID must be 1-2147483647")

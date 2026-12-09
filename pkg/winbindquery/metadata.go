@@ -12,10 +12,10 @@ import (
 
 func (r *Responder) metadata(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
 	switch command {
-	case "DOMAIN_NAME", "NETBIOS_NAME":
+	case protocol.CmdNameDomainName, protocol.CmdNameNetBIOSName:
 		var name string
 		var err error
-		if command == "DOMAIN_NAME" {
+		if command == protocol.CmdNameDomainName {
 			name, err = service.NetbiosName(ctx, request.Domain)
 		} else {
 			name, err = service.ComputerName(ctx, request.Domain)
@@ -25,20 +25,20 @@ func (r *Responder) metadata(ctx context.Context, service *identityquery.Service
 		}
 		data := make([]byte, fstringSize)
 		return data, nil, putString(data, name)
-	case "DOMAIN_INFO":
+	case protocol.CmdNameDomainInfo:
 		info, err := service.DomainDetails(ctx, request.Domain)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read winbind domain properties: %w", err)
 		}
 		return nativeDomainInfoReply(info)
-	case "GETDCNAME":
+	case protocol.CmdNameGetDCName:
 		info, err := service.Controller(ctx, request.Domain)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read winbind domain controller: %w", err)
 		}
 		data := make([]byte, fstringSize)
 		return data, nil, putString(data, info.Hostname)
-	case "DSGETDCNAME":
+	case protocol.CmdNameDSGetDCName:
 		return nativeController(ctx, service, request)
 	}
 	return nil, nil, queryError(identityquery.Unsupported, "unsupported native metadata query")

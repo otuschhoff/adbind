@@ -62,7 +62,7 @@ func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, 
 	if !ad {
 		return nil, nil, identityquery.DomainProperties{}, errors.New("rootDSE does not advertise Active Directory capability")
 	}
-	entry, err := queryMetadataEntry(client, base, []string{"objectClass", "nTMixedDomain", schema.AttrObjectGUID})
+	entry, err := queryMetadataEntry(client, base, []string{attrObjectClass, "nTMixedDomain", schema.AttrObjectGUID})
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, err
 	}
@@ -70,7 +70,7 @@ func readQueryDomain(client *ldapclient.ADClient, dnsName string) (*ldap.Entry, 
 	if err != nil {
 		return nil, nil, identityquery.DomainProperties{}, fmt.Errorf("read domain mode: %w", err)
 	}
-	if !containsFold(entry.GetAttributeValues("objectClass"), "domainDNS") || mixed != "0" && mixed != "1" {
+	if !containsFold(entry.GetAttributeValues(attrObjectClass), "domainDNS") || mixed != "0" && mixed != "1" {
 		return nil, nil, identityquery.DomainProperties{}, errors.New("domain object has invalid class or native-mode fact")
 	}
 	return root, entry, identityquery.DomainProperties{ActiveDirectory: true, NativeMode: mixed == "0"}, nil

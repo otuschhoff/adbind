@@ -29,7 +29,7 @@ type LivePlanResult struct {
 }
 
 func hostPublisherPaths() publisherPaths {
-	return publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab"}
+	return publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: pathProcMountInfo, fstab: pathEtcFstab}
 }
 
 // openInspectionPublisher deliberately does not acquire/create a lock, create
@@ -240,7 +240,7 @@ func cleanupPaths(ctx context.Context, deps LifecycleDependencies, paths publish
 		return result, closeErr
 	}
 	if !exists {
-		return ReconcileResult{State: "clean"}, nil
+		return ReconcileResult{State: statusClean}, nil
 	}
 	paths.existing = true
 	r, err := openReconcilerPaths(ctx, deps, paths)
@@ -296,7 +296,7 @@ func (r *Reconciler) cleanupLocked(ctx context.Context) (ReconcileResult, error)
 
 	old := r.publication()
 	if len(old.Files) == 0 {
-		result.State = "clean"
+		result.State = statusClean
 		return result, nil
 	}
 	g := &Generation{SourceHash: old.SourceHash, PolicyHash: old.PolicyHash}
@@ -320,7 +320,7 @@ func (r *Reconciler) cleanupLocked(ctx context.Context) (ReconcileResult, error)
 	if err != nil {
 		return result, err
 	}
-	result.State, result.Publications, result.ChangedUnits = "clean", 1, len(old.Files)
+	result.State, result.Publications, result.ChangedUnits = statusClean, 1, len(old.Files)
 	return result, nil
 }
 
@@ -358,12 +358,12 @@ func (r *Reconciler) recoverForCleanup(ctx context.Context) error {
 	retired := changes(journal.Old, journal.New).RemovedUnits
 	committed := r.publication().Serial == journal.New.Serial
 	for _, u := range observed {
-		if u.JobID != 0 || strings.HasSuffix(u.Name, ".mount") && mountBusy(u) ||
-			strings.HasSuffix(u.Name, ".automount") && u.ActiveState != "active" && u.ActiveState != "inactive" && u.ActiveState != "failed" {
+		if u.JobID != 0 || strings.HasSuffix(u.Name, unitSuffixMount) && mountBusy(u) ||
+			strings.HasSuffix(u.Name, unitSuffixAutomount) && u.ActiveState != unitStateActive && u.ActiveState != unitStateInact && u.ActiveState != unitStateFailed {
 			return ErrPendingActive
 		}
 		_, isRetired := slices.BinarySearch(retired, u.Name)
-		if committed && isRetired && (u.LoadState != "not-found" || mountBusy(u)) {
+		if committed && isRetired && (u.LoadState != unitLoadNotFound || mountBusy(u)) {
 			return ErrConflict
 		}
 	}

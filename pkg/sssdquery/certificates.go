@@ -72,7 +72,7 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 }
 
 func certificateResponseAccounts(command string, accounts []identityquery.Account) ([]identityquery.Account, error) {
-	if command != "GETNAMEBYCERT" {
+	if command != cmdGetNameByCert {
 		return accounts, nil
 	}
 	first := accounts[0].Domain

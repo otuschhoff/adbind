@@ -25,7 +25,7 @@ func (r *Responder) parseSubID(body []byte) (lookup, error) {
 		bytes.IndexByte(body[:len(body)-1], 0) >= 0 || !subidranges.ValidOwnerName(string(body[:len(body)-1])) {
 		return lookup{}, queryError(identityquery.InvalidRequest, "subordinate ID owner must be one bounded terminated UTF-8 name")
 	}
-	return lookup{command: "GET_SUBID_RANGES", name: string(body[:len(body)-1])}, nil
+	return lookup{command: cmdGetSubIDRanges, name: string(body[:len(body)-1])}, nil
 }
 
 func (r *Responder) subID(ctx context.Context, name string) ([]byte, error) {

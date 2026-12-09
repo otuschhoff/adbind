@@ -133,7 +133,7 @@ func (m *SystemdLifecycleManager) Reload(ctx context.Context) error {
 
 func (m *SystemdLifecycleManager) job(ctx context.Context, name string, start bool) error {
 	_, kind, valid := unitTarget(name)
-	if !valid || kind != ".automount" {
+	if !valid || kind != unitSuffixAutomount {
 		return ErrPolicy
 	}
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
@@ -238,7 +238,7 @@ func (m *SystemdLifecycleManager) observeWantedUnits(ctx context.Context, wanted
 			if load {
 				return nil, ErrConflict
 			}
-			result = append(result, UnitObservation{Name: name, LoadState: "not-found", ActiveState: "inactive"})
+			result = append(result, UnitObservation{Name: name, LoadState: unitLoadNotFound, ActiveState: unitStateInact})
 			continue
 		}
 		u, err := m.observeUnit(ctx, name, unitPath)
@@ -328,7 +328,7 @@ func (m *SystemdLifecycleManager) observeUnit(ctx context.Context, name string, 
 		return UnitObservation{}, ErrConflict
 	}
 	u.JobID = id
-	if u.LoadState != "loaded" {
+	if u.LoadState != unitLoadLoaded {
 		return u, nil
 	}
 	if err := m.observeMountProperties(ctx, unitPath, &u); err != nil {
@@ -339,7 +339,7 @@ func (m *SystemdLifecycleManager) observeUnit(ctx context.Context, name string, 
 
 func (m *SystemdLifecycleManager) observeMountProperties(ctx context.Context, unitPath dbus.ObjectPath, u *UnitObservation) error {
 	kind := "Mount"
-	if strings.HasSuffix(u.Name, ".automount") {
+	if strings.HasSuffix(u.Name, unitSuffixAutomount) {
 		kind = "Automount"
 	}
 	var properties map[string]dbus.Variant

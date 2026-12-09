@@ -124,7 +124,7 @@ func (p *Publisher) reconcile(ctx context.Context, tx *PublicationTransaction, f
 	if err := p.moveLinks(ctx, stage, links, oldLinks, newLinks, false); err != nil {
 		return err
 	}
-	for _, kind := range []string{".mount", ".automount"} {
+	for _, kind := range []string{unitSuffixMount, unitSuffixAutomount} {
 		if err := p.moveDefinitions(ctx, stage, names, oldFiles, newFiles, kind, true); err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ func (p *Publisher) reconcile(ctx context.Context, tx *PublicationTransaction, f
 	if err := p.moveLinks(ctx, stage, links, oldLinks, newLinks, true); err != nil {
 		return err
 	}
-	for _, kind := range []string{".automount", ".mount"} {
+	for _, kind := range []string{unitSuffixAutomount, unitSuffixMount} {
 		if err := p.moveDefinitions(ctx, stage, names, oldFiles, newFiles, kind, false); err != nil {
 			return err
 		}
@@ -167,7 +167,7 @@ func (p *Publisher) moveDefinitions(ctx context.Context, stage *os.File, names [
 }
 
 func (p *Publisher) moveArtifact(ctx context.Context, stage, destination *os.File, name, temp, trash string, old, next expectedArtifact, link bool) error {
-	mode := uint32(0o644)
+	mode := uint32(modeFilePublic)
 	maximum := MaxUnitBytes
 	if link {
 		mode, maximum = 0, 0

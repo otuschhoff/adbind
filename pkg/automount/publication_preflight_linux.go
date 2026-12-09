@@ -141,7 +141,7 @@ func (p *Publisher) checkTarget(ctx context.Context, target string, covered bool
 }
 
 func (p *Publisher) readInventory(ctx context.Context, logical string, optional bool) (_ []byte, result error) {
-	if logical == "/proc/self/mountinfo" && p.paths.root == "/" {
+	if logical == pathProcMountInfo && p.paths.root == "/" {
 		return readKernelMountInventory(ctx)
 	}
 	dir, _, err := p.directory(ctx, path.Dir(logical), false, false)
@@ -160,7 +160,7 @@ func (p *Publisher) readInventory(ctx context.Context, logical string, optional 
 	if err != nil {
 		return nil, fmt.Errorf("inspect mount inventory metadata: %w", err)
 	}
-	mode := stat.Mode & 0o7777
+	mode := stat.Mode & modePermMask
 	if mode&0o022 != 0 {
 		return nil, ErrOwnership
 	}
@@ -175,7 +175,7 @@ func (p *Publisher) readInventory(ctx context.Context, logical string, optional 
 }
 
 func readKernelMountInventory(ctx context.Context) (_ []byte, result error) {
-	file, err := os.Open("/proc/self/mountinfo")
+	file, err := os.Open(pathProcMountInfo)
 	if err != nil {
 		return nil, fmt.Errorf("open kernel mount inventory: %w", err)
 	}
@@ -361,7 +361,7 @@ func verifyStagedUnitsWithFault(ctx context.Context, directory string, names []s
 func ensureVerificationTargets(ctx context.Context, writer *Publisher, dir *os.File) error {
 	verificationTargetData := []byte("[Unit]\nDescription=Isolated automount publication verification target\n")
 	for _, name := range verificationTargets() {
-		entry, err := writer.read(ctx, dir, name, 0o644, MaxValueBytes)
+		entry, err := writer.read(ctx, dir, name, modeFilePublic, MaxValueBytes)
 		if err != nil {
 			return err
 		}
@@ -369,7 +369,7 @@ func ensureVerificationTargets(ctx context.Context, writer *Publisher, dir *os.F
 			if !bytes.Equal(entry.data, verificationTargetData) {
 				return ErrOwnership
 			}
-		} else if err := writer.write(ctx, dir, name, verificationTargetData, 0o644); err != nil {
+		} else if err := writer.write(ctx, dir, name, verificationTargetData, modeFilePublic); err != nil {
 			return err
 		}
 	}

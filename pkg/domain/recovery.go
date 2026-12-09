@@ -88,7 +88,7 @@ func (d *Domain) probeLDAPRecovery(ctx context.Context, host string, client *lda
 		return false
 	}
 	probeCtx, stopProbe := context.WithTimeout(ctx, ldapAttemptTimeout)
-	_, err := client.WithContext(probeCtx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
+	_, err := client.WithContext(probeCtx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{attrHighestCommittedUSN}, nil))
 	stopProbe()
 	release()
 	d.mu.RLock()

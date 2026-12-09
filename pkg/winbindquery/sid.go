@@ -85,9 +85,9 @@ func requestSID(request *protocol.NativeWinbindRequest) (string, error) {
 
 func (r *Responder) sid(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
 	switch command {
-	case "LOOKUPNAME":
+	case protocol.CmdNameLookupName:
 		return lookupName(ctx, service, request)
-	case "LOOKUPSID":
+	case protocol.CmdNameLookupSID:
 		sid, err := requestSID(request)
 		if err != nil {
 			return nil, nil, err
@@ -100,10 +100,10 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 			return nil, nil, domainErr
 		}
 		return nativeLookupSID(info.NetbiosName, name, kind)
-	case "GETSIDALIASES":
+	case protocol.CmdNameGetSIDAliases:
 		return lookupAliasSIDs(ctx, service, request)
-	case "GETUSERSIDS", "GETUSERDOMGROUPS":
-		return lookupUserSIDs(ctx, service, request, command == "GETUSERDOMGROUPS")
+	case protocol.CmdNameGetUserSIDs, protocol.CmdNameGetUserDomGroups:
+		return lookupUserSIDs(ctx, service, request, command == protocol.CmdNameGetUserDomGroups)
 	default:
 		return nativeSIDBatch(ctx, service, command, request)
 	}
@@ -273,7 +273,7 @@ func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command
 			return nil, nil, fmt.Errorf("validate SID batch domain: %w", domainErr)
 		}
 	}
-	if command == "LOOKUPSIDS" || command == "LOOKUPRIDS" {
+	if command == protocol.CmdNameLookupSIDs || command == protocol.CmdNameLookupRIDs {
 		return lookupBatch(ctx, service, command, request, lines)
 	}
 	results, err := mapNativeSIDBatch(ctx, service, command, lines)
@@ -299,14 +299,14 @@ func encodeNativeSIDBatch(
 	for i, result := range results {
 		if result != "" && domain != "" {
 			sid := result
-			if command == "SIDS_TO_XIDS" {
+			if command == protocol.CmdNameSIDsToXIDs {
 				sid = lines[i]
 			}
 			if err := checkNativeSIDBatchDomain(ctx, service, domain, sid); err != nil {
 				return nil, err
 			}
 		}
-		if command == "XIDS_TO_SIDS" && result == "" {
+		if command == protocol.CmdNameXIDsToSIDs && result == "" {
 			result = "-"
 		}
 		if err := appendNativeLine(&builder, result); err != nil {
@@ -318,7 +318,7 @@ func encodeNativeSIDBatch(
 
 func mapNativeSIDBatch(ctx context.Context, service *identityquery.Service, command string, lines []string) ([]string, error) {
 	switch command {
-	case "XIDS_TO_SIDS":
+	case protocol.CmdNameXIDsToSIDs:
 		ids, err := parseNativeUnixIDs(lines)
 		if err != nil {
 			return nil, err
@@ -328,7 +328,7 @@ func mapNativeSIDBatch(ctx context.Context, service *identityquery.Service, comm
 			return nil, fmt.Errorf("map Unix IDs to SIDs: %w", err)
 		}
 		return results, nil
-	case "SIDS_TO_XIDS":
+	case protocol.CmdNameSIDsToXIDs:
 		ids, err := service.SIDsToUnixIDs(ctx, lines)
 		if err != nil {
 			return nil, fmt.Errorf("map SIDs to Unix IDs: %w", err)
@@ -386,7 +386,7 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 	domainIndexes := make(map[string]int)
 	var rows strings.Builder
 	var ridDomain identityquery.DomainInfo
-	if command == "LOOKUPRIDS" {
+	if command == protocol.CmdNameLookupRIDs {
 		var err error
 		ridDomain, err = nativeRIDLookupDomain(ctx, service, request)
 		if err != nil {
@@ -404,14 +404,14 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 			domainIndexes[info.SID] = index
 			domains = append(domains, info)
 		}
-		if command == "LOOKUPSIDS" {
+		if command == protocol.CmdNameLookupSIDs {
 			row = strconv.Itoa(index) + " " + row
 		}
 		if err := appendNativeLine(&rows, row); err != nil {
 			return nil, nil, err
 		}
 	}
-	if command == "LOOKUPRIDS" {
+	if command == protocol.CmdNameLookupRIDs {
 		data := make([]byte, fstringSize)
 		if err := putString(data, ridDomain.NetbiosName); err != nil {
 			return nil, nil, err
@@ -443,7 +443,7 @@ func nativeSIDLookupRow(
 	domain, command, token, ridDomainSID string,
 ) (string, identityquery.DomainInfo, error) {
 	sid := token
-	if command == "LOOKUPRIDS" {
+	if command == protocol.CmdNameLookupRIDs {
 		rid, err := nativeNumber(token)
 		if err != nil {
 			return "", identityquery.DomainInfo{}, err

@@ -778,7 +778,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 
 	client, err := d.openLDAPConnection(ctx, cfg, dc, fqdn)
 	if err == nil && client.LDAPConn() != nil {
-		_, err = client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
+		_, err = client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{attrHighestCommittedUSN}, nil))
 	}
 	feedback := d.ldapConnectionFeedback(ctx, fqdn, generation, previous, err)
 	if err != nil {

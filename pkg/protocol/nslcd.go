@@ -31,14 +31,34 @@ type NSLCDProfile struct {
 	id, clientABI, version string
 }
 
+const (
+	nslcdActionGroupByName     = 0x00040001
+	nslcdActionGroupByGID      = 0x00040002
+	nslcdActionGroupByMember   = 0x00040006
+	nslcdActionGroupAll        = 0x00040008
+	nslcdActionHostByName      = 0x00050001
+	nslcdActionHostByAddr      = 0x00050002
+	nslcdActionHostAll         = 0x00050008
+	nslcdActionNetgroupByName  = 0x00060001
+	nslcdActionNetworkByName   = 0x00070001
+	nslcdActionNetworkByAddr   = 0x00070002
+	nslcdActionNetworkAll      = 0x00070008
+	nslcdActionPasswdByName    = 0x00080001
+	nslcdActionPasswdByUID     = 0x00080002
+	nslcdActionPasswdAll       = 0x00080008
+	nslcdActionServiceByName   = 0x000b0001
+	nslcdActionServiceByNumber = 0x000b0002
+	nslcdActionServiceAll      = 0x000b0008
+)
+
 // NSLCDProfiles returns the registered profiles in a caller-owned slice.
 func NSLCDProfiles() []NSLCDProfile {
 	return []NSLCDProfile{
-		{"ubuntu2204-amd64", "amd64", "0.9.12-2"},
-		{"ubuntu2404-amd64", "amd64", "0.9.12-4build1"},
-		{"debian12-amd64", "amd64", "0.9.12-4"},
-		{"debian13-amd64", "amd64", "0.9.13-1"},
-		{"debian12-i386", "i386", "0.9.12-4"},
+		{profileUbuntu2204AMD64, clientABIAMD64, "0.9.12-2"},
+		{profileUbuntu2404AMD64, clientABIAMD64, "0.9.12-4build1"},
+		{profileDebian12AMD64, clientABIAMD64, "0.9.12-4"},
+		{profileDebian13AMD64, clientABIAMD64, "0.9.13-1"},
+		{profileDebian12I386, clientABII386, "0.9.12-4"},
 	}
 }
 
@@ -68,23 +88,23 @@ type nslcdAction struct {
 
 func nslcdActions() [17]nslcdAction {
 	return [...]nslcdAction{
-		{code: 0x00040001, name: "GROUP_BYNAME"},
-		{code: 0x00040002, name: "GROUP_BYGID"},
-		{code: 0x00040006, name: "GROUP_BYMEMBER"},
-		{code: 0x00040008, name: "GROUP_ALL"},
-		{code: 0x00050001, name: "HOST_BYNAME"},
-		{code: 0x00050002, name: "HOST_BYADDR"},
-		{code: 0x00050008, name: "HOST_ALL"},
-		{code: 0x00060001, name: "NETGROUP_BYNAME"},
-		{code: 0x00070001, name: "NETWORK_BYNAME"},
-		{code: 0x00070002, name: "NETWORK_BYADDR"},
-		{code: 0x00070008, name: "NETWORK_ALL"},
-		{code: 0x00080001, name: "PASSWD_BYNAME"},
-		{code: 0x00080002, name: "PASSWD_BYUID"},
-		{code: 0x00080008, name: "PASSWD_ALL"},
-		{code: 0x000b0001, name: "SERVICE_BYNAME"},
-		{code: 0x000b0002, name: "SERVICE_BYNUMBER"},
-		{code: 0x000b0008, name: "SERVICE_ALL"},
+		{code: nslcdActionGroupByName, name: "GROUP_BYNAME"},
+		{code: nslcdActionGroupByGID, name: "GROUP_BYGID"},
+		{code: nslcdActionGroupByMember, name: "GROUP_BYMEMBER"},
+		{code: nslcdActionGroupAll, name: "GROUP_ALL"},
+		{code: nslcdActionHostByName, name: "HOST_BYNAME"},
+		{code: nslcdActionHostByAddr, name: "HOST_BYADDR"},
+		{code: nslcdActionHostAll, name: "HOST_ALL"},
+		{code: nslcdActionNetgroupByName, name: "NETGROUP_BYNAME"},
+		{code: nslcdActionNetworkByName, name: "NETWORK_BYNAME"},
+		{code: nslcdActionNetworkByAddr, name: "NETWORK_BYADDR"},
+		{code: nslcdActionNetworkAll, name: "NETWORK_ALL"},
+		{code: nslcdActionPasswdByName, name: "PASSWD_BYNAME"},
+		{code: nslcdActionPasswdByUID, name: "PASSWD_BYUID"},
+		{code: nslcdActionPasswdAll, name: "PASSWD_ALL"},
+		{code: nslcdActionServiceByName, name: "SERVICE_BYNAME"},
+		{code: nslcdActionServiceByNumber, name: "SERVICE_BYNUMBER"},
+		{code: nslcdActionServiceAll, name: "SERVICE_ALL"},
 	}
 }
 

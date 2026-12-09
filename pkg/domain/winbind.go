@@ -176,7 +176,7 @@ func (d *Domain) cachedComputerCandidates(host string) ([]*ldap.Entry, error) {
 			return nil
 		}
 		matched := false
-		for _, sam := range rec.Attributes["samaccountname"] {
+		for _, sam := range rec.Attributes[attrKeySAMAccountName] {
 			matched = matched || strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(sam), "$"), host)
 		}
 		for _, dns := range rec.Attributes["dnshostname"] {
@@ -185,7 +185,7 @@ func (d *Domain) cachedComputerCandidates(host string) ([]*ldap.Entry, error) {
 		if !matched {
 			return nil
 		}
-		for _, attribute := range []string{"samaccountname", "dnshostname"} {
+		for _, attribute := range []string{attrKeySAMAccountName, "dnshostname"} {
 			if len(rec.Attributes[attribute]) > 1 {
 				return &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrAmbiguousMapping}
 			}
@@ -242,7 +242,7 @@ func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, erro
 
 func (d *Domain) cachedAccountCandidates(attribute, value string) ([]*ldap.Entry, error) {
 	var entries []*ldap.Entry
-	for _, class := range []string{"user", "group"} {
+	for _, class := range []string{objectClassUser, objectClassGroup} {
 		found, err := d.cachedIdentityEntries(class, attribute, value)
 		if err != nil {
 			return nil, err
@@ -258,7 +258,7 @@ type accountResult struct {
 }
 
 func accountKind(entry *ldap.Entry) int {
-	if containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "group") {
+	if containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), objectClassGroup) {
 		return 2
 	}
 	return 1
@@ -318,7 +318,7 @@ func (d *Domain) LookupName(name string) (string, int, error) {
 }
 
 func recordSIDString(rec ldapcache.ObjectRecord) string {
-	raw := strings.TrimSpace(firstNonEmpty(rec.Attributes["objectsid"]))
+	raw := strings.TrimSpace(firstNonEmpty(rec.Attributes[attrKeyObjectSID]))
 	if sid, err := ldapattr.CanonicalSID(raw); err == nil && strings.HasPrefix(raw, "S-") {
 		return sid
 	}
@@ -331,12 +331,12 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("validate SID for UID mapping: %w", err)
 	}
-	entry, found, err := d.cachedMappedEntry("user", schema.AttrObjectSID, canonical)
+	entry, found, err := d.cachedMappedEntry(objectClassUser, schema.AttrObjectSID, canonical)
 	if err != nil {
 		return 0, err
 	}
 	if found {
-		uid, err := ldapattr.POSIXID(entry, "uidNumber")
+		uid, err := ldapattr.POSIXID(entry, attrUIDNumber)
 		if err != nil {
 			return uid, fmt.Errorf("decode UID from cached SID mapping: %w", err)
 		}
@@ -354,12 +354,12 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("validate SID for GID mapping: %w", err)
 	}
-	entry, found, err := d.cachedMappedEntry("group", schema.AttrObjectSID, canonical)
+	entry, found, err := d.cachedMappedEntry(objectClassGroup, schema.AttrObjectSID, canonical)
 	if err != nil {
 		return 0, err
 	}
 	if found {
-		gid, err := ldapattr.POSIXID(entry, "gidNumber")
+		gid, err := ldapattr.POSIXID(entry, attrGIDNumber)
 		if err != nil {
 			return gid, fmt.Errorf("decode GID from cached SID mapping: %w", err)
 		}
@@ -373,10 +373,10 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 
 // UIDToSID resolves a valid POSIX UID to the SID of the user with that uidNumber.
 func (d *Domain) UIDToSID(uid uint32) (string, error) {
-	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+	if err := ldapattr.ValidatePOSIXID(uid, attrUIDNumber); err != nil {
 		return "", fmt.Errorf("validate UID for SID mapping: %w", err)
 	}
-	entry, found, err := d.cachedMappedEntry("user", "uidNumber", strconv.FormatUint(uint64(uid), 10))
+	entry, found, err := d.cachedMappedEntry(objectClassUser, attrUIDNumber, strconv.FormatUint(uint64(uid), 10))
 	if err != nil {
 		return "", err
 	}
@@ -395,10 +395,10 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 
 // GIDToSID resolves a valid POSIX GID to the SID of the group with that gidNumber.
 func (d *Domain) GIDToSID(gid uint32) (string, error) {
-	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+	if err := ldapattr.ValidatePOSIXID(gid, attrGIDNumber); err != nil {
 		return "", fmt.Errorf("validate GID for SID mapping: %w", err)
 	}
-	entry, found, err := d.cachedMappedEntry("group", "gidNumber", strconv.FormatUint(uint64(gid), 10))
+	entry, found, err := d.cachedMappedEntry(objectClassGroup, attrGIDNumber, strconv.FormatUint(uint64(gid), 10))
 	if err != nil {
 		return "", err
 	}

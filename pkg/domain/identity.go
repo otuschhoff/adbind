@@ -42,7 +42,7 @@ func matchesCachedIdentityValue(attribute, raw, value string) bool {
 	switch attribute {
 	case schema.AttrSAMAccountName:
 		return strings.EqualFold(strings.TrimSpace(raw), strings.TrimSpace(value))
-	case "uidNumber", "gidNumber":
+	case attrUIDNumber, attrGIDNumber:
 		id, err := ldapattr.ParsePOSIXID(raw, attribute)
 		return err == nil && strconv.FormatUint(uint64(id), 10) == value
 	default:
@@ -82,9 +82,9 @@ func (d *Domain) resolveCachedMappedEntry(class, attribute, value string, revisi
 	if err != nil {
 		return nil, true, fmt.Errorf("select cached identity: %w", err)
 	}
-	idAttribute := "uidNumber"
-	if class == "group" {
-		idAttribute = "gidNumber"
+	idAttribute := attrUIDNumber
+	if class == objectClassGroup {
+		idAttribute = attrGIDNumber
 	}
 	id, err := ldapattr.POSIXID(entry, idAttribute)
 	if err != nil {
@@ -136,7 +136,7 @@ func (d *Domain) verifyCachedSIDMapping(entry *ldap.Entry, class, idAttribute st
 }
 
 func (d *Domain) cachedUser(attribute, value string) (*ldapattr.UserInfo, bool, error) {
-	entry, found, err := d.cachedMappedEntry("user", attribute, value)
+	entry, found, err := d.cachedMappedEntry(objectClassUser, attribute, value)
 	if err != nil || !found {
 		return nil, found, err
 	}
@@ -155,7 +155,7 @@ func (d *Domain) cachedUser(attribute, value string) (*ldapattr.UserInfo, bool, 
 }
 
 func (d *Domain) cachedGroup(attribute, value string) (*ldapattr.GroupInfo, bool, error) {
-	entry, found, err := d.cachedMappedEntry("group", attribute, value)
+	entry, found, err := d.cachedMappedEntry(objectClassGroup, attribute, value)
 	if err != nil || !found {
 		return nil, found, err
 	}
