@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
 // ErrClientCapacity indicates that the cache is full and has no idle client to evict.

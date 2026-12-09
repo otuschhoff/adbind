@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
 func TestFILEServiceTicketWriteBack(t *testing.T) {

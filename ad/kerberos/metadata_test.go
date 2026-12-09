@@ -14,13 +14,13 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/internal/sspi"
 	"github.com/otuschhoff/adbind/ad/internal/testkdc"
-	"github.com/otuschhoff/gokrb5/v8/crypto"
-	krbgssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
-	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
-	"github.com/otuschhoff/gokrb5/v8/iana/patype"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/spnego"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
+	krbgssapi "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/iana/keyusage"
+	"github.com/otuschhoff/gokrb5/v9/iana/patype"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/spnego"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func metadataPeerReply(body []byte, clientKey, serviceKey types.EncryptionKey) ([]byte, error) {

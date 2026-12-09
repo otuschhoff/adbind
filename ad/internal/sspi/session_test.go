@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"testing"
 
-	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	krbgss "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestValidateCFXToken(t *testing.T) {

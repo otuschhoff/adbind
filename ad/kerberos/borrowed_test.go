@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/spnego"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/spnego"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestBorrowedCacheContextOwnershipClockAndNoDiscovery(t *testing.T) {

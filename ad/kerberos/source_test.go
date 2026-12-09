@@ -13,9 +13,9 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/kerberos/keytab"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
-	vendorkeytab "github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
+	vendorkeytab "github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func externalFixture(t *testing.T) (Options, *fixture, *credentials.CCache) {

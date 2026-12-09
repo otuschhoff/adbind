@@ -11,9 +11,9 @@ import (
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	kconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	kconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestProxyRequiresBothTransports(t *testing.T) {

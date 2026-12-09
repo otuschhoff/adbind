@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/otuschhoff/gokrb5/v8/crypto"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestLiveSelectedPrincipalHasUsableExactKeytabIdentity(t *testing.T) {

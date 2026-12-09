@@ -20,8 +20,8 @@ import (
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/pkg/krb5"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
 func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc string) (string, []byte) {

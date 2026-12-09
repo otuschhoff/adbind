@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // selectLeasedTicket keeps ticket selection, routing and key copies under the daemon lease.
@@ -27,8 +27,8 @@ func selectLeasedTicket(ctx context.Context, lease *ClientLease, spn string, obs
 		if err := lease.ReserveSPN(identity, 64); err != nil {
 			return err
 		}
-		ensureRealmKDCs(value.Config, routingRealm, []string{contextKDCURL})
-		setExplicitRealm(value.Config, request, explicitRealm)
+		ensureRealmKDCs(value.Config(), routingRealm, []string{contextKDCURL})
+		setExplicitRealm(value.Config(), request, explicitRealm)
 		var lookupErr error
 		ticket, key, cached, lookupErr = selectServiceTicket(value, lease.entry.control, request, routingRealm, explicitRealm, observeCache)
 		if lookupErr != nil {
@@ -131,8 +131,8 @@ func realmForSPN(value *client.Client, spn string) string {
 	if _, realm := splitSPNRealm(spn); realm != "" {
 		return realm
 	}
-	if value != nil && value.Config != nil {
-		return strings.ToUpper(value.Config.LibDefaults.DefaultRealm)
+	if value != nil && value.Config() != nil {
+		return strings.ToUpper(value.Config().LibDefaults.DefaultRealm)
 	}
 	return ""
 }

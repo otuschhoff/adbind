@@ -14,9 +14,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/krberror"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/krberror"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 func TestW14CurrentUserMachineTGT(t *testing.T) {

@@ -16,13 +16,13 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/spnego"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	krb5gssapi "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/spnego"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 type sealedWireDialer struct{ address string }
@@ -120,7 +120,10 @@ func (r *serverSealedReader) readRecord() ([]byte, error) {
 }
 
 func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
-	value := client.NewWithKeytab("machine$", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	value, clientErr := client.NewWithKeytab("machine$", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	if clientErr != nil {
+		t.Fatal(clientErr)
+	}
 	cache := NewMemoryClientCache()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -141,7 +144,7 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 	adapter := newLeasedGSSAPIClient(lease, ticket, key)
 	defer func() { _ = adapter.DeleteSecContext() }()
 	cache.Clear()
-	if lease.Released() || value.Credentials.UserName() == "" {
+	if lease.Released() || value.Credentials().UserName() == "" {
 		t.Fatal("retiring the generation destroyed its leased GSSAPI setup client")
 	}
 	if err := adapter.RequireConfidentiality(); err != nil {
@@ -270,7 +273,7 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 	defer closeProxyFixture(t, conn)
 	drain, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := cache.Close(drain); err != nil || !lease.Released() || value.Credentials.UserName() != "" {
+	if err := cache.Close(drain); err != nil || !lease.Released() || value.Credentials().UserName() != "" {
 		t.Fatalf("sealed connection retained the retired setup client: %v", err)
 	}
 	request := ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, "(cn="+string(bytes.Repeat([]byte("private-marker-"), 30))+")", []string{"cn"}, nil)

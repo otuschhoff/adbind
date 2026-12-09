@@ -8,20 +8,22 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 const (
@@ -98,17 +100,49 @@ func newDiagnosticKerberos(appLogger *logging.Logger, user, realm string, kt *ke
 	// the same envelope again via its second transport branch.
 	cfg.LibDefaults.DNSLookupKDC = false
 	cfg.LibDefaults.UDPPreferenceLimit = 1
-	cl := client.NewWithKeytab(
+	var clientLogger *slog.Logger
+	if logger != nil {
+		clientLogger = slog.New(&logLoggerSlogHandler{logger: logger})
+	}
+	cl, err := client.NewWithKeytab(
 		user,
 		realm,
 		kt,
 		cfg,
 		client.DisablePAReqEncPARep(true),
-		client.Logger(logger),
+		client.Logger(clientLogger),
 		client.KKDCPClient(&http.Client{Transport: transport}),
 	)
+	if err != nil {
+		return nil, fmt.Errorf("create diagnostic Kerberos client: %w", err)
+	}
 	return &diagnosticKerberos{Client: cl, transport: transport}, nil
 }
+
+type logLoggerSlogHandler struct {
+	logger *log.Logger
+}
+
+func (h *logLoggerSlogHandler) Enabled(context.Context, slog.Level) bool {
+	return h != nil && h.logger != nil
+}
+
+func (h *logLoggerSlogHandler) Handle(_ context.Context, record slog.Record) error {
+	if h == nil || h.logger == nil {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString(record.Message)
+	record.Attrs(func(attr slog.Attr) bool {
+		fmt.Fprintf(&b, " %s=%s", attr.Key, attr.Value.String())
+		return true
+	})
+	h.logger.Print(b.String())
+	return nil
+}
+
+func (h *logLoggerSlogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *logLoggerSlogHandler) WithGroup(string) slog.Handler      { return h }
 
 func (c *diagnosticKerberos) login(ctx context.Context) error {
 	return diagnosticLogin(ctx, func() error { return c.transport.run(ctx, c.Login) })

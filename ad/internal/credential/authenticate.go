@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // ErrAuthentication identifies a KDC authentication rejection.
@@ -28,14 +28,20 @@ type KDCTransport interface {
 // Authenticate performs an AS exchange without starting a login renewal worker.
 func Authenticate(username, realm string, kt *keytab.Keytab, config *krbconfig.Config, transport KDCTransport) (*client.Client, *Control, error) {
 	recorded := &recordedTransport{KDCTransport: transport}
-	login := client.NewWithKeytab(username, realm, kt, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
+	login, err := client.NewWithKeytab(username, realm, kt, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
+	if err != nil {
+		return nil, nil, fmt.Errorf("create Kerberos keytab client: %w", err)
+	}
 	return authenticate(login, config, recorded)
 }
 
 // AuthenticatePassword retains only the authenticated snapshot, not a renewal worker.
 func AuthenticatePassword(username, realm, password string, config *krbconfig.Config, transport KDCTransport) (*client.Client, *Control, error) {
 	recorded := &recordedTransport{KDCTransport: transport}
-	login := client.NewWithPassword(username, realm, password, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
+	login, err := client.NewWithPassword(username, realm, password, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
+	if err != nil {
+		return nil, nil, fmt.Errorf("create Kerberos password client: %w", err)
+	}
 	return authenticate(login, config, recorded)
 }
 
@@ -76,14 +82,15 @@ func loginSnapshot(login *client.Client) (*credentials.CCache, error) {
 	if ok, err := login.IsConfigured(); !ok {
 		return nil, err //nolint:wrapcheck // Preserve the vendor configuration error.
 	}
-	request, err := messages.NewASReqForTGT(login.Credentials.Domain(), login.Config, login.Credentials.CName())
+	creds := login.Credentials()
+	request, err := messages.NewASReqForTGT(creds.Domain(), login.Config(), creds.CName())
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the request construction error for classification.
 	}
-	if login.Credentials.HasKeytab() {
-		available := login.Credentials.Keytab().ETypesForPrincipal(keytab.Principal{
-			Realm: login.Credentials.Domain(), Components: login.Credentials.CName().NameString,
-			NameType: login.Credentials.CName().NameType,
+	if creds.HasKeytab() {
+		available := creds.Keytab().ETypesForPrincipal(keytab.Principal{
+			Realm: creds.Domain(), Components: creds.CName().NameString,
+			NameType: creds.CName().NameType,
 		})
 		request.ReqBody.EType = slices.DeleteFunc(slices.Clone(request.ReqBody.EType), func(id int32) bool {
 			return !slices.Contains(available, id)
@@ -92,7 +99,7 @@ func loginSnapshot(login *client.Client) (*credentials.CCache, error) {
 			return nil, errors.New("no supported encryption types (config file error?)")
 		}
 	}
-	reply, err := login.ASExchange(login.Credentials.Domain(), request, 0)
+	reply, err := login.ASExchange(creds.Domain(), request, 0)
 	if err != nil {
 		clear(reply.DecryptedEncPart.Key.KeyValue)
 		return nil, err //nolint:wrapcheck // The caller classifies the original AS exchange error.
@@ -109,7 +116,8 @@ func tgtSnapshot(login *client.Client, reply messages.ASRep) (*credentials.CCach
 	if err != nil {
 		return nil, fmt.Errorf("authenticated Kerberos TGT encoding failed: %w", err)
 	}
-	snapshot := credentials.NewCCache(login.Credentials.CName(), login.Credentials.Domain())
+	creds := login.Credentials()
+	snapshot := credentials.NewCCache(creds.CName(), creds.Domain())
 	snapshot.SetKDCTimeOffset(login.KDCTimeOffset())
 	part := reply.DecryptedEncPart
 	part.Key.KeyValue = slices.Clone(part.Key.KeyValue)

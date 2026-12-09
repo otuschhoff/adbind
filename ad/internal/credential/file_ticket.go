@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
-	"github.com/otuschhoff/gokrb5/v8/crypto"
-	"github.com/otuschhoff/gokrb5/v8/iana/flags"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
+	"github.com/otuschhoff/gokrb5/v9/iana/flags"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 type fileTicketOperation struct {
@@ -76,7 +76,8 @@ func findFileTicket(cache *credentials.CCache, primary, server credentials.Princ
 func (op *fileTicketOperation) selectTicket(value *client.Client, control *Control, request, realm, explicitRealm string) (
 	messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, error,
 ) {
-	primary := credentials.Principal{Realm: value.Credentials.Domain(), PrincipalName: value.Credentials.CName()}
+	creds := value.Credentials()
+	primary := credentials.Principal{Realm: creds.Domain(), PrincipalName: creds.CName()}
 	server := credentials.Principal{Realm: realm, PrincipalName: types.PrincipalName{NameString: strings.Split(request, "/")}}
 	memory, _ := value.CCache()
 	defer EraseCredentialExport(memory)

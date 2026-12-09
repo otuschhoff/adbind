@@ -106,7 +106,7 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 		{"discovery", "github.com/otuschhoff/adbind/pkg/dns", false, true},
 		{"internal/flight", "github.com/otuschhoff/adbind/internal/ldaptest", true, true},
 		{"discovery", "github.com/go-ldap/ldap/v3", false, true},
-		{"discovery/netlogon", "github.com/otuschhoff/gokrb5/v8/client", false, true},
+		{"discovery/netlogon", "github.com/otuschhoff/gokrb5/v9/client", false, true},
 		{"discovery", sdkModule + "/discovery/netlogon", false, true},
 		{"kerberos", sdkModule + "/kerberos/discovery", false, true},
 		{"kerberos/internal/cache", "github.com/go-ldap/ldap/v3", false, true},

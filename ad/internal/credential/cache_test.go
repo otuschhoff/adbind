@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func TestQueuedUseRechecksExpiryAfterSerialization(t *testing.T) {
@@ -30,7 +30,7 @@ func TestQueuedUseRechecksExpiryAfterSerialization(t *testing.T) {
 		}
 	}()
 	lease, _, err := cache.Acquire(t.Context(), "fixture", func(context.Context) (*client.Client, error) {
-		return client.NewWithKeytab("fixture", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
+		return client.NewWithKeytab("fixture", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
 	})
 	if err != nil {
 		t.Fatal(err)

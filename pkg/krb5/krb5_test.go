@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 // TestMemoryClientCache_Clear tests cache clearing.
@@ -33,7 +33,7 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 		}
 	})
 	creator := func(context.Context) (*client.Client, error) {
-		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
 	}
 	first, _, err := cache.Acquire(context.Background(), "first", creator)
 	if err != nil {
@@ -44,12 +44,12 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 	}
 	clock.Add(int64(time.Minute))
 	cache.prune()
-	if first.Client.Credentials.UserName() != "user" {
+	if first.Client.Credentials().UserName() != "user" {
 		t.Fatal("borrowed expired client destroyed")
 	}
 	first.Release()
 	first.Release()
-	if first.Client.Credentials.UserName() != "" {
+	if first.Client.Credentials().UserName() != "" {
 		t.Fatal("expired client not destroyed after release")
 	}
 	second, _, err := cache.Acquire(context.Background(), "second", creator)
@@ -57,7 +57,7 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache.Clear()
-	if second.Client.Credentials.UserName() != "user" {
+	if second.Client.Credentials().UserName() != "user" {
 		t.Fatal("clear destroyed borrower")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -97,7 +97,11 @@ func TestClientCreationFailureCancellationAndClear(t *testing.T) {
 		t.Fatal("lost failure cause", err)
 	}
 	newClient := func() *client.Client {
-		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+		c, clientErr := client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+		if clientErr != nil {
+			t.Fatal(clientErr)
+		}
+		return c
 	}
 	creator := func(context.Context) (*client.Client, error) { return newClient(), nil }
 	lease, _, err := cache.Acquire(context.Background(), "recover", creator)
@@ -129,7 +133,7 @@ func TestClientCreationFailureCancellationAndClear(t *testing.T) {
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatal("late creation published", err)
 	}
-	if stale == nil || stale.Credentials.UserName() != "" {
+	if stale == nil || stale.Credentials().UserName() != "" {
 		t.Fatal("stale client not destroyed")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -154,7 +158,7 @@ func TestClientCacheCoalescesWithoutBlockingOtherKeys(t *testing.T) {
 		}
 		close(entered)
 		<-release
-		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
 	}
 	var workers sync.WaitGroup
 	for range 20 {
@@ -554,7 +558,7 @@ func TestClientLeaseSerializesAndProtectsActiveOperation(t *testing.T) {
 		}
 	})
 	lease, _, err := cache.Acquire(context.Background(), "owned", func(context.Context) (*client.Client, error) {
-		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -566,7 +570,7 @@ func TestClientLeaseSerializesAndProtectsActiveOperation(t *testing.T) {
 		result <- lease.Use(context.Background(), func(value *client.Client) error {
 			close(entered)
 			<-finish
-			if value.Credentials.UserName() != "user" {
+			if value.Credentials().UserName() != "user" {
 				return errors.New("active client destroyed")
 			}
 			return nil
@@ -580,14 +584,14 @@ func TestClientLeaseSerializesAndProtectsActiveOperation(t *testing.T) {
 	}
 	cache.Clear()
 	lease.Release()
-	if lease.Client.Credentials.UserName() != "user" {
+	if lease.Client.Credentials().UserName() != "user" {
 		t.Fatal("retirement ignored operation reference")
 	}
 	close(finish)
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
-	if lease.Client.Credentials.UserName() != "" {
+	if lease.Client.Credentials().UserName() != "" {
 		t.Fatal("operation drain did not destroy client")
 	}
 	if err := lease.Use(context.Background(), func(*client.Client) error { return nil }); !errors.Is(err, context.Canceled) {
@@ -612,7 +616,7 @@ func TestClientCreationIndependentWaitersAndRecovery(t *testing.T) {
 		}
 		select {
 		case <-finish:
-			return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil
+			return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -714,7 +718,7 @@ func TestSnapshotClientHasNoRenewalWorkerAndServiceDrains(t *testing.T) {
 	service := &Service{cache: cache}
 	service.SetClientConfig(Config{Principal: "owned$", DNSDomain: "example.test", Keytab: "old.keytab"})
 	service.SetClientConfig(Config{Principal: "owned$", DNSDomain: "example.test", Keytab: "new.keytab"})
-	if service.credentialGeneration != 1 || value.Credentials.UserName() == "" {
+	if service.credentialGeneration != 1 || value.Credentials().UserName() == "" {
 		t.Fatal("rotation did not retire without destroying borrower")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -758,7 +762,7 @@ func TestClientRejectsExpiredPublicationAndInvalidRequests(t *testing.T) {
 	}); !errors.Is(err, ErrClientExpired) {
 		t.Fatal("expired client published", err)
 	}
-	if value.Credentials.UserName() != "" {
+	if value.Credentials().UserName() != "" {
 		t.Fatal("rejected expired client not destroyed")
 	}
 	var absentContext context.Context
@@ -798,8 +802,9 @@ func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 		lease, _, acquireEpochErr := cache.acquireEpoch(context.Background(), "old", oldEpoch, func(context.Context) (*client.Client, *clientControl, error) {
 			close(entered)
 			<-finish
-			obsolete = client.NewWithKeytab("old", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
-			return obsolete, nil, nil
+			var clientErr error
+			obsolete, clientErr = client.NewWithKeytab("old", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+			return obsolete, nil, clientErr
 		})
 		if lease != nil {
 			lease.Release()
@@ -813,14 +818,15 @@ func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 		t.Fatal("rotation did not advance generations", err)
 	}
 	close(finish)
-	if factoryErr := <-result; !errors.Is(factoryErr, context.Canceled) || obsolete == nil || obsolete.Credentials.UserName() != "" {
+	if factoryErr := <-result; !errors.Is(factoryErr, context.Canceled) || obsolete == nil || obsolete.Credentials().UserName() != "" {
 		t.Fatal("obsolete factory published or retained client", factoryErr)
 	}
 	if _, _, recordKeytabErr := service.recordKeytab("fixture.keytab", oldDigest, 0); !errors.Is(recordKeytabErr, context.Canceled) || service.keytabDigests["fixture.keytab"] != newDigest {
 		t.Fatal("old reader rolled generation back", recordKeytabErr)
 	}
 	creator := func(context.Context) (*client.Client, *clientControl, error) {
-		return client.NewWithKeytab("new", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil, nil
+		c, clientErr := client.NewWithKeytab("new", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+		return c, nil, clientErr
 	}
 	if _, _, staleAcquireErr := cache.acquireEpoch(context.Background(), "late", oldEpoch, creator); !errors.Is(staleAcquireErr, context.Canceled) {
 		t.Fatal("stale delayed acquire accepted", staleAcquireErr)

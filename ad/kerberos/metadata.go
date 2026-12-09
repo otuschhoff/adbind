@@ -6,10 +6,10 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/internal/sspi"
-	"github.com/otuschhoff/gokrb5/v8/crypto"
-	"github.com/otuschhoff/gokrb5/v8/iana/etypeID"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
+	"github.com/otuschhoff/gokrb5/v9/iana/etypeid"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // MetadataProvenance identifies the source of an available metadata value.
@@ -166,7 +166,7 @@ const (
 func enctypeMetadata(id int32, provenance MetadataProvenance) EnctypeMetadata {
 	result := unavailableEnctype(MetadataUnknownEnctype)
 	result.ID = available(id, provenance)
-	if name, ok := etypeID.ETypesByID[id]; ok {
+	if name, ok := etypeid.LookupByID(id); ok {
 		result.Name = available(name, MetadataEnctypeRegistry)
 		result.NominalKeyBits = unavailable[int](MetadataUnknownKeySize)
 	}
@@ -174,13 +174,13 @@ func enctypeMetadata(id int32, provenance MetadataProvenance) EnctypeMetadata {
 		result.NominalKeyBits = available(kind.GetKeyByteSize()*bitsPerByte, MetadataEnctypeRegistry)
 	} else {
 		switch id {
-		case etypeID.DES_CBC_CRC, etypeID.DES_CBC_MD4, etypeID.DES_CBC_MD5, etypeID.DES_CBC_RAW, etypeID.DES_HMAC_SHA1:
+		case etypeid.DES_CBC_CRC, etypeid.DES_CBC_MD4, etypeid.DES_CBC_MD5, etypeid.DES_CBC_RAW, etypeid.DES_HMAC_SHA1:
 			result.NominalKeyBits = available(keyBitsDES, MetadataEnctypeRegistry)
-		case etypeID.DES3_CBC_MD5, etypeID.DES3_CBC_RAW, etypeID.DES3_CBC_SHA1:
+		case etypeid.DES3_CBC_MD5, etypeid.DES3_CBC_RAW, etypeid.DES3_CBC_SHA1:
 			result.NominalKeyBits = available(keyBits3DES, MetadataEnctypeRegistry)
-		case etypeID.RC4_HMAC_EXP, etypeID.CAMELLIA128_CTS_CMAC:
+		case etypeid.RC4_HMAC_EXP, etypeid.CAMELLIA128_CTS_CMAC:
 			result.NominalKeyBits = available(keyBitsRC4, MetadataEnctypeRegistry)
-		case etypeID.CAMELLIA256_CTS_CMAC:
+		case etypeid.CAMELLIA256_CTS_CMAC:
 			result.NominalKeyBits = available(keyBitsAES256, MetadataEnctypeRegistry)
 		}
 	}

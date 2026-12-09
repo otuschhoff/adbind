@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	vendor "github.com/otuschhoff/gokrb5/v8/keytab"
+	vendor "github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func TestInspect(t *testing.T) {

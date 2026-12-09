@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/otuschhoff/adbind/ad/internal/fileguard"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
 const fileCCacheSupported = false

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/iana/flags"
+	"github.com/otuschhoff/gokrb5/v9/iana/flags"
 )
 
 const (

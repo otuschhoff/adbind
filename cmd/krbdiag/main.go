@@ -25,9 +25,9 @@ import (
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 var errDiagnosticDNSSocketClose = errors.New("close diagnostic DNS socket")

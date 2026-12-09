@@ -18,7 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 type boundedWireQuerySession struct {

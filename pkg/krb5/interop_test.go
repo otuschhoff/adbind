@@ -23,10 +23,10 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
-	"github.com/otuschhoff/gokrb5/v8/iana/flags"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
+	"github.com/otuschhoff/gokrb5/v9/iana/flags"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func TestLiveADReadOnlyInterop(t *testing.T) {

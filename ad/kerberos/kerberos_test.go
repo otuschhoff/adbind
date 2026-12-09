@@ -18,8 +18,8 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/internal/kdc"
 	"github.com/otuschhoff/adbind/ad/internal/testkdc"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func writeFixtureKeytab(t *testing.T, path, password string) types.EncryptionKey {
@@ -273,7 +273,7 @@ func TestReleaseDuringUseRetainsOperation(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal("release/retirement destroyed ongoing operation", err)
 	}
-	if lease.value.Client.Credentials.UserName() != "" {
+	if lease.value.Client.Credentials().UserName() != "" {
 		t.Fatal("retired generation retained after last use")
 	}
 }

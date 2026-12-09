@@ -16,11 +16,11 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestExtractRealmFromKRBRequest_ASReq(t *testing.T) {
@@ -325,7 +325,10 @@ func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	config.LibDefaults.DefaultRealm = "EXAMPLE.COM"
 	ensureRealmKDCs(config, "EXAMPLE.COM", []string{contextKDCURL})
 	transport := &observedKDCTransport{transport: contextKDCTransport{ctx: ctx, override: listener.Addr().String()}, entered: make(chan struct{})}
-	kerberos := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
+	kerberos, clientErr := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
+	if clientErr != nil {
+		t.Fatal(clientErr)
+	}
 	defer kerberos.Destroy()
 	done := make(chan error, 1)
 	go func() { done <- kerberos.Login() }()
@@ -402,14 +405,17 @@ func TestProxyRejectsByteOverloadBeforeFrame(t *testing.T) {
 
 func TestContextServiceDestroysOwnedClients(t *testing.T) {
 	service := NewContextService(context.Background(), nil, Config{}, "")
-	owned := client.NewWithPassword("owned", "EXAMPLE.COM", "synthetic-secret", krbconfig.New())
+	owned, err := client.NewWithPassword("owned", "EXAMPLE.COM", "synthetic-secret", krbconfig.New())
+	if err != nil {
+		t.Fatal(err)
+	}
 	service.ownedClients = append(service.ownedClients, owned)
 	service.Close()
 	service.Close()
 	if _, _, err := service.GetOrCreateClient(Config{}, "", false); !errors.Is(err, context.Canceled) {
 		t.Fatal("closed session admitted client creation", err)
 	}
-	if service.operationCtx.Err() != context.Canceled || len(service.ownedClients) != 0 || owned.Credentials.UserName() != "" {
+	if service.operationCtx.Err() != context.Canceled || len(service.ownedClients) != 0 || owned.Credentials().UserName() != "" {
 		t.Fatal("owned credentials/session not destroyed")
 	}
 }

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
 )
 
 func TestEnsureRealmKDCs(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	gokrb5 "github.com/otuschhoff/gokrb5/v8/client"
+	gokrb5 "github.com/otuschhoff/gokrb5/v9/client"
 )
 
 // MockDNSResolver implements dns.Resolver for testing

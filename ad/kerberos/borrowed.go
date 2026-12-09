@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
 // BorrowedOptions describes an already admitted broker identity. Exactly one

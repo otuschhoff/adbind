@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // ErrorReason returns the redacted RFC 4120 symbolic name for a KRB5 error code.

@@ -3,7 +3,7 @@ package credential
 import (
 	"time"
 
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
 )
 
 // Configure applies the SDK encryption policy and disables ambient KDC discovery.

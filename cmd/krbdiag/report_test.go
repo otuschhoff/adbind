@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 type reportWriterFunc func([]byte) (int, error)

@@ -2,7 +2,7 @@ package krb5
 
 import (
 	"github.com/otuschhoff/adbind/internal/fileguard"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 const clientKeytabMaxBytes int64 = 1 << 20

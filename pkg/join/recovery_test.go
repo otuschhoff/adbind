@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {

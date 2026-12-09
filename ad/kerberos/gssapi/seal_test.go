@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
-	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krb5gssapi "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/iana/keyusage"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func negotiatedSeal(t *testing.T, enctype int32, acceptor bool, limit uint32) (*Initiator, *krb5gssapi.SecurityContext) {

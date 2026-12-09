@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/persist"
-	"github.com/otuschhoff/gokrb5/v8/client"
+	"github.com/otuschhoff/gokrb5/v9/client"
 )
 
 const krbDisplayPrefix = "krb5:display:v2:"
