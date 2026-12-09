@@ -10,8 +10,8 @@ import (
 
 	locate "github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // Provider adapts a borrowed locator for KDC routing within one Kerberos realm.

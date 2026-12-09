@@ -25,8 +25,8 @@ import (
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestDiagnosticCommand(t *testing.T) {

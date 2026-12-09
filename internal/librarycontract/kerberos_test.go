@@ -17,8 +17,8 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/kdctest"
 	"github.com/otuschhoff/adbind/internal/nettest"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func consumerKDC(t *testing.T, path, realm string) string {

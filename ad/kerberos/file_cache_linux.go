@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
 const (
@@ -24,15 +24,25 @@ func resolveFileCCacheDetailed(override string) (CCacheResolution, error) {
 	return resolveFileCCacheWithDefaultProfile(override, "/etc/krb5.conf")
 }
 
-func resolveFileCCacheWithDefaultProfile(override, defaultProfile string) (CCacheResolution, error) {
-	if override == "" && os.Getenv("KRB5CCNAME") == "" {
-		if envCfg := os.Getenv("KRB5_CONFIG"); envCfg != "" {
-			for p := range strings.SplitSeq(envCfg, string(os.PathListSeparator)) {
-				if p == "" || !filepath.IsAbs(p) {
-					return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "krb5_conf_invalid_path"}, ErrCCacheDestination
-				}
-			}
+func validateKRB5ConfigEnv(override string) error {
+	if override != "" || os.Getenv("KRB5CCNAME") != "" {
+		return nil
+	}
+	envCfg := os.Getenv("KRB5_CONFIG")
+	if envCfg == "" {
+		return nil
+	}
+	for p := range strings.SplitSeq(envCfg, string(os.PathListSeparator)) {
+		if p == "" || !filepath.IsAbs(p) {
+			return ErrCCacheDestination
 		}
+	}
+	return nil
+}
+
+func resolveFileCCacheWithDefaultProfile(override, defaultProfile string) (CCacheResolution, error) {
+	if err := validateKRB5ConfigEnv(override); err != nil {
+		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "krb5_conf_invalid_path"}, err
 	}
 	res, err := credentials.ResolveDefaultCCache(
 		credentials.WithCCacheOverride(override),
@@ -42,6 +52,9 @@ func resolveFileCCacheWithDefaultProfile(override, defaultProfile string) (CCach
 		return mapCCacheResolutionError(err), ErrCCacheDestination
 	}
 	source := mapCCacheSource(res.Source)
+	if res.Scheme != "" && !strings.EqualFold(res.Scheme, "FILE") {
+		return CCacheResolution{Source: source, Reason: "unsupported_scheme:" + res.Scheme}, ErrCCacheDestination
+	}
 	path, pathErr := absoluteFileCache(res.Path)
 	if pathErr != nil {
 		return CCacheResolution{Source: source, Reason: ccacheReasonInvalidPath}, ErrCCacheDestination

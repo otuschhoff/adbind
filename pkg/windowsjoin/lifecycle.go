@@ -12,7 +12,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 // ErrRecoveryRequired indicates that protected operation evidence needs explicit recovery.

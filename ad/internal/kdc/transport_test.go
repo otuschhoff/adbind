@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func closeTest(t *testing.T, closer io.Closer) {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/otuschhoff/gokrb5/v8/crypto"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
 )
 
 // Selection identifies the chosen principal and how it was selected.

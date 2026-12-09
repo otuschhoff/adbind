@@ -9,21 +9,24 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
-	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/spnego"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	krb5gssapi "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/iana/keyusage"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/spnego"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 const testAcceptorSequence = 23
 
 func testGSSInputs(t *testing.T) (*client.Client, messages.Ticket, types.EncryptionKey) {
 	t.Helper()
-	value := client.NewWithKeytab("machine$", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	value, err := client.NewWithKeytab("machine$", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(value.Destroy)
 	key := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{42}, 32)}
 	ticket := messages.Ticket{TktVNO: 5, Realm: "EXAMPLE.TEST", SName: types.PrincipalName{NameType: 2, NameString: []string{"ldap", "dc.example.test"}}, EncPart: types.EncryptedData{EType: 18, KVNO: 263, Cipher: []byte{1, 2, 3}}}
@@ -203,7 +206,7 @@ func TestGSSAPILeaseReleaseOnDeleteAndFailure(t *testing.T) {
 			}
 			ownedKey := adapter.ekey.KeyValue
 			cache.Clear()
-			if value.Credentials.UserName() == "" {
+			if value.Credentials().UserName() == "" {
 				t.Fatal("retired adapter client destroyed before deletion")
 			}
 			if failure {
@@ -213,7 +216,7 @@ func TestGSSAPILeaseReleaseOnDeleteAndFailure(t *testing.T) {
 			} else {
 				_ = adapter.DeleteSecContext()
 			}
-			if !lease.Released() || value.Credentials.UserName() != "" {
+			if !lease.Released() || value.Credentials().UserName() != "" {
 				t.Fatal("GSSAPI context retained retired lease")
 			}
 			for _, value := range ownedKey {

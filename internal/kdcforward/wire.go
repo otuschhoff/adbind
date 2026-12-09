@@ -8,7 +8,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // MaxFrame bounds the Kerberos TCP payload, excluding its length prefix.

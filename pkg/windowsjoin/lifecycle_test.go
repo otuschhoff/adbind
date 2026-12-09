@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 type fixture struct {

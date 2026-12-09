@@ -1,6 +1,6 @@
 package credential
 
-import "github.com/otuschhoff/gokrb5/v8/credentials"
+import "github.com/otuschhoff/gokrb5/v9/credentials"
 
 // EraseCredentialExport overwrites sensitive bytes in an owned cache snapshot.
 func EraseCredentialExport(snapshot *credentials.CCache) {

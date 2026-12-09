@@ -25,10 +25,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/internal/sspi"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // Credential lifecycle and acquisition errors.

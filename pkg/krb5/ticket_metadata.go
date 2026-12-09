@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // TicketInfo describes a cached ticket without exposing its encoded bytes or key.

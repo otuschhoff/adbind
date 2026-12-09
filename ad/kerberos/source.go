@@ -15,8 +15,8 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/keytabfile"
 	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	"github.com/otuschhoff/adbind/ad/kerberos/keytab"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
-	vendorkeytab "github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
+	vendorkeytab "github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 // Source identifies how Kerberos credentials are obtained.

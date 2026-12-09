@@ -3,7 +3,7 @@ package keytabfile
 
 import (
 	"github.com/otuschhoff/adbind/ad/internal/fileguard"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 // MaxBytes is the private keytab file size limit.

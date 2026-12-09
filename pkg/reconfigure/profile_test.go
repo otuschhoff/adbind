@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/testcert"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func writeWindowsTestKeytab(t *testing.T, path, account, password string) {

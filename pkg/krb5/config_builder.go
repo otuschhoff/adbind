@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
 )
 
 func configureClientProfile(cfg *krbconfig.Config) {

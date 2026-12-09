@@ -7,15 +7,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestTGTSnapshotPreservesOwnedProtocolFields(t *testing.T) {
-	login := client.NewWithPassword("MACHINE$", "EXAMPLE.TEST", "synthetic", krbconfig.New())
+	login, err := client.NewWithPassword("MACHINE$", "EXAMPLE.TEST", "synthetic", krbconfig.New())
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer login.Destroy()
 	now := time.Unix(1700000000, 0).UTC()
 	flags := types.NewKrbFlags()
@@ -85,7 +88,10 @@ func TestLoginSnapshotRejectsUnsupportedKeytabETypesBeforeExchange(t *testing.T)
 	config.LibDefaults.DNSLookupKDC = false
 	config.LibDefaults.DefaultTktEnctypeIDs = []int32{17}
 	config.Realms = []krbconfig.Realm{{Realm: "EXAMPLE.TEST", KDC: []string{"127.0.0.1:1"}}}
-	login := client.NewWithKeytab("MACHINE$", "EXAMPLE.TEST", kt, config)
+	login, err := client.NewWithKeytab("MACHINE$", "EXAMPLE.TEST", kt, config)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer login.Destroy()
 	if snapshot, err := loginSnapshot(login); err == nil || snapshot != nil ||
 		!strings.Contains(err.Error(), "no supported encryption types") {

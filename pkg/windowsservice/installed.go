@@ -27,8 +27,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"github.com/otuschhoff/gokrb5/v8/krberror"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/krberror"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // InstalledOptions identifies immutable installation inputs used to start the service engine.

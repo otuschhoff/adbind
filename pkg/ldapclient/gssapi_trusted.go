@@ -10,7 +10,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/gokrb5/v8/iana/flags"
+	"github.com/otuschhoff/gokrb5/v9/iana/flags"
 )
 
 func bindGSSAPIWithSPNCandidatesContext(ctx context.Context, appLogger *logging.Logger, conn *ldap.Conn, krb5Service *krb5.Service, spnCandidates []string, debugKrb5, debugKrb5Cache, debugGSSAPI bool, successPrefix string) error {

@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/adbind/internal/diagoutput"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 func finishDiagnosticCommand(cmd *cobra.Command, report string, operationErr error) error {

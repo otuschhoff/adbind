@@ -9,7 +9,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
-	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
+	krbgss "github.com/otuschhoff/gokrb5/v9/gssapi"
 )
 
 func startMachineServer(appLogger *logging.Logger, t testing.TB, m *Machine, host string, handler func(*ber.Packet, string) []byte) *Server {

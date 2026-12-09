@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // ProxyRoundTrip reads and closes one bounded Kerberos proxy request.

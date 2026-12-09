@@ -12,7 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func planFixture(t *testing.T, extra string) (Options, windowsplatform.Paths, []byte) {

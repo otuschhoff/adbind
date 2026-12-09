@@ -17,9 +17,9 @@ import (
 	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 const (

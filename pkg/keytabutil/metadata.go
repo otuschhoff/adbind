@@ -1,6 +1,6 @@
 package keytabutil
 
-import "github.com/otuschhoff/gokrb5/v8/keytab"
+import "github.com/otuschhoff/gokrb5/v9/keytab"
 
 // Metadata returns detached, non-secret descriptors from an in-memory keytab.
 func Metadata(kt *keytab.Keytab) []EntryMetadata {

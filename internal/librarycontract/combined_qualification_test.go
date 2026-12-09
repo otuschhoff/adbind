@@ -18,7 +18,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/internal/ldaptest"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func qualifyCombinedReplacementRuntime(t *testing.T, binary string, options adclient.KeytabOptions, machine *ldaptest.Machine) {

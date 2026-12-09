@@ -16,9 +16,9 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
-	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
-	"github.com/otuschhoff/gokrb5/v8/iana/flags"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	krbgss "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/iana/flags"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 type fakeProvider struct {

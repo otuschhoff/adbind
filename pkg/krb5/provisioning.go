@@ -15,14 +15,14 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/crypto"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/iana/patype"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/iana/patype"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 type provisioningTransport struct {
@@ -51,7 +51,10 @@ func ValidateProvisioningLDAP(ctx context.Context, appLogger *logging.Logger, ac
 	if !isConfirmedProvisioningKey(k, account+"@"+realm) {
 		return errors.New("candidate must contain exactly the confirmed AES256 machine key")
 	}
-	c := newProvisioningKrbClient(ctx, appLogger, account, realm, dc, k)
+	c, err := newProvisioningKrbClient(ctx, appLogger, account, realm, dc, k)
+	if err != nil {
+		return errors.New("candidate machine Kerberos client setup failed")
+	}
 	defer c.Destroy()
 	if loginErr := c.Login(); loginErr != nil {
 		return errors.New("selected DC did not validate candidate machine TGT")
@@ -85,7 +88,7 @@ func ValidateProvisioningLDAP(ctx context.Context, appLogger *logging.Logger, ac
 	return nil
 }
 
-func newProvisioningKrbClient(ctx context.Context, appLogger *logging.Logger, account, realm, dc string, k *keytab.Keytab) *client.Client {
+func newProvisioningKrbClient(ctx context.Context, appLogger *logging.Logger, account, realm, dc string, k *keytab.Keytab) (*client.Client, error) {
 	config := krbconfig.New()
 	builder := NewConfigBuilder(appLogger)
 	builder.EnsureTGSOptions(config)
@@ -95,8 +98,12 @@ func newProvisioningKrbClient(ctx context.Context, appLogger *logging.Logger, ac
 	config.LibDefaults.DefaultTktEnctypeIDs = []int32{18}
 	builder.EnsureRealm(config, realm, contextKDCURL)
 	restrictContextKDCs(config)
-	return client.NewWithKeytab(account, realm, k, config, client.DisablePAReqEncPARep(true),
+	c, err := client.NewWithKeytab(account, realm, k, config, client.DisablePAReqEncPARep(true),
 		client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}))
+	if err != nil {
+		return nil, fmt.Errorf("create provisioning Kerberos client: %w", err)
+	}
+	return c, nil
 }
 
 func isConfirmedProvisioningKey(k *keytab.Keytab, principal string) bool {
@@ -214,10 +221,13 @@ func DeriveProvisioningKeytab(ctx context.Context, appLogger *logging.Logger, ac
 	builder.EnsureRealm(config, realm, contextKDCURL)
 	restrictContextKDCs(config)
 	transport := &provisioningTransport{transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}
-	c := client.NewWithPassword(account, realm, string(password), config,
+	c, err := client.NewWithPassword(account, realm, string(password), config,
 		client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		return nil, errors.New("could not create provisioning Kerberos client")
+	}
 	defer c.Destroy()
-	request, err := messages.NewASReqForTGT(realm, config, c.Credentials.CName())
+	request, err := messages.NewASReqForTGT(realm, config, c.Credentials().CName())
 	if err != nil {
 		return nil, errors.New("could not construct provisioning TGT request")
 	}

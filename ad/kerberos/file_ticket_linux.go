@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
-	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
 func appendFileTicket(ctx context.Context, path string, export *credentials.CCache, commit func(func() error) error) error {

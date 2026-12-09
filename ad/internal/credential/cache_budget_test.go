@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 func TestCredentialProducerBudget(t *testing.T) {
@@ -51,7 +51,10 @@ func testCredentialLeaseBudget(t *testing.T, mode string) {
 	}()
 	transport := &budgetTransport{}
 	lease, _, err := cache.AcquireControlled(t.Context(), "key", func(context.Context) (*client.Client, *Control, error) {
-		value := client.NewWithKeytab("fixture", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+		value, clientErr := client.NewWithKeytab("fixture", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+		if clientErr != nil {
+			return nil, nil, clientErr
+		}
 		return value, &Control{Transport: transport}, nil
 	})
 	if err != nil {
@@ -139,7 +142,8 @@ func testCredentialProducerBudget(t *testing.T, mode string) {
 		case <-work.Done():
 			return nil, nil, work.Err()
 		case <-timer.C:
-			return client.NewWithKeytab("fixture", "EXAMPLE.TEST", keytab.New(), krbconfig.New()), nil, nil
+			value, clientErr := client.NewWithKeytab("fixture", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+			return value, nil, clientErr
 		}
 	}
 	first, second := make(chan error, 1), make(chan error, 1)

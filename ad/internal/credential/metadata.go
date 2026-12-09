@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // ServiceTicketDetails holds validity times when the selected ticket can be matched to its cache entry.

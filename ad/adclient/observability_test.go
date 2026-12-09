@@ -21,8 +21,8 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/testkdc"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
-	"github.com/otuschhoff/gokrb5/v8/crypto"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 func TestADOptionsSingleLoggerComponentTaggingNoDuplicatesAndDNSSummaryContext(t *testing.T) {

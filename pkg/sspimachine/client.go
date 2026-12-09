@@ -15,7 +15,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
-	"github.com/otuschhoff/gokrb5/v8/iana/flags"
+	"github.com/otuschhoff/gokrb5/v9/iana/flags"
 )
 
 const maxToken = 1 << 20

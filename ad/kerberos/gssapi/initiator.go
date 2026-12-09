@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/crypto"
-	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
-	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/spnego"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/crypto"
+	krb5gssapi "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/iana/keyusage"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/spnego"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // Initiator negotiates and protects an LDAP SASL security context.
@@ -85,7 +85,7 @@ func (c *Initiator) startContext(target string, options []int) ([]byte, error) {
 	if realm != "" && !strings.EqualFold(realm, c.ticket.Realm) {
 		return nil, errors.New("GSSAPI: ticket realm does not match target")
 	}
-	if c.krbClient == nil || c.krbClient.Credentials == nil || c.krbClient.Credentials.UserName() == "" || request == "" || request != strings.Join(c.ticket.SName.NameString, "/") {
+	if c.krbClient == nil || c.krbClient.Credentials() == nil || c.krbClient.Credentials().UserName() == "" || request == "" || request != strings.Join(c.ticket.SName.NameString, "/") {
 		return nil, errors.New("GSSAPI: invalid ticket or target")
 	}
 	contextFlags := []int{

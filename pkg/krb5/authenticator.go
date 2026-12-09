@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // GSSAPIAuthenticator implements Authenticator for GSSAPI-based authentication.

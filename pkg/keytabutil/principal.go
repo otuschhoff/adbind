@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	sdkkeytab "github.com/otuschhoff/adbind/ad/kerberos/keytab"
-	vendorkeytab "github.com/otuschhoff/gokrb5/v8/keytab"
+	vendorkeytab "github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
 type (

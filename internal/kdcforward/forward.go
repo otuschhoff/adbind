@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 const (

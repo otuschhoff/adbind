@@ -18,13 +18,13 @@ import (
 	kdc "github.com/otuschhoff/adbind/internal/kdcforward"
 	"github.com/otuschhoff/adbind/internal/kdctest"
 	"github.com/otuschhoff/adbind/internal/nettest"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/iana/patype"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/iana/patype"
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 const (
@@ -169,7 +169,10 @@ func TestDiagnosticLoginCancelsKDCRead(t *testing.T) {
 			cause := errors.New("fixture canceled login")
 			result := make(chan error, 1)
 			if tt.native {
-				cl := client.NewWithKeytab(fixtureUser, fixtureRealm, kt, cfg, client.DisablePAReqEncPARep(true))
+				cl, err := client.NewWithKeytab(fixtureUser, fixtureRealm, kt, cfg, client.DisablePAReqEncPARep(true))
+				if err != nil {
+					t.Fatal(err)
+				}
 				defer cl.Destroy()
 				go func() { result <- diagnosticLogin(ctx, cl.Login) }()
 			} else {

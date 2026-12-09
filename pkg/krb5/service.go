@@ -18,10 +18,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // ServiceOptions controls diagnostic output from Kerberos service operations.
@@ -534,10 +534,10 @@ func (s *Service) EnsureRealmKDC(realm, kdcAddr string, _ bool) {
 	}
 	defer lease.Release()
 	_ = lease.Use(s.requestContext(), func(value *client.Client) error {
-		if len(value.Config.Realms) >= 64 {
+		if len(value.Config().Realms) >= 64 {
 			return errors.New("kerberos realm capacity exhausted")
 		}
-		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL})
+		ensureRealmKDCs(value.Config(), realm, []string{contextKDCURL})
 		return nil
 	})
 }
@@ -553,10 +553,10 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, _ bool) int {
 	}
 	defer lease.Release()
 	if err := lease.Use(s.requestContext(), func(value *client.Client) error {
-		if len(value.Config.Realms) >= 64 {
+		if len(value.Config().Realms) >= 64 {
 			return errors.New("kerberos realm capacity exhausted")
 		}
-		ensureRealmKDCs(value.Config, realm, []string{contextKDCURL})
+		ensureRealmKDCs(value.Config(), realm, []string{contextKDCURL})
 		return nil
 	}); err != nil {
 		return 0

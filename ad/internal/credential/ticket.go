@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/messages"
-	"github.com/otuschhoff/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v9/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
+	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // ContextKDCURL directs vendor requests through the operation-owned transport.
@@ -49,8 +49,8 @@ func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache f
 		if err := lease.ReserveSPN(identity, maxReservedSPNs); err != nil {
 			return err
 		}
-		EnsureRealmKDCs(value.Config, routingRealm, []string{ContextKDCURL}, true)
-		setExplicitRealm(value.Config, request, explicitRealm)
+		EnsureRealmKDCs(value.Config(), routingRealm, []string{ContextKDCURL}, true)
+		setExplicitRealm(value.Config(), request, explicitRealm)
 		var lookupErr error
 		if file != nil {
 			ticket, key, cached, metadata, lookupErr = file.selectTicket(value, lease.entry.control, request, routingRealm, explicitRealm)
@@ -168,8 +168,8 @@ func realmForSPN(value *client.Client, spn string) string {
 	if _, realm := SplitSPNRealm(spn); realm != "" {
 		return realm
 	}
-	if value != nil && value.Config != nil {
-		return strings.ToUpper(value.Config.LibDefaults.DefaultRealm)
+	if value != nil && value.Config() != nil {
+		return strings.ToUpper(value.Config().LibDefaults.DefaultRealm)
 	}
 	return ""
 }
