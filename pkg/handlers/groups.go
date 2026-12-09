@@ -45,7 +45,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
@@ -95,7 +95,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
@@ -123,7 +123,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 func groupPointReply(info *ldapclient.GroupInfo, members []string) *protocol.WinbinddResponse {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 		ExtraData:     append([]byte(strings.Join(members, ",")), 0),
 	}
 	record := encodeGroupRecord(info)
@@ -183,7 +183,7 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 		h.logger.Infof("Failed to list groups: %v", err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
@@ -202,7 +202,7 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
-		StructVersion: 2,
+		StructVersion: protocol.WinbindResponseStructVersion,
 		ExtraData:     []byte(groupList.String()),
 	}
 
@@ -255,7 +255,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		h.logger.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
-			StructVersion: 2,
+			StructVersion: protocol.WinbindResponseStructVersion,
 		}, err
 	}
 
@@ -306,12 +306,12 @@ func (h *Handler) handleGetGrEnt(_ *protocol.WinbinddRequest) (*protocol.Winbind
 
 	groups, err := h.enumerateGroups()
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, err
 	}
 
 	resp, packErr := packGroupEnumeration(groups)
 	if packErr != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, packErr
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, packErr
 	}
 	return resp, nil
 }
@@ -355,7 +355,7 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 		records = append(records, record[:]...)
 	}
 
-	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: 2, ExtraData: records}
+	resp := &protocol.WinbinddResponse{Result: protocol.WinbindResultOK, StructVersion: protocol.WinbindResponseStructVersion, ExtraData: records}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], count)
 	return resp, nil
 }

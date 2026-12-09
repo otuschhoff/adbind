@@ -17,7 +17,7 @@ import (
 func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...bool) map[string]string {
 	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	attrs := make(map[string]string)
-	if len(data) < 24 {
+	if len(data) < reqHeaderSize {
 		attrs["error"] = fmt.Sprintf("short request: %d bytes", len(data))
 		return attrs
 	}
@@ -47,7 +47,7 @@ func extractRequestAttributes(meta traceMetadata, data []byte, showSensitive ...
 	attrs["gid"] = strconv.FormatUint(uint64(req.GID), 10)
 	attrs["data_preview"] = formatDataValue(req.Data[:])
 	if req.ExtraLen > 0 {
-		attrs["extra_preview"] = formatBytesPreview(req.ExtraData, 64)
+		attrs["extra_preview"] = formatBytesPreview(req.ExtraData, reqDataPreviewBytes)
 	}
 	addRequestCommandAttributes(attrs, meta, req, data, showSensitiveOutput)
 	return attrs
@@ -365,7 +365,7 @@ func addInterfaceVersionAttributes(attrs map[string]string, cmd uint32, payload,
 				attrs["xid_type"] = "group"
 				attrs["gid"] = id
 			default:
-				attrs["xid_type"] = "unknown"
+				attrs["xid_type"] = labelUnknown
 			}
 			return
 		}
@@ -641,7 +641,7 @@ func classifyPamAuthPrincipal(principal string, mask uint32) pamAuthExtraEntry {
 	case strings.HasPrefix(principal, "S-"):
 		entry.principalType = "sid"
 	default:
-		entry.principalType = "unknown"
+		entry.principalType = labelUnknown
 	}
 	return entry
 }

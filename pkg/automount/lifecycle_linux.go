@@ -37,7 +37,7 @@ func OpenReconciler(ctx context.Context, deps LifecycleDependencies) (*Reconcile
 	if os.Geteuid() != 0 {
 		return nil, errors.New("automount reconciliation requires root")
 	}
-	return openReconcilerPaths(ctx, deps, publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab"})
+	return openReconcilerPaths(ctx, deps, publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: pathProcMountInfo, fstab: pathEtcFstab})
 }
 
 func openReconcilerPaths(ctx context.Context, deps LifecycleDependencies, paths publisherPaths) (*Reconciler, error) {
@@ -158,16 +158,16 @@ func observeMap(units []UnitObservation, names []string) (map[string]UnitObserva
 			return nil, ErrConflict
 		}
 		switch u.ActiveState {
-		case "active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance":
+		case unitStateActive, unitStateInact, unitStateFailed, "activating", "deactivating", "reloading", "maintenance":
 		default:
 			return nil, ErrConflict
 		}
 		switch u.LoadState {
-		case "loaded", "not-found", "masked", "error", "bad-setting", "merged", "stub":
+		case unitLoadLoaded, unitLoadNotFound, "masked", "error", "bad-setting", "merged", "stub":
 		default:
 			return nil, ErrConflict
 		}
-		if u.LoadState == "loaded" && (u.Where == "" || !canonicalAbsolute(u.Where)) {
+		if u.LoadState == unitLoadLoaded && (u.Where == "" || !canonicalAbsolute(u.Where)) {
 			return nil, ErrConflict
 		}
 		result[u.Name] = u
@@ -176,7 +176,7 @@ func observeMap(units []UnitObservation, names []string) (map[string]UnitObserva
 }
 
 func mountBusy(u UnitObservation) bool {
-	return u.JobID != 0 || u.ActiveState != "inactive" && u.ActiveState != "failed"
+	return u.JobID != 0 || u.ActiveState != unitStateInact && u.ActiveState != unitStateFailed
 }
 
 func (r *Reconciler) observe(ctx context.Context, names []string, load bool) (map[string]UnitObservation, error) {
@@ -228,9 +228,9 @@ func automountReady(a UnitObservation, quiescent bool) bool {
 		return false
 	}
 	switch a.ActiveState {
-	case "inactive", "failed":
+	case unitStateInact, unitStateFailed:
 		return true
-	case "active":
+	case unitStateActive:
 		return !quiescent
 	default:
 		return false
@@ -252,7 +252,7 @@ func resultError(result ReconcileResult, err error) ReconcileResult {
 	case errors.Is(err, ErrPendingConfirmation):
 		result.State = "pending_confirmation"
 	case errors.Is(err, ErrRecoveryRequired):
-		result.State = "recovery_required"
+		result.State = statusRecoveryRequired
 	default:
 		result.State = "conflict"
 	}
@@ -274,8 +274,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 	r.recordLifecycleResult(&result, err)
 	if err != nil {
 		result = resultError(result, err)
-		if r.recoveredFailure && result.State == "recovery_required" {
-			result.State = "degraded"
+		if r.recoveredFailure && result.State == statusRecoveryRequired {
+			result.State = statusDegraded
 		}
 		err = &operationError{"reconcile automount lifecycle", err}
 	}
@@ -380,8 +380,8 @@ func (r *Reconciler) applyReconciliation(ctx context.Context, tx *PublicationTra
 	}
 	result.State = "applied"
 	for _, u := range result.Observed {
-		if u.ActiveState == "failed" || strings.HasSuffix(u.Name, ".automount") && u.ActiveState != "active" {
-			result.State = "degraded"
+		if u.ActiveState == unitStateFailed || strings.HasSuffix(u.Name, unitSuffixAutomount) && u.ActiveState != unitStateActive {
+			result.State = statusDegraded
 		}
 	}
 	return nil
@@ -484,7 +484,7 @@ func (r *Reconciler) fail(ctx context.Context, primary error) error {
 
 func checkOrigin(u UnitObservation, f UnitFile, physical string) error {
 	target, _, valid := unitTarget(f.Name)
-	if !valid || u.LoadState != "loaded" || u.FragmentPath != physical+"/"+f.Name || len(u.DropInPaths) != 0 || u.Where != target {
+	if !valid || u.LoadState != unitLoadLoaded || u.FragmentPath != physical+"/"+f.Name || len(u.DropInPaths) != 0 || u.Where != target {
 		return ErrConflict
 	}
 	return nil
@@ -512,11 +512,11 @@ func effectiveMatches(u UnitObservation, f UnitFile, physical string) error {
 	if err != nil {
 		return err
 	}
-	if u.DirectoryMode != 0o755 {
+	if u.DirectoryMode != modeDirPublic {
 		return ErrConflict
 	}
 	timeout := p["TimeoutIdleSec"]
-	isMount := strings.HasSuffix(f.Name, ".mount")
+	isMount := strings.HasSuffix(f.Name, unitSuffixMount)
 	if isMount {
 		// Mounted What/Type/Options come from mountinfo and may include kernel
 		// normalization/defaults. Verify configuration while inactive, not
@@ -592,13 +592,13 @@ func (r *Reconciler) quiesceObserved(
 	old, next expectedArtifact,
 	recovery bool,
 ) error {
-	if a.LoadState == "not-found" && a.ActiveState == "inactive" {
+	if a.LoadState == unitLoadNotFound && a.ActiveState == unitStateInact {
 		return nil
 	}
 	if err := checkOrigin(a, f, physical); err != nil {
 		return err
 	}
-	actual, err := r.publisher.read(ctx, r.publisher.units, f.Name, 0o644, MaxUnitBytes)
+	actual, err := r.publisher.read(ctx, r.publisher.units, f.Name, modeFilePublic, MaxUnitBytes)
 	if err != nil {
 		return err
 	}
@@ -610,9 +610,9 @@ func (r *Reconciler) quiesceObserved(
 
 func (r *Reconciler) quiesceTrigger(ctx context.Context, diff PublicationChanges, target string, a UnitObservation) error {
 	switch a.ActiveState {
-	case "inactive", "failed":
+	case unitStateInact, unitStateFailed:
 		return nil
-	case "active":
+	case unitStateActive:
 		mount, auto, _ := unitNames(target)
 		if err := r.checkPublication(ctx, diff); err != nil {
 			return err
@@ -624,7 +624,7 @@ func (r *Reconciler) quiesceTrigger(ctx context.Context, diff PublicationChanges
 		if err != nil {
 			return err
 		}
-		if !mountBusy(after[mount]) && after[auto].JobID == 0 && after[auto].ActiveState == "inactive" {
+		if !mountBusy(after[mount]) && after[auto].JobID == 0 && after[auto].ActiveState == unitStateInact {
 			return nil
 		}
 	}
@@ -672,7 +672,7 @@ func collectUnitHealth(m Manifest, view map[string]UnitObservation, physical str
 		if err := effectiveMatches(u, f, physical); err != nil {
 			return nil, err
 		}
-		if load && strings.HasSuffix(f.Name, ".automount") && (u.ActiveState != "active" || u.JobID != 0) {
+		if load && strings.HasSuffix(f.Name, unitSuffixAutomount) && (u.ActiveState != unitStateActive || u.JobID != 0) {
 			return nil, ErrJobFailed
 		}
 		health = append(health, UnitHealth{u.Name, u.LoadState, u.ActiveState, u.SubState, u.JobID})
@@ -693,7 +693,7 @@ func (r *Reconciler) activatePair(ctx context.Context, m Manifest, meta UnitMeta
 	if matchErr := effectiveMatches(auto, files[meta.AutomountUnit], physical); matchErr != nil {
 		return matchErr
 	}
-	if auto.ActiveState == "active" && auto.JobID == 0 {
+	if auto.ActiveState == unitStateActive && auto.JobID == 0 {
 		return nil
 	}
 	if auto.JobID != 0 || auto.ActiveState == "activating" || auto.ActiveState == "deactivating" {
@@ -701,7 +701,7 @@ func (r *Reconciler) activatePair(ctx context.Context, m Manifest, meta UnitMeta
 	}
 	// Mount failures are observed health, not a reason to repeatedly repair
 	// triggers. Never start a trigger over an active/queued mount partner.
-	if mountBusy(mount) || mount.ActiveState == "failed" {
+	if mountBusy(mount) || mount.ActiveState == unitStateFailed {
 		return nil
 	}
 	if leaseErr := r.publisher.lease(ctx); leaseErr != nil {
@@ -718,7 +718,7 @@ func (r *Reconciler) activatePair(ctx context.Context, m Manifest, meta UnitMeta
 		return err
 	}
 	auto = pair[meta.AutomountUnit]
-	if auto.ActiveState != "active" || auto.JobID != 0 {
+	if auto.ActiveState != unitStateActive || auto.JobID != 0 {
 		return ErrJobFailed
 	}
 	return nil
@@ -727,7 +727,7 @@ func (r *Reconciler) activatePair(ctx context.Context, m Manifest, meta UnitMeta
 func (r *Reconciler) loadMissingUnits(ctx context.Context, names []string, view map[string]UnitObservation) error {
 	var missing []string
 	for _, name := range names {
-		if view[name].LoadState == "not-found" {
+		if view[name].LoadState == unitLoadNotFound {
 			missing = append(missing, name)
 		}
 	}
@@ -748,7 +748,7 @@ func (r *Reconciler) verifyRetired(ctx context.Context, names []string) error {
 		return err
 	}
 	for _, u := range view {
-		if u.LoadState != "not-found" || u.FragmentPath != "" || len(u.DropInPaths) != 0 || mountBusy(u) {
+		if u.LoadState != unitLoadNotFound || u.FragmentPath != "" || len(u.DropInPaths) != 0 || mountBusy(u) {
 			return ErrConflict
 		}
 	}

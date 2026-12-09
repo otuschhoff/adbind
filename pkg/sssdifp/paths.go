@@ -78,7 +78,7 @@ func domainPath(domain string) dbus.ObjectPath {
 
 func parseObject(path dbus.ObjectPath) (object, error) {
 	if path == Root {
-		return object{kind: "root"}, nil
+		return object{kind: kindRoot}, nil
 	}
 	if len(path) > maxPathBytes || !strings.HasPrefix(string(path), string(Root)+"/") {
 		return object{}, dbusError("UnknownObject", "unknown InfoPipe object")
@@ -86,7 +86,7 @@ func parseObject(path dbus.ObjectPath) (object, error) {
 	parts := strings.Split(strings.TrimPrefix(string(path), string(Root)+"/"), "/")
 	if len(parts) == 1 {
 		switch parts[0] {
-		case "Users", "Groups", "Domains":
+		case nodeUsers, nodeGroups, nodeDomains:
 			return object{kind: parts[0]}, nil
 		}
 	}
@@ -100,23 +100,23 @@ func parseObject(path dbus.ObjectPath) (object, error) {
 	if domain == "" || len(domain) > maxNameBytes {
 		return object{}, dbusError("InvalidArgs", "invalid InfoPipe domain path")
 	}
-	if parts[0] == "Domains" && len(parts) == 2 {
-		return object{kind: "domain", domain: domain}, nil
+	if parts[0] == nodeDomains && len(parts) == 2 {
+		return object{kind: kindDomain, domain: domain}, nil
 	}
 	return parseIdentityObject(parts, domain)
 }
 
 func parseIdentityObject(parts []string, domain string) (object, error) {
-	if len(parts) != 3 || (parts[0] != "Users" && parts[0] != "Groups") {
+	if len(parts) != 3 || (parts[0] != nodeUsers && parts[0] != nodeGroups) {
 		return object{}, dbusError("UnknownObject", "unknown InfoPipe object")
 	}
 	n, err := strconv.ParseUint(parts[2], 10, 32)
 	if err != nil || n == 0 || n == 1<<32-1 || strconv.FormatUint(n, 10) != parts[2] {
 		return object{}, dbusError("InvalidArgs", "malformed InfoPipe numeric path")
 	}
-	kind := "user"
-	if parts[0] == "Groups" {
-		kind = "group"
+	kind := kindUser
+	if parts[0] == nodeGroups {
+		kind = kindGroup
 	}
 	return object{kind: kind, domain: domain, id: uint32(n)}, nil
 }

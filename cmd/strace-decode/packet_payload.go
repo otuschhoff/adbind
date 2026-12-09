@@ -109,7 +109,7 @@ func extractCheckMachAccDomainSID(req *protocol.WinbinddRequest) string {
 	}
 
 	for _, candidate := range candidates {
-		if candidate == "" || candidate == "wbinfo" {
+		if candidate == "" || candidate == agentWBInfo {
 			continue
 		}
 		if strings.HasPrefix(candidate, "S-") {
@@ -118,7 +118,7 @@ func extractCheckMachAccDomainSID(req *protocol.WinbinddRequest) string {
 	}
 
 	for _, candidate := range candidates {
-		if candidate == "" || candidate == "wbinfo" {
+		if candidate == "" || candidate == agentWBInfo {
 			continue
 		}
 		return candidate

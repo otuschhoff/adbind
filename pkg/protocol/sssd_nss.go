@@ -25,17 +25,70 @@ type SSSDProfile struct {
 	typedSIDName bool
 }
 
+const (
+	sssdCmdGetVersion         = 0x001
+	sssdCmdGetPWName          = 0x011
+	sssdCmdGetPWUID           = 0x012
+	sssdCmdSetPWEnt           = 0x013
+	sssdCmdGetPWEnt           = 0x014
+	sssdCmdEndPWEnt           = 0x015
+	sssdCmdGetPWNameEx        = 0x019
+	sssdCmdGetPWUIDEx         = 0x01a
+	sssdCmdGetGRName          = 0x021
+	sssdCmdGetGRGID           = 0x022
+	sssdCmdSetGREnt           = 0x023
+	sssdCmdGetGREnt           = 0x024
+	sssdCmdEndGREnt           = 0x025
+	sssdCmdInitGR             = 0x026
+	sssdCmdGetGRNameEx        = 0x029
+	sssdCmdGetGRGIDEx         = 0x02a
+	sssdCmdInitGREx           = 0x02e
+	sssdCmdGetHostByName      = 0x051
+	sssdCmdGetHostByName2     = 0x052
+	sssdCmdGetHostByAddr      = 0x053
+	sssdCmdSetHostEnt         = 0x054
+	sssdCmdGetHostEnt         = 0x055
+	sssdCmdEndHostEnt         = 0x056
+	sssdCmdSetNetGREnt        = 0x061
+	sssdCmdGetNetGREnt        = 0x062
+	sssdCmdEndNetGREnt        = 0x063
+	sssdCmdGetNetByName       = 0x071
+	sssdCmdGetNetByAddr       = 0x072
+	sssdCmdSetNetEnt          = 0x073
+	sssdCmdGetNetEnt          = 0x074
+	sssdCmdEndNetEnt          = 0x075
+	sssdCmdGetServByName      = 0x0a1
+	sssdCmdGetServByPort      = 0x0a2
+	sssdCmdSetServEnt         = 0x0a3
+	sssdCmdGetServEnt         = 0x0a4
+	sssdCmdEndServEnt         = 0x0a5
+	sssdCmdGetSIDByName       = 0x111
+	sssdCmdGetSIDByID         = 0x112
+	sssdCmdGetNameBySID       = 0x113
+	sssdCmdGetIDBySID         = 0x114
+	sssdCmdGetOrigByName      = 0x115
+	sssdCmdGetNameByCert      = 0x116
+	sssdCmdGetListByCert      = 0x117
+	sssdCmdGetSIDByUID        = 0x118
+	sssdCmdGetSIDByGID        = 0x119
+	sssdCmdGetOrigByUsername  = 0x11a
+	sssdCmdGetOrigByGroupname = 0x11b
+	sssdCmdGetSIDByUsername   = 0x11c
+	sssdCmdGetSIDByGroupname  = 0x11d
+	sssdCmdGetSubIDRanges     = 0x130
+)
+
 // SSSDProfiles returns the registered profiles in a caller-owned slice.
 func SSSDProfiles() []SSSDProfile {
 	return []SSSDProfile{
-		{"ubuntu2204-amd64", "amd64", "2.6.3", false, false},
-		{"ubuntu2404-amd64", "amd64", "2.9.4", true, true},
-		{"debian12-amd64", "amd64", "2.8.2", true, false},
-		{"debian13-amd64", "amd64", "2.10.1", true, true},
-		{"rocky9-amd64", "amd64", "2.9.8", true, true},
-		{"leap16-amd64", "amd64", "2.10.2", true, true},
-		{"fedora44-amd64", "amd64", "2.13.1", true, true},
-		{"debian12-i386", "i386", "2.8.2", true, false},
+		{profileUbuntu2204AMD64, clientABIAMD64, "2.6.3", false, false},
+		{profileUbuntu2404AMD64, clientABIAMD64, "2.9.4", true, true},
+		{profileDebian12AMD64, clientABIAMD64, "2.8.2", true, false},
+		{profileDebian13AMD64, clientABIAMD64, "2.10.1", true, true},
+		{profileRocky9AMD64, clientABIAMD64, "2.9.8", true, true},
+		{profileLeap16AMD64, clientABIAMD64, "2.10.2", true, true},
+		{profileFedora44AMD64, clientABIAMD64, "2.13.1", true, true},
+		{profileDebian12I386, clientABII386, "2.8.2", true, false},
 	}
 }
 
@@ -61,110 +114,110 @@ func (p SSSDProfile) Version() string { return p.version }
 // Command names a wire command if it is defined for the pinned client,
 // accounting for version-specific typed idmap commands.
 func (p SSSDProfile) Command(raw uint32) (string, bool) {
-	if (raw == 0x11a || raw == 0x11b) && !p.typedOrig ||
-		(raw == 0x11c || raw == 0x11d) && !p.typedSIDName {
+	if (raw == sssdCmdGetOrigByUsername || raw == sssdCmdGetOrigByGroupname) && !p.typedOrig ||
+		(raw == sssdCmdGetSIDByUsername || raw == sssdCmdGetSIDByGroupname) && !p.typedSIDName {
 		return "", false
 	}
 	switch raw {
-	case 0x001:
+	case sssdCmdGetVersion:
 		return "GET_VERSION", true
-	case 0x011:
-		return "GETPWNAM", true
-	case 0x012:
-		return "GETPWUID", true
-	case 0x013:
-		return "SETPWENT", true
-	case 0x014:
-		return "GETPWENT", true
-	case 0x015:
-		return "ENDPWENT", true
-	case 0x019:
+	case sssdCmdGetPWName:
+		return CmdNameGetPWName, true
+	case sssdCmdGetPWUID:
+		return CmdNameGetPWUID, true
+	case sssdCmdSetPWEnt:
+		return CmdNameSetPWEnt, true
+	case sssdCmdGetPWEnt:
+		return CmdNameGetPWEnt, true
+	case sssdCmdEndPWEnt:
+		return CmdNameEndPWEnt, true
+	case sssdCmdGetPWNameEx:
 		return "GETPWNAM_EX", true
-	case 0x01a:
+	case sssdCmdGetPWUIDEx:
 		return "GETPWUID_EX", true
-	case 0x021:
-		return "GETGRNAM", true
-	case 0x022:
-		return "GETGRGID", true
-	case 0x023:
-		return "SETGRENT", true
-	case 0x024:
-		return "GETGRENT", true
-	case 0x025:
-		return "ENDGRENT", true
-	case 0x026:
+	case sssdCmdGetGRName:
+		return CmdNameGetGRName, true
+	case sssdCmdGetGRGID:
+		return CmdNameGetGRGID, true
+	case sssdCmdSetGREnt:
+		return CmdNameSetGREnt, true
+	case sssdCmdGetGREnt:
+		return CmdNameGetGREnt, true
+	case sssdCmdEndGREnt:
+		return CmdNameEndGREnt, true
+	case sssdCmdInitGR:
 		return "INITGR", true
-	case 0x029:
+	case sssdCmdGetGRNameEx:
 		return "GETGRNAM_EX", true
-	case 0x02a:
+	case sssdCmdGetGRGIDEx:
 		return "GETGRGID_EX", true
-	case 0x02e:
+	case sssdCmdInitGREx:
 		return "INITGR_EX", true
-	case 0x051:
+	case sssdCmdGetHostByName:
 		return "GETHOSTBYNAME", true
-	case 0x052:
+	case sssdCmdGetHostByName2:
 		return "GETHOSTBYNAME2", true
-	case 0x053:
+	case sssdCmdGetHostByAddr:
 		return "GETHOSTBYADDR", true
-	case 0x054:
+	case sssdCmdSetHostEnt:
 		return "SETHOSTENT", true
-	case 0x055:
+	case sssdCmdGetHostEnt:
 		return "GETHOSTENT", true
-	case 0x056:
+	case sssdCmdEndHostEnt:
 		return "ENDHOSTENT", true
-	case 0x061:
+	case sssdCmdSetNetGREnt:
 		return "SETNETGRENT", true
-	case 0x062:
+	case sssdCmdGetNetGREnt:
 		return "GETNETGRENT", true
-	case 0x063:
+	case sssdCmdEndNetGREnt:
 		return "ENDNETGRENT", true
-	case 0x071:
+	case sssdCmdGetNetByName:
 		return "GETNETBYNAME", true
-	case 0x072:
+	case sssdCmdGetNetByAddr:
 		return "GETNETBYADDR", true
-	case 0x073:
+	case sssdCmdSetNetEnt:
 		return "SETNETENT", true
-	case 0x074:
+	case sssdCmdGetNetEnt:
 		return "GETNETENT", true
-	case 0x075:
+	case sssdCmdEndNetEnt:
 		return "ENDNETENT", true
-	case 0x0a1:
+	case sssdCmdGetServByName:
 		return "GETSERVBYNAME", true
-	case 0x0a2:
+	case sssdCmdGetServByPort:
 		return "GETSERVBYPORT", true
-	case 0x0a3:
+	case sssdCmdSetServEnt:
 		return "SETSERVENT", true
-	case 0x0a4:
+	case sssdCmdGetServEnt:
 		return "GETSERVENT", true
-	case 0x0a5:
+	case sssdCmdEndServEnt:
 		return "ENDSERVENT", true
-	case 0x111:
+	case sssdCmdGetSIDByName:
 		return "GETSIDBYNAME", true
-	case 0x112:
+	case sssdCmdGetSIDByID:
 		return "GETSIDBYID", true
-	case 0x113:
+	case sssdCmdGetNameBySID:
 		return "GETNAMEBYSID", true
-	case 0x114:
+	case sssdCmdGetIDBySID:
 		return "GETIDBYSID", true
-	case 0x115:
+	case sssdCmdGetOrigByName:
 		return "GETORIGBYNAME", true
-	case 0x116:
+	case sssdCmdGetNameByCert:
 		return "GETNAMEBYCERT", true
-	case 0x117:
+	case sssdCmdGetListByCert:
 		return "GETLISTBYCERT", true
-	case 0x118:
+	case sssdCmdGetSIDByUID:
 		return "GETSIDBYUID", true
-	case 0x119:
+	case sssdCmdGetSIDByGID:
 		return "GETSIDBYGID", true
-	case 0x11a:
+	case sssdCmdGetOrigByUsername:
 		return "GETORIGBYUSERNAME", true
-	case 0x11b:
+	case sssdCmdGetOrigByGroupname:
 		return "GETORIGBYGROUPNAME", true
-	case 0x11c:
+	case sssdCmdGetSIDByUsername:
 		return "GETSIDBYUSERNAME", true
-	case 0x11d:
+	case sssdCmdGetSIDByGroupname:
 		return "GETSIDBYGROUPNAME", true
-	case 0x130:
+	case sssdCmdGetSubIDRanges:
 		return "GET_SUBID_RANGES", true
 	default:
 		return "", false

@@ -121,10 +121,10 @@ func unitNames(where string) (string, string, error) {
 		return "", "", ErrPolicy
 	}
 	stem := unit.UnitNamePathEscape(where)
-	if len(stem)+len(".automount") > MaxUnitNameBytes {
+	if len(stem)+len(unitSuffixAutomount) > MaxUnitNameBytes {
 		return "", "", ErrRepresentation
 	}
-	return stem + ".mount", stem + ".automount", nil
+	return stem + unitSuffixMount, stem + unitSuffixAutomount, nil
 }
 
 func unitDuration(value time.Duration) (string, error) {
@@ -272,7 +272,7 @@ func (g *Generation) appendMountUnits(m Mount, mountName, autoName string, size 
 			return size, ErrLimit
 		}
 		data := []byte(unit.data)
-		g.Files = append(g.Files, UnitFile{Name: unit.name, Path: UnitDirectory + "/" + unit.name, Data: data, Mode: 0o644, Hash: sha256.Sum256(data)})
+		g.Files = append(g.Files, UnitFile{Name: unit.name, Path: UnitDirectory + "/" + unit.name, Data: data, Mode: modeFilePublic, Hash: sha256.Sum256(data)})
 	}
 	g.Links = append(g.Links, BootLink{UnitDirectory + "/" + WantsDirectory + "/" + autoName, "../" + autoName})
 	g.Metadata = append(g.Metadata, UnitMetadata{m.Where, mountName, autoName, m.Source, m.MasterSource})

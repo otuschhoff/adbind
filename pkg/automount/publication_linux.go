@@ -24,7 +24,7 @@ func OpenPublisher(ctx context.Context, deps PublisherDependencies) (*Publisher,
 	if os.Geteuid() != 0 {
 		return nil, errors.New("automount publication requires root")
 	}
-	return openPublisherPaths(ctx, deps, publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab"})
+	return openPublisherPaths(ctx, deps, publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: pathProcMountInfo, fstab: pathEtcFstab})
 }
 
 func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths publisherPaths) (_ *Publisher, err error) {
@@ -78,7 +78,7 @@ func (p *Publisher) acquireHostLock(ctx context.Context) error {
 		if !p.paths.existing {
 			flags |= unix.O_CREAT
 		}
-		fd, operationErr = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0o600)
+		fd, operationErr = unix.Openat(int(p.state.Fd()), "host.lock", flags, modeFileSecret)
 		if operationErr != nil {
 			return fmt.Errorf("open publication host lock: %w", operationErr)
 		}
@@ -94,7 +94,7 @@ func (p *Publisher) acquireHostLock(ctx context.Context) error {
 	if fstatErr := unix.Fstat(fd, &stat); fstatErr != nil {
 		return fmt.Errorf("inspect publication host lock metadata: %w", fstatErr)
 	}
-	if stat.Uid != p.paths.uid || stat.Mode != unix.S_IFREG|0o600 || stat.Nlink != 1 {
+	if stat.Uid != p.paths.uid || stat.Mode != unix.S_IFREG|modeFileSecret || stat.Nlink != 1 {
 		return ErrOwnership
 	}
 	if flockErr := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); flockErr != nil {
@@ -146,7 +146,7 @@ func (p *Publisher) openPublicationState(ctx context.Context, created bool) erro
 
 func (p *Publisher) cleanStateTemps(ctx context.Context) error {
 	for _, name := range []string{".manifest.json.next", ".pending.json.next"} {
-		entry, err := p.read(ctx, p.state, name, 0o600, MaxJournalBytes)
+		entry, err := p.read(ctx, p.state, name, modeFileSecret, MaxJournalBytes)
 		if err != nil {
 			return err
 		}
@@ -176,7 +176,7 @@ func (p *Publisher) lease(ctx context.Context) error {
 	if err := unix.Fstatat(int(p.state.Fd()), "host.lock", &visible, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return errors.Join(ErrOwnership, err)
 	}
-	if held.Ino != visible.Ino || held.Dev != visible.Dev || held.Nlink != 1 || visible.Mode != unix.S_IFREG|0o600 || visible.Uid != p.paths.uid {
+	if held.Ino != visible.Ino || held.Dev != visible.Dev || held.Nlink != 1 || visible.Mode != unix.S_IFREG|modeFileSecret || visible.Uid != p.paths.uid {
 		return ErrOwnership
 	}
 	for _, item := range []struct {
@@ -326,7 +326,7 @@ func validateManifestFiles(ctx context.Context, files []UnitFile, names map[stri
 		if err := ctx.Err(); err != nil {
 			return 0, fmt.Errorf("verify owned publication files: %w", err)
 		}
-		if file.Name <= last || file.Path != UnitDirectory+"/"+file.Name || file.Mode != 0o644 || len(file.Data) > MaxUnitBytes ||
+		if file.Name <= last || file.Path != UnitDirectory+"/"+file.Name || file.Mode != modeFilePublic || len(file.Data) > MaxUnitBytes ||
 			file.Hash != sha256.Sum256(file.Data) {
 			return 0, ErrRecoveryRequired
 		}
@@ -381,7 +381,7 @@ func validateManifestLinks(links []BootLink, names map[string]bool) error {
 	last := ""
 	for _, link := range links {
 		name := path.Base(link.Path)
-		if link.Path <= last || link.Path != UnitDirectory+"/"+WantsDirectory+"/"+name || !strings.HasSuffix(name, ".automount") ||
+		if link.Path <= last || link.Path != UnitDirectory+"/"+WantsDirectory+"/"+name || !strings.HasSuffix(name, unitSuffixAutomount) ||
 			!names[name] || link.Target != "../"+name {
 			return ErrRecoveryRequired
 		}
@@ -543,7 +543,7 @@ func (p *Publisher) physical(logical string) string {
 func (p *Publisher) verifyOwned(ctx context.Context, m Manifest) error {
 	ids := identityMap(m)
 	for _, f := range m.Files {
-		disk, err := p.read(ctx, p.units, f.Name, 0o644, MaxUnitBytes)
+		disk, err := p.read(ctx, p.units, f.Name, modeFilePublic, MaxUnitBytes)
 		if err != nil {
 			return err
 		}
@@ -736,10 +736,10 @@ func (p *Publisher) stageArtifacts(ctx context.Context, tx *PublicationTransacti
 func (p *Publisher) stageUnitFiles(ctx context.Context, stage *os.File, tx *PublicationTransaction, preparedIndexes map[string]int) ([]string, error) {
 	names := make([]string, 0, len(tx.journal.New.Files))
 	for _, file := range tx.journal.New.Files {
-		if err := p.write(ctx, stage, file.Name, file.Data, 0o644); err != nil {
+		if err := p.write(ctx, stage, file.Name, file.Data, modeFilePublic); err != nil {
 			return nil, err
 		}
-		entry, err := p.read(ctx, stage, file.Name, 0o644, MaxUnitBytes)
+		entry, err := p.read(ctx, stage, file.Name, modeFilePublic, MaxUnitBytes)
 		if err != nil || !bytes.Equal(entry.data, file.Data) {
 			return nil, errors.Join(ErrOwnership, err)
 		}

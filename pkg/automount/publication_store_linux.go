@@ -125,7 +125,7 @@ func (p *Publisher) directory(ctx context.Context, logical string, create, priva
 	parts := strings.Split(logical[1:], "/")
 	var created bool
 	for i, part := range parts {
-		mode := uint32(0o755)
+		mode := uint32(modeDirPublic)
 		last := i == len(parts)-1
 		if private && last {
 			mode = 0o700
@@ -336,7 +336,7 @@ func (p *Publisher) privateWrite(ctx context.Context, name string, value any, ma
 		return ErrLimit
 	}
 	temp := "." + name + ".next"
-	if err := p.write(ctx, p.state, temp, body, 0o600); err != nil {
+	if err := p.write(ctx, p.state, temp, body, modeFileSecret); err != nil {
 		return err
 	}
 	if err := p.boundary(ctx, "rename:"+name, func() error {
@@ -493,7 +493,7 @@ func (f *jsonMemberFrame) accept(token json.Token) error {
 }
 
 func (p *Publisher) loadManifest(ctx context.Context) (Manifest, error) {
-	entry, err := p.read(ctx, p.state, "manifest.json", 0o600, MaxManifestBytes)
+	entry, err := p.read(ctx, p.state, "manifest.json", modeFileSecret, MaxManifestBytes)
 	if err != nil || !entry.exists {
 		return Manifest{}, errors.Join(ErrRecoveryRequired, err)
 	}
@@ -512,7 +512,7 @@ func (p *Publisher) loadManifest(ctx context.Context) (Manifest, error) {
 }
 
 func (p *Publisher) loadJournal(ctx context.Context) (*publicationJournal, error) {
-	entry, err := p.read(ctx, p.state, "pending.json", 0o600, MaxJournalBytes)
+	entry, err := p.read(ctx, p.state, "pending.json", modeFileSecret, MaxJournalBytes)
 	if err != nil {
 		return nil, err
 	}

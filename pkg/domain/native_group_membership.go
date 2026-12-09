@@ -53,7 +53,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 	}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")",
-		[]string{schema.AttrObjectSID, "objectClass", "groupType"}, nil))
+		[]string{schema.AttrObjectSID, attrObjectClass, attrGroupType}, nil))
 	if err != nil {
 		return 0, err
 	}
@@ -64,21 +64,21 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 	if actualSID != sid {
 		return 0, membershipFailure(schema.AttrObjectSID)
 	}
-	classes := entry.GetEqualFoldAttributeValues("objectClass")
-	user, group := containsFold(classes, "user"), containsFold(classes, "group")
+	classes := entry.GetEqualFoldAttributeValues(attrObjectClass)
+	user, group := containsFold(classes, objectClassUser), containsFold(classes, objectClassGroup)
 	if user == group {
-		return 0, membershipFailure("objectClass")
+		return 0, membershipFailure(attrObjectClass)
 	}
 	if user {
 		return nativeSIDTypeResult(ctx, 1)
 	}
-	raw, err := ldapattr.SingleAttribute(entry, "groupType")
+	raw, err := ldapattr.SingleAttribute(entry, attrGroupType)
 	if err != nil {
 		return 0, fmt.Errorf("read group type for SID classification: %w", err)
 	}
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value < -1<<31 || value > 1<<32-1 {
-		return 0, membershipFailure("groupType")
+		return 0, membershipFailure(attrGroupType)
 	}
 	switch uint32(value) & 0xE {
 	case 4:
@@ -86,7 +86,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 	case 2, 8:
 		return nativeSIDTypeResult(ctx, 2)
 	default:
-		return 0, membershipFailure("groupType")
+		return 0, membershipFailure(attrGroupType)
 	}
 }
 
@@ -148,7 +148,7 @@ func (d *Domain) NativeGroupMemberSIDs(sid string) ([]string, error) {
 }
 
 func membershipEntry(result *ldap.SearchResult, expectedDN, base string) (*ldap.Entry, string, error) {
-	entry, err := ldapattr.EntryFromResult(result, "member")
+	entry, err := ldapattr.EntryFromResult(result, attrMember)
 	if err != nil {
 		return nil, "", fmt.Errorf("select membership entry: %w", err)
 	}
@@ -168,7 +168,7 @@ func membershipEntry(result *ldap.SearchResult, expectedDN, base string) (*ldap.
 	}
 	sid, err := ldapattr.EntrySID(entry)
 	if err == nil {
-		_, err = membershipAttribute(entry, "objectClass")
+		_, err = membershipAttribute(entry, attrObjectClass)
 	}
 	return entry, sid, err
 }
@@ -181,7 +181,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 	if err != nil {
 		return nil, err
 	}
-	attributes := []string{schema.AttrObjectSID, "objectClass", "groupType", "member"}
+	attributes := []string{schema.AttrObjectSID, attrObjectClass, attrGroupType, attrMember}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
 		2, nativeMembershipSeconds, false, "(&(objectClass=group)(objectSid="+ldap.EscapeFilter(sid)+"))", attributes, nil))
 	if err != nil {
@@ -191,7 +191,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 	if err != nil {
 		return nil, err
 	}
-	if actualSID != sid || !containsFold(root.GetEqualFoldAttributeValues("objectClass"), "group") {
+	if actualSID != sid || !containsFold(root.GetEqualFoldAttributeValues(attrObjectClass), objectClassGroup) {
 		return nil, membershipFailure("group SID")
 	}
 	walk := nativeGroupWalk{
@@ -269,8 +269,8 @@ func (w *nativeGroupWalk) visit(ctx context.Context, node nativeGroupNode) (stri
 		return "", nil
 	}
 	w.seen[sid] = dn
-	classes := entry.GetEqualFoldAttributeValues("objectClass")
-	user, group := containsFold(classes, "user"), containsFold(classes, "group")
+	classes := entry.GetEqualFoldAttributeValues(attrObjectClass)
+	user, group := containsFold(classes, objectClassUser), containsFold(classes, objectClassGroup)
 	if user == group || containsFold(classes, "computer") {
 		return "", membershipFailure("member objectClass")
 	}
@@ -304,7 +304,7 @@ func validateBuiltinMemberGroup(entry *ldap.Entry, sidPrefix string) error {
 	if sidPrefix != "S-1-5-32" {
 		return membershipFailure("group SID domain")
 	}
-	raw, err := ldapattr.SingleAttribute(entry, "groupType")
+	raw, err := ldapattr.SingleAttribute(entry, attrGroupType)
 	if err != nil {
 		return fmt.Errorf("read nested group type: %w", err)
 	}
@@ -316,11 +316,11 @@ func validateBuiltinMemberGroup(entry *ldap.Entry, sidPrefix string) error {
 }
 
 func (w *nativeGroupWalk) enqueueMembers(entry *ldap.Entry, depth int) error {
-	if err := ldapattr.RejectRangedAttributes(entry, "member"); err != nil {
+	if err := ldapattr.RejectRangedAttributes(entry, attrMember); err != nil {
 		return fmt.Errorf("check group member list completeness: %w", err)
 	}
-	members := entry.GetEqualFoldAttributeValues("member")
-	if _, err := membershipAttribute(entry, "member"); err != nil {
+	members := entry.GetEqualFoldAttributeValues(attrMember)
+	if _, err := membershipAttribute(entry, attrMember); err != nil {
 		return err
 	}
 	if len(members) > maxNativeMembershipSIDs-len(w.queue) {
@@ -350,7 +350,7 @@ func (w *nativeGroupWalk) enqueue(node nativeGroupNode) error {
 
 func readNativeMembershipDomainSID(base string, search nativeMembershipSearch) (string, error) {
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2,
-		nativeMembershipSeconds, false, "(objectClass=*)", []string{schema.AttrObjectSID, "objectClass"}, nil))
+		nativeMembershipSeconds, false, "(objectClass=*)", []string{schema.AttrObjectSID, attrObjectClass}, nil))
 	if err != nil {
 		return "", err
 	}
@@ -361,11 +361,11 @@ func readNativeMembershipDomainSID(base string, search nativeMembershipSearch) (
 	actual, dnErr := ldap.ParseDN(root.DN)
 	expected, _ := ldap.ParseDN(base)
 	sid, sidErr := ldapattr.EntrySID(root)
-	if _, err := membershipAttribute(root, "objectClass"); err != nil {
+	if _, err := membershipAttribute(root, attrObjectClass); err != nil {
 		return "", err
 	}
 	if dnErr != nil || !actual.EqualFold(expected) || sidErr != nil ||
-		!containsFold(root.GetEqualFoldAttributeValues("objectClass"), "domainDNS") || len(result.Referrals) != 0 {
+		!containsFold(root.GetEqualFoldAttributeValues(attrObjectClass), "domainDNS") || len(result.Referrals) != 0 {
 		return "", membershipFailure("domain SID")
 	}
 	return sid, nil
@@ -383,7 +383,7 @@ func readNativePrimaryGroupMembers(ctx context.Context, base, domainSID, groupSI
 		paging := ldap.NewControlPaging(256)
 		paging.SetCookie(cookie)
 		result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0,
-			nativeMembershipSeconds, false, filter, []string{schema.AttrObjectSID, "objectClass", "primaryGroupID", "uidNumber"}, []ldap.Control{paging}))
+			nativeMembershipSeconds, false, filter, []string{schema.AttrObjectSID, attrObjectClass, attrPrimaryGroupID, attrUIDNumber}, []ldap.Control{paging}))
 		if err != nil {
 			return err
 		}
@@ -422,20 +422,20 @@ func validatePrimaryMember(entry *ldap.Entry, base, domainSID, rid string) error
 	if err != nil {
 		return err
 	}
-	classes := entry.GetEqualFoldAttributeValues("objectClass")
-	if !containsFold(classes, "user") || containsFold(classes, "group") || containsFold(classes, "computer") ||
+	classes := entry.GetEqualFoldAttributeValues(attrObjectClass)
+	if !containsFold(classes, objectClassUser) || containsFold(classes, objectClassGroup) || containsFold(classes, "computer") ||
 		sid[:strings.LastIndexByte(sid, '-')] != domainSID {
 		return membershipFailure("primary member identity")
 	}
-	primary, err := ldapattr.SingleAttribute(entry, "primaryGroupID")
+	primary, err := ldapattr.SingleAttribute(entry, attrPrimaryGroupID)
 	if err != nil {
 		return fmt.Errorf("read primary group of candidate member: %w", err)
 	}
 	value, err := strconv.ParseUint(primary, 10, 32)
 	if err != nil || strconv.FormatUint(value, 10) != rid {
-		return membershipFailure("primaryGroupID")
+		return membershipFailure(attrPrimaryGroupID)
 	}
-	if _, err := ldapattr.POSIXID(entry, "uidNumber"); err != nil {
+	if _, err := ldapattr.POSIXID(entry, attrUIDNumber); err != nil {
 		return fmt.Errorf("validate primary group member's UID: %w", err)
 	}
 	return nil
@@ -562,7 +562,7 @@ func resolveAliasMemberFilter(ctx context.Context, base string, members []string
 
 func resolveAliasMember(base, sid string, search nativeMembershipSearch) (*ldap.Entry, error) {
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2,
-		nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")", []string{schema.AttrObjectSID, "objectClass"}, nil))
+		nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")", []string{schema.AttrObjectSID, attrObjectClass}, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -598,7 +598,7 @@ func (w *nativeAliasWalk) read(ctx context.Context) ([]string, error) {
 		paging := ldap.NewControlPaging(256)
 		paging.SetCookie(cookie)
 		result, err := w.search(ldap.NewSearchRequest(w.base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0,
-			nativeMembershipSeconds, false, w.filter, []string{schema.AttrObjectSID, "objectClass", "groupType", "member"}, []ldap.Control{paging}))
+			nativeMembershipSeconds, false, w.filter, []string{schema.AttrObjectSID, attrObjectClass, attrGroupType, attrMember}, []ldap.Control{paging}))
 		if err != nil {
 			return nil, err
 		}
@@ -663,7 +663,7 @@ func (w *nativeAliasWalk) recordAlias(entry *ldap.Entry) error {
 	if err != nil {
 		return err
 	}
-	if sid[:strings.LastIndexByte(sid, '-')] != w.domainSID || !containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "group") {
+	if sid[:strings.LastIndexByte(sid, '-')] != w.domainSID || !containsFold(entry.GetEqualFoldAttributeValues(attrObjectClass), objectClassGroup) {
 		return membershipFailure("alias SID")
 	}
 	if err := w.validateAliasMembership(entry); err != nil {
@@ -687,7 +687,7 @@ func (w *nativeAliasWalk) recordAlias(entry *ldap.Entry) error {
 }
 
 func (w *nativeAliasWalk) validateAliasMembership(entry *ldap.Entry) error {
-	rawType, err := ldapattr.SingleAttribute(entry, "groupType")
+	rawType, err := ldapattr.SingleAttribute(entry, attrGroupType)
 	if err != nil {
 		return fmt.Errorf("read candidate alias group type: %w", err)
 	}
@@ -696,14 +696,14 @@ func (w *nativeAliasWalk) validateAliasMembership(entry *ldap.Entry) error {
 		uint32(value)&0x80000000 == 0 || uint32(value)&0xF != 4 {
 		return membershipFailure("alias groupType")
 	}
-	if err := ldapattr.RejectRangedAttributes(entry, "member"); err != nil {
+	if err := ldapattr.RejectRangedAttributes(entry, attrMember); err != nil {
 		return fmt.Errorf("check alias member list completeness: %w", err)
 	}
-	if _, err := membershipAttribute(entry, "member"); err != nil {
+	if _, err := membershipAttribute(entry, attrMember); err != nil {
 		return err
 	}
 	matched := false
-	for _, raw := range entry.GetEqualFoldAttributeValues("member") {
+	for _, raw := range entry.GetEqualFoldAttributeValues(attrMember) {
 		dn, err := ldap.ParseDN(raw)
 		if err != nil {
 			return fmt.Errorf("parse alias member DN: %w", err)

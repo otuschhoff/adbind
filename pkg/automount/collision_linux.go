@@ -26,10 +26,10 @@ func unitTarget(name string) (string, string, bool) {
 	}
 	var kind string
 	switch {
-	case strings.HasSuffix(name, ".automount"):
-		kind = ".automount"
-	case strings.HasSuffix(name, ".mount"):
-		kind = ".mount"
+	case strings.HasSuffix(name, unitSuffixAutomount):
+		kind = unitSuffixAutomount
+	case strings.HasSuffix(name, unitSuffixMount):
+		kind = unitSuffixMount
 	default:
 		return "", "", false
 	}
@@ -163,7 +163,7 @@ func validateCollisionOwnership(directory string, owned Ownership) error {
 	}
 	for link, target := range owned.Links {
 		_, kind, valid := unitTarget(path.Base(link))
-		if !canonicalAbsolute(link) || path.Dir(link) != directory+"/"+WantsDirectory || !valid || kind != ".automount" || target != "../"+path.Base(link) {
+		if !canonicalAbsolute(link) || path.Dir(link) != directory+"/"+WantsDirectory || !valid || kind != unitSuffixAutomount || target != "../"+path.Base(link) {
 			return errors.New("invalid private boot-link ownership claim")
 		}
 	}
@@ -270,32 +270,32 @@ func (s *collisionScope) inspectLoadedUnit(u SystemdUnit, seen map[string]bool, 
 		return ErrLimit
 	}
 	target, kind, valid := unitTarget(u.Name)
-	if !valid || seen[u.Name] || u.Where != "" && u.Where != target || u.LoadState == "loaded" && u.Where == "" ||
-		!containsOption(u.LoadState, "loaded", "not-found", "masked", "error", "bad-setting", "stub", "merged") {
+	if !valid || seen[u.Name] || u.Where != "" && u.Where != target || u.LoadState == unitLoadLoaded && u.Where == "" ||
+		!containsOption(u.LoadState, unitLoadLoaded, unitLoadNotFound, "masked", "error", "bad-setting", "stub", "merged") {
 		return errors.New("inconsistent systemd unit inventory")
 	}
 	seen[u.Name] = true
-	if u.LoadState == "not-found" && u.Where == "" && u.FragmentPath == "" && len(u.DropInPaths) == 0 {
+	if u.LoadState == unitLoadNotFound && u.Where == "" && u.FragmentPath == "" && len(u.DropInPaths) == 0 {
 		return nil
 	}
 	if err := s.checkEffectiveUnit(u, target, kind); err != nil {
 		return err
 	}
 	// Do not traverse load paths covered by a systemd automount.
-	if kind == ".automount" && slices.ContainsFunc(paths, func(p string) bool { return target == "/" || within(p, target) }) {
+	if kind == unitSuffixAutomount && slices.ContainsFunc(paths, func(p string) bool { return target == "/" || within(p, target) }) {
 		return collision("unit load path traverses an existing automount")
 	}
 	return nil
 }
 
 func (s *collisionScope) checkEffectiveUnit(u SystemdUnit, target, kind string) error {
-	related := s.names[u.Name] || kind == ".automount" && overlapsTargets(target, s.targets) ||
-		kind == ".mount" && hasTargetAncestor(target, s.targets)
+	related := s.names[u.Name] || kind == unitSuffixAutomount && overlapsTargets(target, s.targets) ||
+		kind == unitSuffixMount && hasTargetAncestor(target, s.targets)
 	if !related {
 		return nil
 	}
 	expected := s.directory + "/" + u.Name
-	if !s.names[u.Name] || u.LoadState != "loaded" || u.FragmentPath != expected || len(u.DropInPaths) != 0 {
+	if !s.names[u.Name] || u.LoadState != unitLoadLoaded || u.FragmentPath != expected || len(u.DropInPaths) != 0 {
 		return collision("effective unit, mask, drop-in or nested automount")
 	}
 	if _, ok := s.owned.Files[expected]; !ok {
@@ -393,8 +393,8 @@ func inspectUnitEntries(ctx context.Context, dir *os.File, directory string, ent
 
 func inspectConflictingUnit(ctx context.Context, dir *os.File, directory, name string, desired bool, targets []string, owned Ownership, verified map[string]bool, budget *int) error {
 	target, kind, valid := unitTarget(name)
-	related := desired || valid && (kind == ".automount" && overlapsTargets(target, targets) ||
-		kind == ".mount" && hasTargetAncestor(target, targets))
+	related := desired || valid && (kind == unitSuffixAutomount && overlapsTargets(target, targets) ||
+		kind == unitSuffixMount && hasTargetAncestor(target, targets))
 	if !related {
 		return nil
 	}
@@ -461,7 +461,7 @@ func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [
 	if err != nil {
 		return &operationError{"inspect owned unit metadata", err}
 	}
-	if info.Mode() != 0o644 || info.Size() > MaxUnitBytes {
+	if info.Mode() != modeFilePublic || info.Size() > MaxUnitBytes {
 		return collision("owned unit is not a bounded regular 0644 file")
 	}
 	*budget += int(info.Size())

@@ -114,7 +114,7 @@ func inspectSystemdUnits(ctx context.Context, conn *dbus.Conn, manager dbus.BusO
 		if err := ctx.Err(); err != nil {
 			return nil, &operationError{"inspect listed systemd units", err}
 		}
-		if !strings.HasSuffix(row.Name, ".mount") && !strings.HasSuffix(row.Name, ".automount") {
+		if !strings.HasSuffix(row.Name, unitSuffixMount) && !strings.HasSuffix(row.Name, unitSuffixAutomount) {
 			continue
 		}
 		u, err := inspectSystemdUnit(ctx, conn, row)
@@ -153,7 +153,7 @@ func inspectSystemdUnit(ctx context.Context, conn *dbus.Conn, row systemdListedU
 		return SystemdUnit{}, errors.New("invalid effective systemd unit properties")
 	}
 	u := SystemdUnit{Name: row.Name, LoadState: load, FragmentPath: fragment, DropInPaths: dropins}
-	if load != "loaded" {
+	if load != unitLoadLoaded {
 		return u, nil
 	}
 	var where dbus.Variant
@@ -169,7 +169,7 @@ func inspectSystemdUnit(ctx context.Context, conn *dbus.Conn, row systemdListedU
 }
 
 func mountUnitInterface(suffix string) string {
-	if suffix == ".automount" {
+	if suffix == unitSuffixAutomount {
 		return "org.freedesktop.systemd1.Automount"
 	}
 	return "org.freedesktop.systemd1.Mount"

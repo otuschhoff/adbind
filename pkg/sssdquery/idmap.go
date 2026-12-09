@@ -9,9 +9,9 @@ import (
 
 func nameKind(command string) identityquery.Kind {
 	switch command {
-	case "GETSIDBYUSERNAME", "GETORIGBYUSERNAME":
+	case cmdGetSIDByUsername, cmdGetOrigByUsername:
 		return identityquery.User
-	case "GETSIDBYGROUPNAME", "GETORIGBYGROUPNAME":
+	case cmdGetSIDByGroupname, cmdGetOrigByGroupname:
 		return identityquery.Group
 	default:
 		return 0
@@ -24,24 +24,24 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 	var id identityquery.UnixID
 	var original identityquery.OriginalIdentity
 	switch query.command {
-	case "GETSIDBYNAME", "GETSIDBYUSERNAME", "GETSIDBYGROUPNAME":
+	case cmdGetSIDByName, cmdGetSIDByUsername, cmdGetSIDByGroupname:
 		if kind := nameKind(query.command); kind != 0 {
 			account, err = service.LookupNameKind(ctx, query.name, kind)
 		} else {
 			account, err = service.LookupName(ctx, query.name)
 		}
-	case "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID":
+	case cmdGetSIDByID, cmdGetSIDByUID, cmdGetSIDByGID:
 		var lookupErr error
 		account, lookupErr = lookupNumericAccount(ctx, service, query)
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
-	case "GETNAMEBYSID", "GETIDBYSID":
+	case cmdGetNameBySID, cmdGetIDBySID:
 		account, err = service.LookupSID(ctx, query.name)
-		if err == nil && query.command == "GETIDBYSID" {
+		if err == nil && query.command == cmdGetIDBySID {
 			id, err = service.SIDToUnixID(ctx, account.SID, account.Kind)
 		}
-	case "GETORIGBYNAME", "GETORIGBYUSERNAME", "GETORIGBYGROUPNAME":
+	case cmdGetOrigByName, cmdGetOrigByUsername, cmdGetOrigByGroupname:
 		original, err = service.OriginalIdentity(ctx, query.name, nameKind(query.command))
 		account = original.Account
 	default:
@@ -64,11 +64,11 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 		return nil, queryError(identityquery.Unsupported, "SSSD identity class is not representable")
 	}
 	switch query.command {
-	case "GETNAMEBYSID":
+	case cmdGetNameBySID:
 		e.text(qualified(account.Name, account.Domain))
-	case "GETIDBYSID":
+	case cmdGetIDBySID:
 		e.word(id.Value)
-	case "GETORIGBYNAME", "GETORIGBYUSERNAME", "GETORIGBYGROUPNAME":
+	case cmdGetOrigByName, cmdGetOrigByUsername, cmdGetOrigByGroupname:
 		e.text("originalDN")
 		e.text(original.DN)
 		e.text("objectSIDString")
@@ -81,11 +81,11 @@ func idmap(ctx context.Context, service *identityquery.Service, query lookup) ([
 
 func lookupNumericAccount(ctx context.Context, service *identityquery.Service, query lookup) (identityquery.Account, error) {
 	kind := identityquery.User
-	if query.command == "GETSIDBYGID" {
+	if query.command == cmdGetSIDByGID {
 		kind = identityquery.Group
 	}
 	sid, err := service.UnixIDToSID(ctx, identityquery.UnixID{Value: query.id, Kind: kind})
-	if query.command == "GETSIDBYID" {
+	if query.command == cmdGetSIDByID {
 		groupSID, groupErr := service.UnixIDToSID(ctx, identityquery.UnixID{Value: query.id, Kind: identityquery.Group})
 		switch {
 		case err == nil && groupErr == nil:

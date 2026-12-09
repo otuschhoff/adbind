@@ -112,7 +112,7 @@ func (b *Backend) reserveCredentialRead(user *authorization, auth *authenticator
 	}
 	finish := func() { accountRelease(); release() }
 	limit := auth.policy.MaxDCs
-	if auth.policy.Mode == "single_dc" {
+	if auth.policy.Mode == authModeSingleDC {
 		limit = 1
 	}
 	credit := int64(limit*(MaxFrame+65536) + 65536)

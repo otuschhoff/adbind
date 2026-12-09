@@ -77,7 +77,7 @@ func yieldShowWarning(yield func(showPacket) bool, pkt stracePacket, number, exp
 }
 
 func (s showSelection) skipEarlyRead(pkt stracePacket) bool {
-	if pkt.op != "read" {
+	if pkt.op != dirRead {
 		return false
 	}
 	return isELFMagic(pkt.data) || (s.filterText && isTextLikeData(pkt.data) && !isValidWinbindResponse(pkt.data))
@@ -100,7 +100,7 @@ func showFrame(packets []stracePacket, i int) ([]byte, int, int) {
 		return pkt.data, i, 0
 	}
 	data, last := appendFollowingPackets(packets, i, int(declared))
-	if pkt.op == "write" && len(data) != int(declared) {
+	if pkt.op == dirWrite && len(data) != int(declared) {
 		return data, i, int(declared)
 	}
 	return data, last, 0
@@ -114,7 +114,7 @@ func (c *showCursor) accept(
 	waitForFirstWrite bool,
 	render bool,
 ) bool {
-	if pkt.op != "write" {
+	if pkt.op != dirWrite {
 		if c.lastWriteELF {
 			c.lastWriteELF = false
 			return false

@@ -28,15 +28,21 @@ type boundedConn struct {
 	failed    func()
 }
 
+const (
+	dbusAuthMaxBytes   = 4096
+	dbusHeaderBytes    = 16
+	dbusHeaderAlignPad = 7
+)
+
 func (c *boundedConn) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
 	if !c.binary.Load() {
-		if c.authBytes >= 4096 {
+		if c.authBytes >= dbusAuthMaxBytes {
 			return 0, errors.New("InfoPipe bus authentication exceeds bound")
 		}
-		n, err := c.Conn.Read(p[:min(len(p), 4096-c.authBytes)])
+		n, err := c.Conn.Read(p[:min(len(p), dbusAuthMaxBytes-c.authBytes)])
 		c.authBytes += n
 		return n, busReadError("read InfoPipe bus authentication", err)
 	}
@@ -45,10 +51,10 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	if c.offset < 16 {
+	if c.offset < dbusHeaderBytes {
 		n := copy(p, c.header[c.offset:])
 		c.offset += n
-		if c.offset == 16 && c.left == 0 {
+		if c.offset == dbusHeaderBytes && c.left == 0 {
 			c.offset = 0
 		}
 		return n, nil
@@ -80,12 +86,12 @@ func (c *boundedConn) readHeader() error {
 	if c.header[3] != 1 {
 		return errors.New("unsupported InfoPipe bus wire version")
 	}
-	total := (uint64(16) + uint64(order.Uint32(c.header[12:])) + 7) &^ uint64(7)
+	total := (uint64(dbusHeaderBytes) + uint64(order.Uint32(c.header[12:])) + dbusHeaderAlignPad) &^ uint64(dbusHeaderAlignPad)
 	total += uint64(order.Uint32(c.header[4:]))
 	if total > MaxPacket {
 		return errors.New("InfoPipe bus frame exceeds bound")
 	}
-	c.left = total - 16
+	c.left = total - dbusHeaderBytes
 	return nil
 }
 

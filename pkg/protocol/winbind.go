@@ -79,7 +79,7 @@ const (
 // Proto31CommandName returns the Samba 4.16.10 (interface version 31)
 // command symbol for a raw command ID.
 func Proto31CommandName(cmd uint32) string {
-	if info, found := NativeCommand(31, cmd); found {
+	if info, found := NativeCommand(ProtocolVersion31, cmd); found {
 		return "WINBINDD_" + info.Name
 	}
 	return fmt.Sprintf("UNKNOWN_%d", cmd)
@@ -120,8 +120,23 @@ const (
 
 // Protocol version constants (not command codes)
 const (
+	// ProtocolVersion31 is the Samba 4.16 legacy compatibility interface version.
+	ProtocolVersion31 = 31
+	// ProtocolVersion32 is the Samba 4.17 compatibility interface version.
+	ProtocolVersion32 = 32
+	// ProtocolVersion33 is the current default Samba interface version.
+	ProtocolVersion33 = 33
 	// DefaultProtocolVersion is the default protocol version (Samba 4.17+, v33)
-	DefaultProtocolVersion = uint32(33)
+	DefaultProtocolVersion = uint32(ProtocolVersion33)
+	// WinbindResponseStructVersion is the legacy replay response structure version.
+	WinbindResponseStructVersion = 2
+)
+
+const (
+	winbindRequestHeaderBytes = 24
+	winbindRequestDataBytes   = 1024
+	winbindUint32Bytes        = 4
+	winbindFlagNSSLayout      = 0x00020000
 )
 
 // WinbinddRequest represents a winbindd protocol request from NSS/PAM libraries.
@@ -146,18 +161,18 @@ type WinbinddRequest struct {
 // This is used to handle commands where the data is at non-standard offsets.
 func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
 	// Calculate which field and position based on offset
-	if offset < 24 {
+	if offset < winbindRequestHeaderBytes {
 		return "" // Header area
 	}
-	offset -= 24 // Adjust for header
+	offset -= winbindRequestHeaderBytes // Adjust for header
 
 	// Build a contiguous view of all the fields
-	allData := make([]byte, 0, 256*3+8+1024)
+	allData := make([]byte, 0, WinbindFixedStringLen*3+winbindUint32Bytes*2+winbindRequestDataBytes)
 	allData = append(allData, r.Domain[:]...)
 	allData = append(allData, r.Agent[:]...)
 	allData = append(allData, r.AgentExtra[:]...)
-	uidBytes := make([]byte, 4)
-	gidBytes := make([]byte, 4)
+	uidBytes := make([]byte, winbindUint32Bytes)
+	gidBytes := make([]byte, winbindUint32Bytes)
 	binary.LittleEndian.PutUint32(uidBytes, r.UID)
 	binary.LittleEndian.PutUint32(gidBytes, r.GID)
 	allData = append(allData, uidBytes...)
@@ -322,7 +337,7 @@ func isNSSWinbindLayout(req *WinbinddRequest) bool {
 	if native || req.Length == 2096 {
 		return true
 	}
-	if req.Flags == 0x00020000 {
+	if req.Flags == winbindFlagNSSLayout {
 		return true
 	}
 	caller := strings.TrimSpace(ExtractString(req.Agent[:]))

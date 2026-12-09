@@ -32,14 +32,14 @@ type NativeWinbindProfile struct {
 // NativeWinbindProfiles returns the registered profiles in a caller-owned slice.
 func NativeWinbindProfiles() []NativeWinbindProfile {
 	return []NativeWinbindProfile{
-		{"ubuntu2204-amd64", "amd64", 31, 2128, 312, 2120},
-		{"ubuntu2404-amd64", "amd64", 32, 2136, 320, 2128},
-		{"debian12-amd64", "amd64", 32, 2136, 320, 2128},
-		{"debian13-amd64", "amd64", 33, 2136, 320, 2128},
-		{"rocky9-amd64", "amd64", 33, 2136, 320, 2128},
-		{"leap16-amd64", "amd64", 33, 2136, 320, 2128},
-		{"fedora44-amd64", "amd64", 33, 2136, 320, 2128},
-		{"debian12-i386", "i386", 32, 2136, 320, 2128},
+		{profileUbuntu2204AMD64, clientABIAMD64, ProtocolVersion31, nativeLayout32Size, nativeLayout32DataOffset, nativeLayout32ExtraOffset},
+		{profileUbuntu2404AMD64, clientABIAMD64, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+		{profileDebian12AMD64, clientABIAMD64, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+		{profileDebian13AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+		{profileRocky9AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+		{profileLeap16AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+		{profileFedora44AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+		{profileDebian12I386, clientABII386, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
 	}
 }
 

@@ -16,15 +16,15 @@ type CommandPolicy struct {
 
 func commandPolicy(name string) (bool, string) {
 	switch name {
-	case "INTERFACE_VERSION", "INFO", "PING",
-		"GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS",
-		"LOOKUPNAME", "LOOKUPSID", "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS",
-		"GETUSERSIDS", "GETUSERDOMGROUPS", "GETSIDALIASES", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO",
-		"GETDCNAME", "DSGETDCNAME", "WINS_BYNAME", "WINS_BYIP":
+	case protocol.CmdNameInterfaceVersion, protocol.CmdNameInfo, protocol.CmdNamePing,
+		protocol.CmdNameGetPWName, protocol.CmdNameGetPWUID, protocol.CmdNameGetPWSID, protocol.CmdNameGetGRName, protocol.CmdNameGetGRGID, protocol.CmdNameGetGroups,
+		protocol.CmdNameLookupName, protocol.CmdNameLookupSID, protocol.CmdNameSIDsToXIDs, protocol.CmdNameXIDsToSIDs, protocol.CmdNameLookupRIDs, protocol.CmdNameLookupSIDs,
+		protocol.CmdNameGetUserSIDs, protocol.CmdNameGetUserDomGroups, protocol.CmdNameGetSIDAliases, protocol.CmdNameDomainName, protocol.CmdNameNetBIOSName, protocol.CmdNameDomainInfo,
+		protocol.CmdNameGetDCName, protocol.CmdNameDSGetDCName, protocol.CmdNameWINSByName, protocol.CmdNameWINSByIP:
 		return true, "read-only public query; requested facts and flags must be available"
-	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+	case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
 		return true, "bounded source-fenced per-connection enumeration"
-	case "PING_DC", "DC_INFO":
+	case protocol.CmdNamePingDC, "DC_INFO":
 		return false, "matching active DC status/inventory provider is unavailable"
 	default:
 		return false, "no implemented public read-only contract; authentication, private/internal and mutating dispatch is forbidden"
@@ -69,11 +69,11 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	var result []string
 	for _, policy := range policies {
 		switch policy.Name {
-		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+		case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
 			if !options.Enumeration {
 				continue
 			}
-		case "WINS_BYNAME", "WINS_BYIP":
+		case protocol.CmdNameWINSByName, protocol.CmdNameWINSByIP:
 			if options.WINS == nil {
 				continue
 			}

@@ -140,7 +140,7 @@ func validateReplayPairs(meta traceMetadata, packets []comparePacket, allowSensi
 	}
 	for i := 0; i < len(packets); i += 2 {
 		request := packets[i]
-		if request.op != "write" || i+1 >= len(packets) || packets[i+1].op != "read" {
+		if request.op != dirWrite || i+1 >= len(packets) || packets[i+1].op != dirRead {
 			return errors.New("reference requires complete alternating request/response pairs")
 		}
 		if _, _, err := splitReplayRequest(remapRequestForLiveCompat(meta, request.data)); err != nil {
@@ -351,7 +351,7 @@ func (r *reportOutput) printReplayFirstDifference(ref, live []byte) {
 }
 
 func allowGetDCNameVariation(parent context.Context, timeout time.Duration, refPkt comparePacket, liveResponse []byte) (bool, string) {
-	if !isGetDCNameCommand(refPkt.meta, refPkt.cmd) || refPkt.op != "write" || len(liveResponse) < 8 {
+	if !isGetDCNameCommand(refPkt.meta, refPkt.cmd) || refPkt.op != dirWrite || len(liveResponse) < 8 {
 		return false, ""
 	}
 
@@ -516,12 +516,12 @@ func allowCmd43ResponseMismatch(meta traceMetadata, cmd uint32, ref []byte, live
 
 	refName := "<missing>"
 	liveName := "<missing>"
-	if attrs := extractResponseAttributesForCmd(meta, ref, protocol.WinbindCmdNetBIOSName, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+	if attrs := extractResponseAttributesForCmd(meta, ref, protocol.WinbindCmdNetBIOSName, winbindCmdNameNetBIOSName); attrs != nil {
 		if name, ok := attrs["name"]; ok {
 			refName = name
 		}
 	}
-	if attrs := extractResponseAttributesForCmd(meta, live, protocol.WinbindCmdNetBIOSName, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+	if attrs := extractResponseAttributesForCmd(meta, live, protocol.WinbindCmdNetBIOSName, winbindCmdNameNetBIOSName); attrs != nil {
 		if name, ok := attrs["name"]; ok {
 			liveName = name
 		}
@@ -652,7 +652,7 @@ func collectComparablePackets(meta traceMetadata, packets []stracePacket, filter
 func comparablePayload(packets []stracePacket, index int, filterText bool) ([]byte, int, bool) {
 	pkt := packets[index]
 	data := pkt.data
-	if pkt.op == "read" && (isELFMagic(data) ||
+	if pkt.op == dirRead && (isELFMagic(data) ||
 		(filterText && isTextLikeData(data) && !isValidWinbindResponse(data))) {
 		return nil, index, false
 	}
@@ -661,7 +661,7 @@ func comparablePayload(packets []stracePacket, index int, filterText bool) ([]by
 		return data, index, true
 	}
 	data, until := appendFollowingPackets(packets, index, int(declaredLen))
-	if pkt.op == "write" && len(data) != int(declaredLen) {
+	if pkt.op == dirWrite && len(data) != int(declaredLen) {
 		return nil, index, false
 	}
 	return data, max(index, until), true
@@ -675,7 +675,7 @@ type comparisonStream struct {
 }
 
 func (s *comparisonStream) classify(meta traceMetadata, packets []stracePacket, index int, op string, data []byte, waitForFirstWrite bool) ([]byte, int, bool) {
-	if op != "write" {
+	if op != dirWrite {
 		if s.lastWriteWasELF {
 			s.lastWriteWasELF = false
 			return nil, index, false
@@ -700,7 +700,7 @@ func (s *comparisonStream) classify(meta traceMetadata, packets []stracePacket, 
 }
 
 func (s *comparisonStream) packetCommandName(meta traceMetadata, op string, data []byte) string {
-	if op == "write" {
+	if op == dirWrite {
 		if req, err := protocol.ParseRequest(data); err == nil {
 			return commandNameForRequest(meta, req, data)
 		}
@@ -865,7 +865,7 @@ func highlightHexByteDiff(refData []byte, targetData []byte, limit int) (string,
 }
 
 func isPIDOnlyDataDiff(ref comparePacket, target comparePacket) bool {
-	if ref.op != "write" || target.op != "write" {
+	if ref.op != dirWrite || target.op != dirWrite {
 		return false
 	}
 	if len(ref.data) != len(target.data) {
@@ -891,7 +891,7 @@ func isPIDOnlyDataDiff(ref comparePacket, target comparePacket) bool {
 func (r *reportOutput) printDataAttributeDiffs(ref comparePacket, target comparePacket) {
 	var refAttrs map[string]string
 	var targetAttrs map[string]string
-	if ref.op == "write" {
+	if ref.op == dirWrite {
 		refAttrs = extractRequestAttributes(ref.meta, ref.data, false)
 		targetAttrs = extractRequestAttributes(target.meta, target.data, false)
 	} else {

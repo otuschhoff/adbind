@@ -146,12 +146,12 @@ func recordToEntry(rec ldapcache.ObjectRecord) *ldap.Entry {
 func canonicalLDAPAttrName(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
 	switch name {
-	case "samaccountname":
+	case attrKeySAMAccountName:
 		return schema.AttrSAMAccountName
-	case "uidnumber":
-		return "uidNumber"
-	case "gidnumber":
-		return "gidNumber"
+	case attrKeyUIDNumber:
+		return attrUIDNumber
+	case attrKeyGIDNumber:
+		return attrGIDNumber
 	case "displayname":
 		return "displayName"
 	case "homedirectory":
@@ -160,7 +160,7 @@ func canonicalLDAPAttrName(name string) string {
 		return "unixHomeDirectory"
 	case "loginshell":
 		return "loginShell"
-	case "objectsid":
+	case attrKeyObjectSID:
 		return schema.AttrObjectSID
 	case "memberuid":
 		return "memberUid"

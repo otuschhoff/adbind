@@ -68,7 +68,7 @@ func credentialDirectory(stat unix.Stat_t, fs unix.Statfs_t) error {
 }
 
 func credentialFile(stat unix.Stat_t) error {
-	if stat.Uid != 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Mode&0o7777 != 0o600 || stat.Nlink != 1 {
+	if stat.Uid != 0 || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Mode&modePermMask != modeFileSecret || stat.Nlink != 1 {
 		return errors.New("credential must be a root-owned 0600 non-linked regular file")
 	}
 	return nil

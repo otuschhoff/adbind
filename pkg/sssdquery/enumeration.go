@@ -11,7 +11,7 @@ import (
 
 func isEnumeration(command string) bool {
 	switch command {
-	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT":
+	case cmdSetPWEnt, cmdGetPWEnt, cmdEndPWEnt, cmdSetGREnt, cmdGetGREnt, cmdEndGREnt:
 		return true
 	default:
 		return false
@@ -22,7 +22,7 @@ func snapshotFailed(command string, err error) bool {
 	if err == nil {
 		return false
 	}
-	if command == "SETNETGRENT" {
+	if command == cmdSetNetGREnt {
 		return identityquery.CodeOf(err) != identityquery.NotFound
 	}
 	if _, known := databaseKind(command); known {

@@ -99,10 +99,10 @@ func (c *identityCandidates) recordFallback(s *identitySnapshot) {
 }
 
 func identityValue(attribute, value string) string {
-	if attribute == "samaccountname" {
+	if attribute == attrKeySAMAccountName {
 		value = strings.TrimSpace(value)
 	}
-	if attribute == "uidnumber" || attribute == "gidnumber" {
+	if attribute == attrKeyUIDNumber || attribute == attrKeyGIDNumber {
 		id, err := ldapattr.ParsePOSIXID(value, attribute)
 		if err == nil {
 			return strconv.FormatUint(uint64(id), 10)
@@ -153,7 +153,7 @@ func (s *identitySnapshot) indexRecord(record ldapcache.ObjectRecord, policy lda
 		return
 	}
 	seen := make(map[identityKey]bool)
-	for _, class := range []string{"user", "group"} {
+	for _, class := range []string{objectClassUser, objectClassGroup} {
 		if containsFold(record.Attributes["objectclass"], class) && !s.indexIdentityClass(record, class, policy, seen) {
 			return
 		}
@@ -161,7 +161,7 @@ func (s *identitySnapshot) indexRecord(record ldapcache.ObjectRecord, policy lda
 }
 
 func (s *identitySnapshot) indexIdentityClass(record ldapcache.ObjectRecord, class string, policy ldapcache.Policy, seen map[identityKey]bool) bool {
-	for _, attribute := range []string{"samaccountname", "uidnumber", "gidnumber", "objectsid"} {
+	for _, attribute := range []string{attrKeySAMAccountName, attrKeyUIDNumber, attrKeyGIDNumber, attrKeyObjectSID} {
 		for _, raw := range record.Attributes[attribute] {
 			value := identityValue(attribute, raw)
 			key := identityKey{class, attribute, value}
@@ -252,11 +252,11 @@ func withIdentityStoreContextCause(ctx context.Context, err error) error {
 
 func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap.Entry, bool, error) {
 	attribute = strings.ToLower(attribute)
-	if class != "user" && class != "group" {
+	if class != objectClassUser && class != objectClassGroup {
 		return nil, false, nil
 	}
 	switch attribute {
-	case "samaccountname", "uidnumber", "gidnumber", "objectsid":
+	case attrKeySAMAccountName, attrKeyUIDNumber, attrKeyGIDNumber, attrKeyObjectSID:
 	default:
 		return nil, false, nil
 	}

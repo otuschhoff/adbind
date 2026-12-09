@@ -83,7 +83,7 @@ func appendNativeEnumerationPage(command string, users bool, records []identityq
 			return data, extra, queryError(identityquery.TooLarge, "native enumeration exceeds member payload budget")
 		}
 		binary.LittleEndian.PutUint32(row[520:], uint32(offset))
-		if command == "GETGRLST" {
+		if command == protocol.CmdNameGetGRLst {
 			binary.LittleEndian.PutUint32(row[516:], 0)
 			members = append(members, 0)
 		} else {

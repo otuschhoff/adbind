@@ -43,25 +43,25 @@ func (r *reportOutput) decodeRequest(meta traceMetadata, data []byte, commonIDs 
 
 func (r *reportOutput) printRequestHeader(req *protocol.WinbinddRequest, dataLen int, cmdNameStyled string) {
 	if int(req.Length) == dataLen {
-		r.printFieldGrey(0, "Length", "uint32", 4, strconv.FormatUint(uint64(req.Length), 10))
+		r.printFieldGrey(0, "Length", "uint32", sizeUint32, strconv.FormatUint(uint64(req.Length), 10))
 	} else {
-		r.printField(0, "Length", "uint32", 4, strconv.FormatUint(uint64(req.Length), 10))
+		r.printField(0, "Length", "uint32", sizeUint32, strconv.FormatUint(uint64(req.Length), 10))
 	}
-	r.printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
-	r.printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
-	r.printFieldGrey(12, "Pid", "uint32", 4, strconv.FormatUint(uint64(req.Pid), 10))
+	r.printField(4, "Cmd", "uint32", sizeUint32, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
+	r.printFieldConditional(8, "OrigCmd", "uint32", sizeUint32, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
+	r.printFieldGrey(12, "Pid", "uint32", sizeUint32, strconv.FormatUint(uint64(req.Pid), 10))
 	flagsHex := fmt.Sprintf("0x%08x", req.Flags)
 	if req.Flags == 0 {
-		r.printFieldGrey(16, "Flags", "uint32", 4, flagsHex)
+		r.printFieldGrey(16, "Flags", "uint32", sizeUint32, flagsHex)
 	} else {
 		flagsText := formatWinbindFlags(req.Flags)
 		value := highlightNonZeroHex(flagsHex)
 		if flagsText != "" {
 			value = fmt.Sprintf("%s (%s)", value, flagsText)
 		}
-		r.printField(16, "Flags", "uint32", 4, value)
+		r.printField(16, "Flags", "uint32", sizeUint32, value)
 	}
-	r.printFieldConditional(20, "ExtraLen", "uint32", 4, strconv.FormatUint(uint64(req.ExtraLen), 10), req.ExtraLen == 0)
+	r.printFieldConditional(20, "ExtraLen", "uint32", sizeUint32, strconv.FormatUint(uint64(req.ExtraLen), 10), req.ExtraLen == 0)
 }
 
 func (r *reportOutput) printRequestAgents(meta traceMetadata, req *protocol.WinbinddRequest, data []byte) {
@@ -69,24 +69,24 @@ func (r *reportOutput) printRequestAgents(meta traceMetadata, req *protocol.Winb
 	agent := protocol.ExtractString(req.Agent[:])
 	agentExtra := protocol.ExtractString(req.AgentExtra[:])
 	if domain == "" {
-		r.printFieldGrey(24, "Domain", "fstring[256]", 256, formatString(domain))
+		r.printFieldGrey(24, "Domain", "fstring[256]", fstringBytes, formatString(domain))
 	} else {
 		domainValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(domain))
-		r.printField(24, "Domain", "fstring[256]", 256, domainValue)
+		r.printField(24, "Domain", "fstring[256]", fstringBytes, domainValue)
 	}
-	if agent == "wbinfo" {
-		r.printFieldGrey(24+protocol.WinbindFixedStringLen, "Agent", "fstring[256]", 256, formatString(agent))
+	if agent == agentWBInfo {
+		r.printFieldGrey(reqHeaderSize+protocol.WinbindFixedStringLen, "Agent", "fstring[256]", fstringBytes, formatString(agent))
 	} else {
 		yellow := color.New(color.FgYellow)
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(agent))
-		r.printFieldStyled(24+protocol.WinbindFixedStringLen, "Agent", "fstring[256]", 256, yellowValue, yellow)
+		r.printFieldStyled(reqHeaderSize+protocol.WinbindFixedStringLen, "Agent", "fstring[256]", fstringBytes, yellowValue, yellow)
 	}
 	r.printRequestAgentDetails(meta, req, data)
 	if agentExtra == "" {
-		r.printFieldGrey(24+protocol.WinbindFixedStringLen*2, "AgentExtra", "fstring[256]", 256, formatString(agentExtra))
+		r.printFieldGrey(reqHeaderSize+protocol.WinbindFixedStringLen*2, "AgentExtra", "fstring[256]", fstringBytes, formatString(agentExtra))
 	} else {
 		groupValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(agentExtra))
-		r.printField(24+protocol.WinbindFixedStringLen*2, "AgentExtra", "fstring[256]", 256, groupValue)
+		r.printField(reqHeaderSize+protocol.WinbindFixedStringLen*2, "AgentExtra", "fstring[256]", fstringBytes, groupValue)
 	}
 }
 
@@ -96,7 +96,7 @@ func (r *reportOutput) printRequestAgentDetails(meta traceMetadata, req *protoco
 		r.printLookupRequestAgentDetails(meta, req, data)
 	case req.Cmd == protocol.WinbindCmdCheckMachineAccount:
 		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
-			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
+			r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
 		}
 	case req.Cmd == protocol.WinbindCmdGetGroups:
 		r.printGetGroupsRequestAgentDetails(req)
@@ -109,20 +109,20 @@ func (r *reportOutput) printRequestAgentDetails(meta traceMetadata, req *protoco
 	case req.Cmd == protocol.WinbindCmdGetUserSIDs, req.Cmd == compatWinbinddGetUserSIDs,
 		req.Cmd == compatWinbinddGetUserDomGroups, isCompatGetSidAliasesCmd(req.Cmd):
 		if sid := extractGetUserSIDsSID(req, data); sid != "" {
-			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+			r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
 	case req.Cmd == protocol.WinbindCmdLookupSID, req.Cmd == compatWinbinddLookupSid:
 		r.printRequestAgentSID(req)
 	default:
 		if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
-			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
+			r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
 		}
 	}
 }
 
 func (r *reportOutput) printRequestAgentSID(req *protocol.WinbinddRequest) {
 	if sid := extractGetPwSidTargetSID(req); sid != "" {
-		r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
+		r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 	}
 }
 
@@ -130,11 +130,11 @@ func (r *reportOutput) printLookupRequestAgentDetails(meta traceMetadata, req *p
 	domain, name := extractLookupNameComponents(meta, req)
 	if isCompatCmd13PamAuthRequest(meta, req) || req.Cmd == protocol.WinbindCmdPAMAuth {
 		if user := extractCompatCmd13AuthUsername(req); user != "" {
-			r.printSubField(24+protocol.WinbindFixedStringLen+40, "Username", "string", len(user)+1, formatString(user))
+			r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen+40, "Username", "string", len(user)+1, formatString(user))
 		}
 		if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
 			value := maskAuthPassword(pass)
-			r.printSubField(24+protocol.WinbindFixedStringLen*3+8, "Password", "string", len(value)+1, formatString(value))
+			r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen*3+8, "Password", "string", len(value)+1, formatString(value))
 		}
 		return
 	}
@@ -143,7 +143,7 @@ func (r *reportOutput) printLookupRequestAgentDetails(meta traceMetadata, req *p
 		r.printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
 	}
 	if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
-		r.printSubField(24+protocol.WinbindFixedStringLen*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
+		r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
 		return
 	}
 	if name == "" {
@@ -157,26 +157,26 @@ func (r *reportOutput) printLookupRequestAgentDetails(meta traceMetadata, req *p
 }
 
 func (r *reportOutput) printGetGroupsRequestAgentDetails(req *protocol.WinbinddRequest) {
-	if target := extractFieldValue(req.Agent[:], 40); target != "" && target != "wbinfo" {
-		r.printSubField(24+protocol.WinbindFixedStringLen+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
+	if target := extractFieldValue(req.Agent[:], 40); target != "" && target != agentWBInfo {
+		r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
 		return
 	}
-	if target := extractFieldValue(req.Agent[:], 32); target != "" && target != "wbinfo" {
-		r.printSubField(24+protocol.WinbindFixedStringLen+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
+	if target := extractFieldValue(req.Agent[:], 32); target != "" && target != agentWBInfo {
+		r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
 		return
 	}
-	if target := extractFieldValue(req.AgentExtra[:], 40); target != "" && target != "wbinfo" {
-		r.printSubField(24+protocol.WinbindFixedStringLen*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
+	if target := extractFieldValue(req.AgentExtra[:], 40); target != "" && target != agentWBInfo {
+		r.printSubField(reqHeaderSize+protocol.WinbindFixedStringLen*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
 	}
 }
 
 func (r *reportOutput) printRequestBody(req *protocol.WinbinddRequest, commonIDs *uidGidInfo) {
 	if commonIDs != nil {
-		r.printFieldGrey(24+protocol.WinbindFixedStringLen*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
-		r.printFieldGrey(24+protocol.WinbindFixedStringLen*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
+		r.printFieldGrey(reqHeaderSize+protocol.WinbindFixedStringLen*3, "UID", "uint32", sizeUint32, strconv.FormatUint(uint64(req.UID), 10))
+		r.printFieldGrey(reqHeaderSize+protocol.WinbindFixedStringLen*3+4, "GID", "uint32", sizeUint32, strconv.FormatUint(uint64(req.GID), 10))
 	} else {
-		r.printField(24+protocol.WinbindFixedStringLen*3, "UID", "uint32", 4, strconv.FormatUint(uint64(req.UID), 10))
-		r.printField(24+protocol.WinbindFixedStringLen*3+4, "GID", "uint32", 4, strconv.FormatUint(uint64(req.GID), 10))
+		r.printField(reqHeaderSize+protocol.WinbindFixedStringLen*3, "UID", "uint32", sizeUint32, strconv.FormatUint(uint64(req.UID), 10))
+		r.printField(reqHeaderSize+protocol.WinbindFixedStringLen*3+4, "GID", "uint32", sizeUint32, strconv.FormatUint(uint64(req.GID), 10))
 	}
 
 	dataOffset := 24 + protocol.WinbindFixedStringLen*3 + 8
@@ -193,7 +193,7 @@ func (r *reportOutput) printRequestBody(req *protocol.WinbinddRequest, commonIDs
 
 	extraOffset := dataOffset + 1024
 	if req.ExtraLen > 0 {
-		r.printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
+		r.printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, reqDataPreviewBytes))
 	}
 }
 
@@ -287,7 +287,7 @@ func (r *reportOutput) printRequestXIDs(req *protocol.WinbinddRequest, raw []byt
 
 func extractLookupNameFromAgentField(meta traceMetadata, req *protocol.WinbinddRequest) string {
 	_, lookup := extractLookupNameComponents(meta, req)
-	if lookup == "" || lookup == "wbinfo" {
+	if lookup == "" || lookup == agentWBInfo {
 		return ""
 	}
 	return lookup
@@ -299,7 +299,7 @@ func extractLookupFieldValue(field []byte) string {
 			continue
 		}
 		value := protocol.ExtractString(field[offset:])
-		if value != "" && value != "wbinfo" {
+		if value != "" && value != agentWBInfo {
 			return value
 		}
 	}
@@ -323,13 +323,13 @@ func extractLookupNameComponents(meta traceMetadata, req *protocol.WinbinddReque
 
 	buf := req.Agent[40:]
 	first := protocol.ExtractString(buf)
-	if first == "" || first == "wbinfo" {
+	if first == "" || first == agentWBInfo {
 		return domain, ""
 	}
 
 	if rest, ok := bytes.CutPrefix(buf[len(first):], []byte{0}); ok {
 		for field := range bytes.SplitSeq(rest, []byte{0}) {
-			if len(field) != 0 && !bytes.Equal(field, []byte("wbinfo")) {
+			if len(field) != 0 && !bytes.Equal(field, []byte(agentWBInfo)) {
 				return first, string(field)
 			}
 		}
@@ -372,7 +372,7 @@ func appendRequestSideband(meta traceMetadata, packets []stracePacket, start int
 	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WinbindCmdCheckMachineAccount && req.Cmd != protocol.WinbindCmdPing && !isCompatGetSidAliasesCmd(req.Cmd) && !isCompatCmd13PamAuthRequest(meta, req) {
 		return data, start
 	}
-	if start+1 >= len(packets) || packets[start+1].op != "write" {
+	if start+1 >= len(packets) || packets[start+1].op != dirWrite {
 		return data, start
 	}
 
@@ -448,16 +448,16 @@ func extractRequestTargetName(meta traceMetadata, req *protocol.WinbinddRequest)
 	if lookup := extractLookupNameFromAgentField(meta, req); lookup != "" {
 		return lookup
 	}
-	if user40 := extractFieldValue(req.Agent[:], 40); user40 != "" && user40 != "wbinfo" {
+	if user40 := extractFieldValue(req.Agent[:], 40); user40 != "" && user40 != agentWBInfo {
 		return user40
 	}
-	if user32 := extractFieldValue(req.Agent[:], 32); user32 != "" && user32 != "wbinfo" {
+	if user32 := extractFieldValue(req.Agent[:], 32); user32 != "" && user32 != agentWBInfo {
 		return user32
 	}
-	if group40 := extractFieldValue(req.AgentExtra[:], 40); group40 != "" && group40 != "wbinfo" {
+	if group40 := extractFieldValue(req.AgentExtra[:], 40); group40 != "" && group40 != agentWBInfo {
 		return group40
 	}
-	if user := protocol.ExtractString(req.Agent[:]); user != "" && user != "wbinfo" {
+	if user := protocol.ExtractString(req.Agent[:]); user != "" && user != agentWBInfo {
 		return user
 	}
 	return protocol.ExtractString(req.Data[:])
@@ -502,16 +502,16 @@ func (r *reportOutput) decodeResponse(meta traceMetadata, data []byte, lastCmd u
 		lenDataStr := strconv.Itoa(len(data))
 		lenDataStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lenDataStr)
 		r.printf("  "+color.New(color.Bold, color.Underline, color.FgRed).Sprint("LENGTH MISMATCH")+" header=%s actual=%s\n", lengthStyled, lenDataStyled)
-		r.printField(0, "Length", "uint32", 4, lengthStyled)
+		r.printField(0, "Length", "uint32", sizeUint32, lengthStyled)
 	} else {
-		r.printFieldGrey(0, "Length", "uint32", 4, strconv.FormatUint(uint64(length), 10))
+		r.printFieldGrey(0, "Length", "uint32", sizeUint32, strconv.FormatUint(uint64(length), 10))
 	}
 	structValue := strconv.FormatUint(uint64(structVersion), 10)
 	if structVersion != 2 {
 		yellow := color.New(color.FgYellow, color.Bold, color.Underline)
-		r.printFieldStyled(4, "StructVersion", "uint32", 4, structValue, yellow)
+		r.printFieldStyled(4, "StructVersion", "uint32", sizeUint32, structValue, yellow)
 	} else {
-		r.printFieldGrey(4, "StructVersion", "uint32", 4, structValue)
+		r.printFieldGrey(4, "StructVersion", "uint32", sizeUint32, structValue)
 	}
 
 	r.printResponseData(lastCmd, payload)
@@ -533,7 +533,7 @@ func (r *reportOutput) printResponseData(cmd uint32, payload []byte) {
 	offset, fieldType := 8, "byte[4000]"
 	if cmd == protocol.WinbindCmdListTrustedDomains && len(payload) >= 4 {
 		count := binary.LittleEndian.Uint32(payload[:4])
-		r.printField(8, "TrustdomCnt", "uint32", 4, strconv.FormatUint(uint64(count), 10))
+		r.printField(8, "TrustdomCnt", "uint32", sizeUint32, strconv.FormatUint(uint64(count), 10))
 		payload = payload[4:]
 		offset, fieldType = 12, fmt.Sprintf("byte[%d]", len(payload))
 	}
@@ -809,9 +809,9 @@ func (r *reportOutput) decodeDomainInfo(payload []byte) error {
 	}
 
 	r.printf("  domain_info:\n")
-	r.printSubField(0, "Name", "fstring[256]", 256, formatString(protocol.ExtractString(info.Name[:])))
-	r.printSubField(256, "AltName", "fstring[256]", 256, formatString(protocol.ExtractString(info.AltName[:])))
-	r.printSubField(512, "SID", "fstring[256]", 256, formatString(protocol.ExtractString(info.SID[:])))
+	r.printSubField(0, "Name", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(info.Name[:])))
+	r.printSubField(256, "AltName", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(info.AltName[:])))
+	r.printSubField(512, "SID", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(info.SID[:])))
 	r.printSubField(768, "NativeMode", "uint8", 1, strconv.FormatUint(uint64(info.NativeMode), 10))
 	r.printSubField(769, "ActiveDirectory", "uint8", 1, strconv.FormatUint(uint64(info.ActiveDirectory), 10))
 	r.printSubField(770, "Primary", "uint8", 1, strconv.FormatUint(uint64(info.Primary), 10))
@@ -958,7 +958,7 @@ func (r *reportOutput) decodeDsGetDCName(payload []byte) error {
 	if len(payload) > 1284+4 {
 		flags := binary.LittleEndian.Uint32(payload[1284 : 1284+4])
 		flagStr := decodeDCFlags(flags)
-		r.printSubField(1284, fieldNames[6], "uint32", 4, flagStr)
+		r.printSubField(1284, fieldNames[6], "uint32", sizeUint32, flagStr)
 	}
 
 	// Field 7: site_name at offset 1544
@@ -983,13 +983,13 @@ func (r *reportOutput) decodeWinpasswd(payload []byte) error {
 	}
 
 	r.printf("  passwd:\n")
-	r.printSubField(0, "PWName", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWName[:])))
-	r.printSubField(256, "PWPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWPasswd[:])))
-	r.printSubField(512, "PWUID", "uint32", 4, strconv.FormatUint(uint64(passwd.PWUID), 10))
-	r.printSubField(516, "PWGID", "uint32", 4, strconv.FormatUint(uint64(passwd.PWGID), 10))
-	r.printSubField(520, "PWGecos", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWGecos[:])))
-	r.printSubField(776, "PWDir", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWDir[:])))
-	r.printSubField(1032, "PWShell", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWShell[:])))
+	r.printSubField(0, "PWName", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(passwd.PWName[:])))
+	r.printSubField(256, "PWPasswd", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(passwd.PWPasswd[:])))
+	r.printSubField(512, "PWUID", "uint32", sizeUint32, strconv.FormatUint(uint64(passwd.PWUID), 10))
+	r.printSubField(516, "PWGID", "uint32", sizeUint32, strconv.FormatUint(uint64(passwd.PWGID), 10))
+	r.printSubField(520, "PWGecos", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(passwd.PWGecos[:])))
+	r.printSubField(776, "PWDir", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(passwd.PWDir[:])))
+	r.printSubField(1032, "PWShell", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(passwd.PWShell[:])))
 	r.printf("  passwd_line: %s\n", formatString(fmt.Sprintf(
 		"%s:*:%d:%d:%s:%s:%s",
 		protocol.ExtractString(passwd.PWName[:]),
@@ -1015,10 +1015,10 @@ func (r *reportOutput) decodeWingroup(payload []byte, extra []byte) error {
 	}
 
 	r.printf("  group:\n")
-	r.printSubField(0, "GRName", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRName[:])))
-	r.printSubField(256, "GRPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRPasswd[:])))
-	r.printSubField(512, "GRGID", "uint32", 4, strconv.FormatUint(uint64(grp.GRGID), 10))
-	r.printSubField(516, "NumGrMem", "uint32", 4, strconv.FormatUint(uint64(grp.NumGrMem), 10))
+	r.printSubField(0, "GRName", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(grp.GRName[:])))
+	r.printSubField(256, "GRPasswd", "fstring[256]", fstringBytes, formatString(protocol.ExtractString(grp.GRPasswd[:])))
+	r.printSubField(512, "GRGID", "uint32", sizeUint32, strconv.FormatUint(uint64(grp.GRGID), 10))
+	r.printSubField(516, "NumGrMem", "uint32", sizeUint32, strconv.FormatUint(uint64(grp.NumGrMem), 10))
 
 	if len(extra) > 0 {
 		list := parseStringList(extra)
@@ -1393,15 +1393,15 @@ func styleDataZeros(value string) (string, bool, bool) {
 func commandName(cmd uint32) string {
 	switch cmd {
 	case compatWinbinddGetPwSid:
-		return "WINBINDD_GETPWSID"
+		return winbindCmdNameGetPWSID
 	case compatWinbinddGetUserSIDs:
-		return "WINBINDD_GETUSERSIDS"
+		return winbindCmdNameGetUserSIDs
 	case compatWinbinddGetUserDomGroups:
-		return "WINBINDD_GETUSERDOMGROUPS"
+		return winbindCmdNameGetUserDomGroup
 	case compatWinbinddGetSidAliases:
-		return "WINBINDD_GETSIDALIASES"
+		return winbindCmdNameGetSIDAliases
 	case compatWinbinddGetSidAliasesV2:
-		return "WINBINDD_GETSIDALIASES"
+		return winbindCmdNameGetSIDAliases
 	case compatWinbinddXIDsToSIDs:
 		return "WINBINDD_XIDS_TO_SIDS"
 	case compatWinbinddPingDC:
@@ -1421,9 +1421,9 @@ func commandName(cmd uint32) string {
 	case protocol.WinbindCmdSetGroupEntries:
 		return "WINBINDD_SETGRENT"
 	case protocol.WinbindCmdPAMAuth:
-		return "WINBINDD_PAM_AUTH"
+		return winbindCmdNamePAMAuth
 	case protocol.WinbindCmdGetUserSIDs:
-		return "WINBINDD_GETUSERSIDS"
+		return winbindCmdNameGetUserSIDs
 	case protocol.WinbindCmdLookupSID:
 		return "WINBINDD_LOOKUPSID"
 	case protocol.WinbindCmdLookupName:
@@ -1461,17 +1461,17 @@ func commandName(cmd uint32) string {
 	case protocol.WinbindCmdDomainInfo:
 		return "WINBINDD_DOMAIN_INFO"
 	case protocol.WinbindCmdGetDCName:
-		return "WINBINDD_GETDCNAME"
+		return winbindCmdNameGetDCName
 	case protocol.WinbindCmdDSGetDCName:
 		return "WINBINDD_DSGETDCNAME"
 	case protocol.WinbindCmdNetBIOSName:
-		return "WINBINDD_NETBIOS_NAME"
+		return winbindCmdNameNetBIOSName
 	case protocol.WinbindCmdInterfaceVersionQuery:
 		return "WINBINDD_INTERFACE_VERSION_QUERY"
 	case protocol.WinbindCmdGetUserEntry:
 		return "WINBINDD_GETPWENT"
 	case protocol.WinbindCmdGetUserBySID:
-		return "WINBINDD_GETPWSID"
+		return winbindCmdNameGetPWSID
 	default:
 		return "UNKNOWN"
 	}

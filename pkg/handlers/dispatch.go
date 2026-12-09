@@ -10,7 +10,7 @@ import (
 
 func (h *Handler) handleResolvedRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	failed := func(err error) (*protocol.WinbinddResponse, error) {
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, err
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, err
 	}
 	if request == nil {
 		return failed(errors.New("nil request"))
@@ -31,55 +31,55 @@ func (h *Handler) handleResolvedRequest(request *protocol.WinbinddRequest) (*pro
 	}
 
 	switch info.Name {
-	case "INTERFACE_VERSION":
+	case protocol.CmdNameInterfaceVersion:
 		return h.handleInterfaceVersion(request)
-	case "PING":
+	case protocol.CmdNamePing:
 		return h.handlePing(request)
-	case "PING_DC":
+	case protocol.CmdNamePingDC:
 		return h.handlePingDC(request)
-	case "INFO":
+	case protocol.CmdNameInfo:
 		return h.handleInfo(request)
-	case "DOMAIN_NAME":
+	case protocol.CmdNameDomainName:
 		return h.handleDomainName(request)
-	case "DOMAIN_INFO":
+	case protocol.CmdNameDomainInfo:
 		return h.handleDomainInfo(request)
-	case "NETBIOS_NAME":
+	case protocol.CmdNameNetBIOSName:
 		return h.handleNetbiosName(request)
-	case "GETDCNAME":
+	case protocol.CmdNameGetDCName:
 		return h.handleGetDCName(request)
 	case "GETDCNAME_COMPAT":
 		return h.handleGetDCNameCmd36Compat(request)
-	case "DSGETDCNAME":
+	case protocol.CmdNameDSGetDCName:
 		return h.handleDsGetDCName(request)
-	case "GETPWNAM":
+	case protocol.CmdNameGetPWName:
 		return h.handleGetPwNam(request)
-	case "GETPWUID":
+	case protocol.CmdNameGetPWUID:
 		return h.handleGetPwUID(request)
-	case "GETPWSID":
+	case protocol.CmdNameGetPWSID:
 		return h.handleGetPwSid(request)
-	case "GETGRNAM":
+	case protocol.CmdNameGetGRName:
 		return h.handleGetGrNam(request)
-	case "GETGRGID":
+	case protocol.CmdNameGetGRGID:
 		return h.handleGetGrGid(request)
-	case "GETGROUPS":
+	case protocol.CmdNameGetGroups:
 		return h.handleGetGroups(request)
-	case "PAM_AUTH":
+	case protocol.CmdNamePAMAuth:
 		return h.handlePamAuth(request)
-	case "LIST_USERS":
+	case protocol.CmdNameListUsers:
 		return h.handleListUsers(request)
-	case "LIST_GROUPS":
+	case protocol.CmdNameListGroups:
 		return h.handleListGroups(request)
-	case "LIST_TRUSTDOM":
+	case protocol.CmdNameListTrustDom:
 		return h.handleListTrustDom(request)
-	case "GETUSERSIDS", "GETUSERDOMGROUPS":
+	case protocol.CmdNameGetUserSIDs, protocol.CmdNameGetUserDomGroups:
 		return h.handleGetUserSids(request)
-	case "GETSIDALIASES":
+	case protocol.CmdNameGetSIDAliases:
 		return h.handleGetSidAliases(request)
-	case "LOOKUPSID":
+	case protocol.CmdNameLookupSID:
 		return h.handleLookupSid(request)
-	case "LOOKUPNAME":
+	case protocol.CmdNameLookupName:
 		return h.handleLookupName(request)
-	case "LOOKUPRIDS":
+	case protocol.CmdNameLookupRIDs:
 		return h.handleLookupRIDsCompat(request, parseCmd23RIDList(request))
 	case "SID_TO_UID":
 		return h.handleSidToUID(request)
@@ -89,15 +89,15 @@ func (h *Handler) handleResolvedRequest(request *protocol.WinbinddRequest) (*pro
 		return h.handleUIDToSid(request)
 	case "GID_TO_SID":
 		return h.handleGidToSid(request)
-	case "XIDS_TO_SIDS":
+	case protocol.CmdNameXIDsToSIDs:
 		return h.handleXIDsToSIDs(request)
 	case "MACHINE_METADATA":
 		return h.handleCheckMachineAccount(request)
-	case "GETPWENT":
+	case protocol.CmdNameGetPWEnt:
 		return h.handleGetPwEnt(request)
-	case "GETGRENT":
+	case protocol.CmdNameGetGREnt:
 		return h.handleGetGrEnt(request)
-	case "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
+	case protocol.CmdNameSetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameEndGREnt:
 		return h.handleNoop(request)
 	default:
 		return failed(fmt.Errorf("command %s has no handler", info.Name))
@@ -115,7 +115,7 @@ func (h *Handler) resolveLegacyCommand(request *protocol.WinbinddRequest, info *
 		}
 	}
 	if isCompatCmd43NetbiosNameReq(request) {
-		info.Name, info.Stats, info.Supported = "NETBIOS_NAME", protocol.WinbindCmdNetBIOSName, true
+		info.Name, info.Stats, info.Supported = protocol.CmdNameNetBIOSName, protocol.WinbindCmdNetBIOSName, true
 	}
 	if isCompatGetDCNameCmd36(request) {
 		info.Name, info.Stats = "GETDCNAME_COMPAT", protocol.WinbindCmdGetDCName

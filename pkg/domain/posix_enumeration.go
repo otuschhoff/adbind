@@ -59,10 +59,10 @@ func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
 }
 
 func posixEnumerationAttribute(class string) string {
-	if class == "group" {
-		return "gidNumber"
+	if class == objectClassGroup {
+		return attrGIDNumber
 	}
-	return "uidNumber"
+	return attrUIDNumber
 }
 
 func rememberPOSIXEntrySID(entry *ldap.Entry, seen map[string]struct{}) error {
@@ -81,13 +81,13 @@ func rememberPOSIXEntrySID(entry *ldap.Entry, seen map[string]struct{}) error {
 }
 
 func eligibleCachedPOSIXEntry(appLogger *logging.Logger, class string, rec ldapcache.ObjectRecord, entry *ldap.Entry) (bool, error) {
-	if class != "user" {
+	if class != objectClassUser {
 		return true, nil
 	}
 	if !isEligibleListUserRecord(rec) {
 		return false, nil
 	}
-	_, err := ldapattr.POSIXID(entry, "gidNumber")
+	_, err := ldapattr.POSIXID(entry, attrGIDNumber)
 	if errors.Is(err, ldapattr.ErrMissingMapping) {
 		appLogger.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
 		return false, nil
@@ -104,7 +104,7 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	if _, _, err := d.ensureListUsersIndexFresh(); err != nil {
 		return nil, withIdentityStoreContextCause(ctx, err)
 	}
-	entries, found, err := d.cachedPOSIXEntries("user")
+	entries, found, err := d.cachedPOSIXEntries(objectClassUser)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	if _, _, err := d.ensureListGroupsIndexFresh(); err != nil {
 		return nil, withIdentityStoreContextCause(ctx, err)
 	}
-	entries, found, err := d.cachedPOSIXEntries("group")
+	entries, found, err := d.cachedPOSIXEntries(objectClassGroup)
 	if err != nil {
 		return nil, err
 	}

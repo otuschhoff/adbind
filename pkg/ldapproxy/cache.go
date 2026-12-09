@@ -61,7 +61,7 @@ func cacheEligible(q Query) bool {
 		name = strings.ToLower(name)
 		switch name {
 		case "whenchanged", "usnchanged", "usncreated", "highestcommittedusn", "currenttime", "invocationid",
-			"lastlogon", "lastlogontimestamp", "logoncount", "badpwdcount", "badpasswordtime", "lockouttime", "pwdlastset",
+			"lastlogon", "lastlogontimestamp", "logoncount", "badpwdcount", "badpasswordtime", attrKeyLockoutTime, "pwdlastset",
 			"msds-user-account-control-computed", "msds-userpasswordexpirytimecomputed":
 			return true
 		}
@@ -138,7 +138,7 @@ func objectPredicate(q Query) ([]string, func(*ldap.Entry) (bool, bool)) {
 	name, rest, err := expected(filter.data, 4)
 	value, rest, other := expected(rest, 4)
 	attribute := strings.ToLower(string(name))
-	if err != nil || other != nil || len(rest) != 0 || attribute != "member" && attribute != "memberof" && attribute != "distinguishedname" {
+	if err != nil || other != nil || len(rest) != 0 || attribute != "member" && attribute != "memberof" && attribute != attrKeyDistinguishedName {
 		return nil, nil
 	}
 	expectedDN, err := ldap.ParseDN(string(value))
@@ -146,7 +146,7 @@ func objectPredicate(q Query) ([]string, func(*ldap.Entry) (bool, bool)) {
 		return nil, nil
 	}
 	predicates := []string{attribute}
-	if attribute == "distinguishedname" {
+	if attribute == attrKeyDistinguishedName {
 		predicates = nil
 	}
 	return predicates, matchObjectDN(attribute, expectedDN)
@@ -155,7 +155,7 @@ func objectPredicate(q Query) ([]string, func(*ldap.Entry) (bool, bool)) {
 func matchObjectDN(attribute string, expectedDN *ldap.DN) func(*ldap.Entry) (bool, bool) {
 	return func(entry *ldap.Entry) (bool, bool) {
 		values := entry.GetRawAttributeValues(attribute)
-		if attribute == "distinguishedname" {
+		if attribute == attrKeyDistinguishedName {
 			values = [][]byte{[]byte(entry.DN)}
 		}
 		match := false

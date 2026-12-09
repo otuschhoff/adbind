@@ -45,7 +45,7 @@ func (r *Responder) winsQuery(ctx context.Context, command string, request *prot
 		return nil, nil, queryError(identityquery.InvalidRequest, "NetBIOS query requires terminated native text")
 	}
 	var text string
-	if command == "WINS_BYNAME" {
+	if command == protocol.CmdNameWINSByName {
 		text, err = r.winsByName(ctx, input)
 	} else {
 		text, err = r.winsByAddress(ctx, input)

@@ -653,12 +653,12 @@ func (c *Compiler) validatedSnapshot(ctx context.Context, snapshot *Snapshot) (*
 	if count > MaxObjects {
 		return nil, ErrLimit
 	}
-	root := modelRecord(snapshot.BaseDN, map[string][]string{"objectClass": {"organizationalUnit"}, schema.AttrObjectGUID: {string(snapshot.RootGUID[:])}, "uSNChanged": {"0"}})
+	root := modelRecord(snapshot.BaseDN, map[string][]string{attrObjectClass: {"organizationalUnit"}, schema.AttrObjectGUID: {string(snapshot.RootGUID[:])}, attrUSNChanged: {"0"}})
 	entries := make([]*ldap.Entry, 0, count)
 	for _, m := range snapshot.Maps {
-		entries = append(entries, modelRecord(m.DN, map[string][]string{"objectClass": {p.mapClass}, schema.AttrObjectGUID: {string(m.GUID[:])}, "uSNChanged": {strconv.FormatUint(m.USN, 10)}, p.mapName: {m.Name}}))
+		entries = append(entries, modelRecord(m.DN, map[string][]string{attrObjectClass: {p.mapClass}, schema.AttrObjectGUID: {string(m.GUID[:])}, attrUSNChanged: {strconv.FormatUint(m.USN, 10)}, p.mapName: {m.Name}}))
 		for _, entry := range m.Entries {
-			entries = append(entries, modelRecord(entry.DN, map[string][]string{"objectClass": {p.entryClass}, schema.AttrObjectGUID: {string(entry.GUID[:])}, "uSNChanged": {strconv.FormatUint(entry.USN, 10)}, p.key: {entry.Key}, p.information: {entry.Information}, "nisMapName": {m.Name}}))
+			entries = append(entries, modelRecord(entry.DN, map[string][]string{attrObjectClass: {p.entryClass}, schema.AttrObjectGUID: {string(entry.GUID[:])}, attrUSNChanged: {strconv.FormatUint(entry.USN, 10)}, p.key: {entry.Key}, p.information: {entry.Information}, "nisMapName": {m.Name}}))
 		}
 	}
 	validated, err := decodeSnapshotContext(ctx, c.policy, root, entries)

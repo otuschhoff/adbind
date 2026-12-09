@@ -19,7 +19,7 @@ func proxyError(err error) (uint16, string) {
 	if errors.As(err, &upstream) && upstream.ResultCode > 0 && upstream.ResultCode <= 80 {
 		return upstream.ResultCode, "upstream LDAP search failed"
 	}
-	return 52, "protected directory search is unavailable"
+	return ldapResultUnavail, "protected directory search is unavailable"
 }
 
 func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, error) {
@@ -44,7 +44,7 @@ func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, e
 			return nil, denied(11, "encoded complete result exceeds byte budget")
 		}
 	}
-	done := resultPacket(id, 0x65, 0, "", "")
+	done := resultPacket(id, berTagSearchDone, ldapResultSuccess, "", "")
 	if len(result.Controls) != 0 {
 		page, ok := result.Controls[0].(*ldap.ControlPaging)
 		if !ok || page == nil {

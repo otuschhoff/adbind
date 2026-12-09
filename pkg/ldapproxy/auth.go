@@ -104,7 +104,7 @@ func (b *Backend) configureAuth(policy config.EffectiveAuth) (*authenticator, er
 
 func newAuthenticator(appLogger *logging.Logger, policy config.EffectiveAuth) (*authenticator, error) {
 	if policy.Mode == "" {
-		policy.Mode = "single_dc"
+		policy.Mode = authModeSingleDC
 	}
 	if policy.Deadline == 0 {
 		policy.Deadline = 10 * time.Second
@@ -121,7 +121,7 @@ func newAuthenticator(appLogger *logging.Logger, policy config.EffectiveAuth) (*
 	if policy.AccountRatePerSecond == 0 {
 		policy.AccountRatePerSecond = 1
 	}
-	if (policy.Mode != "single_dc" && policy.Mode != "race") || policy.Deadline < time.Second || policy.Deadline > 30*time.Second ||
+	if (policy.Mode != authModeSingleDC && policy.Mode != "race") || policy.Deadline < time.Second || policy.Deadline > 30*time.Second ||
 		policy.MaxDCs < 1 || policy.MaxDCs > 8 || policy.MaxConcurrent < 1 || policy.MaxConcurrent > 4096 ||
 		policy.CallerRatePerSecond < 1 || policy.CallerRatePerSecond > 1000 || policy.AccountRatePerSecond < 1 || policy.AccountRatePerSecond > 1000 {
 		return nil, errors.New("invalid LDAP authentication policy")
@@ -249,7 +249,7 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 		return failure(51)
 	}
 	limit := a.policy.MaxDCs
-	if a.policy.Mode == "single_dc" {
+	if a.policy.Mode == authModeSingleDC {
 		limit = 1
 	}
 	candidates, excluded, err := b.bindCandidates(ctx, limit)
@@ -383,7 +383,7 @@ func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, 
 	case 0:
 		a.stats.successes.Add(1)
 		return bindDecision{user: user, code: 0, cleanup: done, source: "live"}
-	case 49:
+	case ldapResultInvalidCrd:
 		a.stats.negatives.Add(1)
 	default:
 		a.stats.unavailable.Add(1)
@@ -393,7 +393,7 @@ func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, 
 
 func (a *authenticator) selectBindCandidates(candidates []bindCandidate) []bindCandidate {
 	limit := a.policy.MaxDCs
-	if a.policy.Mode == "single_dc" {
+	if a.policy.Mode == authModeSingleDC {
 		limit = 1
 	}
 	selected := make([]bindCandidate, 0, limit)

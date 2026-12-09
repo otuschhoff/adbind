@@ -43,7 +43,7 @@ func inferProtocolVersionFromPackets(packets []stracePacket) (uint32, bool) {
 			data, i = appendFollowingPackets(packets, i, int(declaredLen))
 		}
 
-		if pkt.op == "write" {
+		if pkt.op == dirWrite {
 			lastWriteWasELF = isELFMagic(data)
 			if !lastWriteWasELF {
 				lastCmd = requestCommandOr(data, lastCmd)
@@ -98,7 +98,7 @@ func extractCompatCmd13AuthUsername(req *protocol.WinbinddRequest) string {
 		if offset >= len(req.Agent) {
 			continue
 		}
-		if user := strings.TrimSpace(protocol.ExtractString(req.Agent[offset:])); user != "" && user != "wbinfo" {
+		if user := strings.TrimSpace(protocol.ExtractString(req.Agent[offset:])); user != "" && user != agentWBInfo {
 			return user
 		}
 	}
@@ -113,7 +113,7 @@ func extractCompatCmd13AuthPasswordTail(req *protocol.WinbinddRequest) string {
 		if offset >= len(req.AgentExtra) {
 			continue
 		}
-		if passTail := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[offset:])); passTail != "" && passTail != "wbinfo" {
+		if passTail := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[offset:])); passTail != "" && passTail != agentWBInfo {
 			return passTail
 		}
 	}
@@ -177,7 +177,7 @@ func isCompatCmd43NetbiosNameRequest(meta traceMetadata, req *protocol.WinbinddR
 		return false
 	}
 	user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
-	if user != "" && user != "wbinfo" {
+	if user != "" && user != agentWBInfo {
 		return false
 	}
 	return true
@@ -229,12 +229,12 @@ func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
 	}
 
 	domain := strings.TrimSpace(protocol.ExtractString(req.Domain[:]))
-	if domain != "" && domain != "wbinfo" {
+	if domain != "" && domain != agentWBInfo {
 		return domain
 	}
 
 	domain = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
-	if domain != "" && domain != "wbinfo" {
+	if domain != "" && domain != agentWBInfo {
 		return domain
 	}
 
@@ -249,7 +249,7 @@ func isCompatGetDCNameRequest(meta traceMetadata, req *protocol.WinbinddRequest)
 		return true
 	}
 	user := protocol.ExtractString(req.Agent[:])
-	if user != "" && user != "wbinfo" {
+	if user != "" && user != agentWBInfo {
 		return false
 	}
 	domain := extractGetDCNameTargetDomain(req)
@@ -287,7 +287,7 @@ func extractGetUserSIDsSID(req *protocol.WinbinddRequest, raw []byte) string {
 		if strings.HasPrefix(sid, "S-") {
 			return sid
 		}
-		if fallback == "" && sid != "wbinfo" {
+		if fallback == "" && sid != agentWBInfo {
 			fallback = sid
 		}
 	}
@@ -298,16 +298,16 @@ func extractGetPwSidTargetSID(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[32:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[32:])); sid != "" && sid != agentWBInfo {
 		return sid
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[40:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[40:])); sid != "" && sid != agentWBInfo {
 		return sid
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[:])); sid != "" && sid != agentWBInfo {
 		return sid
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != agentWBInfo {
 		return sid
 	}
 	return ""
@@ -343,25 +343,25 @@ func commandNameForRequest(meta traceMetadata, req *protocol.WinbinddRequest, ra
 		return "UNKNOWN"
 	}
 	if isCompatCmd13PamAuthRequest(meta, req) {
-		return "WINBINDD_PAM_AUTH"
+		return winbindCmdNamePAMAuth
 	}
 	if isCompatCmd43NetbiosNameRequest(meta, req) {
-		return "WINBINDD_NETBIOS_NAME"
+		return winbindCmdNameNetBIOSName
 	}
 	if req.Cmd == compatWinbinddGetPwSid {
-		return "WINBINDD_GETPWSID"
+		return winbindCmdNameGetPWSID
 	}
 	if req.Cmd == compatWinbinddGetUserSIDs {
-		return "WINBINDD_GETUSERSIDS"
+		return winbindCmdNameGetUserSIDs
 	}
 	if req.Cmd == compatWinbinddGetUserDomGroups {
-		return "WINBINDD_GETUSERDOMGROUPS"
+		return winbindCmdNameGetUserDomGroup
 	}
 	if isCompatGetSidAliasesCmd(req.Cmd) {
-		return "WINBINDD_GETSIDALIASES"
+		return winbindCmdNameGetSIDAliases
 	}
 	if isCompatGetDCNameRequest(meta, req) {
-		return "WINBINDD_GETDCNAME"
+		return winbindCmdNameGetDCName
 	}
 	if req.Cmd == protocol.WinbindCmdPing {
 		if _, ok := extractSIDToUIDSideband(req, raw); ok || meta.sidToUID {
@@ -373,25 +373,25 @@ func commandNameForRequest(meta traceMetadata, req *protocol.WinbinddRequest, ra
 
 func commandNameForResponse(meta traceMetadata, cmd uint32, extra []byte) string {
 	if cmd == protocol.WinbindCmdLookupName && (meta.version == 31 || meta.pamAuth) {
-		return "WINBINDD_PAM_AUTH"
+		return winbindCmdNamePAMAuth
 	}
 	if isGetDCNameCommand(meta, cmd) {
-		return "WINBINDD_GETDCNAME"
+		return winbindCmdNameGetDCName
 	}
 	if cmd == protocol.WinbindCmdAllocateUID && meta.nameToSID {
-		return "WINBINDD_NETBIOS_NAME"
+		return winbindCmdNameNetBIOSName
 	}
 	if cmd == compatWinbinddGetPwSid {
-		return "WINBINDD_GETPWSID"
+		return winbindCmdNameGetPWSID
 	}
 	if cmd == compatWinbinddGetUserSIDs {
-		return "WINBINDD_GETUSERSIDS"
+		return winbindCmdNameGetUserSIDs
 	}
 	if cmd == compatWinbinddGetUserDomGroups {
-		return "WINBINDD_GETUSERDOMGROUPS"
+		return winbindCmdNameGetUserDomGroup
 	}
 	if isCompatGetSidAliasesCmd(cmd) {
-		return "WINBINDD_GETSIDALIASES"
+		return winbindCmdNameGetSIDAliases
 	}
 	if cmd == protocol.WinbindCmdPing {
 		if _, _, ok := parseSID2XIDExtra(extra); ok || meta.sidToUID {
@@ -399,28 +399,28 @@ func commandNameForResponse(meta traceMetadata, cmd uint32, extra []byte) string
 		}
 	}
 	if cmd == 0 {
-		return "unknown"
+		return labelUnknown
 	}
 	return commandName(cmd)
 }
 
 func resolveEffectiveResponseCmd(meta traceMetadata, cmd uint32, cmdName string) uint32 {
-	if cmdName == "WINBINDD_PAM_AUTH" {
+	if cmdName == winbindCmdNamePAMAuth {
 		return protocol.WinbindCmdPAMAuth
 	}
-	if cmdName == "WINBINDD_GETDCNAME" {
+	if cmdName == winbindCmdNameGetDCName {
 		return protocol.WinbindCmdGetDCName
 	}
-	if cmdName == "WINBINDD_NETBIOS_NAME" {
+	if cmdName == winbindCmdNameNetBIOSName {
 		return protocol.WinbindCmdNetBIOSName
 	}
-	if cmdName == "WINBINDD_GETPWSID" || cmd == compatWinbinddGetPwSid {
+	if cmdName == winbindCmdNameGetPWSID || cmd == compatWinbinddGetPwSid {
 		return protocol.WinbindCmdGetUserBySID
 	}
-	if cmdName == "WINBINDD_GETUSERSIDS" || cmd == compatWinbinddGetUserSIDs {
+	if cmdName == winbindCmdNameGetUserSIDs || cmd == compatWinbinddGetUserSIDs {
 		return protocol.WinbindCmdGetUserSIDs
 	}
-	if cmdName == "WINBINDD_GETUSERDOMGROUPS" || cmd == compatWinbinddGetUserDomGroups {
+	if cmdName == winbindCmdNameGetUserDomGroup || cmd == compatWinbinddGetUserDomGroups {
 		return protocol.WinbindCmdGetUserSIDs
 	}
 	if isGetDCNameCommand(meta, cmd) {

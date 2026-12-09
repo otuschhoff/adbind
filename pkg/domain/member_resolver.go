@@ -24,11 +24,11 @@ const (
 	dnIndexVerifyMinInterval = 2 * time.Minute
 	dnIndexVerifyBatchSize   = 256
 	dnIndexVerifyMaxPending  = 1024
-	dnVerifyUIDAttribute     = "uidNumber"
-	dnVerifyGIDAttribute     = "gidNumber"
+	dnVerifyUIDAttribute     = attrUIDNumber
+	dnVerifyGIDAttribute     = attrGIDNumber
 	dnVerifyGUIDAttribute    = schema.AttrObjectGUID
 	dnSAMAttribute           = schema.AttrSAMAccountName
-	dnClassAttribute         = "objectClass"
+	dnClassAttribute         = attrObjectClass
 )
 
 type dnIndexHints struct {
@@ -94,7 +94,7 @@ func (d *Domain) samAccountNameByDN(ctx context.Context, dn string) string {
 		nil,
 	)
 
-	entry, err := d.searchMatchingDN(ctx, client, req, "distinguishedName")
+	entry, err := d.searchMatchingDN(ctx, client, req, attrDistinguishedName)
 	if err != nil {
 		d.logger.Debugf("[DOMAIN] LDAP DN name lookup failed: %v", err)
 		return ""
@@ -117,7 +117,7 @@ func (d *Domain) cachedSAMAccountNameByDN(ctx context.Context, dn string) string
 	if err != nil || !found {
 		return ""
 	}
-	sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
+	sam := strings.TrimSpace(firstNonEmpty(rec.Attributes[attrKeySAMAccountName]))
 	if sam == "" || ctx.Err() != nil {
 		return ""
 	}
@@ -128,13 +128,13 @@ func (d *Domain) cachedSAMAccountNameByDN(ctx context.Context, dn string) string
 
 // GetUIDByDN resolves an explicit UID; invalid mappings are never zero-success.
 func (d *Domain) GetUIDByDN(dn string) (uint32, error) {
-	return d.posixIDByDN(dn, "uidNumber")
+	return d.posixIDByDN(dn, attrUIDNumber)
 }
 
 // GetGIDByDN resolves the explicit gidNumber for a distinguished name in the
 // joined domain, checking the object cache before LDAP.
 func (d *Domain) GetGIDByDN(dn string) (uint32, error) {
-	return d.posixIDByDN(dn, "gidNumber")
+	return d.posixIDByDN(dn, attrGIDNumber)
 }
 
 func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
@@ -145,7 +145,7 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	dn = strings.TrimSpace(dn)
 	parsed, parseErr := gldap.ParseDN(dn)
 	if parseErr != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
-		return 0, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
+		return 0, &ldapattr.MappingError{Attribute: attrDistinguishedName, Kind: ldapattr.ErrInvalidMapping}
 	}
 	rec, found, loadErr := d.LDAPCacheState().LoadObjectRecordByDNFromStoreContext(ctx, d.identityStore(), dn, d.cfg.Metrics)
 	if loadErr != nil {
@@ -179,11 +179,11 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 // memberIDClass treats a user's primary gidNumber as a user attribute,
 // not as an assertion that the user is the group owning that GID.
 func memberIDClass(classes []string, attribute string) string {
-	if attribute == "gidNumber" && containsFold(classes, "group") {
-		return "group"
+	if attribute == attrGIDNumber && containsFold(classes, objectClassGroup) {
+		return objectClassGroup
 	}
-	if containsFold(classes, "user") {
-		return "user"
+	if containsFold(classes, objectClassUser) {
+		return objectClassUser
 	}
 	return ""
 }
@@ -196,9 +196,9 @@ func (d *Domain) cachedPOSIXIDByDN(ctx context.Context, rec ldapcache.ObjectReco
 	}
 	class := memberIDClass(rec.Attributes["objectclass"], attribute)
 	if class == "" {
-		return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+		return 0, &ldapattr.MappingError{Attribute: attrObjectClass, Kind: ldapattr.ErrInvalidMapping}
 	}
-	if attribute == "gidNumber" && class == "user" {
+	if attribute == attrGIDNumber && class == objectClassUser {
 		if contextErr := ldapContextError(ctx); contextErr != nil {
 			return 0, contextErr
 		}
@@ -224,11 +224,11 @@ func (d *Domain) validateLiveMemberID(ctx context.Context, client *ldapclient.AD
 	if err := ldapContextError(ctx); err != nil {
 		return 0, err
 	}
-	class := memberIDClass(entry.GetEqualFoldAttributeValues("objectClass"), attribute)
+	class := memberIDClass(entry.GetEqualFoldAttributeValues(attrObjectClass), attribute)
 	if class == "" {
-		return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+		return 0, &ldapattr.MappingError{Attribute: attrObjectClass, Kind: ldapattr.ErrInvalidMapping}
 	}
-	if attribute == "gidNumber" && class == "user" {
+	if attribute == attrGIDNumber && class == objectClassUser {
 		if err := ldapContextError(ctx); err != nil {
 			return 0, err
 		}
@@ -375,9 +375,9 @@ func (d *Domain) verifyCachedDNIndexMappings(ctx context.Context, dn string, ind
 		return false
 	}
 	fresh := dnIndexHints{
-		sam: strings.ToLower(strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))),
-		uid: recordPOSIXIDHint(d.logger, rec, "uidNumber"),
-		gid: recordPOSIXIDHint(d.logger, rec, "gidNumber"),
+		sam: strings.ToLower(strings.TrimSpace(firstNonEmpty(rec.Attributes[attrKeySAMAccountName]))),
+		uid: recordPOSIXIDHint(d.logger, rec, attrUIDNumber),
+		gid: recordPOSIXIDHint(d.logger, rec, attrGIDNumber),
 	}
 	var empty dnIndexHints
 	if fresh == empty {
@@ -409,7 +409,7 @@ func (d *Domain) verifyLDAPDNIndexMappings(ctx context.Context, dn string) {
 		nil,
 	)
 
-	entry, err := d.searchMatchingDN(ctx, client, req, "distinguishedName")
+	entry, err := d.searchMatchingDN(ctx, client, req, attrDistinguishedName)
 	if err != nil {
 		d.logger.Debugf("[DOMAIN] LDAP DN verification failed: %v", err)
 		return
@@ -449,13 +449,13 @@ func (d *Domain) searchMatchingDN(
 	}
 	if sr != nil && len(sr.Referrals) != 0 {
 		return nil, fmt.Errorf("DN mapping search returned a referral: %w",
-			&ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping})
+			&ldapattr.MappingError{Attribute: attrDistinguishedName, Kind: ldapattr.ErrInvalidMapping})
 	}
 	entry, err := ldapattr.EntryFromResult(sr, attribute)
 	if err != nil {
 		return nil, fmt.Errorf("select entry for member DN lookup: %w", err)
 	}
-	if err := ldapattr.SameIdentity(entry, gldap.NewEntry(req.BaseDN, nil), "distinguishedName"); err != nil {
+	if err := ldapattr.SameIdentity(entry, gldap.NewEntry(req.BaseDN, nil), attrDistinguishedName); err != nil {
 		return nil, fmt.Errorf("verify member lookup returned the requested DN: %w", err)
 	}
 	if err := ldapContextError(ctx); err != nil {

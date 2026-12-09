@@ -45,14 +45,14 @@ func (d *Domain) readDirectoryCheckpoint(ctx context.Context, generation string)
 	}
 	defer session.Close()
 	result, err := session.SearchBounded(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
-		"(objectClass=*)", []string{"highestCommittedUSN"}, nil), 4096)
+		"(objectClass=*)", []string{attrHighestCommittedUSN}, nil), 4096)
 	if err != nil {
 		return directoryCheckpoint{}, err
 	}
 	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || result.Entries[0].DN != "" || len(result.Referrals) != 0 {
 		return directoryCheckpoint{}, errors.New("directory enumeration source checkpoint unavailable")
 	}
-	usn, err := ldapattr.SingleAttribute(result.Entries[0], "highestCommittedUSN")
+	usn, err := ldapattr.SingleAttribute(result.Entries[0], attrHighestCommittedUSN)
 	if err != nil {
 		return directoryCheckpoint{}, fmt.Errorf("read directory checkpoint USN: %w", err)
 	}

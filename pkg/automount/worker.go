@@ -349,7 +349,7 @@ func (w *Worker) scheduleRetry(started time.Time, result ReconcileResult, err er
 	default:
 		w.status.Error = workerError(err)
 		if result.State == "" {
-			w.status.State = "degraded"
+			w.status.State = statusDegraded
 		}
 		pendingConfirmation := errors.Is(err, ErrPendingConfirmation)
 		if reader != nil && !pendingConfirmation {
@@ -412,15 +412,15 @@ func (w *Worker) recordObserved(observed []UnitHealth) {
 	w.status.Mounts, w.status.Automounts = HealthCounts{}, HealthCounts{}
 	for _, u := range observed {
 		count := &w.status.Mounts
-		if strings.HasSuffix(u.Name, ".automount") {
+		if strings.HasSuffix(u.Name, unitSuffixAutomount) {
 			count = &w.status.Automounts
 		}
 		switch u.ActiveState {
-		case "active":
+		case unitStateActive:
 			count.Active++
-		case "inactive":
+		case unitStateInact:
 			count.Inactive++
-		case "failed":
+		case unitStateFailed:
 			count.Failed++
 		default:
 			count.Transitioning++
@@ -438,7 +438,7 @@ func workerError(err error) string {
 	case errors.Is(err, ErrPendingConfirmation):
 		return "pending_confirmation"
 	case errors.Is(err, ErrRecoveryRequired):
-		return "recovery_required"
+		return statusRecoveryRequired
 	case errors.Is(err, context.Canceled), errors.Is(err, ErrSession):
 		return "obsolete_or_unavailable_session"
 	case errors.Is(err, context.DeadlineExceeded):

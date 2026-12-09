@@ -21,11 +21,11 @@ const (
 
 func databaseKind(command string) (identityquery.DatabaseKind, bool) {
 	switch command {
-	case "GETSERVBYNAME", "GETSERVBYPORT", "SETSERVENT", "GETSERVENT", "ENDSERVENT":
+	case cmdGetServByName, cmdGetServByPort, cmdSetServEnt, cmdGetServEnt, cmdEndServEnt:
 		return identityquery.ServicesDatabase, true
-	case "GETHOSTBYNAME2", "GETHOSTBYADDR", "SETHOSTENT", "GETHOSTENT", "ENDHOSTENT":
+	case cmdGetHostByName2, cmdGetHostByAddr, cmdSetHostEnt, cmdGetHostEnt, cmdEndHostEnt:
 		return identityquery.HostsDatabase, true
-	case "GETNETBYNAME", "GETNETBYADDR", "SETNETENT", "GETNETENT", "ENDNETENT":
+	case cmdGetNetByName, cmdGetNetByAddr, cmdSetNetEnt, cmdGetNetEnt, cmdEndNetEnt:
 		return identityquery.NetworksDatabase, true
 	default:
 		return 0, false
@@ -74,15 +74,15 @@ func (r *Responder) parseDatabase(command string, body []byte) (lookup, error) {
 		return parseDatabaseEnumeration(query, body)
 	}
 	switch command {
-	case "GETSERVBYNAME", "GETSERVBYPORT":
+	case cmdGetServByName, cmdGetServByPort:
 		return parseServiceSelector(query, body)
-	case "GETHOSTBYNAME2", "GETNETBYNAME":
+	case cmdGetHostByName2, cmdGetNetByName:
 		name, rest, err := parseTerminated(body)
 		if err != nil || name == "" || len(rest) != 0 {
 			return query, queryError(identityquery.InvalidRequest, "invalid database name")
 		}
 		query.name = name
-	case "GETHOSTBYADDR", "GETNETBYADDR":
+	case cmdGetHostByAddr, cmdGetNetByAddr:
 		address, err := parseDatabaseAddress(command, body)
 		query.address = address
 		return query, err
@@ -91,7 +91,7 @@ func (r *Responder) parseDatabase(command string, body []byte) (lookup, error) {
 }
 
 func parseServiceSelector(query lookup, body []byte) (lookup, error) {
-	if query.command == "GETSERVBYNAME" {
+	if query.command == cmdGetServByName {
 		name, rest, err := parseTerminated(body)
 		if err != nil || name == "" {
 			return query, queryError(identityquery.InvalidRequest, "invalid service name")
@@ -142,7 +142,7 @@ func parseDatabaseAddress(command string, body []byte) (netip.Addr, error) {
 	}
 	family, length := binary.LittleEndian.Uint32(body), binary.LittleEndian.Uint32(body[4:])
 	if family != inetFamily && family != inet6Family || family == inetFamily && length != 4 || family == inet6Family && length != 16 ||
-		command == "GETNETBYADDR" && family != inetFamily || int64(len(body)-8) != int64(length) {
+		command == cmdGetNetByAddr && family != inetFamily || int64(len(body)-8) != int64(length) {
 		return netip.Addr{}, queryError(identityquery.InvalidRequest, "invalid address family or length")
 	}
 	address, ok := netip.AddrFromSlice(body[8:])
@@ -271,37 +271,37 @@ func databaseLookupReply(ctx context.Context, service *identityquery.Service, qu
 
 func lookupDatabaseRecord(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
 	switch query.command {
-	case "GETSERVBYNAME":
+	case cmdGetServByName:
 		entry, lookupErr := service.ServiceByName(ctx, query.name, query.protocol)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("look up NSS service by name: %w", lookupErr)
 		}
 		return appendService(entry)
-	case "GETSERVBYPORT":
+	case cmdGetServByPort:
 		entry, lookupErr := service.ServiceByPort(ctx, query.port, query.protocol)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("look up NSS service by port: %w", lookupErr)
 		}
 		return appendService(entry)
-	case "GETHOSTBYNAME2":
+	case cmdGetHostByName2:
 		entry, lookupErr := service.HostByName(ctx, query.name)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("look up NSS host by name: %w", lookupErr)
 		}
 		return appendHost(entry)
-	case "GETHOSTBYADDR":
+	case cmdGetHostByAddr:
 		entry, lookupErr := service.HostByAddress(ctx, query.address)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("look up NSS host by address: %w", lookupErr)
 		}
 		return appendHost(entry)
-	case "GETNETBYNAME":
+	case cmdGetNetByName:
 		entry, lookupErr := service.NetworkByName(ctx, query.name)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("look up NSS network by name: %w", lookupErr)
 		}
 		return appendNetwork(entry)
-	case "GETNETBYADDR":
+	case cmdGetNetByAddr:
 		entry, lookupErr := service.NetworkByAddress(ctx, query.address)
 		if lookupErr != nil {
 			return nil, fmt.Errorf("look up NSS network by address: %w", lookupErr)
