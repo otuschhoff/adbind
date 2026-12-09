@@ -6,12 +6,18 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
+	sdkdns "github.com/otuschhoff/adbind/ad/dns"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
@@ -177,6 +183,63 @@ func TestQueryStageBudgetAndCancellationCauses(t *testing.T) {
 			t.Fatalf("expected joined timeout at the diagnostic budget, got %v after %v", err, time.Since(start))
 		}
 	})
+}
+
+func TestSDKLookupObservabilityAndSummaryContext(t *testing.T) {
+	t.Parallel()
+	type ctxKey struct{}
+	peer := listenUDP(t)
+	query := srvName("_ldap", "home.test")
+	done := make(chan error, 1)
+	go func() {
+		done <- replySRV(peer, query, func(msg *dnsmessage.Message) {
+			setSRVAnswer(msg, "dc.home.test.")
+		})
+	}()
+
+	var mu sync.Mutex
+	var exchanges []observe.ExchangeEvent
+	var traces []observe.TraceEvent
+	var summaries []sdkdns.SummaryEvent
+	var gotCtxValue any
+	hooks := observe.Hooks{
+		Exchange: func(_ context.Context, event observe.ExchangeEvent) {
+			mu.Lock()
+			defer mu.Unlock()
+			exchanges = append(exchanges, event)
+		},
+		Trace: func(_ context.Context, event observe.TraceEvent) {
+			mu.Lock()
+			defer mu.Unlock()
+			traces = append(traces, event)
+		},
+	}
+	opts := diagnosticDNSOptions(nil, &hooks, func(ctx context.Context, event sdkdns.SummaryEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		gotCtxValue = ctx.Value(ctxKey{})
+		summaries = append(summaries, event)
+	})
+	ap := netip.MustParseAddrPort(peer.LocalAddr().String())
+	ctx := context.WithValue(t.Context(), ctxKey{}, "dnsdiag-corr-1")
+	_, records, err := lookupSRVWithSDK(ctx, query, []netip.AddrPort{ap}, opts)
+	if peerErr := <-done; peerErr != nil {
+		t.Fatal(peerErr)
+	}
+	if err != nil || len(records) != 1 || records[0].Target != "dc.home.test." || records[0].Port != 389 {
+		t.Fatalf("unexpected SRV result: records=%v err=%v", records, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(exchanges) != 1 || exchanges[0].Protocol != "dns" || exchanges[0].Outcome != observe.Success {
+		t.Fatalf("expected 1 successful DNS exchange event, got %+v", exchanges)
+	}
+	if len(traces) == 0 {
+		t.Fatal("expected SDK trace events")
+	}
+	if len(summaries) != 1 || summaries[0].Outcome != sdkdns.SummaryAnswered || gotCtxValue != "dnsdiag-corr-1" {
+		t.Fatalf("SummaryContext mismatch: value=%v summaries=%+v", gotCtxValue, summaries)
+	}
 }
 
 func fixtureSRV() []*net.SRV { return []*net.SRV{{Target: "dc.home.test.", Port: 389}} }
