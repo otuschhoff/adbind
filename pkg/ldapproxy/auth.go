@@ -102,7 +102,7 @@ func (b *Backend) configureAuth(policy config.EffectiveAuth) (*authenticator, er
 	return auth, nil
 }
 
-func newAuthenticator(appLogger *logging.Logger, policy config.EffectiveAuth) (*authenticator, error) {
+func normalizeAuthPolicy(policy config.EffectiveAuth) (config.EffectiveAuth, error) {
 	if policy.Mode == "" {
 		policy.Mode = authModeSingleDC
 	}
@@ -121,13 +121,30 @@ func newAuthenticator(appLogger *logging.Logger, policy config.EffectiveAuth) (*
 	if policy.AccountRatePerSecond == 0 {
 		policy.AccountRatePerSecond = 1
 	}
-	if (policy.Mode != authModeSingleDC && policy.Mode != "race") || policy.Deadline < time.Second || policy.Deadline > 30*time.Second ||
-		policy.MaxDCs < 1 || policy.MaxDCs > 8 || policy.MaxConcurrent < 1 || policy.MaxConcurrent > 4096 ||
-		policy.CallerRatePerSecond < 1 || policy.CallerRatePerSecond > 1000 || policy.AccountRatePerSecond < 1 || policy.AccountRatePerSecond > 1000 {
-		return nil, errors.New("invalid LDAP authentication policy")
+	if !validAuthPolicyBounds(policy) {
+		return config.EffectiveAuth{}, errors.New("invalid LDAP authentication policy")
 	}
 	var err error
 	policy.PasswordCache, err = normalizePasswordPolicy(policy.PasswordCache)
+	if err != nil {
+		return config.EffectiveAuth{}, err
+	}
+	return policy, nil
+}
+
+func validAuthPolicyBounds(policy config.EffectiveAuth) bool {
+	if (policy.Mode != authModeSingleDC && policy.Mode != "race") || policy.Deadline < time.Second || policy.Deadline > 30*time.Second {
+		return false
+	}
+	if policy.MaxDCs < 1 || policy.MaxDCs > 8 || policy.MaxConcurrent < 1 || policy.MaxConcurrent > 4096 {
+		return false
+	}
+	return policy.CallerRatePerSecond >= 1 && policy.CallerRatePerSecond <= 1000 &&
+		policy.AccountRatePerSecond >= 1 && policy.AccountRatePerSecond <= 1000
+}
+
+func newAuthenticator(appLogger *logging.Logger, policy config.EffectiveAuth) (*authenticator, error) {
+	policy, err := normalizeAuthPolicy(policy)
 	if err != nil {
 		return nil, err
 	}

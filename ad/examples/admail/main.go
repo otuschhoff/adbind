@@ -53,7 +53,11 @@ const (
 	lookupTimeout = 5 * time.Second
 )
 
-func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) int {
+type admailArgs struct {
+	domain, dns, realm, principal, keytab, ca, account string
+}
+
+func parseArgs(arguments []string, diagnostic io.Writer) (admailArgs, bool) {
 	flags := flag.NewFlagSet("admail", flag.ContinueOnError)
 	flags.SetOutput(diagnostic)
 	domain := flags.String("domain", "", "explicit AD DNS domain")
@@ -63,31 +67,41 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 	keytab := flags.String("keytab", "", "absolute existing keytab path (read only)")
 	ca := flags.String("ca", "", "explicit trusted LDAP CA PEM file")
 	if err := flags.Parse(arguments); err != nil {
-		return exitUsage
+		return admailArgs{}, false
 	}
 	if flags.NArg() != 1 || *domain == "" || *dns == "" || *realm == "" || *principal == "" || *keytab == "" || *ca == "" {
 		_, _ = fmt.Fprintln(diagnostic, "explicit domain, DNS, realm, principal, keytab, CA and one account required")
-		return exitUsage
+		return admailArgs{}, false
 	}
 	host, port, err := net.SplitHostPort(*dns)
 	number, portErr := strconv.ParseUint(port, 10, 16)
 	if _, ipErr := netip.ParseAddr(host); err != nil || portErr != nil || number == 0 || ipErr != nil {
 		_, _ = fmt.Fprintln(diagnostic, "DNS must be an explicit numeric IP:port")
-		return exitUsage
+		return admailArgs{}, false
 	}
-	_, err = directory.UserBySAM(flags.Arg(0))
-	if err != nil {
+	if _, err := directory.UserBySAM(flags.Arg(0)); err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
+		return admailArgs{}, false
+	}
+	return admailArgs{
+		domain: *domain, dns: *dns, realm: *realm, principal: *principal,
+		keytab: *keytab, ca: *ca, account: flags.Arg(0),
+	}, true
+}
+
+func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) int {
+	args, ok := parseArgs(arguments, diagnostic)
+	if !ok {
 		return exitUsage
 	}
-	trust, err := adclient.NewTrust(adclient.TrustPolicy{CAFile: *ca})
+	trust, err := adclient.NewTrust(adclient.TrustPolicy{CAFile: args.ca})
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
 		return exitTempFail
 	}
 	owner, err := adclient.NewKeytab(adclient.KeytabOptions{
-		Discovery: adclient.DiscoveryOptions{Domain: *domain, DNSServers: []string{*dns}},
-		Realm:     *realm, Principal: *principal, Keytab: *keytab, Trust: trust,
+		Discovery: adclient.DiscoveryOptions{Domain: args.domain, DNSServers: []string{args.dns}},
+		Realm:     args.realm, Principal: args.principal, Keytab: args.keytab, Trust: trust,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
@@ -95,7 +109,7 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 	}
 	work, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	value, err := lookup(work, owner, flags.Arg(0))
+	value, err := lookup(work, owner, args.account)
 	if err == nil {
 		if _, writeErr := fmt.Fprintln(output, value); writeErr != nil {
 			_, _ = fmt.Fprintln(diagnostic, writeErr)

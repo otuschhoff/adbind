@@ -199,15 +199,37 @@ func scanAES256Hints(info types.ETypeInfo2, found bool) (bool, error) {
 	return found, nil
 }
 
+func validateProvisioningInputs(ctx context.Context, account, realm, dc string, kvno uint32, password []byte) error {
+	if ctx == nil || ctx.Err() != nil || kvno == 0 || len(password) < 32 {
+		return errors.New("provisioning requires exact machine account, realm, DC and confirmed KVNO")
+	}
+	if account == "" || !strings.HasSuffix(account, "$") || strings.ContainsAny(account, `/@\`+"\x00\r\n") {
+		return errors.New("provisioning requires exact machine account, realm, DC and confirmed KVNO")
+	}
+	if realm == "" || realm != strings.ToUpper(realm) || dc == "" ||
+		!strings.HasSuffix(strings.ToLower(dc), "."+strings.ToLower(realm)) {
+		return errors.New("provisioning requires exact machine account, realm, DC and confirmed KVNO")
+	}
+	return nil
+}
+
+func validProvisioningASReply(reply messages.ASRep, hint *messages.KRBError, account, realm string, kvno uint32) bool {
+	return hint != nil &&
+		reply.EncPart.EType == 18 &&
+		reply.EncPart.KVNO == int(kvno) &&
+		reply.CRealm == realm &&
+		len(reply.CName.NameString) == 1 &&
+		reply.CName.NameString[0] == account &&
+		isProvisioningAES(reply.Ticket.EncPart.EType) &&
+		reply.DecryptedEncPart.Key.KeyType == 18
+}
+
 // DeriveProvisioningKeytab uses the selected DC's explicit salt, verifies the
 // resulting AS reply, and emits only that proven AES256 machine key. It never
 // guesses an AD computer salt or writes a local artifact.
 func DeriveProvisioningKeytab(ctx context.Context, appLogger *logging.Logger, account, realm, dc string, kvno uint32, password []byte) ([]byte, error) {
-	if ctx == nil || ctx.Err() != nil || kvno == 0 || len(password) < 32 ||
-		account == "" || !strings.HasSuffix(account, "$") || strings.ContainsAny(account, `/@\`+"\x00\r\n") ||
-		realm == "" || realm != strings.ToUpper(realm) || dc == "" ||
-		!strings.HasSuffix(strings.ToLower(dc), "."+strings.ToLower(realm)) {
-		return nil, errors.New("provisioning requires exact machine account, realm, DC and confirmed KVNO")
+	if err := validateProvisioningInputs(ctx, account, realm, dc, kvno, password); err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -232,11 +254,7 @@ func DeriveProvisioningKeytab(ctx context.Context, appLogger *logging.Logger, ac
 		return nil, errors.New("could not construct provisioning TGT request")
 	}
 	reply, err := c.ASExchange(realm, request, 0)
-	if err != nil || ctx.Err() != nil || transport.hint == nil || reply.EncPart.EType != 18 ||
-		reply.EncPart.KVNO != int(kvno) || reply.CRealm != realm ||
-		len(reply.CName.NameString) != 1 || reply.CName.NameString[0] != account ||
-		reply.Ticket.EncPart.EType != 17 && reply.Ticket.EncPart.EType != 18 ||
-		reply.DecryptedEncPart.Key.KeyType != 18 {
+	if err != nil || ctx.Err() != nil || !validProvisioningASReply(reply, transport.hint, account, realm, kvno) {
 		clear(reply.DecryptedEncPart.Key.KeyValue)
 		return nil, errors.New("selected DC did not confirm the exact AES machine TGT and key version")
 	}

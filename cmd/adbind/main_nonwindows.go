@@ -209,53 +209,56 @@ func newLinuxCommand(appLogger *logging.Logger) *cobra.Command {
 		Args:          cobra.NoArgs,
 		RunE:          opts.run,
 	}
-
-	rootCmd.Flags().StringVar(&opts.configPath, "config", "config.yaml", "Path to configuration file")
-	rootCmd.Flags().BoolVar(&opts.checkConfig, "check-config", false, "Validate Linux policy and print non-secret JSON; no domain discovery, runtime or credential-file access")
-	rootCmd.Flags().StringVar(&opts.stateDirectory, "state-directory", "/var/lib/adbind", "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
-	rootCmd.Flags().BoolVar(&opts.ackAuthRace, "acknowledge-auth-race-risk", false, "Acknowledge opted-in LDAP Bind racing risks; does not change winbind/PAM authentication")
-	rootCmd.Flags().BoolVar(&opts.ackPasswordCache, "acknowledge-password-cache-risk", false, "Acknowledge opted-in LDAP password caching risks at startup and reload")
-	rootCmd.Flags().BoolVar(&opts.printLDAPCertificate, "print-ldap-certificate", false, "Print only the public LDAP certificate of a stopped Linux instance; no daemon startup")
-	rootCmd.Flags().BoolVar(&opts.renewLDAPCertificate, "renew-ldap-certificate", false, "Explicitly renew a stopped instance's generated LDAP identity and print its public certificate; update client pins")
-	rootCmd.Flags().StringVar(&opts.observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
-	rootCmd.Flags().BoolVar(&opts.hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
-	rootCmd.Flags().BoolVar(&opts.debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
-	rootCmd.Flags().BoolVar(&opts.debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
-	rootCmd.Flags().BoolVar(&opts.debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
-	rootCmd.Flags().BoolVar(&opts.debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
-	rootCmd.Flags().BoolVar(&opts.debugLDAP, "debug-ldap", false, "Record bounded LDAP timing/direction/length metadata (no payloads)")
-	rootCmd.Flags().BoolVar(&opts.debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
-	rootCmd.Flags().BoolVar(&opts.noLDAPAutoRefresh, "no-ldap-auto-refresh", false, "Disable background LDAP object auto-refresh from DCs")
-	rootCmd.Flags().BoolVar(&opts.flushLDAPCache, "flush-ldap-cache", false, "Flush LDAP cache at startup")
-	rootCmd.Flags().BoolVar(&opts.flushDNSCache, "flush-dns-cache", false, "Flush DNS cache at startup")
-	rootCmd.Flags().BoolVar(&opts.flushCache, "flush-cache", false, "Flush all caches at startup")
-	rootCmd.Flags().BoolVar(&opts.logCallDuration, "log-call-duration", false, "Append call duration breakdown (total/cache/ldap) to response logs")
-	rootCmd.Flags().BoolVar(&opts.logCallStats, "log-wb-stats", false, "Periodically print per-command call count and avg durations (total/cache/ldap)")
-	rootCmd.Flags().IntVar(&opts.logCallStatsIntvl, "log-wb-stats-interval", 60, "Winbind stats print interval in seconds")
-	rootCmd.Flags().BoolVar(&opts.logDCStats, "log-dc-stats", false, "Periodically print per-DC operation stats (TCP/KRB/DNS/LDAP)")
-	rootCmd.Flags().IntVar(&opts.logDCStatsIntvl, "log-dc-stats-interval", 60, "DC stats print interval in seconds")
-	rootCmd.Flags().BoolVar(&opts.logCallStats, "log-call-stats", false, "Deprecated: use --log-wb-stats")
-	_ = rootCmd.Flags().MarkDeprecated("log-call-stats", "use --log-wb-stats instead")
-	rootCmd.Flags().IntVar(&opts.logCallStatsIntvl, "log-call-stats-interval", 60, "Deprecated: use --log-wb-stats-interval")
-	_ = rootCmd.Flags().MarkDeprecated("log-call-stats-interval", "use --log-wb-stats-interval instead")
-	rootCmd.Flags().BoolVar(&opts.debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
-	rootCmd.Flags().BoolVar(&opts.debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
-	rootCmd.Flags().StringVar(&opts.recordSocketDir, "record-socket", "", "Record bounded socket metadata in a private directory (no payloads)")
-	rootCmd.Flags().BoolVar(&opts.debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
-	rootCmd.Flags().BoolVar(&opts.debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
-	rootCmd.Flags().BoolVar(&opts.debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
-	rootCmd.Flags().BoolVar(&opts.debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
-	rootCmd.Flags().BoolVar(&opts.anonymousRootBind, "ldap-anonymous-root-bind", false, "Allow anonymous LDAP bind override (root context only)")
-	rootCmd.Flags().StringVar(&opts.gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
-	rootCmd.Flags().StringVar(&opts.dnsFallback, "dns-fallback", "", "DNS bootstrap fallback server IP used when cache and /etc/resolv.conf are unusable")
-	rootCmd.Flags().BoolVar(&opts.pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
-	rootCmd.Flags().StringVar(&opts.pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
-	rootCmd.Flags().IntVar(&opts.pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
-	rootCmd.Flags().IntVar(&opts.pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
-	rootCmd.Flags().StringVar(&opts.logFile, "log-file", "", "Bounded JSON-lines mirror in a dedicated private directory (10 MiB, seven gzip archives)")
-	rootCmd.Flags().BoolVar(&opts.logFileAutoSuffix, "log-file-auto-suffix", false, "Auto-suffix --log-file with adbind start timestamp (YYYYMMDD-HHMMSS)")
-
+	flags := rootCmd.Flags()
+	flags.StringVar(&opts.configPath, "config", "config.yaml", "Path to configuration file")
+	flags.BoolVar(&opts.checkConfig, "check-config", false, "Validate Linux policy and print non-secret JSON; no domain discovery, runtime or credential-file access")
+	flags.StringVar(&opts.stateDirectory, "state-directory", "/var/lib/adbind", "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
+	flags.BoolVar(&opts.ackAuthRace, "acknowledge-auth-race-risk", false, "Acknowledge opted-in LDAP Bind racing risks; does not change winbind/PAM authentication")
+	flags.BoolVar(&opts.ackPasswordCache, "acknowledge-password-cache-risk", false, "Acknowledge opted-in LDAP password caching risks at startup and reload")
+	flags.BoolVar(&opts.printLDAPCertificate, "print-ldap-certificate", false, "Print only the public LDAP certificate of a stopped Linux instance; no daemon startup")
+	flags.BoolVar(&opts.renewLDAPCertificate, "renew-ldap-certificate", false, "Explicitly renew a stopped instance's generated LDAP identity and print its public certificate; update client pins")
+	flags.StringVar(&opts.observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
+	flags.BoolVar(&opts.hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
+	flags.BoolVar(&opts.noLDAPAutoRefresh, "no-ldap-auto-refresh", false, "Disable background LDAP object auto-refresh from DCs")
+	flags.BoolVar(&opts.flushLDAPCache, "flush-ldap-cache", false, "Flush LDAP cache at startup")
+	flags.BoolVar(&opts.flushDNSCache, "flush-dns-cache", false, "Flush DNS cache at startup")
+	flags.BoolVar(&opts.flushCache, "flush-cache", false, "Flush all caches at startup")
+	flags.BoolVar(&opts.anonymousRootBind, "ldap-anonymous-root-bind", false, "Allow anonymous LDAP bind override (root context only)")
+	flags.StringVar(&opts.gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
+	flags.StringVar(&opts.dnsFallback, "dns-fallback", "", "DNS bootstrap fallback server IP used when cache and /etc/resolv.conf are unusable")
+	flags.StringVar(&opts.logFile, "log-file", "", "Bounded JSON-lines mirror in a dedicated private directory (10 MiB, seven gzip archives)")
+	flags.BoolVar(&opts.logFileAutoSuffix, "log-file-auto-suffix", false, "Auto-suffix --log-file with adbind start timestamp (YYYYMMDD-HHMMSS)")
+	opts.registerDiagnosticFlags(flags)
 	return rootCmd
+}
+
+func (opts *linuxCommandOptions) registerDiagnosticFlags(flags *pflag.FlagSet) {
+	flags.BoolVar(&opts.debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
+	flags.BoolVar(&opts.debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
+	flags.BoolVar(&opts.debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
+	flags.BoolVar(&opts.debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
+	flags.BoolVar(&opts.debugLDAP, "debug-ldap", false, "Record bounded LDAP timing/direction/length metadata (no payloads)")
+	flags.BoolVar(&opts.debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
+	flags.BoolVar(&opts.logCallDuration, "log-call-duration", false, "Append call duration breakdown (total/cache/ldap) to response logs")
+	flags.BoolVar(&opts.logCallStats, "log-wb-stats", false, "Periodically print per-command call count and avg durations (total/cache/ldap)")
+	flags.IntVar(&opts.logCallStatsIntvl, "log-wb-stats-interval", 60, "Winbind stats print interval in seconds")
+	flags.BoolVar(&opts.logDCStats, "log-dc-stats", false, "Periodically print per-DC operation stats (TCP/KRB/DNS/LDAP)")
+	flags.IntVar(&opts.logDCStatsIntvl, "log-dc-stats-interval", 60, "DC stats print interval in seconds")
+	flags.BoolVar(&opts.logCallStats, "log-call-stats", false, "Deprecated: use --log-wb-stats")
+	_ = flags.MarkDeprecated("log-call-stats", "use --log-wb-stats instead")
+	flags.IntVar(&opts.logCallStatsIntvl, "log-call-stats-interval", 60, "Deprecated: use --log-wb-stats-interval")
+	_ = flags.MarkDeprecated("log-call-stats-interval", "use --log-wb-stats-interval instead")
+	flags.BoolVar(&opts.debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
+	flags.BoolVar(&opts.debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
+	flags.StringVar(&opts.recordSocketDir, "record-socket", "", "Record bounded socket metadata in a private directory (no payloads)")
+	flags.BoolVar(&opts.debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
+	flags.BoolVar(&opts.debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
+	flags.BoolVar(&opts.debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
+	flags.BoolVar(&opts.debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
+	flags.BoolVar(&opts.pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
+	flags.StringVar(&opts.pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
+	flags.IntVar(&opts.pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
+	flags.IntVar(&opts.pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
 }
 
 func (opts *linuxCommandOptions) run(cmd *cobra.Command, _ []string) error {
@@ -333,16 +336,20 @@ func (opts *linuxCommandOptions) runSharedRuntime(cmd *cobra.Command, cfg *confi
 		opts.gssapiSPN, opts.dnsFallback, opts.ackAuthRace, opts.ackPasswordCache, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)
 }
 
+func (opts *linuxCommandOptions) legacyDebugEnabled() bool {
+	return opts.debugKrb5 || opts.debugKrb5Cache || opts.debugGSSAPI || opts.debugGSSAPISPN ||
+		opts.debugLDAP || opts.debugLDAPCache || opts.debugSocket || opts.debugSockRq ||
+		opts.debugDNSCache || opts.debugDNSLookups || opts.debugDNSMgr || opts.debugDCRouter
+}
+
 func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	if opts.flushCache {
 		opts.flushLDAPCache = true
 		opts.flushDNSCache = true
 	}
 
-	// Initialize logger with debug flag
-	debugEnabled := opts.debugKrb5 || opts.debugKrb5Cache || opts.debugGSSAPI || opts.debugGSSAPISPN || opts.debugLDAP || opts.debugLDAPCache || opts.debugSocket || opts.debugSockRq || opts.debugDNSCache || opts.debugDNSLookups || opts.debugDNSMgr || opts.debugDCRouter
 	logger, err := logging.NewLoggerWithOptions(logging.Options{
-		Debug:          debugEnabled,
+		Debug:          opts.legacyDebugEnabled(),
 		MirrorFilePath: opts.logFile,
 		AutoSuffixFile: opts.logFileAutoSuffix,
 	})
@@ -358,9 +365,9 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	cacheState.SetDebug(opts.debugLDAPCache)
 
 	if opts.pprofEnabled {
-		stop, err := opts.startLegacyProfiler(logger)
-		if err != nil {
-			return err
+		stop, profErr := opts.startLegacyProfiler(logger)
+		if profErr != nil {
+			return profErr
 		}
 		defer stop()
 	}
@@ -368,7 +375,6 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	if cfg.Kerberos != nil && opts.gssapiSPN != "" {
 		cfg.Kerberos.ServiceSPN = opts.gssapiSPN
 	}
-
 	if cfgValidateErr := cfg.Validate(); cfgValidateErr != nil {
 		return fmt.Errorf("invalid configuration: %w", cfgValidateErr)
 	}
@@ -457,17 +463,15 @@ func legacySystemdListener(socketPath string) (net.Listener, bool, error) {
 	return listener, usingSystemd, nil
 }
 
-func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *config.Config, logger *logging.Logger, effectiveDNSFallback string, metrics *stats.Collector, writer ldapcache.Writer) error {
-	listener, usingSystemd, err := legacySystemdListener(cfg.SocketPath)
-	if err != nil {
-		return err
-	}
-	records := new(logging.RecordRegistry)
-	routing := dcrouter.NewOwnerWithLoopGuard(logger, new(netutil.LoopGuard))
-	routing.SetDCRouterDebug(opts.debugDCRouter)
-	defer routing.BindPersistence(writer.State.Persistence())()
-	kerberos := krb5.NewOwnerWithPersistence(logger, writer.State.Persistence(), nil, krb5.RoutingTopology{Routing: routing})
-	defer shutdownLegacyKerberos(kerberos)
+func (opts *linuxCommandOptions) legacyDomainConfigs(
+	cfg *config.Config,
+	routing *dcrouter.Owner,
+	metrics *stats.Collector,
+	writer ldapcache.Writer,
+	kerberos *krb5.Owner,
+	records *logging.RecordRegistry,
+	effectiveDNSFallback string,
+) (ldapclient.Config, domain.BootstrapOptions) {
 	ldapConfig := ldapclient.Config{
 		Routing:                  routing,
 		LoopGuard:                routing.LoopGuard(),
@@ -519,6 +523,21 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		DNSBootstrapFallback:   effectiveDNSFallback,
 		ExternalInfrastructure: true,
 	}
+	return ldapConfig, bootstrapOptions
+}
+
+func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *config.Config, logger *logging.Logger, effectiveDNSFallback string, metrics *stats.Collector, writer ldapcache.Writer) error {
+	listener, usingSystemd, err := legacySystemdListener(cfg.SocketPath)
+	if err != nil {
+		return err
+	}
+	records := new(logging.RecordRegistry)
+	routing := dcrouter.NewOwnerWithLoopGuard(logger, new(netutil.LoopGuard))
+	routing.SetDCRouterDebug(opts.debugDCRouter)
+	defer routing.BindPersistence(writer.State.Persistence())()
+	kerberos := krb5.NewOwnerWithPersistence(logger, writer.State.Persistence(), nil, krb5.RoutingTopology{Routing: routing})
+	defer shutdownLegacyKerberos(kerberos)
+	ldapConfig, bootstrapOptions := opts.legacyDomainConfigs(cfg, routing, metrics, writer, kerberos, records, effectiveDNSFallback)
 	var hostOwner *hostconfig.Manager
 	if cfg.HostIntegration.Enabled() {
 		hostOwner, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)

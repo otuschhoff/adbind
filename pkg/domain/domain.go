@@ -211,33 +211,41 @@ type ldapQueryResult[T any] struct {
 	err    error
 }
 
-// New creates an unstarted domain generation. It requires a DNS domain, a
-// Kerberos keytab and principal, and an available credential backend.
-func New(appLogger *logging.Logger, cfg Config) (*Domain, error) {
+func validateNewDomainConfig(appLogger *logging.Logger, cfg *Config) (string, string, error) {
 	if cfg.CacheWriter.State == nil {
 		cfg.CacheWriter.State = ldapcache.NewState(appLogger, nil)
 	}
 	backend, err := credentialbackend.Parse(string(cfg.CredentialBackend))
 	if err != nil {
-		return nil, fmt.Errorf("parse machine credential backend: %w", err)
+		return "", "", fmt.Errorf("parse machine credential backend: %w", err)
 	}
 	if err := credentialbackend.RequireAvailable(backend); err != nil {
-		return nil, fmt.Errorf("select available machine credential backend: %w", err)
+		return "", "", fmt.Errorf("select available machine credential backend: %w", err)
 	}
 	cfg.CredentialBackend = backend
 	dnsDomain := domainname.Normalize(cfg.DNSDomain)
 	if dnsDomain == "" {
-		return nil, errors.New("domain dns name is required")
+		return "", "", errors.New("domain dns name is required")
 	}
 	if cfg.KerberosKeytab == "" || cfg.KerberosPrincipal == "" {
-		return nil, errors.New("kerberos keytab/principal required")
+		return "", "", errors.New("kerberos keytab/principal required")
 	}
 	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
 	if cfg.LDAPBaseDN != "" {
 		baseDN = cfg.LDAPBaseDN
 	}
 	if baseDN == "" {
-		return nil, fmt.Errorf("failed to derive base DN for %s", dnsDomain)
+		return "", "", fmt.Errorf("failed to derive base DN for %s", dnsDomain)
+	}
+	return dnsDomain, baseDN, nil
+}
+
+// New creates an unstarted domain generation. It requires a DNS domain, a
+// Kerberos keytab and principal, and an available credential backend.
+func New(appLogger *logging.Logger, cfg Config) (*Domain, error) {
+	dnsDomain, baseDN, err := validateNewDomainConfig(appLogger, &cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	configureDomainResolvers(appLogger, &cfg, dnsDomain)
@@ -267,13 +275,13 @@ func New(appLogger *logging.Logger, cfg Config) (*Domain, error) {
 	d.idx.cacheState = cfg.CacheWriter.State
 	d.idx.stores = cfg.CacheWriter.State.Persistence()
 	if d.machineService == nil {
-		service, err := cfg.KerberosOwner.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
-		if err != nil {
-			return nil, fmt.Errorf("initialize machine credential service: %w", err)
+		service, svcErr := cfg.KerberosOwner.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
+		if svcErr != nil {
+			return nil, fmt.Errorf("initialize machine credential service: %w", svcErr)
 		}
 		d.machineService, d.ownsMachineService = service, true
-	} else if err := d.machineService.ValidateMachineConfig(d.machineConfig(), cfg.KerberosKDCOverride); err != nil {
-		return nil, fmt.Errorf("validate machine credential configuration: %w", err)
+	} else if valErr := d.machineService.ValidateMachineConfig(d.machineConfig(), cfg.KerberosKDCOverride); valErr != nil {
+		return nil, fmt.Errorf("validate machine credential configuration: %w", valErr)
 	}
 	if cfg.ExternalInfrastructure && !cfg.FollowDiscovery {
 		d.router = d.router.Fork()

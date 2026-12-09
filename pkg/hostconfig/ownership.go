@@ -149,6 +149,10 @@ func validateChanges(changes []Change) error {
 	return nil
 }
 
+func fileSnapshotMatches(exists bool, content []byte, mode os.FileMode, uid, gid int, expected []byte, expectedMode os.FileMode, expectedUID, expectedGID int) bool {
+	return exists && bytes.Equal(content, expected) && mode == expectedMode && uid == expectedUID && gid == expectedGID
+}
+
 func (manager *Manager) applyChange(change Change, previousCount int) (bool, error) {
 	index := manager.index(change.Path)
 	content, mode, uid, gid, err := readFile(change.Path)
@@ -164,7 +168,7 @@ func (manager *Manager) applyChange(change Change, previousCount int) (bool, err
 		manager.state.Records = append(manager.state.Records, baseline)
 		index = len(manager.state.Records) - 1
 		mode, uid, gid = baseline.Mode, baseline.UID, baseline.GID
-	} else if !exists || !bytes.Equal(content, manager.state.Records[index].Applied) || mode != manager.state.Records[index].Mode || uid != manager.state.Records[index].UID || gid != manager.state.Records[index].GID {
+	} else if prev := manager.state.Records[index]; !fileSnapshotMatches(exists, content, mode, uid, gid, prev.Applied, prev.Mode, prev.UID, prev.GID) {
 		return false, fmt.Errorf("%w: %s", ErrConflict, change.Path)
 	}
 	entry := &manager.state.Records[index]
@@ -176,7 +180,10 @@ func (manager *Manager) applyChange(change Change, previousCount int) (bool, err
 		return false, err
 	}
 	current, currentMode, currentUID, currentGID, readErr := readFile(change.Path)
-	if (exists && (readErr != nil || !bytes.Equal(current, content) || currentMode != mode || currentUID != uid || currentGID != gid)) || (!exists && !errors.Is(readErr, os.ErrNotExist)) {
+	if exists && (readErr != nil || !fileSnapshotMatches(true, current, currentMode, currentUID, currentGID, content, mode, uid, gid)) {
+		return false, fmt.Errorf("%w: %s", ErrConflict, change.Path)
+	}
+	if !exists && !errors.Is(readErr, os.ErrNotExist) {
 		return false, fmt.Errorf("%w: %s", ErrConflict, change.Path)
 	}
 	if err := manager.publish(entry.Path, entry.Pending, entry.Mode, entry.UID, entry.GID); err != nil {

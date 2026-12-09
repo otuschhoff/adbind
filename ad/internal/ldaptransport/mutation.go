@@ -140,6 +140,18 @@ func (tracker *MutationTracker) write(connection net.Conn, body []byte) (int, er
 	return n, err
 }
 
+func (tracker *MutationTracker) matchesResponseHeader(id, op *ber.Packet) bool {
+	number, ok := id.Value.(int64)
+	if !ok || number != tracker.id || number <= 0 {
+		return false
+	}
+	if id.ClassType != ber.ClassUniversal || id.TagType != ber.TypePrimitive || id.Tag != ber.TagInteger {
+		return false
+	}
+	return op.ClassType == ber.ClassApplication && op.TagType == ber.TypeConstructed &&
+		op.Tag == tracker.response && !tracker.reply
+}
+
 func (tracker *MutationTracker) responseShape(frame []byte) (bool, error) {
 	tracker.mu.Lock()
 	defer tracker.mu.Unlock()
@@ -151,9 +163,7 @@ func (tracker *MutationTracker) responseShape(frame []byte) (bool, error) {
 		return true, ErrProxyProtocol
 	}
 	id, op := packet.Children[0], packet.Children[1]
-	number, ok := id.Value.(int64)
-	if !ok || number != tracker.id || number <= 0 || id.ClassType != ber.ClassUniversal || id.TagType != ber.TypePrimitive || id.Tag != ber.TagInteger ||
-		op.ClassType != ber.ClassApplication || op.TagType != ber.TypeConstructed || op.Tag != tracker.response || tracker.reply {
+	if !tracker.matchesResponseHeader(id, op) {
 		return true, ErrProxyProtocol
 	}
 	code, valid := ldapResultCode(op)

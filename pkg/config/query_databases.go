@@ -49,22 +49,27 @@ func (c *Config) EffectiveQueryDatabases() (QueryDatabasesConfig, error) {
 // QueryDirectoryReadsEnabled detects opt-in AD-backed query families paired
 // with compatible providers, not basic identity lookup activity or validity.
 func (c *Config) QueryDirectoryReadsEnabled() bool {
-	if c != nil && c.SSSDSudoEnabled() && c.IdentityQueries != nil && c.IdentityQueries.Sudo.Enabled {
-		return true
-	}
-	if c != nil && c.SSSDSSHEnabled() && c.IdentityQueries != nil && (c.IdentityQueries.SSH.Users.Enabled || c.IdentityQueries.SSH.Hosts.Enabled) {
-		return true
-	}
-	if c != nil && c.SSSDAutofsEnabled() && c.IdentityQueries != nil && c.IdentityQueries.Automount.Enabled {
-		return true
-	}
-	if c.QueryNetgroupsEnabled() {
-		return true
-	}
 	if c == nil || c.IdentityQueries == nil {
 		return false
 	}
-	return (c.SSSDNSSEnabled() || c.NSLCDEnabled()) &&
-		(c.IdentityQueries.Services.Enabled || c.IdentityQueries.Hosts.Enabled || c.IdentityQueries.Networks.Enabled) ||
-		c.SSSDNSSEnabled() && (c.IdentityQueries.SubIDs.Enabled || c.IdentityQueries.Certificates.Enabled)
+	return c.sssdSpecializedQueriesEnabled() || c.QueryNetgroupsEnabled() || c.nssDirectoryQueriesEnabled()
+}
+
+func (c *Config) sssdSpecializedQueriesEnabled() bool {
+	q := c.IdentityQueries
+	if c.SSSDSudoEnabled() && q.Sudo.Enabled {
+		return true
+	}
+	if c.SSSDSSHEnabled() && (q.SSH.Users.Enabled || q.SSH.Hosts.Enabled) {
+		return true
+	}
+	return c.SSSDAutofsEnabled() && q.Automount.Enabled
+}
+
+func (c *Config) nssDirectoryQueriesEnabled() bool {
+	q := c.IdentityQueries
+	if (c.SSSDNSSEnabled() || c.NSLCDEnabled()) && (q.Services.Enabled || q.Hosts.Enabled || q.Networks.Enabled) {
+		return true
+	}
+	return c.SSSDNSSEnabled() && (q.SubIDs.Enabled || q.Certificates.Enabled)
 }

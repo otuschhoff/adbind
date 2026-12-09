@@ -481,6 +481,24 @@ func (l Lifecycle) publishRun(parent, ctx context.Context, r *Record, candidate 
 	return result(*r, "published"), nil
 }
 
+func (l Lifecycle) resolveRecoveryOwnership(ctx context.Context, r Record) (*Record, bool, error) {
+	if !requiresRecoveryOwnership(r) {
+		return nil, false, nil
+	}
+	prior, err := l.Store.Ownership(ctx)
+	switch {
+	case errors.Is(err, os.ErrNotExist) && r.Generation <= 1 && r.Stage != Published:
+		// A first-generation recovery need not have published ownership yet.
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("read local ownership record: %w", err)
+	case !matchesRecoveryOwnership(prior, r):
+		return nil, false, errors.New("local generation changed; refuse recovery replacement")
+	default:
+		return &prior, true, nil
+	}
+}
+
 // Resume never creates an object or changes its password. Lost/unproven
 // candidates require an explicit new rotation/adoption decision by an operator.
 func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, error) {
@@ -517,19 +535,12 @@ func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, er
 	if err != nil || !sameVersion(current, r.Object) {
 		return fail(errors.Join(err, errors.New("remote version changed during recovery validation")))
 	}
-	var previous *Record
-	if requiresRecoveryOwnership(r) {
-		prior, err := l.Store.Ownership(ctx)
-		switch {
-		case errors.Is(err, os.ErrNotExist) && r.Generation <= 1 && r.Stage != Published:
-			// A first-generation recovery need not have published ownership yet.
-		case err != nil:
-			return fail(err)
-		case !matchesRecoveryOwnership(prior, r):
-			return fail(errors.New("local generation changed; refuse recovery replacement"))
-		default:
-			previous = &prior
-		}
+	previous, hasPrevious, err := l.resolveRecoveryOwnership(ctx, r)
+	if err != nil {
+		return fail(err)
+	}
+	if !hasPrevious {
+		previous = nil
 	}
 	return l.publishRecoveredCandidate(ctx, r, candidate, previous)
 }
