@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
@@ -80,7 +81,7 @@ func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
 	}
 
 	account := strings.ToUpper(hostname) + "$"
-	filter := fmt.Sprintf("(&(objectClass=computer)(sAMAccountName=%s))", ldap.EscapeFilter(account))
+	filter := fmt.Sprintf("(&(%s=computer)(%s=%s))", schema.AttrObjectClass, schema.AttrSAMAccountName, adldap.EscapeFilter(account))
 	searchRequest := ldap.NewSearchRequest(
 		ds.baseDN,
 		ldap.ScopeWholeSubtree,

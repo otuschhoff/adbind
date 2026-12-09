@@ -46,11 +46,11 @@ func EntryToUserInfo(entry *ldap.Entry) (*UserInfo, error) {
 
 // EntryToUserInfoWithHomeDirBase converts an LDAP entry to UserInfo with a configurable fallback home directory base path.
 func EntryToUserInfoWithHomeDirBase(entry *ldap.Entry, homeDirBasePath string) (*UserInfo, error) {
-	uid, err := POSIXID(entry, "uidNumber")
+	uid, err := POSIXID(entry, schema.AttrUIDNumber)
 	if err != nil {
 		return nil, err
 	}
-	gid, err := POSIXID(entry, "gidNumber")
+	gid, err := POSIXID(entry, schema.AttrGIDNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -109,11 +109,11 @@ func DeriveHomeDirectory(username string, homeDirBasePath string) string {
 
 // EntryToGroupInfo maps a POSIX group and rejects repeated or ranged membership descriptions.
 func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
-	membershipFields := []string{"member", "memberUid", "msSFU30MemberUid"}
+	membershipFields := []string{schema.AttrMember, "memberUid", "msSFU30MemberUid"}
 	if err := RejectRangedAttributes(entry, membershipFields...); err != nil {
 		return nil, err
 	}
-	gid, err := POSIXID(entry, "gidNumber")
+	gid, err := POSIXID(entry, schema.AttrGIDNumber)
 	if err != nil {
 		return nil, err
 	}

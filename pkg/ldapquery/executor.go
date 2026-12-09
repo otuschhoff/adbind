@@ -188,9 +188,9 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
+		fmt.Sprintf("(&(%s=user)(%s=%s))", schema.AttrObjectClass, schema.AttrSAMAccountName, sdkldap.EscapeFilter(username)),
 		[]string{
-			schema.AttrSAMAccountName, "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
+			schema.AttrSAMAccountName, schema.AttrUIDNumber, schema.AttrGIDNumber, "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", schema.AttrObjectSID, "cn", "displayName", "distinguishedName",
 		},
 		nil,
@@ -267,8 +267,8 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(&(objectClass=group)(sAMAccountName=%s))", ldap.EscapeFilter(groupname)),
-		[]string{schema.AttrSAMAccountName, "gidNumber", schema.AttrObjectSID, "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
+		fmt.Sprintf("(&(%s=group)(%s=%s))", schema.AttrObjectClass, schema.AttrSAMAccountName, sdkldap.EscapeFilter(groupname)),
+		[]string{schema.AttrSAMAccountName, schema.AttrGIDNumber, schema.AttrObjectSID, schema.AttrMember, "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
 
@@ -489,7 +489,7 @@ func (qe *QueryExecutor) UserDNByName(username string) (string, error) {
 	start := time.Now()
 	request := ldap.NewSearchRequest(
 		qe.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
+		fmt.Sprintf("(&(%s=user)(%s=%s))", schema.AttrObjectClass, schema.AttrSAMAccountName, sdkldap.EscapeFilter(username)),
 		[]string{"distinguishedName"}, nil,
 	)
 	result, err := qe.searcher.Search(request)
@@ -501,8 +501,8 @@ func (qe *QueryExecutor) UserDNByName(username string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("select bind target: %w", err)
 	}
-	dn, err := ldap.ParseDN(entry.DN)
-	if err != nil || len(dn.RDNs) == 0 {
+	dn, err := sdkldap.ParseDN(entry.DN)
+	if err != nil || len(dn.RDNs()) == 0 {
 		return "", &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
 	return entry.DN, nil

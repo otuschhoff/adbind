@@ -10,8 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-ldap/ldap/v3"
-
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
@@ -104,11 +103,11 @@ func projectRecord(record Record, owners, names map[string]bool) (Record, error)
 		len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || len(record.Certificates) == 0 {
 		return Record{}, ErrInvalid
 	}
-	dn, err := ldap.ParseDN(record.OwnerDN)
-	if err != nil || len(dn.RDNs) == 0 {
+	dn, err := adldap.ParseDN(record.OwnerDN)
+	if err != nil || len(dn.RDNs()) == 0 {
 		return Record{}, ErrInvalid
 	}
-	key := ldapcache.CanonicalDNKey(dn)
+	key := ldapcache.CanonicalSDKDNKey(dn)
 	name := ldapcache.EqualFoldKey(ldapcache.DomainForDN(record.OwnerDN)) + "\x00" + ldapcache.EqualFoldKey(record.Name)
 	if owners[key] || names[name] {
 		return Record{}, ErrInvalid
