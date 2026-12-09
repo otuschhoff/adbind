@@ -11,6 +11,8 @@ import (
 	"unicode"
 
 	"github.com/go-ldap/ldap/v3"
+
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 // QueryRevision fences proxy snapshots when existing directory storage observes
@@ -248,6 +250,28 @@ func EqualFoldKey(value string) string {
 		}
 		return minimum
 	}, value)
+}
+
+// CanonicalSDKDNKey preserves LDAP EqualFold equivalence for an ad/ldap.DN,
+// producing the same canonical key format as CanonicalDNKey.
+func CanonicalSDKDNKey(dn *adldap.DN) string {
+	if dn == nil {
+		return ""
+	}
+	var key strings.Builder
+	for _, rdn := range dn.RDNs() {
+		attributes := make([]string, 0, len(rdn.Attributes))
+		for _, attr := range rdn.Attributes {
+			name, value := EqualFoldKey(attr.Type), EqualFoldKey(attr.Value)
+			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
+		}
+		slices.Sort(attributes)
+		for _, attr := range attributes {
+			fmt.Fprintf(&key, "%d:%s", len(attr), attr)
+		}
+		key.WriteByte(0)
+	}
+	return key.String()
 }
 
 func dnKey(dn *ldap.DN) string {

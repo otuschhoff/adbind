@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 )
 
@@ -224,13 +225,13 @@ func SameIdentity(entry, other *ldap.Entry, attribute string) error {
 	if entry.DN == "" || other.DN == "" {
 		return &MappingError{attribute, ErrAmbiguousMapping}
 	}
-	dn, err := ldap.ParseDN(entry.DN)
+	dn, err := adldap.ParseDN(entry.DN)
 	if err != nil {
 		return &MappingError{attribute, ErrAmbiguousMapping}
 	}
 	// Identical DN strings need only one parse, but must still be valid.
 	if entry.DN != other.DN {
-		reverse, err := ldap.ParseDN(other.DN)
+		reverse, err := adldap.ParseDN(other.DN)
 		if err != nil || !dn.EqualFold(reverse) {
 			return &MappingError{attribute, ErrAmbiguousMapping}
 		}

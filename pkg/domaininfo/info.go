@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
@@ -71,7 +72,7 @@ func (d *DomainInfo) GetNetBIOSName() (string, error) {
 	}
 
 	partitionsDN := "CN=Partitions," + configNC
-	filter := fmt.Sprintf("(&(objectClass=crossRef)(nCName=%s))", ldap.EscapeFilter(defaultNC))
+	filter := fmt.Sprintf("(&(%s=crossRef)(nCName=%s))", schema.AttrObjectClass, adldap.EscapeFilter(defaultNC))
 	partitionsReq := ldap.NewSearchRequest(
 		partitionsDN,
 		ldap.ScopeSingleLevel, ldap.NeverDerefAliases, 0, 0, false,
@@ -171,12 +172,13 @@ func DomainToBaseDN(domain string) string {
 // Extracts DC components and joins them with dots.
 // Example: "DC=example,DC=com" → "example.com"
 func DNToDomain(dn string) string {
-	parsed, err := ldap.ParseDN(dn)
+	parsed, err := adldap.ParseDN(dn)
 	if err != nil {
 		return ""
 	}
-	parts := make([]string, 0, len(parsed.RDNs))
-	for _, rdn := range parsed.RDNs {
+	rdns := parsed.RDNs()
+	parts := make([]string, 0, len(rdns))
+	for _, rdn := range rdns {
 		for _, attr := range rdn.Attributes {
 			if strings.EqualFold(attr.Type, "DC") {
 				parts = append(parts, attr.Value)

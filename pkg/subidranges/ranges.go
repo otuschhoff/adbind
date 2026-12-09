@@ -9,8 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-ldap/ldap/v3"
-
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
@@ -98,11 +97,11 @@ func canonicalOwner(record Record, owners map[string]bool) (string, error) {
 	if len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || !record.UID.Valid() || !record.GID.Valid() {
 		return "", ErrInvalid
 	}
-	dn, err := ldap.ParseDN(record.OwnerDN)
-	if err != nil || len(dn.RDNs) == 0 {
+	dn, err := adldap.ParseDN(record.OwnerDN)
+	if err != nil || len(dn.RDNs()) == 0 {
 		return "", ErrInvalid
 	}
-	key := ldapcache.CanonicalDNKey(dn)
+	key := ldapcache.CanonicalSDKDNKey(dn)
 	if owners[key] {
 		return "", ErrInvalid
 	}

@@ -91,7 +91,7 @@ func read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 
 func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate func([]Record) ([]Record, error)) (*Record, error) {
 	// AD computer derives from user; never expose its keys as user keys.
-	if !host && slices.ContainsFunc(entry.GetEqualFoldAttributeValues("objectClass"), func(class string) bool {
+	if !host && slices.ContainsFunc(entry.GetEqualFoldAttributeValues(schema.AttrObjectClass), func(class string) bool {
 		return strings.EqualFold(class, "computer")
 	}) {
 		return nil, nil
