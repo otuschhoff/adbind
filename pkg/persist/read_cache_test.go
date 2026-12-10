@@ -12,6 +12,7 @@ func TestGetCBORReadCacheInvalidatesOnMutationExpiryAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	type record struct {
 		Name  string `cbor:"name"`
@@ -53,14 +54,17 @@ func TestGetCBORReadCacheInvalidatesOnMutationExpiryAndClose(t *testing.T) {
 	}
 
 	// Expiring entry must stop being returned once expired even when cached.
-	if err := store.SetCBORWithExpiry("user:exp", updated, time.Now().Add(20*time.Millisecond)); err != nil {
+	// Use a generous TTL so slow Windows bbolt fsyncs do not expire the entry
+	// before the live-read assertion runs.
+	expiry := time.Now().Add(300 * time.Millisecond)
+	if err := store.SetCBORWithExpiry("user:exp", updated, expiry); err != nil {
 		t.Fatal(err)
 	}
 	var expRec record
 	if found, getErr := store.GetCBOR("user:exp", &expRec); getErr != nil || !found {
 		t.Fatalf("expected live expiring record: found=%t err=%v", found, getErr)
 	}
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(time.Until(expiry) + 50*time.Millisecond)
 	if found, getErr := store.GetCBOR("user:exp", &expRec); getErr != nil || found {
 		t.Fatalf("expired cached record must miss: found=%t err=%v", found, getErr)
 	}
@@ -93,6 +97,7 @@ func TestGetCBORNegativeCacheInvalidationAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 
 	type record struct {
 		Name string `cbor:"name"`

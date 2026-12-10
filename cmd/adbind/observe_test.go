@@ -25,11 +25,9 @@ func TestSDKObserveHooksNilLogger(t *testing.T) {
 }
 
 func TestSDKADOptionsPropagatesComponentTaggedLoggerWithoutDuplicateExchanges(t *testing.T) {
-	logDir := filepath.Join(t.TempDir(), "logs")
-	if err := os.Mkdir(logDir, 0o700); err != nil {
-		t.Fatalf("create private log dir: %v", err)
-	}
-	logPath := filepath.Join(logDir, "adbind-sdk.log")
+	// Let NewLoggerWithOptions create the private log directory itself so
+	// Windows applies a protected DACL instead of inheriting %TEMP% ACLs.
+	logPath := filepath.Join(t.TempDir(), "logs", "adbind-sdk.log")
 	logger, err := logging.NewLoggerWithOptions(logging.Options{
 		Debug:          true,
 		DisableConsole: true,
