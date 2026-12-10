@@ -19,9 +19,6 @@ const (
 	unitSuffixAutomount = ".automount"
 	unitSuffixMount     = ".mount"
 
-	pathProcMountInfo = "/proc/self/mountinfo"
-	pathEtcFstab      = "/etc/fstab"
-
 	modeDirPublic  = 0o755
 	modeFilePublic = 0o644
 	modeFileSecret = 0o600
