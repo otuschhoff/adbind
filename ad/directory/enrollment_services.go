@@ -42,7 +42,7 @@ type EnrollmentService struct {
 // and returns the ADCS Enrollment Services container DN:
 // CN=Enrollment Services,CN=Public Key Services,CN=Services,<configNamingContext>.
 func EnrollmentServicesBaseDN(configNamingContext string) (string, error) {
-	if err := validateEnrollmentDN(configNamingContext); err != nil {
+	if err := validateDirectoryDN(configNamingContext); err != nil {
 		return "", fmt.Errorf("enrollment services configuration naming context: %w", err)
 	}
 	return enrollmentServicesRDNPrefix + configNamingContext, nil
@@ -62,7 +62,7 @@ func DecodeEnrollmentService(entry *adldap.Entry) (EnrollmentService, error) {
 	if entry == nil {
 		return EnrollmentService{}, fmt.Errorf("enrollment service decode: %w: entry required", ErrMalformed)
 	}
-	if err := validateEnrollmentDN(entry.DN); err != nil {
+	if err := validateDirectoryDN(entry.DN); err != nil {
 		return EnrollmentService{}, fmt.Errorf("enrollment service dn: %w", err)
 	}
 
@@ -319,7 +319,7 @@ func enrollmentInt32Scalar(entry *adldap.Entry, name string) (int32, error) {
 	return int32(parsed), nil
 }
 
-func validateEnrollmentDN(value string) error {
+func validateDirectoryDN(value string) error {
 	if len(value) > maxEnrollmentDNBytes || !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {
 		return ErrMalformed
 	}

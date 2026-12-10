@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.19.2**, tagged **ad/v0.19.2**. Consumers can pin:
+Release: **v0.19.3**, tagged **ad/v0.19.3**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.19.2
+require github.com/otuschhoff/adbind/ad v0.19.3
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -25,10 +25,11 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [addns](addns) | AD-aware DNS client: qualified AD servers and cache-free all-name queries; no LDAP/Kerberos |
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
 | [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust, bounded reads and opt-in mutations; no Kerberos/discovery dependency |
-| [directory](directory) | Validated SAM/principal selectors, schema-neutral unique reads, typed RootDSE, ADCS Enrollment Services, and Users/Groups metadata, and canonical mail; no POSIX mapping |
-| [schema](schema) | Exact RootDSE, account, and ADCS PKI attribute names for callers that build or interpret their own LDAP searches; no read policy |
+| [directory](directory) | Validated SAM/principal selectors, schema-neutral unique reads, ranged multivalued retrieval, typed RootDSE, domain metadata, DC inventory, ADCS Enrollment Services, and Users/Groups metadata, and canonical mail; no POSIX mapping |
+| [schema](schema) | Exact RootDSE, account, matching-rule, and ADCS PKI attribute names for callers that build or interpret their own LDAP searches; no read policy |
+| [syntax](syntax) | Pure Go AD attribute syntax codecs: Windows FILETIME, GeneralizedTime, negative 100ns durations, objectGUID, bitmask flag decoders, and UTF-16LE `unicodePwd` encoding |
 | [dnsrecord](dnsrecord) | Pure Go `[MS-DNSP]` `dnsRecord` binary encoder/decoder (A, AAAA, CNAME, PTR, SRV, TXT, MX, NS, SOA, tombstones) |
-| [secdesc](secdesc) | Pure Go `[MS-DTYP]` self-relative `nTSecurityDescriptor` binary encoder/decoder and SID/GUID parsers (Owner/Group SIDs, Control flags, DACL/SACL, standard & object ACEs) |
+| [secdesc](secdesc) | Pure Go `[MS-DTYP]` self-relative `nTSecurityDescriptor` binary encoder/decoder, SID/GUID parsers, access-mask formatting, and canonical DACL sorting |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
 | [readrace](readrace) | Dependency-light bounded immediate/hedged read scheduler; authorization and protocol/result policy remain caller-owned |

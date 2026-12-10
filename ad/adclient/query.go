@@ -109,8 +109,19 @@ func EscapeDNValue(value string) string { return adldap.EscapeDNValue(value) }
 // FormatRDNs formats a slice of RDNs as an RFC 4514 DN string.
 func FormatRDNs(rdns []RelativeDN) string { return adldap.FormatRDNs(rdns) }
 
+// Active Directory extensible LDAP matching rule OIDs.
+const (
+	MatchingRuleBitAnd  = adldap.MatchingRuleBitAnd
+	MatchingRuleBitOr   = adldap.MatchingRuleBitOr
+	MatchingRuleInChain = adldap.MatchingRuleInChain
+)
+
 // EscapeFilter escapes an assertion value, not an attribute name or full filter.
 func EscapeFilter(value string) string { return adldap.EscapeFilter(value) }
+
+// EscapeBinaryFilter hex-escapes every byte of raw as "\xx" for binary LDAP
+// filter assertions (such as objectGUID and objectSid).
+func EscapeBinaryFilter(raw []byte) string { return adldap.EscapeBinaryFilter(raw) }
 
 // ValidateFilter checks LDAP search filter syntax without contacting a server.
 func ValidateFilter(filter string) error {
