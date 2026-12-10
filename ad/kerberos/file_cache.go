@@ -96,6 +96,9 @@ func absoluteFileCache(name string) (string, error) {
 // falls back to /tmp/krb5cc_<euid>. On darwin it resolves override, KRB5CCNAME,
 // or /tmp/krb5cc_<euid>. On windows it resolves an explicit override or
 // KRB5CCNAME FILE: path (without misclassifying drive letters such as C:\...).
+// Explicit relative override paths (for example "./cache" or "FILE:./cache")
+// are normalized via filepath.Abs across all platforms; KRB5CCNAME and
+// krb5.conf paths remain fail-closed and must already be absolute.
 // Explicit invalid/unsupported sources fail closed without falling back.
 // Use the result as Options.CCache or with SaveTGT (Linux only).
 func ResolveFileCCache(override string) (string, error) {
@@ -120,13 +123,53 @@ const (
 	minCCacheSchemeLen              = 2
 )
 
+// normalizeOverrideCCache normalizes a relative explicit override path
+// ("./cache" or "FILE:./cache") to an absolute FILE: path via filepath.Abs
+// while preserving unsupported schemes (KCM:, DIR:, etc.) and empty/invalid
+// paths so callers still fail closed on them.
+func normalizeOverrideCCache(override string, windowsPaths bool) (string, string) {
+	if override == "" || strings.ContainsRune(override, 0) {
+		return override, ""
+	}
+	path, reason := stripCCacheScheme(override, windowsPaths)
+	if reason != "" {
+		return "", reason
+	}
+	if path == "" {
+		return "", ccacheReasonInvalidPath
+	}
+	if isAbsoluteCCachePath(path, windowsPaths) {
+		return override, ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", ccacheReasonInvalidPath
+	}
+	if windowsPaths {
+		abs = strings.ReplaceAll(abs, "/", `\`)
+	}
+	return "FILE:" + abs, ""
+}
+
+func isAbsoluteCCachePath(path string, windowsPaths bool) bool {
+	if windowsPaths {
+		const minWinAbsLen = 3
+		return len(path) >= minWinAbsLen && isASCIIAlpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')
+	}
+	return strings.HasPrefix(path, "/")
+}
+
 func resolvePortableFileCCache(override, envVal, goos string, euid int) (CCacheResolution, error) {
 	if goos != "darwin" && goos != "windows" {
 		return CCacheResolution{Source: CCacheSourceNone, Reason: ccacheReasonUnsupportedPlatform}, ErrCCacheUnsupported
 	}
 	windowsPaths := goos == "windows"
 	if override != "" {
-		return parsePortableCCacheValue(override, CCacheSourceOverride, windowsPaths)
+		normalized, reason := normalizeOverrideCCache(override, windowsPaths)
+		if reason != "" {
+			return CCacheResolution{Source: CCacheSourceOverride, Reason: reason}, ErrCCacheDestination
+		}
+		return parsePortableCCacheValue(normalized, CCacheSourceOverride, windowsPaths)
 	}
 	if envVal != "" {
 		return parsePortableCCacheValue(envVal, CCacheSourceKRB5CCNAME, windowsPaths)

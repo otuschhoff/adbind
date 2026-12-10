@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
+	"github.com/otuschhoff/adbind/ad/directory"
 )
 
 type timeoutNetError struct{}
@@ -19,6 +20,13 @@ func (timeoutNetError) Temporary() bool { return true }
 
 func TestAdclientControlDNAndResultExports(t *testing.T) {
 	t.Parallel()
+
+	// Compile-time checks: Client, RaceClient, and SearchView all implement directory.Querier.
+	var (
+		_ directory.Querier = (*adclient.Client)(nil)
+		_ directory.Querier = (*adclient.RaceClient)(nil)
+		_ directory.Querier = (*adclient.SearchView)(nil)
+	)
 
 	show := adclient.ShowDeletedControl()
 	if show.OID != adclient.ControlOIDShowDeleted || !show.Criticality {
@@ -62,8 +70,12 @@ func TestAdclientControlDNAndResultExports(t *testing.T) {
 	if !adclient.IsResultCode(assertErr, adclient.ResultAssertionFailed) {
 		t.Fatalf("IsResultCode(ResultAssertionFailed) = false for %v", assertErr)
 	}
-	if adclient.ResultNoSuchAttribute != 16 || adclient.ResultAttributeOrValueExists != 20 || adclient.ResultAssertionFailed != 122 {
-		t.Fatalf("unexpected result code values: %d %d %d", adclient.ResultNoSuchAttribute, adclient.ResultAttributeOrValueExists, adclient.ResultAssertionFailed)
+	critErr := adclient.NewResultError(adclient.ResultUnavailableCriticalExtension, nil)
+	if !adclient.IsResultCode(critErr, adclient.ResultUnavailableCriticalExtension) {
+		t.Fatalf("IsResultCode(ResultUnavailableCriticalExtension) = false for %v", critErr)
+	}
+	if adclient.ResultUnavailableCriticalExtension != 12 || adclient.ResultNoSuchAttribute != 16 || adclient.ResultAttributeOrValueExists != 20 || adclient.ResultAssertionFailed != 122 {
+		t.Fatalf("unexpected result code values: %d %d %d %d", adclient.ResultUnavailableCriticalExtension, adclient.ResultNoSuchAttribute, adclient.ResultAttributeOrValueExists, adclient.ResultAssertionFailed)
 	}
 }
 

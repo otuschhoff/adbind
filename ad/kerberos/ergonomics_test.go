@@ -2,6 +2,7 @@ package kerberos
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/otuschhoff/gokrb5/v9/iana/etypeid"
@@ -61,6 +62,8 @@ func TestEnctypeStrengthClassification(t *testing.T) {
 		etypeid.DES_CBC_CRC,
 		etypeid.DES_CBC_MD5,
 		etypeid.DES3_CBC_SHA1,
+		etypeid.DES_EDE3_CBC_ENV_OID,
+		etypeid.DES3_CBC_SHA1_KD,
 		etypeid.RC4_HMAC,
 		etypeid.RC4_HMAC_EXP,
 	} {
@@ -95,6 +98,19 @@ func TestResolvePortableFileCCacheCrossPlatform(t *testing.T) {
 	if !errors.Is(err, ErrCCacheDestination) || res.Reason != "unsupported_scheme:KCM" {
 		t.Fatalf("darwin KCM rejected: %+v %v", res, err)
 	}
+	// Darwin relative override is normalized via filepath.Abs; KRB5CCNAME remains fail-closed.
+	wantRel, err := filepath.Abs("relative/cc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = resolvePortableFileCCache("relative/cc", "", "darwin", 501)
+	if err != nil || res.Source != CCacheSourceOverride || res.Path != wantRel {
+		t.Fatalf("darwin relative override: %+v %v (want %q)", res, err, wantRel)
+	}
+	res, err = resolvePortableFileCCache("", "relative/cc", "darwin", 501)
+	if !errors.Is(err, ErrCCacheDestination) || res.Source != CCacheSourceKRB5CCNAME || res.Reason != "relative_path" {
+		t.Fatalf("darwin relative KRB5CCNAME: %+v %v", res, err)
+	}
 
 	// Windows cases (including drive letters vs ccache schemes).
 	res, err = resolvePortableFileCCache(`C:\Users\alice\krb5cc`, "", "windows", 0)
@@ -119,7 +135,7 @@ func TestResolvePortableFileCCacheCrossPlatform(t *testing.T) {
 		{name: "windows DIR scheme", override: `DIR:C:\temp`, want: "unsupported_scheme:DIR"},
 		{name: "windows KEYRING scheme", env: "KEYRING:persistent:1000", want: "unsupported_scheme:KEYRING"},
 		{name: "windows KCM scheme", env: "KCM:1000", want: "unsupported_scheme:KCM"},
-		{name: "windows relative path", override: `relative\cc`, want: "relative_path"},
+		{name: "windows relative KRB5CCNAME", env: `relative\cc`, want: "relative_path"},
 		{name: "windows empty FILE scheme", override: "FILE:", want: "invalid_path"},
 		{name: "windows root only", override: `C:\`, want: "invalid_path"},
 		{name: "windows trailing backslash", override: `C:\Users\alice\`, want: "invalid_path"},

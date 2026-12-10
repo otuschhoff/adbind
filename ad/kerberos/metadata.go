@@ -101,6 +101,8 @@ func ClassifyEnctype(id int32) EnctypeStrength {
 		etypeid.DES3_CBC_MD5,
 		etypeid.DES3_CBC_RAW,
 		etypeid.DES3_CBC_SHA1,
+		etypeid.DES_EDE3_CBC_ENV_OID,
+		etypeid.DES3_CBC_SHA1_KD,
 		etypeid.RC4_HMAC,
 		etypeid.RC4_HMAC_EXP:
 		return EnctypeStrengthLegacy
@@ -226,7 +228,7 @@ func enctypeMetadata(id int32, provenance MetadataProvenance) EnctypeMetadata {
 		switch id {
 		case etypeid.DES_CBC_CRC, etypeid.DES_CBC_MD4, etypeid.DES_CBC_MD5, etypeid.DES_CBC_RAW, etypeid.DES_HMAC_SHA1:
 			result.NominalKeyBits = available(keyBitsDES, MetadataEnctypeRegistry)
-		case etypeid.DES3_CBC_MD5, etypeid.DES3_CBC_RAW, etypeid.DES3_CBC_SHA1:
+		case etypeid.DES3_CBC_MD5, etypeid.DES3_CBC_RAW, etypeid.DES3_CBC_SHA1, etypeid.DES_EDE3_CBC_ENV_OID, etypeid.DES3_CBC_SHA1_KD:
 			result.NominalKeyBits = available(keyBits3DES, MetadataEnctypeRegistry)
 		case etypeid.RC4_HMAC_EXP, etypeid.CAMELLIA128_CTS_CMAC:
 			result.NominalKeyBits = available(keyBitsRC4, MetadataEnctypeRegistry)

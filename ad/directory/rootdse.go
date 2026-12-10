@@ -54,6 +54,32 @@ func ReadRootDSE(ctx context.Context, searcher Searcher) (RootDSEMetadata, error
 	return result, err
 }
 
+// ReadRootDSEQuery performs the same single unpaged base search as
+// [ReadRootDSE] using a go-ldap-free [Querier].
+func ReadRootDSEQuery(ctx context.Context, querier Querier) (RootDSEMetadata, error) {
+	if ctx == nil || querier == nil {
+		return RootDSEMetadata{}, fmt.Errorf("root dse read: %w: context and querier required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return RootDSEMetadata{}, fmt.Errorf("start root dse read: %w", err)
+	}
+	entries, err := querier.Query(ctx, rootDSEQueryRequest())
+	if err != nil {
+		return RootDSEMetadata{}, fmt.Errorf("search root dse: %w", err)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return RootDSEMetadata{}, fmt.Errorf("finish root dse search: %w", ctxErr)
+	}
+	if len(entries) != 1 {
+		return RootDSEMetadata{}, fmt.Errorf("root dse read: %w: expected exactly one entry", ErrMalformed)
+	}
+	result, err := DecodeRootDSE(&entries[0])
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return RootDSEMetadata{}, fmt.Errorf("finish root dse read: %w", ctxErr)
+	}
+	return result, err
+}
+
 // DecodeRootDSE projects a complete empty-DN root entry without I/O. It
 // requires a default naming context; other projected attributes may be
 // omitted. Present scalars must have exactly one nonempty value. Naming

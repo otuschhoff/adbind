@@ -38,6 +38,13 @@ type Searcher interface {
 	Search(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error)
 }
 
+// Querier executes SDK-owned LDAP reads without exposing go-ldap types.
+// adclient.Client, adclient.RaceClient, adclient.SearchView, and adldap.Client
+// all satisfy Querier.
+type Querier interface {
+	Query(context.Context, adldap.SearchRequest) ([]adldap.Entry, error)
+}
+
 // Selector is a validated directory lookup filter; its zero value is invalid.
 type Selector struct{ filter string }
 
@@ -85,25 +92,8 @@ func accountSelector(name, prefix string) (Selector, error) {
 // FindUnique reads within an explicit subtree and returns a caller-owned
 // snapshot only when the search succeeds and returns exactly one valid entry.
 func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*adldap.Entry, error) {
-	if ctx == nil || searcher == nil || base == "" || selector.filter == "" {
-		return nil, errors.New("explicit bounded unique-read inputs required")
-	}
-	limit := ldapread.ProjectionLimit(ctx)
-	if !ldapread.HasProfile(ctx) {
-		if provider, ok := searcher.(interface{ ReadProfile() adldap.ReadProfile }); ok {
-			limit = provider.ReadProfile().MaxAttributes
-		}
-	}
-	if len(attributes) > limit {
-		return nil, errors.New("explicit bounded unique-read inputs required")
-	}
-	if _, err := ldap.ParseDN(base); err != nil {
-		return nil, fmt.Errorf("invalid directory base: %w", err)
-	}
-	for _, name := range attributes {
-		if name == "" || len(name) > 256 || strings.ContainsAny(name, "\x00\r\n ()") {
-			return nil, errors.New("invalid LDAP attribute selector")
-		}
+	if err := validateUniqueRead(ctx, searcher == nil, base, selector, attributes, searcher); err != nil {
+		return nil, err
 	}
 	request := ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, uniqueSearchSizeLimit, 0, false, selector.filter, append([]string(nil), attributes...), nil)
 	entries, err := searcher.Search(ctx, request)
@@ -112,6 +102,52 @@ func FindUnique(ctx context.Context, searcher Searcher, base string, selector Se
 		return nil, err //nolint:wrapcheck // Preserve the searcher's result code and error identity.
 	}
 	return uniqueEntry(entries)
+}
+
+// FindUniqueQuery reads within an explicit subtree using a go-ldap-free
+// [Querier] and returns a caller-owned snapshot only when the search succeeds
+// and returns exactly one valid entry.
+func FindUniqueQuery(ctx context.Context, querier Querier, base string, selector Selector, attributes []string) (*adldap.Entry, error) {
+	if err := validateUniqueRead(ctx, querier == nil, base, selector, attributes, querier); err != nil {
+		return nil, err
+	}
+	request := adldap.SearchRequest{
+		BaseDN:       base,
+		Scope:        adldap.ScopeWholeSubtree,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    uniqueSearchSizeLimit,
+		Filter:       selector.filter,
+		Attributes:   append([]string(nil), attributes...),
+	}
+	entries, err := querier.Query(ctx, request)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the querier's result code and error identity.
+	}
+	return uniqueEntry(entries)
+}
+
+func validateUniqueRead(ctx context.Context, nilReader bool, base string, selector Selector, attributes []string, profileSource any) error {
+	if ctx == nil || nilReader || base == "" || selector.filter == "" {
+		return errors.New("explicit bounded unique-read inputs required")
+	}
+	limit := ldapread.ProjectionLimit(ctx)
+	if !ldapread.HasProfile(ctx) {
+		if provider, ok := profileSource.(interface{ ReadProfile() adldap.ReadProfile }); ok {
+			limit = provider.ReadProfile().MaxAttributes
+		}
+	}
+	if len(attributes) > limit {
+		return errors.New("explicit bounded unique-read inputs required")
+	}
+	if _, err := ldap.ParseDN(base); err != nil {
+		return fmt.Errorf("invalid directory base: %w", err)
+	}
+	for _, name := range attributes {
+		if name == "" || len(name) > 256 || strings.ContainsAny(name, "\x00\r\n ()") {
+			return errors.New("invalid LDAP attribute selector")
+		}
+	}
+	return nil
 }
 
 func uniqueEntry(entries []adldap.Entry) (*adldap.Entry, error) {
@@ -227,16 +263,48 @@ func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {
 	return ownedEntry(entries[0]), nil
 }
 
+// RootDSEQuery returns the complete, unique root metadata entry using a
+// go-ldap-free [Querier].
+func RootDSEQuery(ctx context.Context, querier Querier) (*adldap.Entry, error) {
+	if ctx == nil || querier == nil {
+		return nil, errors.New("directory metadata inputs required")
+	}
+	entries, err := querier.Query(ctx, rootDSEQueryRequest())
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the querier's result code and error identity.
+	}
+	if len(entries) != 1 || entries[0].DN != "" {
+		return nil, ErrMalformed
+	}
+	return ownedEntry(entries[0]), nil
+}
+
+func rootDSEAttributes() []string {
+	return []string{
+		schema.RootDSEDefaultNamingContext,
+		schema.RootDSEConfigurationNamingContext,
+		schema.RootDSERootDomainNamingContext,
+		schema.RootDSEDNSHostName,
+		schema.RootDSESupportedControl,
+	}
+}
+
 func rootDSERequest() *ldap.SearchRequest {
 	const sizeLimit = 2
 	return ldap.NewSearchRequest(
 		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, sizeLimit, 0, false, "(objectClass=*)",
-		[]string{
-			schema.RootDSEDefaultNamingContext,
-			schema.RootDSEConfigurationNamingContext,
-			schema.RootDSERootDomainNamingContext,
-			schema.RootDSEDNSHostName,
-			schema.RootDSESupportedControl,
-		}, nil,
+		rootDSEAttributes(), nil,
 	)
+}
+
+func rootDSEQueryRequest() adldap.SearchRequest {
+	const sizeLimit = 2
+	return adldap.SearchRequest{
+		BaseDN:       "",
+		Scope:        adldap.ScopeBaseObject,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    sizeLimit,
+		Filter:       "(objectClass=*)",
+		Attributes:   rootDSEAttributes(),
+	}
 }
