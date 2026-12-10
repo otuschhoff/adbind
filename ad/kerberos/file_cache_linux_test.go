@@ -26,15 +26,11 @@ func TestResolveFileCCache(t *testing.T) {
 	if got, err := ResolveFileCCache("FILE:" + override); err != nil || got != override {
 		t.Fatal(got, err)
 	}
-	wantRel, absErr := filepath.Abs("relative")
-	if absErr != nil {
-		t.Fatal(absErr)
+	if _, err := ResolveFileCCache("relative"); !errors.Is(err, ErrCCacheDestination) {
+		t.Fatalf("relative override err = %v, want ErrCCacheDestination", err)
 	}
-	if got, err := ResolveFileCCache("relative"); err != nil || got != wantRel {
-		t.Fatalf("relative override = (%q, %v), want %q", got, err, wantRel)
-	}
-	if got, err := ResolveFileCCache("FILE:relative"); err != nil || got != wantRel {
-		t.Fatalf("FILE:relative override = (%q, %v), want %q", got, err, wantRel)
+	if _, err := ResolveFileCCache("FILE:relative"); !errors.Is(err, ErrCCacheDestination) {
+		t.Fatalf("FILE:relative override err = %v, want ErrCCacheDestination", err)
 	}
 	if _, err := ResolveFileCCache(""); !errors.Is(err, ErrCCacheDestination) {
 		t.Fatal(err)
@@ -95,13 +91,11 @@ func TestResolveFileCCacheDetailed(t *testing.T) {
 		res.Source != CCacheSourceOverride || res.Path != "" || res.Reason != "unsupported_scheme:KCM" {
 		t.Fatalf("override KCM: %+v %v", res, err)
 	}
-	wantRelDetailed, relErr := filepath.Abs("relative/path")
-	if relErr != nil {
-		t.Fatal(relErr)
-	}
-	if res, err := ResolveFileCCacheDetailed("relative/path"); err != nil ||
-		res.Source != CCacheSourceOverride || res.Path != wantRelDetailed || res.Reason != "" {
-		t.Fatalf("override relative: %+v %v (want %q)", res, err, wantRelDetailed)
+	for _, relOverride := range []string{"relative/path", "FILE:relative", "FILE:./relative"} {
+		if res, err := ResolveFileCCacheDetailed(relOverride); !errors.Is(err, ErrCCacheDestination) ||
+			res.Source != CCacheSourceOverride || res.Path != "" || res.Reason != "relative_path" {
+			t.Fatalf("override %q: got %+v %v, want Source=override Reason=relative_path ErrCCacheDestination", relOverride, res, err)
+		}
 	}
 
 	// KRB5CCNAME cases.

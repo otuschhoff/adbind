@@ -7,61 +7,70 @@ import (
 	"strings"
 )
 
+type wellKnownSIDEntry struct {
+	sid  string
+	name string
+}
+
+func wellKnownSIDs() [24]wellKnownSIDEntry {
+	return [24]wellKnownSIDEntry{
+		{sid: "S-1-0-0", name: "Null SID"},
+		{sid: "S-1-1-0", name: "Everyone"},
+		{sid: "S-1-2-0", name: "Local"},
+		{sid: "S-1-3-0", name: "Creator Owner"},
+		{sid: "S-1-3-1", name: "Creator Group"},
+		{sid: "S-1-3-4", name: "Owner Rights"},
+		{sid: "S-1-5-7", name: "Anonymous Logon"},
+		{sid: "S-1-5-9", name: "Enterprise Domain Controllers"},
+		{sid: "S-1-5-10", name: "SELF"},
+		{sid: "S-1-5-11", name: "Authenticated Users"},
+		{sid: "S-1-5-18", name: "SYSTEM"},
+		{sid: "S-1-5-19", name: "LOCAL SERVICE"},
+		{sid: "S-1-5-20", name: "NETWORK SERVICE"},
+		{sid: "S-1-5-32-544", name: "Administrators"},
+		{sid: "S-1-5-32-545", name: "Users"},
+		{sid: "S-1-5-32-546", name: "Guests"},
+		{sid: "S-1-5-32-548", name: "Account Operators"},
+		{sid: "S-1-5-32-549", name: "Server Operators"},
+		{sid: "S-1-5-32-550", name: "Print Operators"},
+		{sid: "S-1-5-32-551", name: "Backup Operators"},
+		{sid: "S-1-5-32-552", name: "Replicator"},
+		{sid: "S-1-5-32-554", name: "Pre-Windows 2000 Compatible Access"},
+		{sid: "S-1-5-32-560", name: "Windows Authorization Access Group"},
+		{sid: "S-1-5-32-561", name: "Terminal Server License Servers"},
+	}
+}
+
 // WellKnownSIDName maps a well-known Windows Security Identifier string
 // (such as "S-1-1-0" or "S-1-5-18") to its canonical display name.
 func WellKnownSIDName(sid string) (string, bool) {
-	switch strings.ToUpper(strings.TrimSpace(sid)) {
-	case "S-1-0-0":
-		return "Null SID", true
-	case "S-1-1-0":
-		return "Everyone", true
-	case "S-1-2-0":
-		return "Local", true
-	case "S-1-3-0":
-		return "Creator Owner", true
-	case "S-1-3-1":
-		return "Creator Group", true
-	case "S-1-3-4":
-		return "Owner Rights", true
-	case "S-1-5-7":
-		return "Anonymous Logon", true
-	case "S-1-5-9":
-		return "Enterprise Domain Controllers", true
-	case "S-1-5-10":
-		return "SELF", true
-	case "S-1-5-11":
-		return "Authenticated Users", true
-	case "S-1-5-18":
-		return "SYSTEM", true
-	case "S-1-5-19":
-		return "LOCAL SERVICE", true
-	case "S-1-5-20":
-		return "NETWORK SERVICE", true
-	case "S-1-5-32-544":
-		return "Administrators", true
-	case "S-1-5-32-545":
-		return "Users", true
-	case "S-1-5-32-546":
-		return "Guests", true
-	case "S-1-5-32-548":
-		return "Account Operators", true
-	case "S-1-5-32-549":
-		return "Server Operators", true
-	case "S-1-5-32-550":
-		return "Print Operators", true
-	case "S-1-5-32-551":
-		return "Backup Operators", true
-	case "S-1-5-32-552":
-		return "Replicator", true
-	case "S-1-5-32-554":
-		return "Pre-Windows 2000 Compatible Access", true
-	case "S-1-5-32-560":
-		return "Windows Authorization Access Group", true
-	case "S-1-5-32-561":
-		return "Terminal Server License Servers", true
-	default:
-		return "", false
+	target := strings.ToUpper(strings.TrimSpace(sid))
+	for _, entry := range wellKnownSIDs() {
+		if entry.sid == target {
+			return entry.name, true
+		}
 	}
+	return "", false
+}
+
+// LookupWellKnownSID resolves a well-known Windows Security Identifier display
+// name (case-insensitive, such as "Everyone", "SYSTEM", "Authenticated Users",
+// or "Administrators") to its parsed [SID] and canonical display name.
+func LookupWellKnownSID(name string) (SID, string, bool) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return SID{}, "", false
+	}
+	for _, entry := range wellKnownSIDs() {
+		if strings.EqualFold(entry.name, trimmed) {
+			parsed, err := ParseSID(entry.sid)
+			if err != nil {
+				return SID{}, "", false
+			}
+			return parsed, entry.name, true
+		}
+	}
+	return SID{}, "", false
 }
 
 type schemaGUIDEntry struct {

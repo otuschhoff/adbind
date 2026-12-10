@@ -21,6 +21,28 @@ func TestWellKnownTablesAndFormatters(t *testing.T) {
 		t.Fatal("unknown SID matched")
 	}
 
+	for _, tc := range []struct {
+		query    string
+		wantSID  string
+		wantName string
+	}{
+		{query: "everyone", wantSID: "S-1-1-0", wantName: "Everyone"},
+		{query: "  SYSTEM ", wantSID: "S-1-5-18", wantName: "SYSTEM"},
+		{query: "authenticated users", wantSID: "S-1-5-11", wantName: "Authenticated Users"},
+		{query: "ADMINISTRATORS", wantSID: "S-1-5-32-544", wantName: "Administrators"},
+	} {
+		sid, canonical, ok := secdesc.LookupWellKnownSID(tc.query)
+		if !ok || sid.String() != tc.wantSID || canonical != tc.wantName {
+			t.Fatalf("LookupWellKnownSID(%q) = (%s, %q, %v), want (%s, %q, true)", tc.query, sid.String(), canonical, ok, tc.wantSID, tc.wantName)
+		}
+	}
+	if _, _, ok := secdesc.LookupWellKnownSID("Not A Real SID"); ok {
+		t.Fatal("unknown well-known SID name matched")
+	}
+	if _, _, ok := secdesc.LookupWellKnownSID("   "); ok {
+		t.Fatal("blank well-known SID name matched")
+	}
+
 	if name, ok := secdesc.WellKnownSchemaGUIDName("{00299570-246D-11D0-A768-00AA006E0529}"); !ok || name != "User-Force-Change-Password" {
 		t.Fatalf("WellKnownSchemaGUIDName = (%q, %v)", name, ok)
 	}

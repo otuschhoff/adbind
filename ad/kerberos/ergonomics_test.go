@@ -2,7 +2,6 @@ package kerberos
 
 import (
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/otuschhoff/gokrb5/v9/iana/etypeid"
@@ -98,14 +97,14 @@ func TestResolvePortableFileCCacheCrossPlatform(t *testing.T) {
 	if !errors.Is(err, ErrCCacheDestination) || res.Reason != "unsupported_scheme:KCM" {
 		t.Fatalf("darwin KCM rejected: %+v %v", res, err)
 	}
-	// Darwin relative override is normalized via filepath.Abs; KRB5CCNAME remains fail-closed.
-	wantRel, err := filepath.Abs("relative/cc")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Darwin relative override and KRB5CCNAME both fail closed with relative_path.
 	res, err = resolvePortableFileCCache("relative/cc", "", "darwin", 501)
-	if err != nil || res.Source != CCacheSourceOverride || res.Path != wantRel {
-		t.Fatalf("darwin relative override: %+v %v (want %q)", res, err, wantRel)
+	if !errors.Is(err, ErrCCacheDestination) || res.Source != CCacheSourceOverride || res.Reason != "relative_path" {
+		t.Fatalf("darwin relative override: %+v %v", res, err)
+	}
+	res, err = resolvePortableFileCCache("FILE:relative", "", "darwin", 501)
+	if !errors.Is(err, ErrCCacheDestination) || res.Source != CCacheSourceOverride || res.Reason != "relative_path" {
+		t.Fatalf("darwin FILE:relative override: %+v %v", res, err)
 	}
 	res, err = resolvePortableFileCCache("", "relative/cc", "darwin", 501)
 	if !errors.Is(err, ErrCCacheDestination) || res.Source != CCacheSourceKRB5CCNAME || res.Reason != "relative_path" {
