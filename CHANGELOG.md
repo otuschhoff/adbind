@@ -6,6 +6,36 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.12.1 / SDK 0.22.1 - 2026-12-10
+
+Tags: `v0.12.1` (application) and `ad/v0.22.1` (SDK).
+
+CLI development defaults advance to `v0.12.1+dev`; release builds inject `v0.12.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.22.1`.
+
+- Harden and refine `ad/directory` and `ad/adclient` primitives introduced in
+  `ad/v0.22.0`:
+  - `ad/directory`:
+    - Canonicalize RFC 4514 DN keys via parsed RDNs in `ModifyGroupMembers` and
+      `WalkMemberOf` to prevent spacing/escaping bypasses on overlap detection,
+      deduplication, and cycle tracking; deduplicate per-node `memberOf` edges;
+      trim `groupDN` consistently; zero popped queue slots; preallocate
+      direct/indirect edge slices; and sort with zero-allocation `compareFold`.
+    - Guard `SearcherFromQuerier` and control conversion against typed-nil
+      interfaces, validate BER octet-string control values and `ctx != nil`,
+      and deduplicate base-object ranged attribute lookups.
+    - Enforce AD's 32-bit signed integer upper bound (`math.MaxInt32`) on
+      `uidNumber`/`gidNumber` and make `ListUsedUIDNumbers` /
+      `ListUsedGIDNumbers` collision resolution deterministic.
+  - `ad/adclient`:
+    - Add `(*EndpointLocker).LockContext` backed by a 1-buffered channel so
+      `FanOut` honors `ctx.Done()` while waiting for per-DC serialization.
+    - Require nonzero discovered port and cap merged addresses at
+      `discovery.MaxAddresses` in `ReconcileReplicaRoster`, reject unknown-role
+      controllers in `RosterFromDomainControllers`, short-circuit `ConnectPinned`
+      on `ErrClosed` / `ErrAuthenticationInvalidated`, and deduplicate hostname
+      normalization.
+
 ## 0.12.0 / SDK 0.22.0 - 2026-12-10
 
 Tags: `v0.12.0` (application) and `ad/v0.22.0` (SDK).

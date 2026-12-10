@@ -178,6 +178,42 @@ func TestReplicaRosterAndReconciliation(t *testing.T) {
 		!reflect.DeepEqual(recDrift.RoleMismatches, []string{"dc01.example.test"}) {
 		t.Fatalf("unexpected drift reconciliation: %+v", recDrift)
 	}
+
+	if _, roleErr := adclient.RosterFromDomainControllers([]directory.DomainController{
+		{DNSHostName: "dc01.example.test"}, // neither writable nor RODC
+	}); !errors.Is(roleErr, adclient.ErrInvalidEndpoint) {
+		t.Fatalf("unknown DC role err = %v, want ErrInvalidEndpoint", roleErr)
+	}
+
+	// Port == 0 in discovery must not mark reconciliation Complete.
+	invZeroPort := discovery.Inventory{
+		LDAP: discovery.ServiceInventory{
+			Discovered: true,
+			Candidates: []discovery.Endpoint{
+				{FQDN: "dc01.example.test", Port: 0, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.10")}},
+				{FQDN: "dc02.example.test", Port: 389, Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.11")}},
+			},
+		},
+	}
+	recZeroPort, err := adclient.ReconcileReplicaRoster(roster, invZeroPort, dirDCs)
+	if err != nil || recZeroPort.Complete || !reflect.DeepEqual(recZeroPort.MissingInDiscovery, []string{"dc01.example.test"}) {
+		t.Fatalf("zero port reconciliation = (%+v, %v), want Complete=false MissingInDiscovery=[dc01.example.test]", recZeroPort, err)
+	}
+}
+
+func TestEndpointLockerHonorsContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	var locker adclient.EndpointLocker
+	ep := adclient.Endpoint{Hostname: "dc01.example.test", Port: 389}
+	unlock := locker.Lock(ep)
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := locker.LockContext(ctx, ep); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("LockContext while held err = %v, want context.DeadlineExceeded", err)
+	}
 }
 
 func TestFanOutBoundedConcurrencyAndPerEndpointSerialization(t *testing.T) {

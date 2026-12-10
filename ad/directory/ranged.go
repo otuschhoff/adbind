@@ -177,7 +177,7 @@ func fetchOneRangedPage(
 		uniqueSearchSizeLimit,
 		0,
 		false,
-		"(objectClass=*)",
+		filterAllObjects,
 		[]string{schema.AttrObjectGUID, fmt.Sprintf("%s;range=%d-*", attrName, nextStart)},
 		nil,
 	)

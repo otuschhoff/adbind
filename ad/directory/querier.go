@@ -2,8 +2,8 @@ package directory
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
@@ -12,8 +12,23 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
+const filterAllObjects = "(objectClass=*)"
+
 type querierSearcher struct {
 	querier Querier
+}
+
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	k := rv.Kind()
+	if k == reflect.Pointer || k == reflect.Interface || k == reflect.Slice ||
+		k == reflect.Map || k == reflect.Func || k == reflect.Chan {
+		return rv.IsNil()
+	}
+	return false
 }
 
 // SearcherFromQuerier adapts a go-ldap-free [Querier] (such as
@@ -28,15 +43,18 @@ type querierSearcher struct {
 // TimeLimit, TypesOnly, and any SearchOptions attached to a *adclient.SearchView
 // (such as SingleNamingContext: true) are preserved across the conversion.
 func SearcherFromQuerier(q Querier) Searcher { //nolint:ireturn // Explicit Searcher adapter for Querier callers.
-	if q == nil {
+	if isNilInterface(q) {
 		return nil
 	}
 	return querierSearcher{querier: q}
 }
 
 func (adapter querierSearcher) Search(ctx context.Context, req *ldap.SearchRequest) ([]adldap.Entry, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("explicit context required: %w", ErrMalformed)
+	}
 	if req == nil {
-		return nil, errors.New("explicit LDAP search request required")
+		return nil, fmt.Errorf("explicit LDAP search request required: %w", ErrMalformed)
 	}
 	adReq, err := searchRequestFromWire(req)
 	if err != nil {
@@ -114,7 +132,7 @@ func searchControlsFromWire(wire []ldap.Control) ([]adldap.SearchControl, error)
 	}
 	out := make([]adldap.SearchControl, 0, len(wire))
 	for _, ctrl := range wire {
-		if ctrl == nil {
+		if isNilInterface(ctrl) {
 			return nil, fmt.Errorf("nil ldap search control: %w", ErrMalformed)
 		}
 		sc, err := searchControlFromWire(ctrl)
@@ -158,6 +176,9 @@ func decodeControlBER(oid string, pkt *ber.Packet) (adldap.SearchControl, error)
 		idx++
 	}
 	if idx < len(pkt.Children) {
+		if pkt.Children[idx].Tag != ber.TagOctetString || idx+1 != len(pkt.Children) {
+			return adldap.SearchControl{}, fmt.Errorf("malformed ldap control %q value: %w", oid, ErrMalformed)
+		}
 		val := pkt.Children[idx].ByteValue
 		if val == nil {
 			val = pkt.Children[idx].Data.Bytes()
