@@ -6,6 +6,46 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.8.6 / SDK 0.18.2 - 2026-12-10
+
+Tags: `v0.8.6` (application) and `ad/v0.18.2` (SDK).
+
+CLI development defaults advance to `v0.8.6+dev`; release builds inject `v0.8.6`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.18.2`.
+
+- Upgrade `github.com/otuschhoff/gokrb5` from `v8.6.1` to `v9.0.1` across the
+  nested AD SDK (`ad/`), root daemon module, and all integration consumer
+  modules.
+- Adopt the nested `ad/` SDK across daemon and diagnostic packages:
+  - Migrate `cmd/dnsdiag` SRV probing to `ad/dns` + `ad/observe` and
+    `cmd/krbdiag` to `ad/kerberos` + `ad/ldap` + `ad/observe`.
+  - Migrate `pkg/windowsjoin`, `pkg/automount`, `pkg/join` verification, and
+    `pkg/domain` (`dc_scanner`, `query_scope`, `query_metadata`, `proxy_bind`)
+    onto `ad/kerberos`, `ad/ldap`, `ad/directory`, `ad/discovery`, `ad/schema`,
+    and `ad/observe`.
+  - Plumb `(*logging.Logger).Slog()` and `ad/observe.Hooks` through `cmd/adbind`,
+    `pkg/domain`, and `pkg/windowsservice`, and retire 2,544 LOC of redundant
+    concrete client wrappers in `pkg/ldap`, `pkg/ldapclient`, and `pkg/krb5`.
+- Reduce hot-path heap allocations across cold identity rebuilds and persistent
+  store lookups:
+  - Add a direct CBOR byte-string map decoder for `ldapcache.IdentityRecord`
+    and fast ASCII DN/case-fold paths (`scan_decode` -84.2% B/op, -76.0%
+    allocs/op; `domain_from_dn` -96.1% B/op; `index_records` -85.3% allocs/op).
+  - Add a bounded, revision-fenced read cache and negative-entry cache to
+    `pkg/persist` (`StoreLookup/warm` -57.6% B/op; `StoreLookup/missing`
+    -98.8% B/op, -94.7% allocs/op).
+- Remove the legacy Samba `net getlocalsid` subprocess fallback from
+  `pkg/domain/trust_scanner.go`.
+- Code quality, error-handling, and maintainability cleanup across root and
+  `ad/`:
+  - Eliminate all production `prealloc`, `perfsprint`, `modernize`, `nilnil`,
+    `funlen`, and `cyclop > 20` findings.
+  - Replace magic numbers and repeated string literals with colocated constants
+    (root prod `mnd` 1,178 → 578, `goconst` 153 → 67; `ad/` prod `mnd`/`goconst`
+    cleared).
+  - Prune redundant production `//nolint:` directives (503 → 371, -26.2%) with
+    contextual `%w` wrapping and reorder `ad/` methods (`funcorder` 130 → 49,
+    -62.3%).
 - Store daemon bbolt cache payloads as CBOR in `adbind-cbor-v1.db`. The
   daemon leaves existing JSON caches untouched and rebuilds from an empty
   cache; it does not migrate or read the old format.
