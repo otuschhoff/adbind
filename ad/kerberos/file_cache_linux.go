@@ -40,6 +40,13 @@ func validateKRB5ConfigEnv(override string) error {
 }
 
 func resolveFileCCacheWithDefaultProfile(override, defaultProfile string) (CCacheResolution, error) {
+	if override != "" {
+		normalized, reason := normalizeOverrideCCache(override, false)
+		if reason != "" {
+			return CCacheResolution{Source: CCacheSourceOverride, Reason: reason}, ErrCCacheDestination
+		}
+		override = normalized
+	}
 	if err := validateKRB5ConfigEnv(override); err != nil {
 		return CCacheResolution{Source: CCacheSourceKRB5Config, Reason: "krb5_conf_invalid_path"}, err
 	}

@@ -6,6 +6,34 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.9.4 / SDK 0.19.4 - 2026-12-10
+
+Tags: `v0.9.4` (application) and `ad/v0.19.4` (SDK).
+
+CLI development defaults advance to `v0.9.4+dev`; release builds inject `v0.9.4`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.19.4`.
+
+- Eliminate remaining downstream `go-ldap/ldap/v3` and `asn1-ber` test/API
+  dependencies in `github.com/otuschhoff/adbind/ad`:
+  - `ad/directory`: add `go-ldap`-free `Querier` interface (satisfied by
+    `adclient.Client`, `adclient.RaceClient`, `adclient.SearchView`, and
+    `ad/ldap.Client`) along with `FindUniqueQuery`, `RootDSEQuery`, and
+    `ReadRootDSEQuery`.
+  - `ad/adtest`: export a supported in-process fake LDAP/LDAPS DC test server
+    (`New`, `NewEntry`, `CACertPEM`, `Trust`, `DialContext`, `Listen`,
+    `Requests`, `BindCount`, `ConnectionCount`, `Close`) with built-in 3-step
+    SASL GSSAPI bind, automatic paging response controls, referral emission,
+    configurable delays, and synthetic `NewBinder` / `NewAuthenticator` helpers
+    with zero `go-ldap`/`asn1-ber` types in its public API.
+  - `ad/kerberos`:
+    - Classify legacy 3DES IANA enctypes `DES_EDE3_CBC_ENV_OID` (`15`) and
+      `DES3_CBC_SHA1_KD` (`16`) as `EnctypeStrengthLegacy` (with 192-bit
+      nominal key size).
+    - Normalize explicit relative `override` paths (e.g. `./cache`,
+      `FILE:./cache`) via `filepath.Abs` consistently across Linux, `darwin`,
+      and `windows` in `ResolveFileCCache` / `ResolveFileCCacheDetailed`, while
+      keeping `KRB5CCNAME` and `krb5.conf` fail-closed on relative paths.
+
 ## 0.9.3 / SDK 0.19.3 - 2026-12-10
 
 Tags: `v0.9.3` (application) and `ad/v0.19.3` (SDK).

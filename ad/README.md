@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.19.3**, tagged **ad/v0.19.3**. Consumers can pin:
+Release: **v0.19.4**, tagged **ad/v0.19.4**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.19.3
+require github.com/otuschhoff/adbind/ad v0.19.4
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -30,6 +30,7 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [syntax](syntax) | Pure Go AD attribute syntax codecs: Windows FILETIME, GeneralizedTime, negative 100ns durations, objectGUID, bitmask flag decoders, and UTF-16LE `unicodePwd` encoding |
 | [dnsrecord](dnsrecord) | Pure Go `[MS-DNSP]` `dnsRecord` binary encoder/decoder (A, AAAA, CNAME, PTR, SRV, TXT, MX, NS, SOA, tombstones) |
 | [secdesc](secdesc) | Pure Go `[MS-DTYP]` self-relative `nTSecurityDescriptor` binary encoder/decoder, SID/GUID parsers, access-mask formatting, and canonical DACL sorting |
+| [adtest](adtest) | In-process fake LDAP/LDAPS DC test server, synthetic `Binder`, and `Authenticator` with zero `go-ldap`/`asn1-ber` types in its public API |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
 | [readrace](readrace) | Dependency-light bounded immediate/hedged read scheduler; authorization and protocol/result policy remain caller-owned |
