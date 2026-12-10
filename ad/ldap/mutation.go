@@ -38,6 +38,7 @@ const (
 	MutationAdd MutationOperation = iota + 1
 	MutationModify
 	MutationDelete
+	MutationModifyDN
 )
 
 // MutationChangeOperation selects how a modify request changes one attribute.
@@ -78,13 +79,17 @@ type MutationChange struct {
 }
 
 // MutationRequest supplies exactly one operation. Add uses Attributes, Modify
-// uses Changes, and Delete uses neither. Input is copied before network I/O.
+// uses Changes, Delete uses neither, and ModifyDN uses NewRDN, DeleteOldRDN,
+// and optional NewSuperior. Input is copied before network I/O.
 type MutationRequest struct {
-	Operation  MutationOperation
-	DN         string
-	Attributes []Attribute
-	Changes    []MutationChange
-	Controls   []MutationControl
+	Operation    MutationOperation
+	DN           string
+	Attributes   []Attribute
+	Changes      []MutationChange
+	NewRDN       string
+	DeleteOldRDN bool
+	NewSuperior  string
+	Controls     []MutationControl
 }
 
 // Snapshot validates and copies a request without I/O. Zero profile fields use
@@ -238,10 +243,42 @@ func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutati
 		request := ldapwire.NewDelRequest(input.DN, controls)
 		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationDelRequest, ldapwire.ApplicationDelResponse, "delete"
 		prepared.run = func(connection *ldapwire.Conn) error { return connection.Del(request) }
+	case MutationModifyDN:
+		err = prepared.prepareModifyDN(input, controls, &budget)
 	default:
 		return prepared, ErrInvalidMutation
 	}
 	return prepared, err
+}
+
+func (prepared *preparedMutation) prepareModifyDN(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget) error {
+	if len(input.Attributes) != 0 || len(input.Changes) != 0 {
+		return ErrInvalidMutation
+	}
+	if err := validateMutationDNPart(input.NewRDN, true, budget); err != nil {
+		return err
+	}
+	if input.NewSuperior != "" {
+		if err := validateMutationDNPart(input.NewSuperior, false, budget); err != nil {
+			return err
+		}
+	}
+	request := ldapwire.NewModifyDNRequest(input.DN, input.NewRDN, input.DeleteOldRDN, input.NewSuperior)
+	request.Controls = controls
+	prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyDNRequest, ldapwire.ApplicationModifyDNResponse, "modify_dn"
+	prepared.run = func(connection *ldapwire.Conn) error { return connection.ModifyDN(request) }
+	return nil
+}
+
+func validateMutationDNPart(raw string, singleRDN bool, budget *mutationBudget) error {
+	if len(raw) == 0 || len(raw) > 4096 || !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
+		return ErrInvalidMutation
+	}
+	parsed, err := ldapwire.ParseDN(raw)
+	if err != nil || len(parsed.RDNs) == 0 || (singleRDN && len(parsed.RDNs) != 1) {
+		return errors.Join(ErrInvalidMutation, err)
+	}
+	return budget.take(len(raw) + mutationDNOverhead)
 }
 
 func (budget *mutationBudget) prepareControls(input []MutationControl, seen map[string]struct{}) ([]ldapwire.Control, error) {

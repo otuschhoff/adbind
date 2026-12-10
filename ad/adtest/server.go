@@ -44,13 +44,22 @@ const (
 	ldapTagSearchEntry       = 4
 	ldapTagSearchDone        = 5
 	ldapTagSearchRef         = 19
+	ldapTagExtendedRequest   = 23
+	ldapTagExtendedResponse  = 24
 	ldapTagServerSASLCred    = 7
 	ldapTagControls          = 0
 	ldapTagBindSASL          = 3
 	ldapResultSASLInProgress = 14
+	startTLSOID              = "1.3.6.1.4.1.1466.20037"
 	minSearchChildren        = 8
 	minMessageChildren       = 2
 	maxMessageChildren       = 3
+	searchReplyOverhead      = 2
+	minBindDNChildren        = 2
+	minBindAuthChildren      = 3
+	minSASLCredChildren      = 2
+	testCertValidity         = 24 * time.Hour
+	leafCertSerial           = 2
 )
 
 // Options configures a fake LDAP/LDAPS domain controller [Server].
@@ -60,6 +69,10 @@ type Options struct {
 	DNSNames []string
 	// Plaintext disables TLS on accepted connections (for plaintext/SASL tests).
 	Plaintext bool
+	// StartTLS accepts a plaintext connection and upgrades to TLS upon receiving
+	// an LDAP StartTLS extended request (1.3.6.1.4.1.1466.20037), matching
+	// adclient.Client's default Protection="tls" flow.
+	StartTLS bool
 	// RootDSE overrides the default RootDSE entry returned for empty-base
 	// ScopeBaseObject searches when SearchHandler is nil.
 	RootDSE *adldap.Entry
@@ -299,7 +312,7 @@ func (s *Server) runConn(raw net.Conn) {
 	}()
 
 	conn := raw
-	if !s.opts.Plaintext {
+	if !s.opts.Plaintext && !s.opts.StartTLS {
 		secure := tls.Server(raw, s.tlsConfig.Clone())
 		_ = raw.SetDeadline(time.Now().Add(connDeadline))
 		if err := secure.Handshake(); err != nil {
@@ -321,37 +334,64 @@ func (s *Server) runConn(raw net.Conn) {
 	}()
 
 	saslStep := 0
-	for s.handleOne(ctx, conn, &saslStep) {
+	for {
+		nextConn, keepGoing := s.handleOne(ctx, conn, &saslStep)
+		if !keepGoing {
+			return
+		}
+		conn = nextConn
 	}
 }
 
-func (s *Server) handleOne(ctx context.Context, conn net.Conn, saslStep *int) bool {
+func (s *Server) handleOne(ctx context.Context, conn net.Conn, saslStep *int) (net.Conn, bool) {
 	packet, err := ber.ReadPacket(conn)
 	if err != nil {
-		return false
+		return conn, false
 	}
 	if len(packet.Children) < minMessageChildren || len(packet.Children) > maxMessageChildren {
-		return false
+		return conn, false
 	}
 	msgID, ok := packet.Children[0].Value.(int64)
 	if !ok {
-		return false
+		return conn, false
 	}
 	op := packet.Children[1]
 	switch uint64(op.Tag) {
 	case ldapTagUnbindRequest:
-		return false
+		return conn, false
 	case ldapTagBindRequest:
-		return writePackets(conn, s.handleBind(ctx, msgID, op, saslStep))
+		return conn, writePackets(conn, s.handleBind(ctx, msgID, op, saslStep))
+	case ldapTagExtendedRequest:
+		return s.handleExtended(conn, msgID, op)
 	case ldapTagSearchRequest:
 		var controlsPacket *ber.Packet
 		if len(packet.Children) == maxMessageChildren && packet.Children[2].Tag == ldapTagControls {
 			controlsPacket = packet.Children[2]
 		}
-		return writePackets(conn, s.handleSearch(ctx, msgID, op, controlsPacket))
+		return conn, writePackets(conn, s.handleSearch(ctx, msgID, op, controlsPacket))
 	default:
-		return false
+		return conn, false
 	}
+}
+
+func (s *Server) handleExtended(conn net.Conn, msgID int64, op *ber.Packet) (net.Conn, bool) {
+	if !s.opts.StartTLS || len(op.Children) == 0 || op.Children[0].Data.String() != startTLSOID {
+		return conn, false
+	}
+	resp := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldapTagExtendedResponse, nil, "extendedResp")
+	resp.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, 0, "resultCode"))
+	resp.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matchedDN"))
+	resp.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnosticMessage"))
+	if !writePackets(conn, [][]byte{encodeEnvelope(msgID, resp, nil)}) {
+		return conn, false
+	}
+	secure := tls.Server(conn, s.tlsConfig.Clone())
+	_ = conn.SetDeadline(time.Now().Add(connDeadline))
+	if err := secure.Handshake(); err != nil {
+		return conn, false
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return secure, true
 }
 
 func (s *Server) handleBind(ctx context.Context, msgID int64, op *ber.Packet, saslStep *int) [][]byte {
@@ -398,7 +438,7 @@ func (s *Server) handleSearch(ctx context.Context, msgID int64, op, controlsPack
 		}
 	}
 
-	packets := make([][]byte, 0, len(reply.Entries)+2)
+	packets := make([][]byte, 0, len(reply.Entries)+searchReplyOverhead)
 	for _, entry := range reply.Entries {
 		packets = append(packets, encodeSearchEntry(msgID, entry))
 	}
@@ -436,10 +476,10 @@ func writePackets(conn net.Conn, packets [][]byte) bool {
 
 func decodeBindRequest(op *ber.Packet) BindRequest {
 	var req BindRequest
-	if len(op.Children) >= 2 {
+	if len(op.Children) >= minBindDNChildren {
 		req.DN = op.Children[1].Data.String()
 	}
-	if len(op.Children) < 3 {
+	if len(op.Children) < minBindAuthChildren {
 		return req
 	}
 	auth := op.Children[2]
@@ -448,7 +488,7 @@ func decodeBindRequest(op *ber.Packet) BindRequest {
 		return req
 	}
 	req.Mechanism = auth.Children[0].Data.String()
-	if len(auth.Children) >= 2 {
+	if len(auth.Children) >= minSASLCredChildren {
 		req.Credentials = slices.Clone(auth.Children[1].ByteValue)
 	}
 	return req
@@ -614,7 +654,7 @@ func generateTestTLS(t testing.TB, dnsNames []string) ([]byte, *tls.Config, *adl
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "adtest synthetic CA"},
 		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(24 * time.Hour),
+		NotAfter:              now.Add(testCertValidity),
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
@@ -624,12 +664,12 @@ func generateTestTLS(t testing.TB, dnsNames []string) ([]byte, *tls.Config, *adl
 		t.Fatal(err)
 	}
 	leafTmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(2),
+		SerialNumber: big.NewInt(leafCertSerial),
 		Subject:      pkix.Name{CommonName: dnsNames[0]},
 		DNSNames:     dnsNames,
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
 		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(24 * time.Hour),
+		NotAfter:     now.Add(testCertValidity),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

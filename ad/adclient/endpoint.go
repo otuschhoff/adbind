@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/internal/dnsname"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 var (
@@ -54,6 +56,15 @@ type PinOptions struct {
 	Endpoint    Endpoint
 	Resolver    HostResolver
 	ReadProfile *ReadProfile
+}
+
+// PinEndpointOptions configures a verified pinned client created by
+// [Client.PinEndpoint].
+type PinEndpointOptions struct {
+	Resolver        HostResolver
+	ReadProfile     *ReadProfile
+	EnableMutations bool
+	ExpectedBaseDN  string
 }
 
 // EndpointSource describes how the client obtained its logical endpoint.
@@ -126,6 +137,82 @@ func (client *Client) Pin(pin PinOptions) (*Client, error) {
 		options.ReadProfile = *pin.ReadProfile
 	}
 	return New(options)
+}
+
+// PinEndpoint creates a pinned client for endpoint (optionally overriding the
+// broker Authenticator and enabling mutations via opts.EnableMutations), reads
+// RootDSE, and verifies that RootDSE.DNSHostName matches endpoint.Hostname and
+// (when opts.ExpectedBaseDN or client BaseDN is set) RootDSE.DefaultNamingContext
+// matches that domain DN. On any verification failure or error, the pinned
+// client is closed before returning.
+func (client *Client) PinEndpoint(
+	ctx context.Context,
+	endpoint Endpoint,
+	auth Authenticator,
+	opts PinEndpointOptions,
+) (*Client, directory.RootDSEMetadata, error) {
+	if ctx == nil {
+		return nil, directory.RootDSEMetadata{}, nilOperationContext()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, directory.RootDSEMetadata{}, fmt.Errorf("start pin endpoint: %w", err)
+	}
+	client.mu.Lock()
+	if client.closed {
+		client.mu.Unlock()
+		return nil, directory.RootDSEMetadata{}, ErrClosed
+	}
+	options := client.options
+	client.mu.Unlock()
+
+	ep := endpoint
+	ep.Addresses = slices.Clone(endpoint.Addresses)
+	options.Endpoint = &ep
+	options.Resolver = opts.Resolver
+	options.EnableMutations = opts.EnableMutations
+	if opts.ReadProfile != nil {
+		options.ReadProfile = *opts.ReadProfile
+	}
+	if auth != nil {
+		options.Authentication = auth
+		options.Credentials = nil
+	}
+
+	pinned, err := New(options)
+	if err != nil {
+		return nil, directory.RootDSEMetadata{}, err
+	}
+	expectedBase := opts.ExpectedBaseDN
+	if expectedBase == "" {
+		expectedBase = options.BaseDN
+	}
+	meta, err := verifyPinnedRootDSE(ctx, pinned, ep.Hostname, expectedBase)
+	if err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pinned.ReadProfile().OperationTimeout)
+		defer cancel()
+		return nil, directory.RootDSEMetadata{}, errors.Join(err, pinned.Close(cleanupCtx))
+	}
+	return pinned, meta, nil
+}
+
+func verifyPinnedRootDSE(ctx context.Context, pinned *Client, expectedHost, expectedBase string) (directory.RootDSEMetadata, error) {
+	meta, err := directory.ReadRootDSEQuery(ctx, pinned)
+	if err != nil {
+		return directory.RootDSEMetadata{}, fmt.Errorf("verify pinned controller RootDSE: %w", err)
+	}
+	wantHost := strings.TrimSuffix(expectedHost, ".")
+	gotHost := strings.TrimSuffix(meta.DNSHostName, ".")
+	if gotHost == "" || !strings.EqualFold(gotHost, wantHost) {
+		return directory.RootDSEMetadata{}, fmt.Errorf("%w: RootDSE dnsHostName %q does not match pinned endpoint %q", ErrIdentityMismatch, meta.DNSHostName, expectedHost)
+	}
+	if expectedBase != "" {
+		wantDN, wErr := adldap.ParseDN(expectedBase)
+		gotDN, gErr := adldap.ParseDN(meta.DefaultNamingContext)
+		if wErr != nil || gErr != nil || !wantDN.EqualFold(gotDN) {
+			return directory.RootDSEMetadata{}, fmt.Errorf("%w: RootDSE defaultNamingContext %q does not match expected %q", ErrIdentityMismatch, meta.DefaultNamingContext, expectedBase)
+		}
+	}
+	return meta, nil
 }
 
 func normalizeEndpoint(endpoint Endpoint, resolver HostResolver) (Endpoint, error) {
