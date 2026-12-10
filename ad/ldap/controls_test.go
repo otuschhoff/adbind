@@ -234,3 +234,24 @@ func TestNewResultErrorAndCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchingRulesAndEscapeBinaryFilter(t *testing.T) {
+	t.Parallel()
+
+	if ldap.MatchingRuleBitAnd != "1.2.840.113556.1.4.803" ||
+		ldap.MatchingRuleBitOr != "1.2.840.113556.1.4.804" ||
+		ldap.MatchingRuleInChain != "1.2.840.113556.1.4.1941" {
+		t.Fatal("unexpected AD matching rule OID constants")
+	}
+	if got := ldap.EscapeBinaryFilter(nil); got != "" {
+		t.Fatalf("EscapeBinaryFilter(nil) = %q, want empty", got)
+	}
+	raw := []byte{0x00, 0x0a, 0x7f, 0x80, 0xff}
+	want := `\00\0a\7f\80\ff`
+	if got := ldap.EscapeBinaryFilter(raw); got != want {
+		t.Fatalf("EscapeBinaryFilter = %q, want %q", got, want)
+	}
+	if err := ldap.ValidateFilter("(objectGUID=" + want + ")"); err != nil {
+		t.Fatalf("ValidateFilter(binary): %v", err)
+	}
+}

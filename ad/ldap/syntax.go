@@ -194,9 +194,41 @@ func FormatRDNs(rdns []RelativeDN) string {
 	return b.String()
 }
 
+// Active Directory extensible LDAP matching rule OIDs ([MS-ADTS] §3.1.1.3.4.4).
+const (
+	// MatchingRuleBitAnd is LDAP_MATCHING_RULE_BIT_AND.
+	MatchingRuleBitAnd = "1.2.840.113556.1.4.803"
+	// MatchingRuleBitOr is LDAP_MATCHING_RULE_BIT_OR.
+	MatchingRuleBitOr = "1.2.840.113556.1.4.804"
+	// MatchingRuleInChain is LDAP_MATCHING_RULE_IN_CHAIN.
+	MatchingRuleInChain = "1.2.840.113556.1.4.1941"
+)
+
 // EscapeFilter escapes an assertion value for use in an RFC 4515 filter.
 // It is not for escaping attribute names, DNs, or complete filters.
 func EscapeFilter(value string) string { return ldapwire.EscapeFilter(value) }
+
+// EscapeBinaryFilter hex-escapes every byte of raw as "\xx" for binary LDAP
+// filter assertions (such as objectGUID and objectSid) in a single allocation.
+func EscapeBinaryFilter(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	const (
+		hexDigits        = "0123456789abcdef"
+		escapedByteLen   = 3
+		highNibbleShift  = 4
+		lowNibbleBitMask = 0x0f
+	)
+	out := make([]byte, len(raw)*escapedByteLen)
+	for i, b := range raw {
+		dst := i * escapedByteLen
+		out[dst] = '\\'
+		out[dst+1] = hexDigits[b>>highNibbleShift]
+		out[dst+2] = hexDigits[b&lowNibbleBitMask]
+	}
+	return string(out)
+}
 
 // ValidateFilter checks filter syntax using the search filter compiler.
 // It does not check server schema, matching rules, or access permissions.

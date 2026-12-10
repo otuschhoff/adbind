@@ -6,6 +6,41 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.9.3 / SDK 0.19.3 - 2026-12-10
+
+Tags: `v0.9.3` (application) and `ad/v0.19.3` (SDK).
+
+CLI development defaults advance to `v0.9.3+dev`; release builds inject `v0.9.3`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.19.3`.
+
+- Add Active Directory syntax, ranged-retrieval, DACL, domain metadata, and
+  fixed-lease authentication utilities to `github.com/otuschhoff/adbind/ad`:
+  - `ad/syntax`: add pure, bounded codecs for Windows FILETIME
+    (`ParseFileTime`, `FormatFileTime`), AD GeneralizedTime
+    (`ParseGeneralizedTime`), negative 100ns AD duration intervals
+    (`ParseADDuration`), mixed-endian `objectGUID` (`DecodeGUID`, `EncodeGUID`,
+    `FormatGUID`), bitmask flag decoders (`DecodeFlags`,
+    `DecodeUserAccountControl`, `DecodeGroupType`, `DecodeInstanceType`,
+    `DecodeSupportedEncryptionTypes`, `DecodeSystemFlags`,
+    `DecodeSAMAccountType`), and single-allocation UTF-16LE `unicodePwd`
+    encoding (`EncodeUnicodePwd`).
+  - `ad/schema`, `ad/ldap`, & `ad/adclient`: export AD extensible matching-rule
+    OID constants (`MatchingRuleBitAnd`, `MatchingRuleBitOr`,
+    `MatchingRuleInChain`) and single-allocation `EscapeBinaryFilter`.
+  - `ad/secdesc`: export standard/AD access-mask constants (`RightCreateChild`
+    .. `RightGenericRead`), `FormatAccessMask`, `DecodeGUID` / `(GUID).Bytes()`,
+    and stable `SortCanonicalDACL`.
+  - `ad/directory`:
+    - Add `ReadRangedValues` with `RangedOptions` (`MaxPages`, `MaxValues`),
+      `ErrRangedLimitExceeded`, and `ErrRangedObjectDrift` (per-page
+      `objectGUID` drift verification and deleted-object `ErrNotFound`).
+    - Add `FunctionalLevelName`, `ReadDomainMetadata` (domain SID/GUID,
+      functional level, password/lockout policy, and `CN=Partitions` NetBIOS
+      name), and `ListDomainControllers` (writable DC vs RODC classification).
+  - `ad/adclient`: add `NewFixedLeaseAuthenticator` adapting a single
+    already-acquired `*kerberos.Lease` into an `adclient.Authenticator` with
+    fixed generation `1` and generation-context revocation.
+
 ## 0.9.2 / SDK 0.19.2 - 2026-12-10
 
 Tags: `v0.9.2` (application) and `ad/v0.19.2` (SDK).
