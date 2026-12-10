@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.11. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.22.1**, tagged **ad/v0.22.1**. Consumers can pin:
+Release: **v0.23.0**, tagged **ad/v0.23.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.22.1
+require github.com/otuschhoff/adbind/ad v0.23.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -38,6 +38,7 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
 | [kerberos/keytab](kerberos/keytab) | Read-only principal inspection and selection |
 | [kerberos/prompt](kerberos/prompt) | Opt-in interactive controlling-terminal (`/dev/tty` on Linux/macOS, `CONIN$`/`CONOUT$` on Windows) Kerberos password prompt leaf with injectable `Terminal` (no credential storage or network I/O) |
+| [hostinfo](hostinfo) | Opt-in cross-platform host FQDN and AD DNS domain discovery leaf (`os.Hostname` + `/etc/resolv.conf` on Linux/macOS, `GetComputerNameExW` on Windows; no network I/O or implicit host integration) |
 | [kerberos/gssapi](kerberos/gssapi) | LDAP SASL initiator when the caller already owns a service ticket and session key |
 | [kerberos/discovery](kerberos/discovery) | Optional locator-to-KDC-provider adapter |
 | [ldap/gssapi](ldap/gssapi) | Optional borrowed Kerberos binder |
