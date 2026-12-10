@@ -183,15 +183,34 @@ func (s *identitySnapshot) indexRecord(record ldapcache.ObjectRecord, policy lda
 }
 
 func (s *identitySnapshot) indexIdentityRecord(record ldapcache.IdentityRecord, policy ldapcache.Policy) {
-	if !s.beginRecord(record.ExpiresAt, record.AttributeExpiry, policy) {
+	if !s.beginIdentityRecord(record.MinExpiry(), policy) {
 		return
 	}
-	classes := record.Attributes["objectclass"]
+	classes := record.ObjectClass()
 	for _, class := range []string{objectClassUser, objectClassGroup} {
-		if containsFold(classes, class) && !s.indexIdentityClass(record.DN, record.Attributes, class, policy) {
+		if containsFold(classes, class) && !s.indexIdentityRecordClass(&record, class, policy) {
 			return
 		}
 	}
+}
+
+func (s *identitySnapshot) beginIdentityRecord(minExpiry time.Time, policy ldapcache.Policy) bool {
+	s.records++
+	if minExpiry.Before(s.expires) {
+		s.expires = minExpiry
+	}
+	if s.overBudget || s.records > policy.MaxEntries {
+		s.keys, s.dnSlab, s.bytes, s.overBudget = nil, nil, 0, true
+		return false
+	}
+	return true
+}
+
+func (s *identitySnapshot) indexIdentityRecordClass(record *ldapcache.IdentityRecord, class string, policy ldapcache.Policy) bool {
+	return s.indexAttributeValues(record.DN, class, attrKeySAMAccountName, record.SAMAccountName(), policy) &&
+		s.indexAttributeValues(record.DN, class, attrKeyUIDNumber, record.UIDNumber(), policy) &&
+		s.indexAttributeValues(record.DN, class, attrKeyGIDNumber, record.GIDNumber(), policy) &&
+		s.indexAttributeValues(record.DN, class, attrKeyObjectSID, record.ObjectSID(), policy)
 }
 
 func (s *identitySnapshot) beginRecord(expiresAt time.Time, attrExpiry map[string]time.Time, policy ldapcache.Policy) bool {

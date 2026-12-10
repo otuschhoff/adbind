@@ -51,7 +51,7 @@ func BenchmarkIdentityRebuildStages(b *testing.B) {
 	b.Run("scan_decode", func(b *testing.B) {
 		for b.Loop() {
 			seen := 0
-			err := state.IterateDomainObjectRecordsContext(b.Context(), store, d.dnsDomain, func(ldapcache.ObjectRecord) error {
+			err := state.IterateDomainIdentityRecordsContext(b.Context(), store, d.dnsDomain, func(ldapcache.IdentityRecord) error {
 				seen++
 				return nil
 			})
