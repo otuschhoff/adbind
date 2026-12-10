@@ -3,6 +3,7 @@ package ldap
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	ldapwire "github.com/go-ldap/ldap/v3"
 )
@@ -60,6 +61,139 @@ func (dn *DN) RDNs() []RelativeDN {
 	return result
 }
 
+// Parent returns a detached parent DN with the leaf RDN removed, or (nil, false)
+// when dn is nil or has at most one RDN.
+func (dn *DN) Parent() (*DN, bool) {
+	if dn == nil || len(dn.parsed.RDNs) <= 1 {
+		return nil, false
+	}
+	parentRDNs := make([]*ldapwire.RelativeDN, len(dn.parsed.RDNs)-1)
+	for i, rdn := range dn.parsed.RDNs[1:] {
+		attrs := make([]*ldapwire.AttributeTypeAndValue, len(rdn.Attributes))
+		for j, attr := range rdn.Attributes {
+			attrs[j] = &ldapwire.AttributeTypeAndValue{Type: attr.Type, Value: attr.Value}
+		}
+		parentRDNs[i] = &ldapwire.RelativeDN{Attributes: attrs}
+	}
+	return &DN{parsed: ldapwire.DN{RDNs: parentRDNs}}, true
+}
+
+// ParentDN parses dn and returns its parent DN string, or ("", nil) when dn
+// has at most one RDN.
+func ParentDN(dn string) (string, error) {
+	parsed, err := ParseDN(dn)
+	if err != nil {
+		return "", err
+	}
+	parent, ok := parsed.Parent()
+	if !ok {
+		return "", nil
+	}
+	return parent.String(), nil
+}
+
+type dnEscapeKind uint8
+
+const (
+	dnEscapeNone dnEscapeKind = iota
+	dnEscapeChar
+	dnEscapeHex
+
+	dnEscapeGrowSlack = 4
+)
+
+// EscapeDNValue escapes an attribute value according to RFC 4514 §2.4:
+// '\', '"', '+', ',', ';', '<', '>' are backslash-escaped; a leading space or
+// '#' and a trailing space are backslash-escaped; control characters (< 0x20
+// and 0x7f) are encoded as lowercase two-digit hex escapes (\xx).
+func EscapeDNValue(value string) string {
+	first := firstDNByteNeedingEscape(value)
+	if first < 0 {
+		return value
+	}
+	var b strings.Builder
+	b.Grow(len(value) + dnEscapeGrowSlack)
+	b.WriteString(value[:first])
+	for i := first; i < len(value); i++ {
+		writeEscapedDNByte(&b, value[i], i, len(value))
+	}
+	return b.String()
+}
+
+func firstDNByteNeedingEscape(value string) int {
+	for i := range len(value) {
+		if dnByteEscapeKind(value[i], i, len(value)) != dnEscapeNone {
+			return i
+		}
+	}
+	return -1
+}
+
+func dnByteEscapeKind(ch byte, index, length int) dnEscapeKind {
+	if ch < 0x20 || ch == 0x7f {
+		return dnEscapeHex
+	}
+	switch ch {
+	case '\\', '"', '+', ',', ';', '<', '>':
+		return dnEscapeChar
+	case ' ':
+		if index == 0 || index == length-1 {
+			return dnEscapeChar
+		}
+	case '#':
+		if index == 0 {
+			return dnEscapeChar
+		}
+	}
+	return dnEscapeNone
+}
+
+func writeEscapedDNByte(b *strings.Builder, ch byte, index, length int) {
+	const hexDigits = "0123456789abcdef"
+	switch dnByteEscapeKind(ch, index, length) {
+	case dnEscapeHex:
+		b.WriteByte('\\')
+		b.WriteByte(hexDigits[ch>>4])
+		b.WriteByte(hexDigits[ch&0x0f])
+	case dnEscapeChar:
+		b.WriteByte('\\')
+		b.WriteByte(ch)
+	case dnEscapeNone:
+		b.WriteByte(ch)
+	}
+}
+
+// FormatRDNs formats a slice of RDNs as an RFC 4514 DN string with lowercased
+// attribute types, '+'-joined multi-valued RDNs, and ','-joined RDNs.
+func FormatRDNs(rdns []RelativeDN) string {
+	if len(rdns) == 0 {
+		return ""
+	}
+	size := 0
+	for _, rdn := range rdns {
+		for _, attr := range rdn.Attributes {
+			// Reserve space for type, '=', value, and ','/'+' separator.
+			size += len(attr.Type) + len(attr.Value) + len("=,")
+		}
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for i, rdn := range rdns {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		for j, attr := range rdn.Attributes {
+			if j > 0 {
+				b.WriteByte('+')
+			}
+			b.WriteString(strings.ToLower(attr.Type))
+			b.WriteByte('=')
+			b.WriteString(EscapeDNValue(attr.Value))
+		}
+	}
+	return b.String()
+}
+
 // EscapeFilter escapes an assertion value for use in an RFC 4515 filter.
 // It is not for escaping attribute names, DNs, or complete filters.
 func EscapeFilter(value string) string { return ldapwire.EscapeFilter(value) }
@@ -79,6 +213,8 @@ const (
 	ResultSizeLimitExceeded            = ldapwire.LDAPResultSizeLimitExceeded
 	ResultReferral                     = ldapwire.LDAPResultReferral
 	ResultUnavailableCriticalExtension = ldapwire.LDAPResultUnavailableCriticalExtension
+	ResultNoSuchAttribute              = ldapwire.LDAPResultNoSuchAttribute
+	ResultAttributeOrValueExists       = ldapwire.LDAPResultAttributeOrValueExists
 	ResultNoSuchObject                 = ldapwire.LDAPResultNoSuchObject
 	ResultInvalidDNSyntax              = ldapwire.LDAPResultInvalidDNSyntax
 	ResultInvalidCredentials           = ldapwire.LDAPResultInvalidCredentials
@@ -87,7 +223,22 @@ const (
 	ResultUnavailable                  = ldapwire.LDAPResultUnavailable
 	ResultUnwillingToPerform           = ldapwire.LDAPResultUnwillingToPerform
 	ResultEntryAlreadyExists           = ldapwire.LDAPResultEntryAlreadyExists
+	ResultAssertionFailed              = ldapwire.LDAPResultAssertionFailed
 )
+
+// NewResultError constructs an LDAP protocol result error for testing or
+// synthetic error paths without importing go-ldap directly. The returned error
+// matches [ResultCode] and [IsResultCode] for protocol result codes.
+func NewResultError(code uint16, err error) error {
+	if err == nil {
+		if msg, ok := ldapwire.LDAPResultCodeMap[code]; ok {
+			err = errors.New(msg)
+		} else {
+			err = fmt.Errorf("ldap result code %d", code)
+		}
+	}
+	return ldapwire.NewError(code, err) //nolint:wrapcheck // Preserve the LDAP result error identity.
+}
 
 // ResultCode returns the first LDAP result code in a wrapped or joined error,
 // excluding local transport and filter-compiler errors.

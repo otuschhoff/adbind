@@ -6,6 +6,36 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.9.1 / SDK 0.19.1 - 2026-12-10
+
+Tags: `v0.9.1` (application) and `ad/v0.19.1` (SDK).
+
+CLI development defaults advance to `v0.9.1+dev`; release builds inject `v0.9.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.19.1`.
+
+- Add generic Active Directory / LDAP protocol primitives and pure-Go binary
+  codecs to `github.com/otuschhoff/adbind/ad` with zero `go-ldap` leakage in
+  public signatures:
+  - `ad/ldap` & `ad/adclient`: export AD/RFC 4528 control OIDs
+    (`ControlOIDShowDeleted`, `ControlOIDSDFlags`, `ControlOIDAssertion`),
+    builders/decoders (`ShowDeletedControl`, `SDFlagsControl`,
+    `DecodeSDFlagsControl`, `EncodeObjectVersionAssertion`,
+    `ObjectVersionAssertionControl`, `ToMutationControl`), RFC 4514 DN helpers
+    (`EscapeDNValue`, `FormatRDNs`, `(*DN).Parent`, `ParentDN`), write/precondition
+    result codes (`ResultNoSuchAttribute`, `ResultAttributeOrValueExists`,
+    `ResultAssertionFailed`), and `NewResultError` for unit tests.
+  - `ad/dnsrecord`: add pure-Go `[MS-DNSP]` `dnsRecord` binary encoder/decoder
+    supporting `A`, `AAAA`, `CNAME`, `PTR`, `SRV`, `TXT`, `MX`, `NS`, `SOA`,
+    `ZERO` tombstones, unknown `RawData`, and `DNS_COUNT_NAME` wire names.
+  - `ad/secdesc`: add pure-Go `[MS-DTYP]` self-relative `nTSecurityDescriptor`
+    binary encoder/decoder (`Decode`, `Encode`, `DecodeSID`, `EncodeSID`,
+    `ParseSID`, `ParseGUID`) covering Owner/Group SIDs, control flags,
+    DACL/SACL, standard/object/callback ACEs, and NULL vs. empty DACLs.
+  - `ad/adclient`: add `WaitForReplication` and `IsTransientReplicationError`
+    to wait for AD replication convergence with bounded backoff.
+- Scope Linux mount path constants (`pathProcMountInfo`, `pathEtcFstab`) in
+  `pkg/automount/constants_linux.go` to fix Windows CI lint runs.
+
 ## 0.9.0 / SDK 0.19.0 - 2026-12-10
 
 Tags: `v0.9.0` (application) and `ad/v0.19.0` (SDK).
