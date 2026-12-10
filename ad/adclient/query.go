@@ -42,6 +42,8 @@ const (
 	ResultSizeLimitExceeded            = adldap.ResultSizeLimitExceeded
 	ResultReferral                     = adldap.ResultReferral
 	ResultUnavailableCriticalExtension = adldap.ResultUnavailableCriticalExtension
+	ResultNoSuchAttribute              = adldap.ResultNoSuchAttribute
+	ResultAttributeOrValueExists       = adldap.ResultAttributeOrValueExists
 	ResultNoSuchObject                 = adldap.ResultNoSuchObject
 	ResultInvalidDNSyntax              = adldap.ResultInvalidDNSyntax
 	ResultInvalidCredentials           = adldap.ResultInvalidCredentials
@@ -50,12 +52,62 @@ const (
 	ResultUnavailable                  = adldap.ResultUnavailable
 	ResultUnwillingToPerform           = adldap.ResultUnwillingToPerform
 	ResultEntryAlreadyExists           = adldap.ResultEntryAlreadyExists
+	ResultAssertionFailed              = adldap.ResultAssertionFailed
 )
+
+// Active Directory and RFC 4528 LDAP request control OIDs.
+const (
+	ControlOIDShowDeleted = adldap.ControlOIDShowDeleted
+	ControlOIDSDFlags     = adldap.ControlOIDSDFlags
+	ControlOIDAssertion   = adldap.ControlOIDAssertion
+)
+
+// ShowDeletedControl returns a critical LDAP_SERVER_SHOW_DELETED_OID control.
+func ShowDeletedControl() SearchControl { return adldap.ShowDeletedControl() }
+
+// SDFlagsControl returns a critical LDAP_SERVER_SD_FLAGS_OID control.
+func SDFlagsControl(flags int32) SearchControl { return adldap.SDFlagsControl(flags) }
+
+// DecodeSDFlagsControl decodes the flags integer from an SD flags control.
+func DecodeSDFlagsControl(control SearchControl) (int32, bool) {
+	return adldap.DecodeSDFlagsControl(control)
+}
+
+// EncodeObjectVersionAssertion returns the BER-encoded RFC 4511 filter
+// (&(objectGUID=<16-byte raw>)(uSNChanged=<usn>)) for an RFC 4528 assertion.
+func EncodeObjectVersionAssertion(objectGUID []byte, usnChanged string) ([]byte, error) {
+	return adldap.EncodeObjectVersionAssertion(objectGUID, usnChanged) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
+}
+
+// ObjectVersionAssertionControl returns a critical RFC 4528 Assertion Control
+// matching objectGUID and uSNChanged.
+func ObjectVersionAssertionControl(objectGUID []byte, usnChanged string) (SearchControl, error) {
+	return adldap.ObjectVersionAssertionControl(objectGUID, usnChanged) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
+}
+
+// ToMutationControl converts a SearchControl into a MutationControl for use in
+// MutationRequest.Controls (for example, attaching SDFlagsControl or
+// ObjectVersionAssertionControl to a write).
+func ToMutationControl(control SearchControl) MutationControl {
+	return adldap.ToMutationControl(control)
+}
 
 // ParseDN parses an LDAP distinguished name, including the empty root DN.
 func ParseDN(raw string) (*DN, error) {
 	return adldap.ParseDN(raw) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
 }
+
+// ParentDN parses dn and returns its parent DN string, or ("", nil) when dn
+// has at most one RDN.
+func ParentDN(dn string) (string, error) {
+	return adldap.ParentDN(dn) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
+}
+
+// EscapeDNValue escapes an attribute value according to RFC 4514 §2.4.
+func EscapeDNValue(value string) string { return adldap.EscapeDNValue(value) }
+
+// FormatRDNs formats a slice of RDNs as an RFC 4514 DN string.
+func FormatRDNs(rdns []RelativeDN) string { return adldap.FormatRDNs(rdns) }
 
 // EscapeFilter escapes an assertion value, not an attribute name or full filter.
 func EscapeFilter(value string) string { return adldap.EscapeFilter(value) }
@@ -63,6 +115,12 @@ func EscapeFilter(value string) string { return adldap.EscapeFilter(value) }
 // ValidateFilter checks LDAP search filter syntax without contacting a server.
 func ValidateFilter(filter string) error {
 	return adldap.ValidateFilter(filter) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
+}
+
+// NewResultError constructs an LDAP protocol result error for testing or
+// synthetic error paths without importing go-ldap directly.
+func NewResultError(code uint16, err error) error {
+	return adldap.NewResultError(code, err) //nolint:wrapcheck // Preserve the LDAP result error identity.
 }
 
 // ResultCode returns the first LDAP result code in a wrapped or joined error.
