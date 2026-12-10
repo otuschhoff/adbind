@@ -70,10 +70,35 @@ func TestCanonicalMailPolicy(t *testing.T) {
 	}
 }
 
+func TestCanonicalMailQuotedLocalParts(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{
+		`"john doe"@example.test`,
+		`"a@b"@example.test`,
+		`"a\"b"@example.test`,
+		`"a\\b"@example.test`,
+		`"lead space "@example.test`,
+	} {
+		for _, attr := range []string{"mail", "proxyAddresses"} {
+			wire := value
+			if attr == "proxyAddresses" {
+				wire = "SMTP:" + value
+			}
+			entry := &adldap.Entry{Attributes: []adldap.Attribute{{Name: attr, Values: [][]byte{[]byte(wire)}}}}
+			got, err := CanonicalMail(entry)
+			if err != nil || got != value {
+				t.Fatalf("CanonicalMail(%s=%q) = (%q, %v), want (%q, nil)", attr, wire, got, err, value)
+			}
+		}
+	}
+}
+
 func TestCanonicalMailRejectsUnsafeOrUnsupportedAddresses(t *testing.T) {
 	for _, value := range []string{
-		"alice", " Alice@example.test", "Name <alice@example.test>", "a@example.test,b@example.test",
-		"a@example.test\r\nBcc: other@example.test", "a@example.test\x00", "ü@example.test", "\"a b\"@example.test",
+		"alice", " Alice@example.test", "Name <alice@example.test>", "<alice@example.test>", "a@example.test,b@example.test",
+		"a@example.test\r\nBcc: other@example.test", "a@example.test\x00", "ü@example.test",
+		`"unterminated@example.test`, `""@example.test`, `"a"b"@example.test`, `"a\"@example.test`, `"a b"@example.test `, ` "a b"@example.test`,
+		`<"a b"@example.test>`, `Name <"a b"@example.test>`, `"a b"@bad..example`, `"a b"@exa mple.test`,
 		strings.Repeat("a", 250) + "@example.test", "a@bad..example", "a@exa mple.test",
 	} {
 		for _, name := range []string{"mail", "proxyAddresses"} {

@@ -52,11 +52,61 @@ type MetadataField[T any] struct {
 	Reason     MetadataReason
 }
 
+// EnctypeStrength classifies a Kerberos encryption type for security reporting
+// without exposing gokrb5 etype constants.
+type EnctypeStrength string
+
+// Encryption type strength categories.
+const (
+	// EnctypeStrengthUnknown indicates an unavailable or unrecognized enctype.
+	EnctypeStrengthUnknown EnctypeStrength = "unknown"
+	// EnctypeStrengthModern indicates a modern AEAD/CTS enctype (AES-128, AES-256, Camellia-128, Camellia-256).
+	EnctypeStrengthModern EnctypeStrength = "modern"
+	// EnctypeStrengthLegacy indicates a legacy or deprecated enctype (DES, 3DES, RC4-HMAC).
+	EnctypeStrengthLegacy EnctypeStrength = "legacy"
+)
+
 // EnctypeMetadata describes a Kerberos encryption type without exposing key material.
 type EnctypeMetadata struct {
 	ID             MetadataField[int32]
 	Name           MetadataField[string]
 	NominalKeyBits MetadataField[int]
+}
+
+// Strength returns the security strength classification of e. When e.ID is not
+// available, it returns [EnctypeStrengthUnknown].
+func (e EnctypeMetadata) Strength() EnctypeStrength {
+	if !e.ID.Available {
+		return EnctypeStrengthUnknown
+	}
+	return ClassifyEnctype(e.ID.Value)
+}
+
+// ClassifyEnctype classifies a Kerberos IANA encryption type ID into modern
+// (AES/Camellia), legacy (DES/3DES/RC4), or unknown.
+func ClassifyEnctype(id int32) EnctypeStrength {
+	switch id {
+	case etypeid.AES128_CTS_HMAC_SHA1_96,
+		etypeid.AES256_CTS_HMAC_SHA1_96,
+		etypeid.AES128_CTS_HMAC_SHA256_128,
+		etypeid.AES256_CTS_HMAC_SHA384_192,
+		etypeid.CAMELLIA128_CTS_CMAC,
+		etypeid.CAMELLIA256_CTS_CMAC:
+		return EnctypeStrengthModern
+	case etypeid.DES_CBC_CRC,
+		etypeid.DES_CBC_MD4,
+		etypeid.DES_CBC_MD5,
+		etypeid.DES_CBC_RAW,
+		etypeid.DES_HMAC_SHA1,
+		etypeid.DES3_CBC_MD5,
+		etypeid.DES3_CBC_RAW,
+		etypeid.DES3_CBC_SHA1,
+		etypeid.RC4_HMAC,
+		etypeid.RC4_HMAC_EXP:
+		return EnctypeStrengthLegacy
+	default:
+		return EnctypeStrengthUnknown
+	}
 }
 
 // ContextMetadata describes SSPI context attributes, not ticket validity or the

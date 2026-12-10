@@ -6,6 +6,44 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.9.2 / SDK 0.19.2 - 2026-12-10
+
+Tags: `v0.9.2` (application) and `ad/v0.19.2` (SDK).
+
+CLI development defaults advance to `v0.9.2+dev`; release builds inject `v0.9.2`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.19.2`.
+
+- `ad/directory`:
+  - Support RFC 5321/5322 quoted local-parts (e.g. `"john doe"@example.com`,
+    `"a@b"@example.com`) in `CanonicalMail` while preserving stored spelling
+    and strict fail-closed validation.
+  - Export `Values(entry, name)` and `HasObjectClass(entry, class)` for strict
+    multi-valued attribute and `objectClass` inspection.
+- `ad/kerberos`:
+  - Export `APOptionMutualRequired` and `InitMutualSecContext` so callers can
+    request mutual authentication without importing `gokrb5/v9/iana/flags`.
+  - Add `EnctypeStrength` (`EnctypeStrengthModern`, `EnctypeStrengthLegacy`,
+    `EnctypeStrengthUnknown`), `(EnctypeMetadata).Strength()`, and
+    `ClassifyEnctype(id)` without exposing `gokrb5` etype packages.
+  - Support cross-platform read-only `FILE:` ccache path resolution in
+    `ResolveFileCCache` / `ResolveFileCCacheDetailed` on `darwin` (with
+    `/tmp/krb5cc_<euid>` fallback) and `windows` (distinguishing drive letters
+    such as `C:\...` from unsupported ccache schemes).
+- `ad/kerberos/keytab`:
+  - Add `AccountPrincipals(entries, realm)` to enumerate deduplicated,
+    order-preserving single-component user/machine account principals.
+- `ad/addns`:
+  - Add `ParseBootstrap(servers)` to parse `IP` (default port 53) or `IP:port`
+    bootstrap DNS servers with port-0, unspecified, multicast, and IPv4-mapped
+    IPv6 rejection.
+- `ad/adclient`:
+  - Add `(*Client).WithSingleUseRace(ctx, options, fn)` to run a single-use
+    racing view with guaranteed `context.WithoutCancel` cleanup (including on
+    panic) and joined close errors.
+- Fix Windows CI test setup in `cmd/adbind/observe_test.go` (protected DACL
+  log directory creation) and `pkg/persist/read_cache_test.go` (expiry timing
+  margin and `t.Cleanup` store close).
+
 ## 0.9.1 / SDK 0.19.1 - 2026-12-10
 
 Tags: `v0.9.1` (application) and `ad/v0.19.1` (SDK).

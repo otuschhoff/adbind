@@ -10,7 +10,23 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/kerberos/gssapi"
 	"github.com/otuschhoff/adbind/ad/observe"
+	"github.com/otuschhoff/gokrb5/v9/iana/flags"
 )
+
+// APOptionMutualRequired is the Kerberos AP-REQ option bit requesting mutual
+// authentication (RFC 4120 §5.5.1), for use with
+// [SecurityContext.InitSecContextWithOptions] or [InitMutualSecContext].
+const APOptionMutualRequired = flags.APOptionMutualRequired
+
+// InitMutualSecContext advances a GSSAPI handshake on sc with mutual
+// authentication requested ([APOptionMutualRequired]), without requiring
+// callers to import gokrb5 flag packages.
+func InitMutualSecContext(sc SecurityContext, target string, input []byte) ([]byte, bool, error) {
+	if sc == nil {
+		return nil, false, errors.New("invalid Kerberos security context")
+	}
+	return sc.InitSecContextWithOptions(target, input, []int{APOptionMutualRequired}) //nolint:wrapcheck // Preserve the SecurityContext error.
+}
 
 // SecurityContext is a scoped, opaque GSSAPI operation. It retains setup
 // credentials until deletion, failure or self-contained sealed negotiation.

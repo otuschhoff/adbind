@@ -78,18 +78,96 @@ func primaryProxy(proxy string) (string, error) {
 	return address, nil
 }
 
+const (
+	maxMailboxBytes    = 254
+	asciiSpace         = 0x20
+	asciiTilde         = 0x7e
+	bareAddrDisallowed = " \"<>@\\,()"
+	minQuotedLocalLen  = 3
+)
+
 func bareMailbox(value string) error {
-	if value == "" || len(value) > 254 || strings.ContainsAny(value, "\r\n\x00") || strings.Count(value, "@") != 1 {
+	if value == "" || len(value) > maxMailboxBytes || !isPrintableASCII(value) {
 		return ErrInvalidMail
 	}
-	for _, character := range value {
-		if character < '!' || character > '~' {
-			return ErrInvalidMail
-		}
+	if hasDisallowedOuterByte(value) {
+		return ErrInvalidMail
+	}
+	at := strings.LastIndexByte(value, '@')
+	if at <= 0 || at == len(value)-1 {
+		return ErrInvalidMail
+	}
+	local, domain := value[:at], value[at+1:]
+	if strings.ContainsAny(domain, bareAddrDisallowed) {
+		return ErrInvalidMail
+	}
+	if local[0] == '"' {
+		return bareQuotedMailbox(value, local, domain)
+	}
+	if strings.ContainsAny(local, bareAddrDisallowed) {
+		return ErrInvalidMail
 	}
 	address, err := mail.ParseAddress(value)
 	if err != nil || address.Name != "" || address.Address != value {
 		return ErrInvalidMail
 	}
 	return nil
+}
+
+func isPrintableASCII(value string) bool {
+	for i := range len(value) {
+		if value[i] < asciiSpace || value[i] > asciiTilde {
+			return false
+		}
+	}
+	return true
+}
+
+func hasDisallowedOuterByte(value string) bool {
+	first, last := value[0], value[len(value)-1]
+	return first == ' ' || last == ' ' || first == '<' || last == '>'
+}
+
+func bareQuotedMailbox(value, local, domain string) error {
+	unquoted, ok := unquoteLocalPart(local)
+	if !ok {
+		return ErrInvalidMail
+	}
+	address, err := mail.ParseAddress(value)
+	if err != nil || address.Name != "" || !matchesLocalDomain(address.Address, unquoted, domain) {
+		return ErrInvalidMail
+	}
+	return nil
+}
+
+func matchesLocalDomain(addr, local, domain string) bool {
+	return len(addr) == len(local)+1+len(domain) &&
+		addr[len(local)] == '@' &&
+		strings.HasPrefix(addr, local) &&
+		strings.HasSuffix(addr, domain)
+}
+
+func unquoteLocalPart(local string) (string, bool) {
+	if len(local) < minQuotedLocalLen || local[0] != '"' || local[len(local)-1] != '"' {
+		return "", false
+	}
+	inner := local[1 : len(local)-1]
+	var b strings.Builder
+	b.Grow(len(inner))
+	for i := 0; i < len(inner); i++ {
+		ch := inner[i]
+		switch ch {
+		case '"':
+			return "", false
+		case '\\':
+			i++
+			if i >= len(inner) {
+				return "", false
+			}
+			b.WriteByte(inner[i])
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return b.String(), true
 }

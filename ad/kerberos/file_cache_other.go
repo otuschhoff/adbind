@@ -5,6 +5,8 @@ package kerberos
 import (
 	"context"
 	"fmt"
+	"os"
+	"runtime"
 
 	"github.com/otuschhoff/adbind/ad/internal/fileguard"
 	"github.com/otuschhoff/gokrb5/v9/credentials"
@@ -12,8 +14,8 @@ import (
 
 const fileCCacheSupported = false
 
-func resolveFileCCacheDetailed(string) (CCacheResolution, error) {
-	return CCacheResolution{Source: CCacheSourceNone, Reason: "unsupported_platform"}, ErrCCacheUnsupported
+func resolveFileCCacheDetailed(override string) (CCacheResolution, error) {
+	return resolvePortableFileCCache(override, os.Getenv("KRB5CCNAME"), runtime.GOOS, os.Geteuid())
 }
 
 func writeLeaseCCache(context.Context, string, cacheWrite, func(func() error) error) (CCacheWriteResult, error) {

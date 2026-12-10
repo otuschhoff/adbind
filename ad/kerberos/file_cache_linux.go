@@ -15,9 +15,8 @@ import (
 )
 
 const (
-	fileCCacheSupported     = true
-	ccacheReasonInvalidPath = "invalid_path"
-	ccacheFileMode          = 0o600
+	fileCCacheSupported = true
+	ccacheFileMode      = 0o600
 )
 
 func resolveFileCCacheDetailed(override string) (CCacheResolution, error) {
@@ -53,7 +52,7 @@ func resolveFileCCacheWithDefaultProfile(override, defaultProfile string) (CCach
 	}
 	source := mapCCacheSource(res.Source)
 	if res.Scheme != "" && !strings.EqualFold(res.Scheme, "FILE") {
-		return CCacheResolution{Source: source, Reason: "unsupported_scheme:" + res.Scheme}, ErrCCacheDestination
+		return CCacheResolution{Source: source, Reason: ccacheReasonUnsupportedScheme + res.Scheme}, ErrCCacheDestination
 	}
 	path, pathErr := absoluteFileCache(res.Path)
 	if pathErr != nil {
@@ -81,13 +80,13 @@ func mapCCacheResolutionError(err error) CCacheResolution {
 	if schemeErr, ok := errors.AsType[*credentials.UnsupportedCCacheSchemeError](err); ok {
 		return CCacheResolution{
 			Source: mapCCacheSource(schemeErr.Source),
-			Reason: "unsupported_scheme:" + schemeErr.Scheme,
+			Reason: ccacheReasonUnsupportedScheme + schemeErr.Scheme,
 		}
 	}
 	if pathErr, ok := errors.AsType[*credentials.InvalidCCachePathError](err); ok {
 		reason := ccacheReasonInvalidPath
 		if pathErr.Reason == "path is not absolute" {
-			reason = "relative_path"
+			reason = ccacheReasonRelativePath
 		}
 		return CCacheResolution{
 			Source: mapCCacheSource(pathErr.Source),

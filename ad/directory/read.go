@@ -163,6 +163,54 @@ func SingleValue(entry *adldap.Entry, name string) (string, error) {
 	return values[0], nil
 }
 
+// Values returns all string values of the named attribute using case-insensitive
+// attribute name matching. It refuses optioned/ranged attributes with
+// [ErrIncompleteAttribute], duplicate attribute blocks with
+// [ErrAmbiguousAttribute], absent or empty attributes with
+// [ErrMissingAttribute], and values containing invalid UTF-8, NUL, CR, or LF
+// with [ErrMalformed]. Returned slices are caller-owned copies.
+func Values(entry *adldap.Entry, name string) ([]string, error) {
+	if entry == nil || name == "" {
+		return nil, ErrMalformed
+	}
+	values, err := attributeValues(entry, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(values) == 0 {
+		return nil, ErrMissingAttribute
+	}
+	for _, value := range values {
+		if !utf8.ValidString(value) || strings.ContainsAny(value, "\x00\r\n") {
+			return nil, ErrMalformed
+		}
+	}
+	return values, nil
+}
+
+// HasObjectClass reports whether entry contains class in its objectClass
+// attribute (case-insensitively). It applies the same strict validation as
+// [Values], returning (false, nil) when objectClass is absent or does not
+// contain class.
+func HasObjectClass(entry *adldap.Entry, class string) (bool, error) {
+	if entry == nil || class == "" {
+		return false, ErrMalformed
+	}
+	classes, err := Values(entry, schema.AttrObjectClass)
+	if errors.Is(err, ErrMissingAttribute) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, value := range classes {
+		if strings.EqualFold(value, class) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // RootDSE returns the complete, unique root metadata entry without guessing a
 // naming context from a realm. No referrals or POSIX attributes are required.
 func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {

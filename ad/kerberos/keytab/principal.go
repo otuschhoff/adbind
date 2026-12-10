@@ -34,3 +34,10 @@ func Matches(realm string, components []string, otherRealm string, otherComponen
 func ParsePrincipal(explicit, realm string) ([]string, error) {
 	return keytabfile.ParsePrincipal(explicit, realm) //nolint:wrapcheck // Preserve the original validation error.
 }
+
+// AccountPrincipals returns deduplicated, order-preserving single-component
+// user or machine account principals ("<name>@<REALM>") matching realm
+// case-insensitively, excluding multi-component service principals.
+func AccountPrincipals(entries []EntryMetadata, realm string) ([]string, error) {
+	return keytabfile.AccountPrincipals(entries, realm) //nolint:wrapcheck // Preserve the original enumeration error.
+}

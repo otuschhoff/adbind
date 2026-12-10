@@ -150,6 +150,42 @@ func (client *Client) WithRacing(options RaceOptions) (*RaceClient, error) {
 	return racer, nil
 }
 
+// WithSingleUseRace creates a [RaceSingleUse] racing view, invokes fn(ctx,
+// racer), and guarantees racer.Close using context.WithoutCancel(ctx) with a
+// bounded cleanup timeout (ReadProfile().OperationTimeout) even if fn panics,
+// joining any close error with fn's result. Passing a non-single-use Mode
+// returns [ErrInvalidRaceOptions].
+func (client *Client) WithSingleUseRace(
+	ctx context.Context,
+	options RaceOptions,
+	fn func(context.Context, *RaceClient) error,
+) error {
+	if client == nil || ctx == nil || fn == nil {
+		return errors.New("single-use race requires non-nil client, context, and callback")
+	}
+	if options.Mode != RaceSingleUse {
+		return ErrInvalidRaceOptions
+	}
+	racer, err := client.WithRacing(options)
+	if err != nil {
+		return err
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), racer.ReadProfile().OperationTimeout)
+			defer cancel()
+			_ = racer.Close(cleanupCtx)
+		}
+	}()
+	runErr := fn(ctx, racer)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), racer.ReadProfile().OperationTimeout)
+	defer cancel()
+	closed = true
+	closeErr := racer.Close(cleanupCtx)
+	return errors.Join(runErr, closeErr)
+}
+
 // ReadProfile reports the parent's read limits and paging policy.
 func (racer *RaceClient) ReadProfile() ReadProfile { return racer.parent.ReadProfile() }
 
