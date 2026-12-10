@@ -8,13 +8,16 @@ import (
 )
 
 const (
-	pageCredit   = 131072
-	pageLifetime = 2 * time.Minute
+	pageCredit       = 131072
+	pageLifetime     = 2 * time.Minute
+	pageTokenSize    = 32
+	maxPinnedPages   = 16
+	ldapResultTimeEx = 3
 )
 
 type pagePin struct {
 	result *readResult
-	key    [32]byte
+	key    [pageTokenSize]byte
 	total  int
 	timer  *time.Timer
 }
@@ -22,20 +25,20 @@ type pagePin struct {
 func (c *connection) takePage(q *Query) (*pagePin, bool, error) {
 	if q.Page == nil || len(q.Page.Cookie) == 0 {
 		if q.Page != nil && q.Page.Size == 0 {
-			return nil, false, denied(2, "paging abandonment requires an owning cookie")
+			return nil, false, denied(ldapResultProtocol, "paging abandonment requires an owning cookie")
 		}
 		return nil, false, nil
 	}
-	if len(q.Page.Cookie) != 32 {
-		return nil, false, denied(53, "paging cookie is not owned by this connection")
+	if len(q.Page.Cookie) != pageTokenSize {
+		return nil, false, denied(ldapResultUnwilling, "paging cookie is not owned by this connection")
 	}
-	var token [32]byte
+	var token [pageTokenSize]byte
 	copy(token[:], q.Page.Cookie)
 	c.mu.Lock()
 	pin := c.pages[token]
 	if pin == nil || pin.key != queryKey(*q) {
 		c.mu.Unlock()
-		return nil, false, denied(53, "paging cookie is expired, replayed or belongs to another query")
+		return nil, false, denied(ldapResultUnwilling, "paging cookie is expired, replayed or belongs to another query")
 	}
 	delete(c.pages, token)
 	pin.timer.Stop()
@@ -43,12 +46,12 @@ func (c *connection) takePage(q *Query) (*pagePin, bool, error) {
 	c.work.Release(pageCredit)
 	if !pin.result.lease.Current() {
 		pin.result.close()
-		return nil, false, denied(52, "paging owner is no longer available")
+		return nil, false, denied(ldapResultUnavail, "paging owner is no longer available")
 	}
 	page, ok := ldap.FindControl(pin.result.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
 	if !ok || page == nil {
 		pin.result.close()
-		return nil, false, denied(12, "upstream did not return bounded paging state")
+		return nil, false, denied(ldapResultCritExt, "upstream did not return bounded paging state")
 	}
 	q.Page.Cookie = append([]byte(nil), page.Cookie...)
 	return pin, true, nil
@@ -59,13 +62,13 @@ func (c *connection) pinPageLocked(q Query, read *readResult, total int) ([]byte
 	if !ok || page == nil || len(page.Cookie) == 0 || q.Page.Size == 0 {
 		return nil, nil
 	}
-	if len(c.pages) >= 16 || !c.work.Acquire(pageCredit) {
-		return nil, denied(51, "paging state admission limit exceeded")
+	if len(c.pages) >= maxPinnedPages || !c.work.Acquire(pageCredit) {
+		return nil, denied(ldapResultBusy, "paging state admission limit exceeded")
 	}
-	var token [32]byte
+	var token [pageTokenSize]byte
 	if _, err := rand.Read(token[:]); err != nil {
 		c.work.Release(pageCredit)
-		return nil, denied(52, "could not allocate opaque paging state")
+		return nil, denied(ldapResultUnavail, "could not allocate opaque paging state")
 	}
 	cursor := &readResult{logger: c.logger, result: &ldap.SearchResult{Controls: read.result.Controls}, lease: read.lease, query: read.query}
 	pin := &pagePin{result: cursor, key: queryKey(q), total: total}

@@ -80,14 +80,18 @@ func extractCheckMachAccRID(req *protocol.WinbinddRequest, raw []byte) (uint32, 
 			return rids[0], true
 		}
 	}
-	if rid := binary.LittleEndian.Uint32(req.Data[:4]); rid > 0 {
+	if rid := binary.LittleEndian.Uint32(req.Data[:sizeUint32]); rid > 0 {
 		return rid, true
 	}
 	// Some traces place a full SID (including RID) in the request user payload.
 	// Ignore large domain SID components and only accept plausible RID tails.
+	const (
+		minFullSIDParts = 8
+		maxPlausibleRID = 0x00FFFFFF
+	)
 	if sid := extractCheckMachAccDomainSID(req); sid != "" {
-		if parts := strings.Split(sid, "-"); len(parts) >= 8 {
-			if rid, ok := extractRIDFromSID(sid); ok && rid <= 0x00FFFFFF {
+		if parts := strings.Split(sid, "-"); len(parts) >= minFullSIDParts {
+			if rid, ok := extractRIDFromSID(sid); ok && rid <= maxPlausibleRID {
 				return rid, true
 			}
 		}
@@ -101,9 +105,9 @@ func extractCheckMachAccDomainSID(req *protocol.WinbinddRequest) string {
 	}
 
 	candidates := []string{
-		strings.TrimSpace(protocol.ExtractString(req.Agent[40:])),
-		strings.TrimSpace(extractFieldValue(req.AgentExtra[:], 40)),
-		strings.TrimSpace(extractFieldValue(req.Agent[:], 32)),
+		strings.TrimSpace(protocol.ExtractString(req.Agent[agentTargetOffset:])),
+		strings.TrimSpace(extractFieldValue(req.AgentExtra[:], agentTargetOffset)),
+		strings.TrimSpace(extractFieldValue(req.Agent[:], agentAltTargetOffset)),
 		strings.TrimSpace(protocol.ExtractString(req.AgentExtra[:])),
 		strings.TrimSpace(protocol.ExtractString(req.Agent[:])),
 	}
@@ -190,7 +194,8 @@ func parseTrustDomEntries(data []byte) []trustDomEntry {
 				break
 			}
 		}
-		if count < 3 {
+		const minTrustDomFields = 3
+		if count < minTrustDomFields {
 			continue
 		}
 		entries = append(entries, trustDomEntry{
@@ -205,29 +210,30 @@ func parseGIDsFromExtra(extra []byte) ([]uint32, error) {
 	if len(extra) == 0 {
 		return nil, nil
 	}
-	if len(extra)%4 != 0 {
+	if len(extra)%sizeUint32 != 0 {
 		return nil, fmt.Errorf("extra data length %d is not divisible by 4", len(extra))
 	}
-	gids := make([]uint32, 0, len(extra)/4)
-	for offset := 0; offset < len(extra); offset += 4 {
-		gids = append(gids, binary.LittleEndian.Uint32(extra[offset:offset+4]))
+	gids := make([]uint32, 0, len(extra)/sizeUint32)
+	for offset := 0; offset < len(extra); offset += sizeUint32 {
+		gids = append(gids, binary.LittleEndian.Uint32(extra[offset:offset+sizeUint32]))
 	}
 	return gids, nil
 }
 
 func parseUint32ListLE(data []byte) []uint32 {
-	if len(data) < 4 {
+	if len(data) < sizeUint32 {
 		return nil
 	}
-	count := len(data) / 4
+	count := len(data) / sizeUint32
 	values := make([]uint32, 0, count)
-	for offset := 0; offset+4 <= len(data); offset += 4 {
-		values = append(values, binary.LittleEndian.Uint32(data[offset:offset+4]))
+	for offset := 0; offset+sizeUint32 <= len(data); offset += sizeUint32 {
+		values = append(values, binary.LittleEndian.Uint32(data[offset:offset+sizeUint32]))
 	}
 	return values
 }
 
 func findNonZeroRegions(data []byte, startOffset int) []nonZeroRegion {
+	const initialRegionCap = 8
 	if len(data) == 0 || startOffset >= len(data) {
 		return nil
 	}
@@ -235,7 +241,7 @@ func findNonZeroRegions(data []byte, startOffset int) []nonZeroRegion {
 		startOffset = 0
 	}
 
-	regions := make([]nonZeroRegion, 0, 8)
+	regions := make([]nonZeroRegion, 0, initialRegionCap)
 	inRegion := false
 	regionStart := startOffset
 
@@ -280,7 +286,7 @@ func describePamAuthDataRegion(data []byte) string {
 	}
 
 	parts := []string{"hex=" + hex.EncodeToString(data)}
-	if len(data)%4 == 0 && len(data) <= 64 {
+	if len(data)%sizeUint32 == 0 && len(data) <= reqDataPreviewBytes {
 		values := parseUint32ListLE(data)
 		if len(values) > 0 {
 			hexValues := make([]string, 0, len(values))
@@ -290,7 +296,7 @@ func describePamAuthDataRegion(data []byte) string {
 			parts = append(parts, fmt.Sprintf("u32le=[%s]", strings.Join(hexValues, ", ")))
 		}
 	}
-	if len(data) == 8 {
+	if len(data) == sizeUint64 {
 		parts = append(parts, fmt.Sprintf("u64le=0x%016X", binary.LittleEndian.Uint64(data)))
 	}
 
@@ -338,7 +344,7 @@ func extractTrailingNonZeroSuffix(payload []byte, startOffset int) (int, []byte)
 	start++
 
 	rawLen := lastNonZero - start + 1
-	alignedLen := ((rawLen + 3) / 4) * 4
+	alignedLen := ((rawLen + sizeUint32 - 1) / sizeUint32) * sizeUint32
 	end := min(start+alignedLen, len(payload))
 
 	return start, payload[start:end]

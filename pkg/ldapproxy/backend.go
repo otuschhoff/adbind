@@ -174,10 +174,11 @@ func (r *readResult) abandonUpstreamPage() {
 		return
 	}
 	cookie := page.Cookie
-	if len(cookie) == 0 || len(cookie) > 4096 || !r.lease.Current() {
+	if len(cookie) == 0 || len(cookie) > maxPagingCookieSize || !r.lease.Current() {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	const pagingCleanupTimeout = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), pagingCleanupTimeout)
 	request, err := upstreamRequest(r.query)
 	if err == nil {
 		control := ldap.NewControlPaging(0)
@@ -194,11 +195,11 @@ func (r *readResult) abandonUpstreamPage() {
 func upstreamRequest(q Query) (*ldap.SearchRequest, error) {
 	packet, err := ber.DecodePacketErr(q.Filter)
 	if err != nil {
-		return nil, denied(2, "invalid bounded filter")
+		return nil, denied(ldapResultProtocol, "invalid bounded filter")
 	}
 	filter, err := ldap.DecompileFilter(packet)
 	if err != nil {
-		return nil, denied(2, "unsupported bounded filter")
+		return nil, denied(ldapResultProtocol, "unsupported bounded filter")
 	}
 	request := ldap.NewSearchRequest(q.BaseDN, int(q.Scope), int(q.Deref), int(q.Size), int(q.Time), q.TypesOnly, filter, slices.Clone(q.Attributes), nil)
 	if q.Page != nil {
@@ -211,7 +212,7 @@ func upstreamRequest(q Query) (*ldap.SearchRequest, error) {
 
 func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned *readLease) (*readResult, error) {
 	if !b.available() {
-		return nil, denied(52, "LDAP backend is closed")
+		return nil, denied(ldapResultUnavail, "LDAP backend is closed")
 	}
 	b.reads.Add(1)
 	leases, err := b.readLeases(user, pinned)
@@ -220,25 +221,30 @@ func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned
 	}
 	if len(leases) == 0 {
 		b.failures.Add(1)
-		return nil, denied(52, "no authorized LDAP session is available")
+		return nil, denied(ldapResultUnavail, "no authorized LDAP session is available")
 	}
 	var winner *readLease
 	defer func() { closeLosingLeases(leases, winner) }()
 	eligible := eligibleReadDCs(leases)
 	admit := b.readAdmission(leases, q, user)
-	if pinned == nil && (b.disableHedge || len(eligible) < 2) {
+	const (
+		minHedgeDCs      = 2
+		defaultHedgeWait = 100 * time.Millisecond
+		hedgedAttemptCnt = 2
+	)
+	if pinned == nil && (b.disableHedge || len(eligible) < minHedgeDCs) {
 		b.ineligible.Add(1)
 	}
 	retry := func(err error) bool {
 		var refusal *refusal
-		return dcrouter.Retryable(err) || errors.As(err, &refusal) && (refusal.code == 51 || refusal.code == 52)
+		return dcrouter.Retryable(err) || errors.As(err, &refusal) && (refusal.code == ldapResultBusy || refusal.code == ldapResultUnavail)
 	}
-	delay := 100 * time.Millisecond
+	delay := defaultHedgeWait
 	if b.disableHedge {
 		delay = -1
 	}
 	result, err := netutil.Hedge(ctx, admit, delay, retry, func(r *readResult) { r.close() })
-	if result.Attempts == 2 {
+	if result.Attempts == hedgedAttemptCnt {
 		b.hedges.Add(1)
 	}
 	if err != nil {
@@ -279,7 +285,7 @@ func (b *Backend) readLeases(user *authorization, pinned *readLease) ([]*readLea
 
 func userReadLeases(user *authorization) ([]*readLease, error) {
 	if user.identity == "" {
-		return nil, denied(50, "authenticated session identity is unavailable")
+		return nil, denied(ldapResultInsuffAcc, "authenticated session identity is unavailable")
 	}
 	var leases []*readLease
 	for _, session := range user.sessions {
@@ -292,7 +298,7 @@ func userReadLeases(user *authorization) ([]*readLease, error) {
 
 func (b *Backend) machineReadLeases() ([]*readLease, error) {
 	if b.machine == nil {
-		return nil, denied(52, "machine read provider is unavailable")
+		return nil, denied(ldapResultUnavail, "machine read provider is unavailable")
 	}
 	sessions, err := b.machine()
 	if err != nil {
@@ -332,8 +338,9 @@ func (b *Backend) readAdmission(leases []*readLease, q Query, user *authorizatio
 }
 
 func (b *Backend) searchLease(ctx context.Context, lease *readLease, q Query, user *authorization) (*readResult, error) {
+	const leaseSearchTimeout = 2 * time.Second
 	b.attempts.Add(1)
-	ctx, cancel := context.WithTimeoutCause(ctx, 2*time.Second, netutil.ErrReadAttemptTimeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, leaseSearchTimeout, netutil.ErrReadAttemptTimeout)
 	defer cancel()
 	request, err := upstreamRequest(q)
 	if err != nil {
@@ -354,7 +361,7 @@ func (b *Backend) searchLease(ctx context.Context, lease *readLease, q Query, us
 		b.observeCredentialsDirectory(result)
 	}
 	if err == nil && !lease.Current() {
-		err = denied(52, "search owner changed before complete result selection")
+		err = denied(ldapResultUnavail, "search owner changed before complete result selection")
 	}
 	if cancelErr := ctx.Err(); cancelErr != nil {
 		err = fmt.Errorf("finish LDAP read lease: %w", cancelErr)
@@ -370,7 +377,7 @@ func (b *Backend) searchLease(ctx context.Context, lease *readLease, q Query, us
 
 func completeLeaseResult(ctx context.Context, lease *readLease, q Query, result *ldap.SearchResult) error {
 	if result == nil || !lease.Current() {
-		return denied(52, "search did not complete on a current authorized session")
+		return denied(ldapResultUnavail, "search did not complete on a current authorized session")
 	}
 	return completeRanges(ctx, lease, q, result)
 }

@@ -29,9 +29,29 @@ import (
 
 var versionPattern = regexp.MustCompile(`^(dev|v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?)$`)
 
+const (
+	targetWindowsAMD64 = "windows-amd64"
+	targetLinuxAMD64   = "linux-amd64"
+	targetLinuxARM64   = "linux-arm64"
+
+	binAdbind    = "adbind"
+	binAdctl     = "adctl"
+	binAdbindExe = "adbind.exe"
+	binAdctlExe  = "adctl.exe"
+	readmeFile   = "README.txt"
+
+	maxVersionLen    = 64
+	maxOperatorBytes = 8 << 20
+	maxArchiveBytes  = 384 << 20
+	maxBinaryBytes   = 128 << 20
+	maxSBOMBytes     = 16 << 20
+	stringHeaderSize = 16
+	stringLenOffset  = 8
+)
+
 // ValidateVersion accepts dev or a bounded semantic release version.
 func ValidateVersion(version string) error {
-	if len(version) > 64 || !versionPattern.MatchString(version) {
+	if len(version) > maxVersionLen || !versionPattern.MatchString(version) {
 		return errors.New("release version must be dev or a bounded semantic version")
 	}
 	beforeBuild, _, _ := strings.Cut(version, "+")
@@ -56,10 +76,8 @@ func documents() []string {
 }
 
 func artifacts() []string {
-	return []string{"adbind.exe", "adctl.exe", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+	return []string{binAdbindExe, binAdctlExe, "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 }
-
-const maxOperatorBytes = 8 << 20
 
 const packageReadme = `adbind Windows amd64 release
 
@@ -434,7 +452,7 @@ func readArtifact(staging *os.Root, name, version, suffix string, verify func([]
 }
 
 func operatorFiles(source *os.Root) (map[string][]byte, error) {
-	files := map[string][]byte{"README.txt": []byte(packageReadme)}
+	files := map[string][]byte{readmeFile: []byte(packageReadme)}
 	for _, name := range append(documents(), "config.yaml.example", "windows.yaml.example") {
 		body, err := read(source, name, maxOperatorBytes)
 		if err != nil {
@@ -469,15 +487,15 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 }
 
 func archive(files map[string][]byte, version string) ([]byte, error) {
-	return archivePayload(files, version, "windows-amd64", archiveNames("windows-amd64"))
+	return archivePayload(files, version, targetWindowsAMD64, archiveNames(targetWindowsAMD64))
 }
 
 func archiveNames(target string) []string {
-	if target == "windows-amd64" {
-		expected := append([]string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example"}, documents()...)
+	if target == targetWindowsAMD64 {
+		expected := append([]string{readmeFile, binAdbindExe, binAdctlExe, "windows.yaml.example", "config.yaml.example"}, documents()...)
 		return append(expected, "sbom.adbind.cdx.json", "sbom.adctl.cdx.json")
 	}
-	expected := append([]string{"README.txt"}, linuxArtifacts()...)
+	expected := append([]string{readmeFile}, linuxArtifacts()...)
 	return append(expected, linuxDocuments()...)
 }
 

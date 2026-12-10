@@ -215,12 +215,18 @@ func newCollisionScope(ctx context.Context, directory string, desired *Generatio
 	return scope, nil
 }
 
+const (
+	collisionUnitOverhead   = 64
+	collisionPathOverhead   = 16
+	collisionLoadedOverhead = 128
+)
+
 func (s *collisionScope) addUnit(name string) error {
 	s.names[name] = true
-	s.budget += len(name) + 64
+	s.budget += len(name) + collisionUnitOverhead
 	for _, d := range dropInDirectories(name) {
 		if !s.dropins[d] {
-			s.budget += len(d) + 64
+			s.budget += len(d) + collisionUnitOverhead
 			s.dropins[d] = true
 		}
 	}
@@ -241,7 +247,7 @@ func (s *collisionScope) inspectInventory(ctx context.Context, view *SystemdView
 		if !canonicalAbsolute(p) {
 			return errors.New("systemd returned a noncanonical unit load path")
 		}
-		s.budget += len(p) + 16
+		s.budget += len(p) + collisionPathOverhead
 		if s.budget > MaxSnapshotBytes {
 			return ErrLimit
 		}
@@ -259,12 +265,12 @@ func (s *collisionScope) inspectInventory(ctx context.Context, view *SystemdView
 }
 
 func (s *collisionScope) inspectLoadedUnit(u SystemdUnit, seen map[string]bool, paths []string) error {
-	s.budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + 128
+	s.budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + collisionLoadedOverhead
 	if len(u.DropInPaths) > MaxInspectionEntries {
 		return ErrLimit
 	}
 	for _, d := range u.DropInPaths {
-		s.budget += len(d) + 16
+		s.budget += len(d) + collisionPathOverhead
 	}
 	if s.budget > MaxSnapshotBytes {
 		return ErrLimit

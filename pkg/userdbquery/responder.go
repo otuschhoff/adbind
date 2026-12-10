@@ -68,6 +68,15 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 // ConnectionReservation returns the fixed byte reservation for one userdb connection.
 func (r *Responder) ConnectionReservation() int64 { return netutil.UserDBConnectionBytes }
 
+const (
+	methodGetUserRecord           = "GetUserRecord"
+	methodGetGroupRecord          = "GetGroupRecord"
+	methodGetMemberships          = "GetMemberships"
+	methodGetInfo                 = "GetInfo"
+	methodGetInterfaceDescription = "GetInterfaceDescription"
+	paramInterface                = "interface"
+)
+
 // OptionsCapabilities returns Varlink methods enabled by options.
 func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	if _, err := protocol.UserDBProfileByID(profileID); err != nil {
@@ -76,7 +85,7 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	if options.Service != "" && !protocol.UserDBValidService(options.Service) {
 		return nil, errors.New("userdb capabilities require an owned provider service")
 	}
-	result := []string{"GetUserRecord", "GetGroupRecord", "GetMemberships", "GetInfo", "GetInterfaceDescription"}
+	result := []string{methodGetUserRecord, methodGetGroupRecord, methodGetMemberships, methodGetInfo, methodGetInterfaceDescription}
 	if options.Enumeration {
 		result = append(result, "EnumerateUsers", "EnumerateGroups", "EnumerateMemberships")
 	}
@@ -214,7 +223,7 @@ func (r *Responder) respondToSelection(ctx context.Context, more bool, method st
 	if all && !r.options.Enumeration {
 		return errorReply(applicationError("EnumerationNotSupported"))
 	}
-	partialMembership := method == "GetMemberships" && (selected.name == "" || selected.group == "")
+	partialMembership := method == methodGetMemberships && (selected.name == "" || selected.group == "")
 	if !more && (all || partialMembership) {
 		return errorReply(&wireError{name: "org.varlink.service.ExpectedMore"})
 	}
@@ -226,7 +235,7 @@ func isRecordMethod(qualified, method string) bool {
 		return false
 	}
 	switch method {
-	case "GetUserRecord", "GetGroupRecord", "GetMemberships":
+	case methodGetUserRecord, methodGetGroupRecord, methodGetMemberships:
 		return true
 	default:
 		return false
@@ -240,7 +249,7 @@ func unknownMethodReply(method string) ([]byte, error) {
 	if before := strings.LastIndex(method, "."); before >= 0 {
 		method = method[:before]
 	}
-	return errorReply(&wireError{"org.varlink.service.InterfaceNotFound", "interface", method})
+	return errorReply(&wireError{"org.varlink.service.InterfaceNotFound", paramInterface, method})
 }
 
 func (r *Responder) respondWithRecords(ctx context.Context, method string, selected selectors) ([]byte, error) {

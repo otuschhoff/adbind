@@ -37,12 +37,28 @@ func (hist *histogram) observe(duration time.Duration) {
 	hist.buckets[bucket].Add(1)
 }
 
+const (
+	percentileScale         = 100
+	percentileCeilBias      = 99
+	percentileP50           = 50
+	percentileP95           = 95
+	percentileP99           = 99
+	benchSampleCapacity     = 128
+	benchSeedBatchSize      = 500
+	benchTelemetryDCModulus = 128
+	benchMaxP99Latency      = 10 * time.Millisecond
+	benchDefaultDuration    = 10 * time.Second
+	benchDefaultWorkers     = 4
+	benchDefaultEntries     = 10000
+	benchMaxAllowedFDsDelta = 4
+)
+
 func (hist *histogram) percentile(percent uint64) uint64 {
 	var count uint64
 	for index := range hist.buckets {
 		count += hist.buckets[index].Load()
 	}
-	threshold := (count*percent + 99) / 100
+	threshold := (count*percent + percentileCeilBias) / percentileScale
 	var seen uint64
 	for index := range hist.buckets {
 		seen += hist.buckets[index].Load()
@@ -125,7 +141,7 @@ func measureBenchmark(
 	go func() { workers.Wait(); close(done) }()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	samples := make([]stats.ProcessSnapshot, 0, 128)
+	samples := make([]stats.ProcessSnapshot, 0, benchSampleCapacity)
 	for {
 		select {
 		case <-done:
@@ -148,8 +164,8 @@ func seedBenchmarkStore(store *persist.Store, entries int) ([]string, error) {
 	for index := range keys {
 		keys[index] = fmt.Sprintf("fixture:%06d", index)
 	}
-	for first := 0; first < len(keys); first += 500 {
-		end := min(first+500, len(keys))
+	for first := 0; first < len(keys); first += benchSeedBatchSize {
+		end := min(first+benchSeedBatchSize, len(keys))
 		if storeUpdateErr := store.Update(func(transaction *persist.Transaction) error {
 			for _, key := range keys[first:end] {
 				if writeErr := transaction.SetCBORWithExpiry(key, uint64(1), time.Time{}); writeErr != nil {
@@ -207,7 +223,7 @@ func (c *benchmarkCounters) runWorker(
 			c.latencies.observe(time.Since(began))
 		}
 		if index%1000 == 0 {
-			c.metrics.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%128), "connect", time.Millisecond, nil)
+			c.metrics.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%benchTelemetryDCModulus), "connect", time.Millisecond, nil)
 		}
 	}
 }
@@ -262,8 +278,8 @@ func (c *benchmarkCounters) writeSummary(ctx context.Context, encoder *json.Enco
 	if err != nil {
 		return fmt.Errorf("count benchmark fixture records: %w", err)
 	}
-	p50, p95, p99 := c.latencies.percentile(50), c.latencies.percentile(95), c.latencies.percentile(99)
-	successful := c.failures.Load() == 0 && count == state.entries && p99 > 0 && p99 <= uint64(10*time.Millisecond) && final.FDs <= state.before.FDs+4 && final.Goroutines <= state.before.Goroutines+4
+	p50, p95, p99 := c.latencies.percentile(percentileP50), c.latencies.percentile(percentileP95), c.latencies.percentile(percentileP99)
+	successful := c.failures.Load() == 0 && count == state.entries && p99 > 0 && p99 <= uint64(benchMaxP99Latency) && final.FDs <= state.before.FDs+benchMaxAllowedFDsDelta && final.Goroutines <= state.before.Goroutines+benchMaxAllowedFDsDelta
 	summary := map[string]any{"kind": "summary", "elapsed_ns": time.Since(state.started).Nanoseconds(), "requests": c.requests.Load(), "measured_requests": c.measured.Load(), "errors": c.failures.Load(), "p50_upper_ns": p50, "p95_upper_ns": p95, "p99_upper_ns": p99, "process_before": state.before, "process_after": final, "alloc_bytes": current.TotalAlloc - state.initial.TotalAlloc, "alloc_objects": current.Mallocs - state.initial.Mallocs, "cache_entries": count, "queue_depth": 0, "samples_retained": state.samples, "component_checks_pass": successful, "full_daemon_soak": false}
 	if err := encoder.Encode(summary); err != nil {
 		return fmt.Errorf("write benchmark summary: %w", err)
@@ -293,10 +309,10 @@ func benchmarkMain() int {
 		}
 		return 0
 	}
-	duration := flag.Duration("duration", 10*time.Second, "Measured component run duration")
+	duration := flag.Duration("duration", benchDefaultDuration, "Measured component run duration")
 	warmup := flag.Duration("warmup", time.Second, "Excluded latency warmup")
-	workers := flag.Int("workers", 4, "Bounded concurrency (1-64)")
-	entries := flag.Int("entries", 10000, "Fixed synthetic records (1-100000)")
+	workers := flag.Int("workers", benchDefaultWorkers, "Bounded concurrency (1-64)")
+	entries := flag.Int("entries", benchDefaultEntries, "Fixed synthetic records (1-100000)")
 	flag.Parse()
 	if err := run(ctx, logger, settings{Duration: *duration, Warmup: *warmup, Workers: *workers, Entries: *entries}, json.NewEncoder(os.Stdout)); err != nil {
 		fmt.Fprintln(os.Stderr, err)

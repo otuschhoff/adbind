@@ -150,33 +150,44 @@ func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
 // ExtractSID parses binary objectSid data into string format.
 // Converts raw SID bytes to S-1-X-Y-Z... format per Windows SID spec.
 func ExtractSID(sidBytes string) string {
+	const (
+		sidHeaderBytes     = 8
+		sidMaxSubAuths     = 15
+		sidSubAuthBytes    = 4
+		sidAuthBytes       = 6
+		sidAuthOffset      = 2
+		sidBitsPerByte     = 8
+		sidDecimalBase     = 10
+		sidMaxAuthDigits   = 15
+		sidMaxSubAuthChars = 1 + 10
+	)
 	if sidBytes == "" {
 		return ""
 	}
 	data := []byte(sidBytes)
-	if len(data) < 8 {
+	if len(data) < sidHeaderBytes {
 		return ""
 	}
 
 	revision := data[0]
 	subCount := int(data[1])
-	if revision != 1 || subCount > 15 || len(data) != 8+(subCount*4) {
+	if revision != 1 || subCount > sidMaxSubAuths || len(data) != sidHeaderBytes+(subCount*sidSubAuthBytes) {
 		return ""
 	}
 
 	identifierAuthority := uint64(0)
-	for i := range 6 {
-		identifierAuthority = (identifierAuthority << 8) | uint64(data[2+i])
+	for i := range sidAuthBytes {
+		identifierAuthority = (identifierAuthority << sidBitsPerByte) | uint64(data[sidAuthOffset+i])
 	}
 
 	// Prefix, 48-bit authority, and up to 15 hyphen-prefixed uint32 values.
-	var scratch [len("S-1-") + 15 + 15*(1+10)]byte
+	var scratch [len("S-1-") + sidMaxAuthDigits + sidMaxSubAuths*sidMaxSubAuthChars]byte
 	text := append(scratch[:0], "S-1-"...)
-	text = strconv.AppendUint(text, identifierAuthority, 10)
+	text = strconv.AppendUint(text, identifierAuthority, sidDecimalBase)
 	for i := range subCount {
-		offset := 8 + i*4
-		subAuth := binary.LittleEndian.Uint32(data[offset : offset+4])
-		text = strconv.AppendUint(append(text, '-'), uint64(subAuth), 10)
+		offset := sidHeaderBytes + i*sidSubAuthBytes
+		subAuth := binary.LittleEndian.Uint32(data[offset : offset+sidSubAuthBytes])
+		text = strconv.AppendUint(append(text, '-'), uint64(subAuth), sidDecimalBase)
 	}
 
 	return string(text)
@@ -185,7 +196,8 @@ func ExtractSID(sidBytes string) string {
 // FormatGUID converts binary GUID data to string format.
 // Formats GUID as XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX using little-endian for first three components.
 func FormatGUID(guidBytes []byte) string {
-	if len(guidBytes) != 16 {
+	const guidBinaryLen = 16
+	if len(guidBytes) != guidBinaryLen {
 		return ""
 	}
 	data1 := binary.LittleEndian.Uint32(guidBytes[0:4])

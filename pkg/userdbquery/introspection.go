@@ -11,7 +11,7 @@ import (
 
 func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
 	method := strings.TrimPrefix(request.Method, protocol.UserDBCoreInterface+".")
-	if method != "GetInfo" && method != "GetInterfaceDescription" {
+	if method != methodGetInfo && method != methodGetInterfaceDescription {
 		return errorReply(&wireError{protocol.UserDBCoreInterface + ".MethodNotFound", "method", request.Method})
 	}
 	keys := make([]string, 0, len(request.Parameters))
@@ -20,12 +20,12 @@ func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		if method != "GetInterfaceDescription" || key != "interface" {
+		if method != methodGetInterfaceDescription || key != paramInterface {
 			return errorReply(invalidParameter(key))
 		}
 	}
 	var parameters any
-	if method == "GetInfo" {
+	if method == methodGetInfo {
 		parameters = struct {
 			Vendor     string   `json:"vendor"`
 			Product    string   `json:"product"`
@@ -38,9 +38,9 @@ func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
 		}
 	} else {
 		var name string
-		raw, ok := request.Parameters["interface"]
+		raw, ok := request.Parameters[paramInterface]
 		if !ok || json.Unmarshal(raw, &name) != nil || name == "" || !protocol.UserDBValidText(name) {
-			return errorReply(invalidParameter("interface"))
+			return errorReply(invalidParameter(paramInterface))
 		}
 		var description string
 		switch name {
@@ -49,7 +49,7 @@ func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
 		case protocol.UserDBCoreInterface:
 			description = protocol.UserDBCoreInterfaceDescription
 		default:
-			return errorReply(&wireError{protocol.UserDBCoreInterface + ".InterfaceNotFound", "interface", name})
+			return errorReply(&wireError{protocol.UserDBCoreInterface + ".InterfaceNotFound", paramInterface, name})
 		}
 		parameters = struct {
 			Description string `json:"description"`

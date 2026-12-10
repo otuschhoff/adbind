@@ -130,7 +130,7 @@ func evidencePercentile(buckets [6]uint64, count, percent uint64) *uint64 {
 	if count == 0 {
 		return nil
 	}
-	threshold := count/100*percent + (count%100*percent+99)/100
+	threshold := count/percentileScale*percent + (count%percentileScale*percent+percentileCeilBias)/percentileScale
 	var seen uint64
 	for index, upper := range []uint64{1e6, 1e7, 1e8, 1e9, 5e9} {
 		seen += buckets[index]
@@ -142,6 +142,11 @@ func evidencePercentile(buckets [6]uint64, count, percent uint64) *uint64 {
 }
 
 func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits) (evidenceReport, error) {
+	const (
+		evidenceScanInitBuf = 64 << 10
+		evidenceCRLFSlack   = 2
+		minEvidenceSamples  = 2
+	)
 	report := evidenceReport{
 		Schema: "adbind-daemon-analysis-v1", Kind: "offline_evidence_analysis",
 		Platform: limits.Platform, Limits: limits, Services: make(map[string]serviceEvidence),
@@ -156,7 +161,7 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 	}
 	hash := sha256.New()
 	scanner := bufio.NewScanner(io.TeeReader(input, hash))
-	scanner.Buffer(make([]byte, 64<<10), maxEvidenceLineBytes+2) // Allow a CRLF delimiter at the line limit.
+	scanner.Buffer(make([]byte, evidenceScanInitBuf), maxEvidenceLineBytes+evidenceCRLFSlack) // Allow a CRLF delimiter at the line limit.
 	var samples evidenceSeries
 	findings := make(map[string]bool)
 	if err := ctx.Err(); err != nil {
@@ -183,7 +188,7 @@ func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits
 	if err := ctx.Err(); err != nil {
 		return report, fmt.Errorf("finish reading daemon evidence: %w", err)
 	}
-	if report.Samples < 2 {
+	if report.Samples < minEvidenceSamples {
 		return report, errors.New("at least two daemon samples are required")
 	}
 	report.EvidenceSHA256 = hex.EncodeToString(hash.Sum(nil))
@@ -265,9 +270,10 @@ func finishEvidence(report evidenceReport, first, last evidenceSample, findings 
 	beforeAdmission, afterAdmission := first.Observation.Admission, last.Observation.Admission
 	report.RejectedConnections = afterAdmission.RejectedConnections - beforeAdmission.RejectedConnections
 	report.RejectedWork = afterAdmission.RejectedWork - beforeAdmission.RejectedWork
+	const nanosPerSecond = 1e9
 	report.CPU = ((last.Observation.Process.UserCPUSeconds - first.Observation.Process.UserCPUSeconds) +
 		(last.Observation.Process.SystemCPUSeconds - first.Observation.Process.SystemCPUSeconds)) /
-		(float64(report.ElapsedNS) / 1e9)
+		(float64(report.ElapsedNS) / nanosPerSecond)
 	if !finiteNonnegative(report.CPU) {
 		return report, errors.New("invalid CPU accounting interval")
 	}
@@ -325,9 +331,9 @@ func recordServiceEvidence(report *evidenceReport, first, last evidenceSample, f
 		result := serviceEvidence{
 			Requests: count, Errors: end.Errors - start.Errors,
 			Timeouts: end.Timeouts - start.Timeouts, Canceled: end.Canceled - start.Canceled,
-			P50UpperNS: evidencePercentile(buckets, count, 50),
-			P95UpperNS: evidencePercentile(buckets, count, 95),
-			P99UpperNS: evidencePercentile(buckets, count, 99),
+			P50UpperNS: evidencePercentile(buckets, count, percentileP50),
+			P95UpperNS: evidencePercentile(buckets, count, percentileP95),
+			P99UpperNS: evidencePercentile(buckets, count, percentileP99),
 		}
 		report.Services[service] = result
 		if count < policy.MinRequests {

@@ -14,7 +14,7 @@ import (
 )
 
 func linuxArtifacts() []string {
-	return []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+	return []string{binAdbind, binAdctl, "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 }
 
 func linuxDocuments() []string {
@@ -67,7 +67,7 @@ func safeLinuxExample(appLogger *logging.Logger, body []byte) error {
 
 // ValidateTarget accepts the supported Windows and Linux release target names.
 func ValidateTarget(target string) error {
-	if target != "windows-amd64" && target != "linux-amd64" && target != "linux-arm64" {
+	if target != targetWindowsAMD64 && target != targetLinuxAMD64 && target != targetLinuxARM64 {
 		return errors.New("package target must be windows-amd64, linux-amd64 or linux-arm64")
 	}
 	return nil
@@ -80,7 +80,7 @@ func verifyLinuxExecutable(body []byte, name, version, target string) error {
 	}
 	// NewFile parses the in-memory reader; unlike elf.Open, it owns no file.
 	machine := elf.EM_X86_64
-	if target == "linux-arm64" {
+	if target == targetLinuxARM64 {
 		machine = elf.EM_AARCH64
 	}
 	if image.Class != elf.ELFCLASS64 || image.Machine != machine {
@@ -121,11 +121,11 @@ func verifyELFLinkedVersion(image *elf.File, version string) error {
 			break
 		}
 		offset := symbol.Value - section.Addr
-		if offset > uint64(len(data)) || uint64(len(data))-offset < 16 {
+		if offset > uint64(len(data)) || uint64(len(data))-offset < stringHeaderSize {
 			break
 		}
 		address := image.ByteOrder.Uint64(data[offset:])
-		length := image.ByteOrder.Uint64(data[offset+8:])
+		length := image.ByteOrder.Uint64(data[offset+stringLenOffset:])
 		if length != uint64(len(version)) {
 			break
 		}
@@ -154,7 +154,7 @@ func verifyELFVersionString(sections []*elf.Section, address uint64, version str
 }
 
 func linuxOperatorFiles(appLogger *logging.Logger, source *os.Root) (map[string][]byte, error) {
-	files := map[string][]byte{"README.txt": []byte(linuxPackageReadme)}
+	files := map[string][]byte{readmeFile: []byte(linuxPackageReadme)}
 	for _, name := range linuxDocuments() {
 		body, err := read(source, name, maxOperatorBytes)
 		if err != nil {
@@ -193,7 +193,7 @@ func CollectLinux(appLogger *logging.Logger, sourceDir, artifactDir, version, ta
 	if err := ValidateVersion(version); err != nil {
 		return nil, err
 	}
-	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
+	if err := ValidateTarget(target); err != nil || target == targetWindowsAMD64 {
 		return nil, errors.New("collection requires linux-amd64 or linux-arm64")
 	}
 	files, err := collectArtifacts(artifactDir, linuxArtifacts(), version, "", func(body []byte, name, version string) error {

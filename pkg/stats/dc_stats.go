@@ -51,12 +51,21 @@ const (
 	unknownLatencyMS     = 2500.0
 	tcpFailurePenaltyMS  = 12000.0
 	errorPenaltyMS       = 2500.0
+	maxDCHostnameLen     = 253
+
+	dcCatTCP      = "tcp"
+	dcCatKRB      = "krb"
+	dcCatDNS      = "dns"
+	dcCatLDAP     = "ldap"
+	dcCatOther    = "other"
+	dcMethodKRB   = "kerberos"
+	latencyOverfl = 5
 )
 
 func normalizeDC(dc string) string {
 	dc = strings.TrimSpace(dc)
-	if len(dc) > 253 {
-		return "other"
+	if len(dc) > maxDCHostnameLen {
+		return dcCatOther
 	}
 	dc = strings.ToLower(dc)
 	if dc == "" {
@@ -80,23 +89,23 @@ func (c *Collector) recordDCOperation(dc, category, op, _ string, dur time.Durat
 	var method string
 	normalizedDC := normalizeDC(dc)
 	switch category {
-	case "tcp":
+	case dcCatTCP:
 		op, method = "connect", "network"
-	case "krb":
+	case dcCatKRB:
 		if op != "as" && op != "tgs" {
-			op = "other"
+			op = dcCatOther
 		}
-		method = "kerberos"
-	case "dns":
-		op, method = "discovery", "dns"
-	case "ldap":
-		op, method = "search", "ldap"
+		method = dcMethodKRB
+	case dcCatDNS:
+		op, method = "discovery", dcCatDNS
+	case dcCatLDAP:
+		op, method = "search", dcCatLDAP
 	default:
-		category, op, method = "other", "other", "other"
+		category, op, method = dcCatOther, dcCatOther, dcCatOther
 	}
 	key := dcOpKey{
 		DC:       normalizedDC,
-		Category: normalizeLabel(category, "other"),
+		Category: normalizeLabel(category, dcCatOther),
 		Op:       normalizeLabel(op, "unspecified"),
 		Method:   normalizeLabel(method, "n/a"),
 	}
@@ -117,7 +126,7 @@ func (c *Collector) recordDCOperation(dc, category, op, _ string, dur time.Durat
 	if dur > 0 {
 		agg.TotalNS += uint64(dur)
 	}
-	bucket := 5
+	bucket := latencyOverfl
 	for index, limit := range []time.Duration{time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Second, 5 * time.Second} {
 		if dur <= limit {
 			bucket = index
@@ -163,11 +172,11 @@ func (observations *dcObservations) updateRatingLocked(dc, category string, dur 
 	if dur > 0 {
 		latencyMS := float64(dur) / float64(time.Millisecond)
 		switch category {
-		case "tcp":
+		case dcCatTCP:
 			updateEMA(&rating.TCPAvgMS, latencyMS, dcRatingLatencyAlpha)
-		case "krb":
+		case dcCatKRB:
 			updateEMA(&rating.KRBAvgMS, latencyMS, dcRatingLatencyAlpha)
-		case "ldap":
+		case dcCatLDAP:
 			updateEMA(&rating.LDAPAvgMS, latencyMS, dcRatingLatencyAlpha)
 		}
 	}
@@ -175,7 +184,7 @@ func (observations *dcObservations) updateRatingLocked(dc, category string, dur 
 	tcpFailureSample := 0.0
 	generalErrorSample := 0.0
 	if err != nil {
-		if category == "tcp" {
+		if category == dcCatTCP {
 			tcpFailureSample = 1.0
 		} else {
 			generalErrorSample = 1.0
@@ -220,19 +229,19 @@ func (c *Collector) DCRatingScore(dc string) (float64, bool) {
 // ObserveDCTCPHandshake records a connection attempt and updates the
 // controller's rating. All attempts share the same connect bucket regardless of op.
 func (c *Collector) ObserveDCTCPHandshake(dc, op string, dur time.Duration, err error) {
-	c.recordDCOperation(dc, "tcp", op, "network", dur, err)
+	c.recordDCOperation(dc, dcCatTCP, op, "network", dur, err)
 }
 
 // ObserveDCKRBAS records an authentication-service exchange under dc;
 // kdcAddr is not retained or used as a metric label.
 func (c *Collector) ObserveDCKRBAS(dc, _ string, dur time.Duration, err error) {
-	c.recordDCOperation(dc, "krb", "as", "kerberos", dur, err)
+	c.recordDCOperation(dc, dcCatKRB, "as", dcMethodKRB, dur, err)
 }
 
 // ObserveDCKRBTGS records a ticket-granting exchange under dc without labeling
 // the observation by service principal.
 func (c *Collector) ObserveDCKRBTGS(dc, _ string, dur time.Duration, err error) {
-	c.recordDCOperation(dc, "krb", "tgs", "kerberos", dur, err)
+	c.recordDCOperation(dc, dcCatKRB, "tgs", dcMethodKRB, dur, err)
 }
 
 // DCOperationSnapshot holds cumulative counts and timings for one controller,

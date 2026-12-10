@@ -25,7 +25,7 @@ func (s *credentialReadSession) Current() bool {
 // Search executes a query before the credential authority's absolute deadline.
 func (s *credentialReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	if !s.Current() {
-		return nil, denied(52, "cached credential authority expired or invalidated")
+		return nil, denied(ldapResultUnavail, "cached credential authority expired or invalidated")
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.authority.match.absolute)
 	defer cancel()
@@ -38,7 +38,7 @@ func (s *credentialReadSession) Search(ctx context.Context, request *ldap.Search
 
 func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorization, pinned *readLease, work *netutil.Work) (*readResult, error) {
 	if !b.credentialStillValid(user) {
-		return nil, denied(52, "cached credential authority expired or invalidated")
+		return nil, denied(ldapResultUnavail, "cached credential authority expired or invalidated")
 	}
 	if user == nil || !user.cached || pinned != nil {
 		return b.read(ctx, q, user, pinned)
@@ -47,7 +47,7 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 	auth := b.auth
 	if b.closed {
 		b.authMu.Unlock()
-		return nil, denied(52, "cached authentication backend is closed")
+		return nil, denied(ldapResultUnavail, "cached authentication backend is closed")
 	}
 	b.credentialReads.Add(1)
 	b.authMu.Unlock()
@@ -58,7 +58,7 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 		}
 	}()
 	if auth == nil || auth.credentials != user.credential.store {
-		return nil, denied(52, "cached authentication policy changed")
+		return nil, denied(ldapResultUnavail, "cached authentication policy changed")
 	}
 	reservation, err := b.reserveCredentialRead(user, auth, work)
 	if err != nil {
@@ -107,19 +107,19 @@ func (b *Backend) reserveCredentialRead(user *authorization, auth *authenticator
 	}
 	release, admitted := auth.admit(user.caller)
 	if !admitted {
-		return credentialReadReservation{}, denied(51, "authentication upgrade admission limit exceeded")
+		return credentialReadReservation{}, denied(ldapResultBusy, "authentication upgrade admission limit exceeded")
 	}
 	accountRelease, admitted := auth.account(user.identity)
 	if !admitted {
 		release()
-		return credentialReadReservation{}, denied(51, "authentication upgrade account limit exceeded")
+		return credentialReadReservation{}, denied(ldapResultBusy, "authentication upgrade account limit exceeded")
 	}
 	finish := func() { accountRelease(); release() }
 	limit := auth.policy.MaxDCs
 	if auth.policy.Mode == authModeSingleDC {
 		limit = 1
 	}
-	credit := int64(limit*(MaxFrame+65536) + 65536)
+	credit := int64(limit*(MaxFrame+maxBindPasswordLen) + maxBindPasswordLen)
 	if err := acquireCredentialReadCredit(work, credit); err != nil {
 		finish()
 		return credentialReadReservation{}, err
@@ -132,11 +132,11 @@ func acquireCredentialReadCredit(work *netutil.Work, credit int64) error {
 		return nil
 	}
 	if !work.Acquire(userSessionCredit) {
-		return denied(51, "authentication upgrade session limit exceeded")
+		return denied(ldapResultBusy, "authentication upgrade session limit exceeded")
 	}
 	if !work.Acquire(credit) {
 		work.Release(userSessionCredit)
-		return denied(51, "authentication upgrade worker or byte limit exceeded")
+		return denied(ldapResultBusy, "authentication upgrade worker or byte limit exceeded")
 	}
 	return nil
 }
@@ -155,7 +155,7 @@ func (b *Backend) raceCredentialRead(ctx context.Context, user *authorization, a
 	}
 	if err != nil && !usable || ctx.Err() != nil {
 		reservation.release(work)
-		return bindDecision{}, denied(52, "protected authentication upgrade unavailable")
+		return bindDecision{}, denied(ldapResultUnavail, "protected authentication upgrade unavailable")
 	}
 	secret, ok := auth.credentials.copyPassword(user.credential.match.token, b.credentialGeneration())
 	if !ok {

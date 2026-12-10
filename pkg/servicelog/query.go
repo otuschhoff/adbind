@@ -75,8 +75,14 @@ func ValidateOptions(opts Options, now time.Time) error {
 	return err
 }
 
+const (
+	maxComponentFilterLen = 128
+	maxGrepPatternBytes   = 4096
+	maxPriorityRangeParts = 2
+)
+
 func compile(opts Options, now time.Time) (filter, error) {
-	f := filter{opts: opts, high: 7}
+	f := filter{opts: opts, high: int(logging.SevDebug)}
 	if opts.Lines < 0 || opts.Lines > MaxTailBytes {
 		return f, fmt.Errorf("%w: invalid line count", ErrLimit)
 	}
@@ -90,13 +96,13 @@ func compile(opts Options, now time.Time) (filter, error) {
 	if !f.since.IsZero() && !f.until.IsZero() && f.until.Before(f.since) {
 		return f, errors.New("until precedes since")
 	}
-	if len(opts.Component) > 128 || !utf8.ValidString(opts.Component) {
+	if len(opts.Component) > maxComponentFilterLen || !utf8.ValidString(opts.Component) {
 		return f, errors.New("invalid component filter")
 	}
 	if priorityErr := f.setPriorityRange(opts.Priority); priorityErr != nil {
 		return f, priorityErr
 	}
-	if len(opts.Grep) > 4096 {
+	if len(opts.Grep) > maxGrepPatternBytes {
 		return f, errors.New("regular expression exceeds 4096 bytes")
 	}
 	if opts.Grep != "" {
@@ -113,7 +119,7 @@ func (f *filter) setPriorityRange(value string) error {
 		return nil
 	}
 	parts := strings.Split(value, "..")
-	if len(parts) > 2 {
+	if len(parts) > maxPriorityRangeParts {
 		return errors.New("invalid priority range")
 	}
 	high, err := priority(parts[len(parts)-1])
@@ -150,15 +156,27 @@ func parseTime(value string, now time.Time) (time.Time, error) {
 }
 
 func priority(value string) (int, error) {
+	const syslogPriorityNotice = 5
 	names := map[string]int{
-		"emerg": 0, "panic": 0, "alert": 1, "crit": 2, "critical": 2,
-		"err": 3, "error": 3, "warning": 4, "warn": 4, "notice": 5, "info": 6, "informational": 6, "debug": 7,
+		"emerg":         int(logging.SevEmerg),
+		"panic":         int(logging.SevEmerg),
+		"alert":         int(logging.SevAlert),
+		"crit":          int(logging.SevCrit),
+		"critical":      int(logging.SevCrit),
+		"err":           int(logging.SevError),
+		"error":         int(logging.SevError),
+		"warning":       int(logging.SevWarn),
+		"warn":          int(logging.SevWarn),
+		"notice":        syslogPriorityNotice,
+		"info":          int(logging.SevInfo),
+		"informational": int(logging.SevInfo),
+		"debug":         int(logging.SevDebug),
 	}
 	if p, ok := names[strings.ToLower(value)]; ok {
 		return p, nil
 	}
 	if len(value) == 1 {
-		if p, err := strconv.Atoi(value); err == nil && p >= 0 && p <= 7 {
+		if p, err := strconv.Atoi(value); err == nil && p >= int(logging.SevEmerg) && p <= int(logging.SevDebug) {
 			return p, nil
 		}
 	}

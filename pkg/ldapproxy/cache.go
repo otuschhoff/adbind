@@ -98,7 +98,7 @@ func cacheAuthority(user *authorization, generation string) (string, string, err
 	}
 	if user.credential != nil {
 		if !user.credential.valid() {
-			return "", "", denied(52, "cached credential authority expired or invalidated")
+			return "", "", denied(ldapResultUnavail, "cached credential authority expired or invalidated")
 		}
 		match := user.credential.match
 		return fmt.Sprintf("credential:%s:%x:%d", user.identity, match.token.key, match.token.id), match.pool, nil
@@ -110,7 +110,7 @@ func cacheAuthority(user *authorization, generation string) (string, string, err
 		}
 	}
 	if !authorized {
-		return "", "", denied(52, "no current authenticated cache context")
+		return "", "", denied(ldapResultUnavail, "no current authenticated cache context")
 	}
 	return fmt.Sprintf("user:%s:%p", user.identity, user), generation, nil
 }
@@ -129,14 +129,14 @@ func objectPredicate(q Query) ([]string, func(*ldap.Entry) (bool, bool)) {
 	if err != nil || len(rest) != 0 {
 		return nil, nil
 	}
-	if filter.tag == 0x87 && strings.EqualFold(string(filter.data), "objectClass") {
+	if filter.tag == berTagFilterPresent && strings.EqualFold(string(filter.data), "objectClass") {
 		return nil, func(*ldap.Entry) (bool, bool) { return true, true }
 	}
-	if filter.tag != 0xa3 {
+	if filter.tag != berTagFilterEq {
 		return nil, nil
 	}
-	name, rest, err := expected(filter.data, 4)
-	value, rest, other := expected(rest, 4)
+	name, rest, err := expected(filter.data, berTagOctetString)
+	value, rest, other := expected(rest, berTagOctetString)
 	attribute := strings.ToLower(string(name))
 	if err != nil || other != nil || len(rest) != 0 || attribute != "member" && attribute != "memberof" && attribute != attrKeyDistinguishedName {
 		return nil, nil
@@ -245,11 +245,12 @@ func (b *Backend) fillCacheMiss(worker context.Context, q Query, user *authoriza
 	}
 	if options.work != nil {
 		if !options.work.Acquire(searchCredit) {
-			return nil, denied(51, "directory lookup admission limit exceeded")
+			return nil, denied(ldapResultBusy, "directory lookup admission limit exceeded")
 		}
 		defer options.work.Release(searchCredit)
 	}
-	worker, cancel := context.WithTimeout(worker, min(5*time.Second, time.Duration(q.Time)*time.Second))
+	const maxCacheFillTimeout = 5 * time.Second
+	worker, cancel := context.WithTimeout(worker, min(maxCacheFillTimeout, time.Duration(q.Time)*time.Second))
 	defer cancel()
 	started := b.cacheNow()
 	read, readErr := b.authorizedRead(worker, q, user, nil, options.work)
@@ -270,11 +271,11 @@ func (b *Backend) fillCacheMiss(worker context.Context, q Query, user *authoriza
 	if len(read.result.Entries) == 0 {
 		ttl = options.negativeTTL
 		predicates, match := objectPredicate(q)
-		if match != nil && len(predicates) == 0 && len(q.Filter) > 0 && q.Filter[0] == 0x87 {
+		if match != nil && len(predicates) == 0 && len(q.Filter) > 0 && q.Filter[0] == berTagFilterPresent {
 			snapshot.MissingDN = q.BaseDN
 		}
 	}
-	if _, encodeErr := searchResult(0x7fffffff, read.result, nil); encodeErr != nil {
+	if _, encodeErr := searchResult(maxLDAPInt32, read.result, nil); encodeErr != nil {
 		snapshot.Revision = miss.revision
 		return snapshot, nil
 	}
@@ -289,7 +290,7 @@ func (b *Backend) storeCacheMiss(worker context.Context, user *authorization, op
 	if scopeErr != nil || current != miss.scope || currentGeneration != miss.generation {
 		b.logger.Warnf("[LDAP-PROXY] Directory lookup invalidated: pool_changed=%t directory_revision=%d->%d policy_generation=%d authority_invalid=%t",
 			currentGeneration != miss.generation, miss.directoryRevision, currentDirectoryRevision, options.generation, scopeErr != nil)
-		return nil, denied(52, "directory cache generation changed during lookup")
+		return nil, denied(ldapResultUnavail, "directory cache generation changed during lookup")
 	}
 	inserted, currentRevision, putErr := b.cache.Put(miss.key, miss.scope, snapshot, ttl-b.cacheNow().Sub(snapshot.ObservedAt), miss.revision)
 	if putErr != nil {
@@ -308,7 +309,7 @@ func (b *Backend) checkedCachedResult(ctx context.Context, scope [32]byte, optio
 	}
 	current, _, _, err := b.cacheScope(options, user)
 	if err != nil || current != scope || b.cache.Revision() != snapshot.Revision {
-		return nil, denied(52, "directory cache context changed")
+		return nil, denied(ldapResultUnavail, "directory cache context changed")
 	}
 	return cachedResult(b.logger, snapshot)
 }

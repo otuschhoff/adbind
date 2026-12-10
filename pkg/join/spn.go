@@ -180,7 +180,7 @@ func applySPNTransaction(
 	if err != nil {
 		return false, false, err
 	}
-	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
+	encoded, err := netutil.ReadPrivateFile(candidate, maxJoinArtifactBytes)
 	if err != nil {
 		return false, false, fmt.Errorf("read candidate keytab for SPN update: %w", err)
 	}
@@ -206,7 +206,7 @@ func applySPNTransaction(
 	if saveErr := tx.save("spn_confirmed"); saveErr != nil {
 		return false, false, saveErr
 	}
-	if pubErr := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0o600); pubErr != nil {
+	if pubErr := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", modePrivateFile); pubErr != nil {
 		return false, false, pubErr
 	}
 	if commitErr := tx.commit(ctx); commitErr != nil {

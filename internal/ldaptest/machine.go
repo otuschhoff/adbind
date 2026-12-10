@@ -50,6 +50,25 @@ func StartMachine(appLogger *logging.Logger, t testing.TB, kt *keytab.Keytab, ha
 	return StartMachineHost(appLogger, t, kt, "127.0.0.1", handler)
 }
 
+const (
+	aes256EtypeID           = 18
+	aes256KeySize           = 32
+	kdcWorkerCount          = 2
+	maxUDPPacketSize        = 65535
+	kdcTCPDeadline          = 5 * time.Second
+	saslBindFieldCount      = 2
+	saslStepSelection       = 2
+	saslOfferFlags          = 5
+	saslOfferEC             = 12
+	saslInitialSeqNum       = 23
+	saslBindInProgress      = 14
+	saslSealedSSF           = 4
+	gssChecksumMinLen       = 24
+	berTagServerSASLCreds   = 7
+	sealedChunkSize         = 64 << 10
+	sealedRecordHeaderBytes = 4
+)
+
 // StartMachineHost starts loopback KDC and LDAP fixtures and registers test
 // cleanup. Host selects the LDAP URL and certificate name, not the bind address.
 // The keytab must contain the MACHINE$ key for EXAMPLE.TEST (KVNO 1, enctype 18);
@@ -58,8 +77,8 @@ func StartMachine(appLogger *logging.Logger, t testing.TB, kt *keytab.Keytab, ha
 // called concurrently for different connections.
 func StartMachineHost(appLogger *logging.Logger, t testing.TB, kt *keytab.Keytab, host string, handler func(*ber.Packet, string) []byte) *Machine {
 	t.Helper()
-	m := &Machine{serviceKey: types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)}}
-	clientKey, _, err := kt.GetEncryptionKey(types.PrincipalName{NameType: 1, NameString: []string{"MACHINE$"}}, "EXAMPLE.TEST", 1, 18)
+	m := &Machine{serviceKey: types.EncryptionKey{KeyType: aes256EtypeID, KeyValue: bytes.Repeat([]byte{19}, aes256KeySize)}}
+	clientKey, _, err := kt.GetEncryptionKey(types.PrincipalName{NameType: 1, NameString: []string{"MACHINE$"}}, "EXAMPLE.TEST", 1, aes256EtypeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +110,7 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey, observe
 		t.Fatal("paired KDC fixture reservation returned a nil socket")
 	}
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(kdcWorkerCount)
 	go func() {
 		defer wg.Done()
 		serveMachineKDCUDP(t, packet, reply)
@@ -124,7 +143,7 @@ func acceptMachineKDCTCP(t testing.TB, listener net.Listener, wg *sync.WaitGroup
 }
 
 func serveMachineKDCUDP(t testing.TB, packet *net.UDPConn, reply func([]byte) ([]byte, error)) {
-	body := make([]byte, 65535)
+	body := make([]byte, maxUDPPacketSize)
 	for {
 		n, remote, err := packet.ReadFromUDP(body)
 		if err != nil {
@@ -150,11 +169,11 @@ func serveMachineKDCTCP(t testing.TB, conn net.Conn, reply func([]byte) ([]byte,
 			t.Error(err)
 		}
 	}()
-	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := conn.SetDeadline(time.Now().Add(kdcTCPDeadline)); err != nil {
 		t.Error(err)
 		return
 	}
-	var header [4]byte
+	var header [sealedRecordHeaderBytes]byte
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
 		return
 	}
@@ -209,7 +228,7 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 	var token []byte
 	if s.step != 1 {
 		fields := request.Children[1].Children[2].Children
-		if len(fields) != 2 {
+		if len(fields) != saslBindFieldCount {
 			return nil, false, errors.New("synthetic SASL token is missing")
 		}
 		token = fields[1].Data.Bytes()
@@ -219,23 +238,23 @@ func (s *machineNegotiation) reply(m *Machine, request *ber.Packet) ([]byte, boo
 		reply, err := s.replyToAPRequest(m, request, token)
 		return reply, false, err
 	case 1:
-		offer := krbgss.WrapToken{Flags: 5, EC: 12, SndSeqNum: 23, Payload: []byte{7, 16, 0, 0}}
+		offer := krbgss.WrapToken{Flags: saslOfferFlags, EC: saslOfferEC, SndSeqNum: saslInitialSeqNum, Payload: []byte{7, 16, 0, 0}}
 		if err := offer.SetCheckSum(s.key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
 			return nil, false, fmt.Errorf("checksum synthetic SASL offer: %w", err)
 		}
 		body, err := offer.Marshal()
 		s.step++
-		return saslMachineResult(request, 14, body), false, err
-	case 2:
+		return saslMachineResult(request, saslBindInProgress, body), false, err
+	case saslStepSelection:
 		var selection krbgss.WrapToken
 		if err := selection.Unmarshal(token, false); err != nil {
 			return nil, false, fmt.Errorf("decode synthetic SASL selection: %w", err)
 		}
 		ok, err := selection.Verify(s.key, keyusage.GSSAPI_INITIATOR_SEAL)
-		if err != nil || !ok || len(selection.Payload) != 4 {
+		if err != nil || !ok || len(selection.Payload) != sealedRecordHeaderBytes {
 			return nil, false, fmt.Errorf("synthetic SASL selection failed: %w", err)
 		}
-		sealed := selection.Payload[0] == 4
+		sealed := selection.Payload[0] == saslSealedSSF
 		s.step++
 		return Result(request, ldap.ApplicationBindResponse, 0), sealed, nil
 	}
@@ -255,15 +274,15 @@ func (s *machineNegotiation) replyToAPRequest(m *Machine, request *ber.Packet, t
 		return nil, fmt.Errorf("decrypt synthetic authenticator: %w", err)
 	}
 	s.auth = ap.APReq.Authenticator
-	confidential := len(s.auth.Cksum.Checksum) >= 24 &&
-		binary.LittleEndian.Uint32(s.auth.Cksum.Checksum[20:24])&uint32(krbgss.ContextFlagConf) != 0
+	confidential := len(s.auth.Cksum.Checksum) >= gssChecksumMinLen &&
+		binary.LittleEndian.Uint32(s.auth.Cksum.Checksum[20:gssChecksumMinLen])&uint32(krbgss.ContextFlagConf) != 0
 	if confidential {
 		m.SealMachines.Add(1)
 	} else {
 		m.TLSMachines.Add(1)
 	}
-	subkey := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{37}, 32)}
-	aprep, err := messages.NewAPRepFromAuthenticator(s.auth, s.key, subkey, 23)
+	subkey := types.EncryptionKey{KeyType: aes256EtypeID, KeyValue: bytes.Repeat([]byte{37}, aes256KeySize)}
+	aprep, err := messages.NewAPRepFromAuthenticator(s.auth, s.key, subkey, saslInitialSeqNum)
 	if err != nil {
 		return nil, fmt.Errorf("build synthetic AP reply: %w", err)
 	}
@@ -271,7 +290,7 @@ func (s *machineNegotiation) replyToAPRequest(m *Machine, request *ber.Packet, t
 	encoded := spnego.NewKRB5TokenAPREP(aprep, false)
 	reply, err := encoded.Marshal()
 	s.step++
-	return saslMachineResult(request, 14, reply), err
+	return saslMachineResult(request, saslBindInProgress, reply), err
 }
 
 func saslMachineResult(request *ber.Packet, code uint16, token []byte) []byte {
@@ -280,7 +299,7 @@ func saslMachineResult(request *ber.Packet, code uint16, token []byte) []byte {
 	if err != nil {
 		return nil
 	}
-	credentials := ber.Encode(ber.ClassContext, ber.TypePrimitive, 7, nil, "")
+	credentials := ber.Encode(ber.ClassContext, ber.TypePrimitive, berTagServerSASLCreds, nil, "")
 	credentials.Data.Write(token)
 	packet.Children[1].AppendChild(credentials)
 	envelope := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
@@ -308,7 +327,7 @@ func (c *machineSealedConn) Read(p []byte) (int, error) {
 }
 
 func (c *machineSealedConn) readRecord() error {
-	var header [4]byte
+	var header [sealedRecordHeaderBytes]byte
 	if _, err := io.ReadFull(c.Conn, header[:]); err != nil {
 		if errors.Is(err, io.EOF) {
 			return io.EOF // Preserve the Reader contract at a record boundary.
@@ -335,12 +354,12 @@ func (c *machineSealedConn) readRecord() error {
 func (c *machineSealedConn) Write(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {
-		chunk := p[:min(len(p), 64<<10)]
+		chunk := p[:min(len(p), sealedChunkSize)]
 		record, err := c.context.Wrap(chunk, true)
 		if err != nil {
 			return written, err
 		}
-		header := make([]byte, 4)
+		header := make([]byte, sealedRecordHeaderBytes)
 		length, err := syntheticRecordLength(len(record))
 		if err != nil {
 			return written, err

@@ -45,18 +45,27 @@ type archive struct {
 	path     string
 }
 
+const (
+	defaultFileMaxBytes      = 10 << 20
+	defaultFileMaxRetained   = 7
+	maxFileSinkBytes         = 1 << 30
+	maxFileSinkRetained      = 1000
+	archiveSequenceDigits    = 20
+	gzipArchiveSizeAllowance = 1 << 20
+)
+
 // OpenFileSink checks that the log path is canonical and absolute, prepares
 // its private directory, and acquires the log family's ownership lock before
 // recovering rotation state and opening the active file.
 func OpenFileSink(opts FileOptions) (_ *FileSink, err error) {
 	if opts.MaxBytes == 0 {
-		opts.MaxBytes = 10 << 20
+		opts.MaxBytes = defaultFileMaxBytes
 	}
 	if opts.MaxRetainedFiles == 0 {
-		opts.MaxRetainedFiles = 7
+		opts.MaxRetainedFiles = defaultFileMaxRetained
 	}
 	if !filepath.IsAbs(opts.Path) || filepath.Clean(opts.Path) != opts.Path || opts.MaxBytes < MaxEventBytes ||
-		opts.MaxBytes > 1<<30 || opts.MaxRetainedFiles < 1 || opts.MaxRetainedFiles > 1000 {
+		opts.MaxBytes > maxFileSinkBytes || opts.MaxRetainedFiles < 1 || opts.MaxRetainedFiles > maxFileSinkRetained {
 		return nil, errors.New("invalid bounded log file options; use an absolute private path")
 	}
 	if opts.FamilyPath != "" && (!filepath.IsAbs(opts.FamilyPath) || filepath.Clean(opts.FamilyPath) != opts.FamilyPath ||
@@ -116,7 +125,7 @@ func (s *FileSink) archives() ([]archive, error) {
 			continue
 		}
 		number := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".gz")
-		if len(number) != 20 {
+		if len(number) != archiveSequenceDigits {
 			continue
 		}
 		sequence, err := strconv.ParseUint(number, 10, 64)
@@ -155,7 +164,7 @@ func (s *FileSink) inspectArchive(path string) error {
 	// gzip overhead is bounded by the writer limit, not the input file cap.
 	limit := s.opts.MaxBytes
 	if strings.HasSuffix(path, ".gz") {
-		limit += 1 << 20
+		limit += gzipArchiveSizeAllowance
 	}
 	if info.Size() > limit {
 		return errors.New("log archive exceeds bounded storage")

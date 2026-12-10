@@ -84,6 +84,14 @@ func (c *Config) AutomountSyncEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile && c.AutomountSync != nil && c.AutomountSync.Enabled
 }
 
+const (
+	defaultAutomountRefresh = 5 * time.Minute
+	defaultAutomountIdle    = 5 * time.Minute
+	defaultAutomountMount   = 90 * time.Second
+	maxAutomountMasterMap   = 255
+	maxAutomountBaseDNBytes = 4096
+)
+
 // EffectiveAutomountSync validates policy only; it never inspects host resources.
 func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 	if c == nil {
@@ -93,15 +101,15 @@ func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 	if c.AutomountSync != nil {
 		raw = *c.AutomountSync
 	}
-	if raw.Enabled && (c.Profile() != LinuxWinbindProfile || runtime.GOOS != "linux") {
+	if raw.Enabled && (c.Profile() != LinuxWinbindProfile || runtime.GOOS != osLinux) {
 		return EffectiveAutomountSync{}, errors.New("automount_sync.enabled requires Linux and runtime.profile: linux_winbind")
 	}
 	settings := EffectiveAutomountSync{
 		Enabled: raw.Enabled, BaseDN: raw.BaseDN,
 		Schema: defaultString(raw.Schema, "rfc2307bis"), MasterMap: defaultString(raw.MasterMap, "auto.master"),
-		RefreshInterval:   automountDuration(raw.RefreshInterval, 5*time.Minute),
-		IdleTimeout:       automountDuration(raw.IdleTimeout, 5*time.Minute),
-		MountTimeout:      automountDuration(raw.MountTimeout, 90*time.Second),
+		RefreshInterval:   automountDuration(raw.RefreshInterval, defaultAutomountRefresh),
+		IdleTimeout:       automountDuration(raw.IdleTimeout, defaultAutomountIdle),
+		MountTimeout:      automountDuration(raw.MountTimeout, defaultAutomountMount),
 		PageSize:          c.AutomountPageSize(),
 		AllowedMountRoots: slices.Clone(raw.AllowedMountRoots), AllowedFSTypes: slices.Clone(raw.AllowedFSTypes),
 		Requirements: AutomountRequirements{
@@ -115,7 +123,7 @@ func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 	if !slices.Contains([]string{"rfc2307bis", "nis", "sun"}, settings.Schema) {
 		return EffectiveAutomountSync{}, errors.New("automount_sync.schema must be rfc2307bis, nis or sun")
 	}
-	if !automountText(settings.MasterMap, 255) {
+	if !automountText(settings.MasterMap, maxAutomountMasterMap) {
 		return EffectiveAutomountSync{}, errors.New("automount_sync.master_map must be a nonempty map name of at most 255 bytes without control characters")
 	}
 	if err := validateAutomountBaseDN(settings.BaseDN, settings.Enabled); err != nil {
@@ -140,7 +148,7 @@ func validateAutomountBaseDN(base string, enabled bool) error {
 		}
 		return nil
 	}
-	if !automountText(base, 4096) {
+	if !automountText(base, maxAutomountBaseDNBytes) {
 		return errors.New("automount_sync.base_dn must be a valid OU DN of at most 4096 bytes")
 	}
 	dn, err := ldap.ParseDN(base)
@@ -149,7 +157,7 @@ func validateAutomountBaseDN(base string, enabled bool) error {
 	}
 	for _, rdn := range dn.RDNs {
 		for _, attribute := range rdn.Attributes {
-			if !ldappolicy.DNAttributeType(attribute.Type) || !automountText(attribute.Value, 4096) {
+			if !ldappolicy.DNAttributeType(attribute.Type) || !automountText(attribute.Value, maxAutomountBaseDNBytes) {
 				return errors.New("automount_sync.base_dn contains an invalid RDN")
 			}
 		}
