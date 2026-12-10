@@ -184,7 +184,7 @@ func New(options Options) (*Client, error) {
 
 func validateProtection(options Options, endpoint *url.URL) error {
 	if err := transport.ValidatePolicy(transport.Policy{Protection: options.Protection}); err != nil {
-		return err //nolint:wrapcheck // Preserve the original policy error.
+		return fmt.Errorf("validate LDAP protection policy: %w", err)
 	}
 	if options.Protection == protectionTLS && options.Trust == nil {
 		return errors.New("verified TLS trust snapshot required")
@@ -229,12 +229,76 @@ func legacyReadProfile(options Options) (ReadProfile, error) {
 	return ReadProfile{PageSize: min(size, entries), MaxEntries: entries, MaxBytes: options.MaxBytes}, nil
 }
 
+// Search reads base objects without paging and requires complete paging receipts
+// for other scopes. It refuses partial results, multi-entry base objects,
+// referrals, repeated cookies and aggregate record/byte limit violations.
+// The request is copied; controls are not mutated.
+func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) { //nolint:nonamedreturns // Keep the public declaration; cleanup and observation use the final error.
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_search")
+	defer func() { observed(transport.ObserveError(resultErr)) }()
+	ctx, finish, err := client.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	started := time.Now()
+	defer func() { client.options.Hooks.Completed(ctx, "ldap_search", started, transport.ObserveError(resultErr)) }()
+	if request == nil {
+		return nil, errors.New("LDAP search request required")
+	}
+	if validationErr := ldapread.ValidatePagingControls(request); validationErr != nil {
+		return nil, fmt.Errorf("validate LDAP paging controls: %w", validationErr)
+	}
+	if connectErr := client.connect(ctx); connectErr != nil {
+		return nil, connectErr
+	}
+	stop := conn.CloseOnCancel(ctx, client.raw)
+	defer stop()
+	keep := false
+	defer func() {
+		if !keep {
+			resultErr = errors.Join(resultErr, client.disconnect())
+		}
+	}()
+	entries, keep, err = client.searchConnected(ctx, request)
+	return entries, err
+}
+
+// Close stops admission and joins active/queued operations and diagnostics.
+// A canceled cleanup still stops work; a later Close may complete the drain.
+func (client *Client) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("LDAP cleanup context is nil")
+	}
+	client.mu.Lock()
+	client.closed = true
+	client.cancel()
+	client.mu.Unlock()
+	for {
+		client.mu.Lock()
+		active, changed := client.active, client.changed
+		client.mu.Unlock()
+		if active == 0 {
+			// No operation can hold the gate after decrementing active.
+			client.gate <- struct{}{}
+			err := client.disconnect()
+			<-client.gate
+			return err
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return fmt.Errorf("drain LDAP client operations: %w", ctx.Err())
+		}
+	}
+}
+
 func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
 	if ctx == nil {
 		return nil, nil, errors.New("LDAP operation context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err //nolint:wrapcheck // Preserve the context sentinel.
+		return nil, nil, fmt.Errorf("start LDAP operation: %w", err)
 	}
 	client.mu.Lock()
 	if client.closed {
@@ -263,49 +327,14 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 		if err := work.Err(); err != nil {
 			<-client.gate
 			finish()
-			return nil, nil, err //nolint:wrapcheck // Preserve the context sentinel after admission.
+			return nil, nil, fmt.Errorf("admit LDAP operation: %w", err)
 		}
 		return work, func() { <-client.gate; finish() }, nil
 	case <-work.Done():
 		err := work.Err()
 		finish()
-		return nil, nil, err //nolint:wrapcheck // Preserve the context sentinel while queued.
+		return nil, nil, fmt.Errorf("wait for LDAP operation slot: %w", err)
 	}
-}
-
-// Search reads base objects without paging and requires complete paging receipts
-// for other scopes. It refuses partial results, multi-entry base objects,
-// referrals, repeated cookies and aggregate record/byte limit violations.
-// The request is copied; controls are not mutated.
-func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) { //nolint:nonamedreturns // Keep the public declaration; cleanup and observation use the final error.
-	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_search")
-	defer func() { observed(transport.ObserveError(resultErr)) }()
-	ctx, finish, err := client.begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer finish()
-	started := time.Now()
-	defer func() { client.options.Hooks.Completed(ctx, "ldap_search", started, transport.ObserveError(resultErr)) }()
-	if request == nil {
-		return nil, errors.New("LDAP search request required")
-	}
-	if validationErr := ldapread.ValidatePagingControls(request); validationErr != nil {
-		return nil, validationErr //nolint:wrapcheck // Preserve the shared request-validation error.
-	}
-	if connectErr := client.connect(ctx); connectErr != nil {
-		return nil, connectErr
-	}
-	stop := conn.CloseOnCancel(ctx, client.raw)
-	defer stop()
-	keep := false
-	defer func() {
-		if !keep {
-			resultErr = errors.Join(resultErr, client.disconnect())
-		}
-	}()
-	entries, keep, err = client.searchConnected(ctx, request)
-	return entries, err
 }
 
 func (client *Client) searchConnected(ctx context.Context, request *ldapwire.SearchRequest) ([]Entry, bool, error) {
@@ -335,7 +364,7 @@ func (client *Client) searchConnected(ctx context.Context, request *ldapwire.Sea
 		return nil, false, err
 	}
 	if cancelErr := ctx.Err(); cancelErr != nil {
-		return nil, false, cancelErr //nolint:wrapcheck // Preserve cancellation observed after the last page.
+		return nil, false, fmt.Errorf("complete LDAP search: %w", cancelErr)
 	}
 	entries, snapshotErr := snapshotEntries(rows)
 	return entries, snapshotErr == nil, snapshotErr
@@ -450,20 +479,26 @@ func (client *Client) dial(ctx context.Context) error {
 	if client.options.Protection == protectionTLS {
 		trust, err = client.options.Trust.TLSConfig(client.host)
 		if err != nil {
-			return err //nolint:wrapcheck // Preserve the original TLS trust error.
+			return fmt.Errorf("build LDAP TLS config: %w", err)
 		}
 	}
 	if client.options.Binder == nil {
 		client.session, client.raw, err = transport.Dial(ctx, client.options.Endpoint, trust, client.options.Dialer, nil)
-		return err //nolint:wrapcheck // Preserve protected transport errors.
+		if err != nil {
+			return fmt.Errorf("dial LDAP endpoint: %w", err)
+		}
+		return nil
 	}
 	spn, spnErr := client.options.Binder.SPN(client.host)
 	if spnErr != nil {
-		return spnErr //nolint:wrapcheck // Preserve errors from the borrowed binder.
+		return fmt.Errorf("resolve LDAP SPN: %w", spnErr)
 	}
 	client.session, client.raw, err = transport.DialMachine(ctx, client.options.Endpoint, trust, client.options.Dialer, nil,
 		transport.MachineBind{SPN: spn, Protection: client.options.Protection, Proxy: true, NewContext: client.newSecurityContext})
-	return err //nolint:wrapcheck // Preserve protected transport errors.
+	if err != nil {
+		return fmt.Errorf("dial authenticated LDAP endpoint: %w", err)
+	}
+	return nil
 }
 
 //nolint:ireturn // The machine binder requires a factory for an interface owned by the session.
@@ -490,39 +525,16 @@ func (client *Client) disconnect() error {
 	session, raw := client.session, client.raw
 	client.session, client.raw = nil, nil
 	if session != nil {
-		return session.Close() //nolint:wrapcheck // Report the original session cleanup error.
+		if err := session.Close(); err != nil {
+			return fmt.Errorf("close LDAP session: %w", err)
+		}
+		return nil
 	}
 	if raw != nil {
-		return raw.Close() //nolint:wrapcheck // Report the original socket cleanup error.
+		if err := raw.Close(); err != nil {
+			return fmt.Errorf("close LDAP socket: %w", err)
+		}
+		return nil
 	}
 	return nil
-}
-
-// Close stops admission and joins active/queued operations and diagnostics.
-// A canceled cleanup still stops work; a later Close may complete the drain.
-func (client *Client) Close(ctx context.Context) error {
-	if ctx == nil {
-		return errors.New("LDAP cleanup context is nil")
-	}
-	client.mu.Lock()
-	client.closed = true
-	client.cancel()
-	client.mu.Unlock()
-	for {
-		client.mu.Lock()
-		active, changed := client.active, client.changed
-		client.mu.Unlock()
-		if active == 0 {
-			// No operation can hold the gate after decrementing active.
-			client.gate <- struct{}{}
-			err := client.disconnect()
-			<-client.gate
-			return err
-		}
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return ctx.Err() //nolint:wrapcheck // Preserve the cleanup context sentinel.
-		}
-	}
 }

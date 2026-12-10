@@ -77,6 +77,39 @@ func (c *Initiator) InitSecContextWithOptions(target string, input []byte, optio
 	return []byte{}, false, nil
 }
 
+// NegotiateSaslAuth verifies the server's layer offer and encodes the client's selection.
+func (c *Initiator) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	encoded, err := c.saslResponse(input, authzid)
+	if err != nil {
+		c.dispose()
+		return nil, err
+	}
+	if c.confidential {
+		c.releaseSealSetup()
+	}
+	c.state = gssNegotiated
+	c.sender++
+	c.receiver++
+	return encoded, nil
+}
+
+// DeleteSecContext clears the context's key material and releases its setup state.
+func (c *Initiator) DeleteSecContext() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dispose()
+	return nil
+}
+
+// Deleted reports whether the context was deleted explicitly or by a terminal failure.
+func (c *Initiator) Deleted() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state == gssDeleted
+}
+
 func (c *Initiator) startContext(target string, options []int) ([]byte, error) {
 	request, realm := splitTarget(target)
 	if c.ekey.KeyType != 17 && c.ekey.KeyType != 18 {
@@ -178,24 +211,6 @@ func (c *Initiator) acceptContextReply(input []byte) error {
 	return nil
 }
 
-// NegotiateSaslAuth verifies the server's layer offer and encodes the client's selection.
-func (c *Initiator) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	encoded, err := c.saslResponse(input, authzid)
-	if err != nil {
-		c.dispose()
-		return nil, err
-	}
-	if c.confidential {
-		c.releaseSealSetup()
-	}
-	c.state = gssNegotiated
-	c.sender++
-	c.receiver++
-	return encoded, nil
-}
-
 func (c *Initiator) saslResponse(input []byte, authzid string) ([]byte, error) {
 	if c.state != gssEstablished || len(input) > maxContextTokenBytes || len(authzid) > 1024 || strings.ContainsRune(authzid, 0) {
 		return nil, errors.New("GSSAPI: unexpected SASL negotiation")
@@ -265,14 +280,6 @@ func (c *Initiator) releaseSealSetup() {
 	c.releaseSetupClient()
 }
 
-// DeleteSecContext clears the context's key material and releases its setup state.
-func (c *Initiator) DeleteSecContext() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.dispose()
-	return nil
-}
-
 func (c *Initiator) dispose() {
 	for _, secret := range [][]byte{c.ekey.KeyValue, c.subkey.KeyValue, c.auth.SubKey.KeyValue} {
 		for index := range secret {
@@ -324,11 +331,4 @@ func unmarshalWrapToken(token *krb5gssapi.WrapToken, input []byte, acceptor bool
 		return fmt.Errorf("decode unsealed wrap token: %w", err)
 	}
 	return nil
-}
-
-// Deleted reports whether the context was deleted explicitly or by a terminal failure.
-func (c *Initiator) Deleted() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.state == gssDeleted
 }

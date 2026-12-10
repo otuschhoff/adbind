@@ -213,6 +213,69 @@ func (client *Client) Snapshot() Snapshot {
 	return result
 }
 
+// Close stops admission even with an expired context. A later call may finish
+// draining a nonconforming borrowed transport; drained clients return nil.
+func (client *Client) Close(ctx context.Context) error {
+	client.mu.Lock()
+	client.closed = true
+	for current := range client.active {
+		current.cancel()
+	}
+	if len(client.active) == 0 {
+		select {
+		case <-client.drained:
+		default:
+			close(client.drained)
+		}
+	}
+	done := client.drained
+	client.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		select {
+		case <-done:
+			return nil
+		default:
+		}
+		return errors.Join(ErrCleanupIncomplete, ctx.Err())
+	}
+}
+
+// Query sends one DNS question and returns the selected response and its metadata.
+func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (Result, error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_query")
+	var err error
+	defer func() { observed(err) }()
+	query, current, err := client.startLookup(ctx, name, kind, "query")
+	if err != nil {
+		return Result{}, err
+	}
+	started := time.Now()
+	var result Result
+	func() {
+		defer func() {
+			err = client.complete(current, err)
+			client.finish(current, "query", kind, started, err)
+		}()
+		var message *dnsmessage.Message
+		message, err = client.query(current, query)
+		if err == nil {
+			result = Result{Message: message, Metadata: current.meta}
+		}
+	}()
+	if err != nil {
+		return Result{}, err
+	}
+	return result, nil
+}
+
 func (client *Client) begin(ctx context.Context) (*operation, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("%w: missing dns operation context", ErrInvalidOptions)
@@ -360,41 +423,6 @@ func publishOwned(current *operation, policy dnswire.QueryPolicy) error {
 		}
 	}
 	return nil
-}
-
-// Close stops admission even with an expired context. A later call may finish
-// draining a nonconforming borrowed transport; drained clients return nil.
-func (client *Client) Close(ctx context.Context) error {
-	client.mu.Lock()
-	client.closed = true
-	for current := range client.active {
-		current.cancel()
-	}
-	if len(client.active) == 0 {
-		select {
-		case <-client.drained:
-		default:
-			close(client.drained)
-		}
-	}
-	done := client.drained
-	client.mu.Unlock()
-	select {
-	case <-done:
-		return nil
-	default:
-	}
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		select {
-		case <-done:
-			return nil
-		default:
-		}
-		return errors.Join(ErrCleanupIncomplete, ctx.Err())
-	}
 }
 
 func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
@@ -949,32 +977,4 @@ func (client *Client) observeExchange(current *operation, kind dnsmessage.Type, 
 		Protocol: "dns", Request: kind.String(),
 		Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport,
 	}, result.started, nil)
-}
-
-// Query sends one DNS question and returns the selected response and its metadata.
-func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (Result, error) {
-	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_query")
-	var err error
-	defer func() { observed(err) }()
-	query, current, err := client.startLookup(ctx, name, kind, "query")
-	if err != nil {
-		return Result{}, err
-	}
-	started := time.Now()
-	var result Result
-	func() {
-		defer func() {
-			err = client.complete(current, err)
-			client.finish(current, "query", kind, started, err)
-		}()
-		var message *dnsmessage.Message
-		message, err = client.query(current, query)
-		if err == nil {
-			result = Result{Message: message, Metadata: current.meta}
-		}
-	}()
-	if err != nil {
-		return Result{}, err
-	}
-	return result, nil
 }

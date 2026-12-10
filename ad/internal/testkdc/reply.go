@@ -3,6 +3,7 @@ package testkdc
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jcmturner/gofork/encoding/asn1"
@@ -42,7 +43,7 @@ func Reply(body []byte, clientKey, serviceKey types.EncryptionKey, lifetime time
 		renew,
 	)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the fixture's original ticket construction error.
+		return nil, fmt.Errorf("create synthetic KDC ticket: %w", err)
 	}
 	part := messages.EncKDCRepPart{
 		Key: session, Nonce: request.Nonce, Flags: ticketFlags,
@@ -55,7 +56,7 @@ func Reply(body []byte, clientKey, serviceKey types.EncryptionKey, lifetime time
 	}
 	encoded, err := part.Marshal()
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the fixture's original encoding error.
+		return nil, fmt.Errorf("encode synthetic KDC reply part: %w", err)
 	}
 	encrypted, err := crypto.GetEncryptedData(
 		encoded,
@@ -64,17 +65,25 @@ func Reply(body []byte, clientKey, serviceKey types.EncryptionKey, lifetime time
 		1,
 	)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the fixture's original encryption error.
+		return nil, fmt.Errorf("encrypt synthetic KDC reply part: %w", err)
 	}
 	fields := messages.KDCRepFields{PVNO: 5, CName: material.client, CRealm: request.Realm, Ticket: ticket, EncPart: encrypted}
 	if as {
 		fields.MsgType = 11
 		rep := messages.ASRep{KDCRepFields: fields}
-		return rep.Marshal() //nolint:wrapcheck // Preserve the fixture's original AS reply encoding error.
+		out, marshalErr := rep.Marshal()
+		if marshalErr != nil {
+			return nil, fmt.Errorf("encode synthetic AS reply: %w", marshalErr)
+		}
+		return out, nil
 	}
 	fields.MsgType = 13
 	rep := messages.TGSRep{KDCRepFields: fields}
-	return rep.Marshal() //nolint:wrapcheck // Preserve the fixture's original TGS reply encoding error.
+	out, marshalErr := rep.Marshal()
+	if marshalErr != nil {
+		return nil, fmt.Errorf("encode synthetic TGS reply: %w", marshalErr)
+	}
+	return out, nil
 }
 
 type replyMaterial struct {
@@ -87,13 +96,13 @@ func replyInputs(body []byte, clientKey, serviceKey types.EncryptionKey, as bool
 	if as {
 		var req messages.ASReq
 		if err := req.Unmarshal(body); err != nil {
-			return messages.KDCReqBody{}, replyMaterial{}, err //nolint:wrapcheck // Preserve the original AS request decode error.
+			return messages.KDCReqBody{}, replyMaterial{}, fmt.Errorf("decode synthetic AS request: %w", err)
 		}
 		return req.ReqBody, replyMaterial{client: req.ReqBody.CName, key: clientKey, usage: keyusage.AS_REP_ENCPART}, nil
 	}
 	var req messages.TGSReq
 	if err := req.Unmarshal(body); err != nil {
-		return messages.KDCReqBody{}, replyMaterial{}, err //nolint:wrapcheck // Preserve the original TGS request decode error.
+		return messages.KDCReqBody{}, replyMaterial{}, fmt.Errorf("decode synthetic TGS request: %w", err)
 	}
 	var material replyMaterial
 	var found bool
@@ -117,14 +126,14 @@ func replyInputs(body []byte, clientKey, serviceKey types.EncryptionKey, as bool
 func tgsReplyMaterial(body []byte, serviceKey types.EncryptionKey) (replyMaterial, error) {
 	var ap messages.APReq
 	if err := ap.Unmarshal(body); err != nil {
-		return replyMaterial{}, err //nolint:wrapcheck // Preserve the original AP request decode error.
+		return replyMaterial{}, fmt.Errorf("decode synthetic AP request: %w", err)
 	}
 	if err := ap.Ticket.Decrypt(serviceKey); err != nil {
-		return replyMaterial{}, err //nolint:wrapcheck // Preserve the original ticket decryption error.
+		return replyMaterial{}, fmt.Errorf("decrypt synthetic service ticket: %w", err)
 	}
 	key := ap.Ticket.DecryptedEncPart.Key
 	if err := ap.DecryptAuthenticatorWithKeyUsage(key, keyusage.TGS_REQ_PA_TGS_REQ_AP_REQ_AUTHENTICATOR); err != nil {
-		return replyMaterial{}, err //nolint:wrapcheck // Preserve the original authenticator decryption error.
+		return replyMaterial{}, fmt.Errorf("decrypt synthetic authenticator: %w", err)
 	}
 	material := replyMaterial{client: ap.Authenticator.CName, key: key, usage: keyusage.TGS_REP_ENCPART_SESSION_KEY}
 	if len(ap.Authenticator.SubKey.KeyValue) > 0 {
@@ -137,15 +146,15 @@ func tgsReplyMaterial(body []byte, serviceKey types.EncryptionKey) (replyMateria
 func addASProof(part *messages.EncKDCRepPart, body []byte, key types.EncryptionKey) error {
 	etype, err := crypto.GetEtype(key.KeyType)
 	if err != nil {
-		return err //nolint:wrapcheck // Preserve the original encryption type error.
+		return fmt.Errorf("resolve synthetic encryption type: %w", err)
 	}
 	checksum, err := etype.GetChecksumHash(key.KeyValue, body, keyusage.KEY_USAGE_AS_REQ)
 	if err != nil {
-		return err //nolint:wrapcheck // Preserve the original checksum error.
+		return fmt.Errorf("compute synthetic AS proof checksum: %w", err)
 	}
 	value, err := asn1.Marshal(types.PAReqEncPARep{ChksumType: etype.GetHashID(), Chksum: checksum})
 	if err != nil {
-		return err //nolint:wrapcheck // Preserve the original checksum encoding error.
+		return fmt.Errorf("encode synthetic AS proof checksum: %w", err)
 	}
 	types.SetFlag(&part.Flags, flags.EncPARep)
 	part.EncPAData = types.PADataSequence{{PADataType: patype.PA_REQ_ENC_PA_REP, PADataValue: value}}

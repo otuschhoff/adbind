@@ -196,7 +196,7 @@ func newOwner(options Options, username, realm string) (*Credentials, error) {
 	}
 	cache, err := credential.NewMemoryClientCacheWithOptions(credential.ClientCacheOptions{MaxClients: options.MaxClients, TTL: options.TTL})
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the constructor's cache validation error.
+		return nil, fmt.Errorf("create Kerberos credential cache: %w", err)
 	}
 	lifecycle, stop := context.WithCancel(context.Background())
 	concrete := cache.(*credential.Cache) //nolint:forcetypeassert // The in-memory factory always returns *credential.Cache on success.
@@ -207,12 +207,72 @@ func newOwner(options Options, username, realm string) (*Credentials, error) {
 	}, nil
 }
 
+// Acquire obtains a scoped authenticated lease. File sources are reread to detect
+// replacement; password sources reacquire a TGT on demand after cache expiry.
+//
+//nolint:nonamedreturns // Preserve the frozen public SDK declaration.
+func (owner *Credentials) Acquire(ctx context.Context) (result *Lease, resultErr error) {
+	ctx, observed := owner.options.Hooks.StartOperation(ctx, "credential_acquire")
+	defer func() { observed(kerberosObserveError(resultErr)) }()
+	ctx, finish, err := owner.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	started := time.Now()
+	defer func() {
+		owner.options.Hooks.Completed(ctx, "credential_acquire", started, kerberosObserveError(resultErr))
+	}()
+	lease, err := owner.acquire(ctx)
+	resultErr = err
+	return lease, err
+}
+
+// Close cancels operations, retires cached state and waits for all leases.
+// The caller must release leases; a later Close may finish a timed-out drain.
+func (owner *Credentials) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("kerberos cleanup context is nil")
+	}
+	owner.mu.Lock()
+	owner.closed = true
+	owner.stop()
+	owner.mu.Unlock()
+	if err := errors.Join(owner.selection.Close(ctx), owner.cache.Close(ctx)); err != nil {
+		return err
+	}
+	for {
+		owner.mu.Lock()
+		active, changed := owner.active+owner.nativeActive, owner.changed
+		pending := make(map[*nativeReference]func() error, len(owner.nativeFailed))
+		maps.Copy(pending, owner.nativeFailed)
+		owner.mu.Unlock()
+		if active == 0 {
+			owner.mu.Lock()
+			owner.options.Password = ""
+			owner.mu.Unlock()
+			return nil
+		}
+		if len(pending) != 0 {
+			if err := retryNativeCleanups(ctx, pending); err != nil {
+				return err
+			}
+			continue
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return fmt.Errorf("drain Kerberos credential operations: %w", ctx.Err())
+		}
+	}
+}
+
 func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), error) {
 	if ctx == nil {
 		return nil, nil, errors.New("kerberos context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err //nolint:wrapcheck // Preserve the context's exact cancellation error.
+		return nil, nil, fmt.Errorf("start Kerberos operation: %w", err)
 	}
 	owner.mu.Lock()
 	if owner.closed {
@@ -240,30 +300,9 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 	}, nil
 }
 
-// Acquire obtains a scoped authenticated lease. File sources are reread to detect
-// replacement; password sources reacquire a TGT on demand after cache expiry.
-//
-//nolint:nonamedreturns // Preserve the frozen public SDK declaration.
-func (owner *Credentials) Acquire(ctx context.Context) (result *Lease, resultErr error) {
-	ctx, observed := owner.options.Hooks.StartOperation(ctx, "credential_acquire")
-	defer func() { observed(kerberosObserveError(resultErr)) }()
-	ctx, finish, err := owner.begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer finish()
-	started := time.Now()
-	defer func() {
-		owner.options.Hooks.Completed(ctx, "credential_acquire", started, kerberosObserveError(resultErr))
-	}()
-	lease, err := owner.acquire(ctx)
-	resultErr = err
-	return lease, err
-}
-
 func (owner *Credentials) acquire(ctx context.Context) (*Lease, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the context's exact cancellation error.
+		return nil, fmt.Errorf("acquire Kerberos credentials: %w", err)
 	}
 	owner.mu.Lock()
 	if owner.closed {
@@ -277,7 +316,7 @@ func (owner *Credentials) acquire(ctx context.Context) (*Lease, error) {
 	}
 	_, err, _ := owner.selection.Do(ctx, "initial_credentials", owner.selectSource)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the exact result shared by the selection flight.
+		return nil, fmt.Errorf("select Kerberos credential source: %w", err)
 	}
 	owner.mu.Lock()
 	source, path = owner.source, owner.path
@@ -294,7 +333,7 @@ func (owner *Credentials) selectSource(work context.Context) (any, error) {
 	select {
 	case owner.discovering <- struct{}{}:
 	case <-work.Done():
-		return nil, work.Err() //nolint:wrapcheck // Preserve the discovery cancellation error.
+		return nil, fmt.Errorf("wait for Kerberos source discovery: %w", work.Err())
 	}
 	defer func() { <-owner.discovering }()
 	owner.mu.Lock()
@@ -332,7 +371,7 @@ func (owner *Credentials) discoverSource(ctx context.Context) (*Lease, error) {
 	var causes []error
 	for _, source := range owner.options.SourceMethods {
 		if err := ctx.Err(); err != nil {
-			return nil, err //nolint:wrapcheck // Preserve the context's exact cancellation error.
+			return nil, fmt.Errorf("discover Kerberos credential source: %w", err)
 		}
 		started := time.Now()
 		sourceCtx, observed := owner.options.Hooks.StartOperation(ctx, "credential_source")
@@ -424,7 +463,7 @@ func (owner *Credentials) acquireSource(ctx context.Context, source Source, path
 		if errors.Is(err, credential.ErrClientCapacity) {
 			return nil, errors.Join(ErrCapacity, err)
 		}
-		return nil, err //nolint:wrapcheck // Preserve the cached acquisition error when it is not a capacity error.
+		return nil, fmt.Errorf("acquire cached Kerberos client: %w", err)
 	}
 	owner.mu.Lock()
 	current := !owner.closed && owner.generation == generation
@@ -483,16 +522,25 @@ func (owner *Credentials) sourceClient(
 	transport := &leasedTransport{owner: owner, ctx: ctx}
 	if source == SourceCCache {
 		value, control, err := credential.FromExternal(snapshot.cache, config, transport)
-		if err == nil {
-			snapshot.cache = nil
+		if err != nil {
+			return value, control, fmt.Errorf("import Kerberos ccache: %w", err)
 		}
-		return value, control, err //nolint:wrapcheck // Preserve the original cache import error.
+		snapshot.cache = nil
+		return value, control, nil
 	}
 	username := strings.TrimSuffix(identity.Principal, "@"+identity.Realm)
 	if source == SourcePassword {
-		return credential.AuthenticatePassword(username, identity.Realm, password, config, transport) //nolint:wrapcheck // Preserve the original password authentication error.
+		value, control, err := credential.AuthenticatePassword(username, identity.Realm, password, config, transport)
+		if err != nil {
+			return value, control, fmt.Errorf("authenticate Kerberos password: %w", err)
+		}
+		return value, control, nil
 	}
-	return credential.Authenticate(username, identity.Realm, snapshot.keytab, config, transport) //nolint:wrapcheck // Preserve the original keytab authentication error.
+	value, control, err := credential.Authenticate(username, identity.Realm, snapshot.keytab, config, transport)
+	if err != nil {
+		return value, control, fmt.Errorf("authenticate Kerberos keytab: %w", err)
+	}
+	return value, control, nil
 }
 
 // Release drops the lease's reference without interrupting retained operations.
@@ -515,7 +563,10 @@ func (lease *Lease) release() error {
 	if lease.value != nil {
 		lease.value.Release()
 	}
-	return err //nolint:wrapcheck // Return the same native close error recorded by the reference.
+	if err != nil {
+		return fmt.Errorf("release native Kerberos lease: %w", err)
+	}
+	return nil
 }
 
 // ServiceTicket performs serialized scoped TGS work and returns only metadata.
@@ -538,7 +589,7 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 	defer finish()
 	held, err := lease.value.Retain()
 	if err != nil {
-		return Ticket{}, err //nolint:wrapcheck // Preserve the original lease retention error.
+		return Ticket{}, fmt.Errorf("retain Kerberos credential lease: %w", err)
 	}
 	defer held.Release()
 	lease.owner.mu.Lock()
@@ -566,49 +617,10 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 	return result, err
 }
 
-// Close cancels operations, retires cached state and waits for all leases.
-// The caller must release leases; a later Close may finish a timed-out drain.
-func (owner *Credentials) Close(ctx context.Context) error {
-	if ctx == nil {
-		return errors.New("kerberos cleanup context is nil")
-	}
-	owner.mu.Lock()
-	owner.closed = true
-	owner.stop()
-	owner.mu.Unlock()
-	if err := errors.Join(owner.selection.Close(ctx), owner.cache.Close(ctx)); err != nil {
-		return err
-	}
-	for {
-		owner.mu.Lock()
-		active, changed := owner.active+owner.nativeActive, owner.changed
-		pending := make(map[*nativeReference]func() error, len(owner.nativeFailed))
-		maps.Copy(pending, owner.nativeFailed)
-		owner.mu.Unlock()
-		if active == 0 {
-			owner.mu.Lock()
-			owner.options.Password = ""
-			owner.mu.Unlock()
-			return nil
-		}
-		if len(pending) != 0 {
-			if err := retryNativeCleanups(ctx, pending); err != nil {
-				return err
-			}
-			continue
-		}
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return ctx.Err() //nolint:wrapcheck // Preserve the exact cancellation error while draining.
-		}
-	}
-}
-
 func retryNativeCleanups(ctx context.Context, pending map[*nativeReference]func() error) error {
 	for ref, cleanup := range pending {
 		if err := ctx.Err(); err != nil {
-			return err //nolint:wrapcheck // Preserve the cancellation error before retrying cleanup.
+			return fmt.Errorf("retry native Kerberos cleanup: %w", err)
 		}
 		err := cleanup()
 		ref.release(err)
@@ -661,7 +673,11 @@ func (transport *leasedTransport) RoundTrip(request *http.Request) (*http.Respon
 	}); ok {
 		options.BeginAttempt = provider.BeginAttempt
 	}
-	return kdc.ProxyRoundTrip(ctx, request, transport.owner.candidates, options) //nolint:wrapcheck // Preserve transport errors for KDC classification.
+	resp, err := kdc.ProxyRoundTrip(ctx, request, transport.owner.candidates, options)
+	if err != nil {
+		return nil, fmt.Errorf("exchange KDC proxy request: %w", err)
+	}
+	return resp, nil
 }
 
 func (owner *Credentials) candidates(ctx context.Context, realm string) ([]string, error) {
@@ -670,7 +686,7 @@ func (owner *Credentials) candidates(ctx context.Context, realm string) ([]strin
 	}
 	candidates, err := owner.options.KDCProvider.KDCs(ctx, realm)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve provider errors for caller classification.
+		return nil, fmt.Errorf("resolve KDC candidates: %w", err)
 	}
 	if len(candidates) == 0 {
 		return nil, errors.New("KDC provider returned no candidates")

@@ -129,7 +129,11 @@ func principalMethods(methods []PrincipalMethod) ([]PrincipalMethod, error) {
 }
 
 func normalizeIdentity(principal, realm string) (string, string, error) {
-	return krbidentity.Normalize(principal, realm) //nolint:wrapcheck // Preserve the original identity validation error.
+	user, normalizedRealm, err := krbidentity.Normalize(principal, realm)
+	if err != nil {
+		return "", "", fmt.Errorf("normalize Kerberos identity: %w", err)
+	}
+	return user, normalizedRealm, nil
 }
 
 func cachePath(name string) (string, error) {
@@ -176,7 +180,7 @@ func choosePrincipal(ctx context.Context, source Source, actual string, entries 
 	var causes []error
 	for _, method := range options.PrincipalMethods {
 		if err := ctx.Err(); err != nil {
-			return "", attempts, err //nolint:wrapcheck // Preserve the caller's cancellation sentinel.
+			return "", attempts, fmt.Errorf("select Kerberos principal: %w", err)
 		}
 		started := time.Now()
 		principal, attempted, err := principalCandidate(ctx, method, source, actual, entries, options)
@@ -262,8 +266,10 @@ func validatePrincipal(source Source, principal, actual string, entries []keytab
 		return "", errors.New("discovered principal differs from explicit principal constraint")
 	}
 	if source == SourceKeytab {
-		_, selectErr := keytabfile.SelectPrincipal(entries, principal, "", realm)
-		return principal, selectErr //nolint:wrapcheck // Keep keytab selection errors intact for discovery diagnostics.
+		if _, selectErr := keytabfile.SelectPrincipal(entries, principal, "", realm); selectErr != nil {
+			return principal, fmt.Errorf("select keytab principal: %w", selectErr)
+		}
+		return principal, nil
 	}
 	actualUser, actualRealm, actualErr := normalizeIdentity(actual, options.Realm)
 	if actualErr != nil || actualUser+"@"+actualRealm != principal {
@@ -287,7 +293,7 @@ func (snapshot *fileSnapshot) erase() {
 
 func loadSource(ctx context.Context, source Source, path string, options Options) (_ *fileSnapshot, err error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr //nolint:wrapcheck // Preserve the caller's cancellation sentinel.
+		return nil, fmt.Errorf("start loading Kerberos source: %w", ctxErr)
 	}
 	snapshot := &fileSnapshot{identity: Identity{Source: source}}
 	defer func() {
@@ -301,7 +307,7 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 	case SourceKeytab:
 		snapshot.keytab, err = keytabfile.Load(path)
 		if err != nil {
-			return nil, err //nolint:wrapcheck // Preserve the keytab loader's error in source diagnostics.
+			return nil, fmt.Errorf("load Kerberos keytab: %w", err)
 		}
 		entries = keytabfile.Metadata(snapshot.keytab)
 	case SourcePassword:
@@ -330,7 +336,7 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 		return nil, err
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr //nolint:wrapcheck // Preserve the caller's cancellation sentinel.
+		return nil, fmt.Errorf("finish loading Kerberos source: %w", ctxErr)
 	}
 	return snapshot, nil
 }
@@ -351,11 +357,11 @@ func (snapshot *fileSnapshot) finalize(principal string, options Options) error 
 	switch source {
 	case SourceKeytab:
 		if _, err := keytabfile.SelectPrincipal(keytabfile.Metadata(snapshot.keytab), snapshot.identity.Principal, "", realm); err != nil {
-			return err //nolint:wrapcheck // Preserve the keytab selection error in source diagnostics.
+			return fmt.Errorf("validate keytab principal: %w", err)
 		}
 		body, err := snapshot.keytab.Marshal()
 		if err != nil {
-			return err //nolint:wrapcheck // Preserve the keytab serialization error in source diagnostics.
+			return fmt.Errorf("encode Kerberos keytab: %w", err)
 		}
 		snapshot.digest = sha256.Sum256(body)
 		clear(body)
@@ -366,7 +372,7 @@ func (snapshot *fileSnapshot) finalize(principal string, options Options) error 
 		fallthrough
 	default:
 		if _, err := credential.CacheExpiry(snapshot.cache, time.Now()); err != nil {
-			return err //nolint:wrapcheck // Preserve the cache expiry error in source diagnostics.
+			return fmt.Errorf("check Kerberos ccache expiry: %w", err)
 		}
 	}
 	return nil

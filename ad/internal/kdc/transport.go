@@ -63,7 +63,7 @@ func ExtractRealm(payload []byte) (string, string, error) {
 func ReadFrame(reader io.Reader) ([]byte, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		return nil, err //nolint:wrapcheck // Preserve EOF and partial-read errors from the frame header.
+		return nil, fmt.Errorf("read kerberos tcp frame header: %w", err)
 	}
 	length := binary.BigEndian.Uint32(header[:])
 	if length == 0 || length > MaxFrame {
@@ -71,7 +71,7 @@ func ReadFrame(reader io.Reader) ([]byte, error) {
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(reader, payload); err != nil {
-		return nil, err //nolint:wrapcheck // Preserve EOF and partial-read errors from the frame body.
+		return nil, fmt.Errorf("read kerberos tcp frame body: %w", err)
 	}
 	return payload, nil
 }
@@ -115,7 +115,7 @@ func forwardPeer(ctx context.Context, payload []byte, candidate, transport strin
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the context sentinel.
+		return nil, fmt.Errorf("start KDC exchange: %w", err)
 	}
 	request := "request"
 	if options.Hooks.Trace != nil {
@@ -147,7 +147,7 @@ func exchange(ctx context.Context, payload []byte, candidate, transport string, 
 	defer stop()
 	if deadline, ok := ctx.Deadline(); ok {
 		if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
-			return nil, deadlineErr //nolint:wrapcheck // Preserve the socket deadline error for classification.
+			return nil, fmt.Errorf("set KDC socket deadline: %w", deadlineErr)
 		}
 	}
 	if transport == "tcp" {
@@ -158,14 +158,17 @@ func exchange(ctx context.Context, payload []byte, candidate, transport string, 
 	}
 	n, err := conn.Write(payload)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the socket write error for classification.
+		return nil, fmt.Errorf("write KDC UDP payload: %w", err)
 	}
 	if n != len(payload) {
 		return nil, io.ErrShortWrite
 	}
 	buffer := make([]byte, maxUDPPacketBytes)
 	n, err = conn.Read(buffer)
-	return buffer[:n], err //nolint:wrapcheck // Preserve partial data and the original socket read error.
+	if err != nil {
+		return buffer[:n], fmt.Errorf("read KDC UDP response: %w", err)
+	}
+	return buffer[:n], nil
 }
 
 // Race returns the first nonempty reply accepted by the classifier and joins
@@ -295,7 +298,7 @@ func (r candidateRace) selectReply(ctx context.Context, results <-chan candidate
 	for range count {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err() //nolint:wrapcheck // Preserve the context sentinel.
+			return nil, fmt.Errorf("wait for KDC reply: %w", ctx.Err())
 		case result := <-results:
 			if result.err == nil && len(result.data) > 0 {
 				r.options.Hooks.Exchanged(ctx, result.event, result.started, nil)
@@ -316,22 +319,22 @@ func (r candidateRace) selectReply(ctx context.Context, results <-chan candidate
 func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(context.Context, string) ([]string, error), options Options) (*http.Response, error) {
 	defer func() { _ = request.Body.Close() }() // The request reader is owned here.
 	if err := ctx.Err(); err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the context sentinel.
+		return nil, fmt.Errorf("start KDC proxy round trip: %w", err)
 	}
 	encoded, err := io.ReadAll(io.LimitReader(request.Body, MaxFrame+maxProxyOverhead+1))
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the request body's reader error.
+		return nil, fmt.Errorf("read KDC proxy request body: %w", err)
 	}
 	if len(encoded) > MaxFrame+maxProxyOverhead {
 		return nil, errors.New("oversized KDC proxy message")
 	}
 	var message types.KDCProxyMessage
 	if decodeErr := message.Unmarshal(encoded); decodeErr != nil {
-		return nil, decodeErr //nolint:wrapcheck // Preserve the proxy decoder error.
+		return nil, fmt.Errorf("decode KDC proxy message: %w", decodeErr)
 	}
 	payload, err := message.KerberosMessage()
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the original proxy payload error.
+		return nil, fmt.Errorf("extract KDC proxy payload: %w", err)
 	}
 	realm, requestType, err := ExtractRealm(payload)
 	if err != nil {
@@ -347,11 +350,11 @@ func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(co
 	}
 	reply, err := types.NewKDCProxyMessage(response, realm, 0)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the proxy reply construction error.
+		return nil, fmt.Errorf("build KDC proxy reply: %w", err)
 	}
 	body, err := reply.Marshal()
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the proxy encoder error.
+		return nil, fmt.Errorf("encode KDC proxy reply: %w", err)
 	}
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/kerberos"}}, Body: io.NopCloser(bytes.NewReader(body)), Request: request}, nil
 }
