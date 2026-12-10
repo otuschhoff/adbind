@@ -1,0 +1,154 @@
+package directory_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+
+	"github.com/otuschhoff/adbind/ad/directory"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/adbind/ad/secdesc"
+	"github.com/otuschhoff/adbind/ad/syntax"
+)
+
+type recordingMutator struct {
+	requests []adldap.MutationRequest
+	// capturedPwd holds the exact slice pointer passed into Mutate so tests can
+	// verify ResetUserPassword zeroes it after dispatch.
+	capturedPwd []byte
+}
+
+func (m *recordingMutator) Mutate(_ context.Context, req adldap.MutationRequest) (adldap.MutationResult, error) {
+	m.requests = append(m.requests, req)
+	for _, ch := range req.Changes {
+		if ch.Attribute.Name == "unicodePwd" && len(ch.Attribute.Values) == 1 {
+			m.capturedPwd = ch.Attribute.Values[0]
+		}
+	}
+	return adldap.MutationResult{Outcome: adldap.MutationApplied}, nil
+}
+
+func TestReadSecurityDescriptorAndWriteDACL(t *testing.T) {
+	t.Parallel()
+
+	sysSID, _ := secdesc.ParseSID("S-1-5-18")
+	sd := secdesc.SecurityDescriptor{
+		Control: secdesc.ControlSelfRelative | secdesc.ControlDACLPresent,
+		DACL: &secdesc.ACL{
+			ACEs: []secdesc.ACE{{Type: secdesc.ACETypeAccessAllowed, AccessMask: secdesc.RightGenericAll, SID: sysSID}},
+		},
+	}
+	wire, err := secdesc.Encode(sd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	searcher := rootSearcher(func(_ context.Context, req *ldap.SearchRequest) ([]adldap.Entry, error) {
+		if len(req.Controls) != 1 || req.Controls[0].GetControlType() != adldap.ControlOIDSDFlags {
+			t.Fatalf("expected SDFlags control, got %+v", req.Controls)
+		}
+		return []adldap.Entry{{
+			DN:         "CN=Target,DC=example,DC=test",
+			Attributes: []adldap.Attribute{enrollmentAttr("nTSecurityDescriptor", wire)},
+		}}, nil
+	})
+	got, err := directory.ReadSecurityDescriptor(t.Context(), searcher, "CN=Target,DC=example,DC=test", 7)
+	if err != nil || got.DACL == nil || len(got.DACL.ACEs) != 1 {
+		t.Fatalf("ReadSecurityDescriptor = (%+v, %v)", got, err)
+	}
+
+	mut := &recordingMutator{}
+	if err := directory.WriteDACL(t.Context(), mut, "CN=Target,DC=example,DC=test", got); err != nil {
+		t.Fatalf("WriteDACL: %v", err)
+	}
+	if len(mut.requests) != 1 || len(mut.requests[0].Controls) != 1 || mut.requests[0].Controls[0].OID != adldap.ControlOIDSDFlags {
+		t.Fatalf("unexpected WriteDACL request: %+v", mut.requests)
+	}
+}
+
+func TestMoveObjectRenameGroupAndUserMutations(t *testing.T) {
+	t.Parallel()
+
+	mut := &recordingMutator{}
+
+	// MoveObject with escaped comma in CN.
+	newDN, err := directory.MoveObject(t.Context(), mut, `CN=Smith\, Alice,OU=Old,DC=example,DC=test`, "OU=New,DC=example,DC=test")
+	if err != nil {
+		t.Fatalf("MoveObject: %v", err)
+	}
+	if newDN != `cn=Smith\, Alice,OU=New,DC=example,DC=test` {
+		t.Fatalf("MoveObject newDN = %q", newDN)
+	}
+	if mut.requests[0].Operation != adldap.MutationModifyDN || !mut.requests[0].DeleteOldRDN || mut.requests[0].NewSuperior != "OU=New,DC=example,DC=test" {
+		t.Fatalf("unexpected MoveObject mutation: %+v", mut.requests[0])
+	}
+
+	// Cross-domain MoveObject and move-into-self/descendant rejected.
+	if _, moveErr := directory.MoveObject(t.Context(), mut, "CN=Alice,OU=Old,DC=example,DC=test", "OU=New,DC=other,DC=test"); !errors.Is(moveErr, directory.ErrMalformed) {
+		t.Fatalf("cross-domain MoveObject err = %v, want ErrMalformed", moveErr)
+	}
+	if _, selfErr := directory.MoveObject(t.Context(), mut, "OU=Old,DC=example,DC=test", "OU=Child,OU=Old,DC=example,DC=test"); !errors.Is(selfErr, directory.ErrMalformed) {
+		t.Fatalf("move-into-descendant err = %v, want ErrMalformed", selfErr)
+	}
+	if _, sameErr := directory.MoveObject(t.Context(), mut, "OU=Old,DC=example,DC=test", "OU=Old,DC=example,DC=test"); !errors.Is(sameErr, directory.ErrMalformed) {
+		t.Fatalf("move-into-self err = %v, want ErrMalformed", sameErr)
+	}
+
+	// RenameGroup with sAMAccountName.
+	mut.requests = nil
+	renamed, err := directory.RenameGroup(t.Context(), mut, "CN=OldGrp,OU=Groups,DC=example,DC=test", "New, Grp", "new-grp")
+	if err != nil || renamed != `CN=New\, Grp,ou=Groups,dc=example,dc=test` || len(mut.requests) != 2 {
+		t.Fatalf("RenameGroup = (%q, %v, reqs=%d)", renamed, err, len(mut.requests))
+	}
+
+	// SetUserAccountState, UnlockUser, SetUserAccountExpiry.
+	mut.requests = nil
+	newUAC, err := directory.SetUserAccountState(t.Context(), mut, "CN=Alice,DC=example,DC=test", syntax.UACNormalAccount, false)
+	if err != nil || newUAC != syntax.UACNormalAccount|syntax.UACAccountDisable {
+		t.Fatalf("SetUserAccountState(disable) = (0x%x, %v)", newUAC, err)
+	}
+	if unlockErr := directory.UnlockUser(t.Context(), mut, "CN=Alice,DC=example,DC=test"); unlockErr != nil {
+		t.Fatalf("UnlockUser: %v", unlockErr)
+	}
+	exp := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	if expErr := directory.SetUserAccountExpiry(t.Context(), mut, "CN=Alice,DC=example,DC=test", &exp); expErr != nil {
+		t.Fatalf("SetUserAccountExpiry: %v", expErr)
+	}
+	if nilExpErr := directory.SetUserAccountExpiry(t.Context(), mut, "CN=Alice,DC=example,DC=test", nil); nilExpErr != nil {
+		t.Fatalf("SetUserAccountExpiry(nil): %v", nilExpErr)
+	}
+
+	// ResetUserPassword atomically applies enable/unlock/mustChange and zeroes encoded buffer.
+	mut.requests = nil
+	mut.capturedPwd = nil
+	err = directory.ResetUserPassword(t.Context(), mut, "CN=Alice,DC=example,DC=test", []byte("Tr0ub4dor&3"), directory.PasswordResetOptions{
+		Enable:     true,
+		CurrentUAC: syntax.UACNormalAccount | syntax.UACAccountDisable,
+		Unlock:     true,
+		MustChange: true,
+	})
+	if err != nil {
+		t.Fatalf("ResetUserPassword: %v", err)
+	}
+	if len(mut.requests) != 1 || len(mut.requests[0].Changes) != 4 {
+		t.Fatalf("unexpected ResetUserPassword request: %+v", mut.requests)
+	}
+	if len(mut.capturedPwd) == 0 || !bytes.Equal(mut.capturedPwd, make([]byte, len(mut.capturedPwd))) {
+		t.Fatalf("ResetUserPassword did not zero encoded unicodePwd buffer: %x", mut.capturedPwd)
+	}
+	if mut.requests[0].Changes[1].Attribute.Name != schema.AttrUserAccountControl {
+		t.Fatalf("expected userAccountControl change, got %+v", mut.requests[0].Changes[1])
+	}
+
+	// ResetUserPassword with Enable: true and CurrentUAC: 0 rejected.
+	if zeroUACErr := directory.ResetUserPassword(t.Context(), mut, "CN=Alice,DC=example,DC=test", []byte("Tr0ub4dor&3"), directory.PasswordResetOptions{
+		Enable: true,
+	}); !errors.Is(zeroUACErr, directory.ErrMalformed) {
+		t.Fatalf("Enable with zero CurrentUAC err = %v, want ErrMalformed", zeroUACErr)
+	}
+}

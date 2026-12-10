@@ -6,6 +6,53 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.9.5 / SDK 0.19.5 - 2026-12-10
+
+Tags: `v0.9.5` (application) and `ad/v0.19.5` (SDK).
+
+CLI development defaults advance to `v0.9.5+dev`; release builds inject `v0.9.5`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.19.5`.
+
+- Expand `github.com/otuschhoff/adbind/ad` with reusable AD membership,
+  security-descriptor, syntax, mutation, verified pinning, filter-builder, and
+  typed object projection primitives:
+  - `ad/directory`:
+    - Membership resolution: `ResolvePrimaryGroupSID`, batched `ResolveSIDs`
+      (32 per query), `EffectiveGroupUsers` and `EffectiveUserGroups`
+      (combining `LDAP_MATCHING_RULE_IN_CHAIN` with `primaryGroupID` across
+      nested same-domain groups with bounded `MembershipOptions`), and
+      `ReadTokenGroups`.
+    - Security descriptor I/O: `Mutator`, `ReadSecurityDescriptor`, and
+      `WriteDACL` (with `SDFlagsControl(4)`).
+    - Standard AD object mutations: `MoveObject` (same-domain + self/descendant
+      validation, escaped RDN preservation), `RenameGroup`,
+      `SetUserAccountState`, `UnlockUser`, `SetUserAccountExpiry`, and
+      `ResetUserPassword` (atomic `unicodePwd` + enable/unlock/must-change +
+      encoded buffer zeroing).
+    - Filter builders: `FilterUsers`, `FilterGroups`, `FilterComputers`,
+      `FilterAccounts`, `FilterDisabledAccounts`, `FilterGroupScope`,
+      `FilterGroupCategory`, `FilterBitAnd`, `FilterBitOr`, `FilterInChain`,
+      `FilterEquals`, `FilterPrefix`, `FilterSubstring`, `FilterBinaryEquals`,
+      `FilterObjectGUID`, `FilterObjectSID`, `FilterAnd`, `FilterOr`,
+      `FilterNot`.
+    - Site-enriched DC inventory: `DomainController.Site` and
+      `ListDomainControllersWithSites`.
+    - First-class typed object projections with `Default*Attributes()`,
+      `Decode*()`, and `Read*`/`List*`: `UserDetails` (`Enabled()`,
+      `Locked()`, POSIX fields), `GroupDetails` (`Scope`, `Category`),
+      `Computer`, `OrganizationalUnit`, `Contact`, `Site`, `Subnet`, and
+      `Netgroup`.
+  - `ad/secdesc`: add `WellKnownSIDName`, `WellKnownSchemaGUIDName`,
+    `LookupSchemaGUID`, `ParseAccessMask`, `ACETypeName`, `FormatACEFlags`,
+    and `InspectDACLRights`.
+  - `ad/syntax`: add `DecodeLogonHours`, `DecodeBinaryFileTime`, and
+    `FormatAttributeValue`.
+  - `ad/ldap` & `ad/adclient`: add `MutationModifyDN` (`NewRDN`,
+    `DeleteOldRDN`, `NewSuperior`), `(*Client).DirectoryMutator()`,
+    `PinEndpointOptions`, and `(*Client).PinEndpoint` (verified RootDSE
+    `DNSHostName` and `DefaultNamingContext` pinning).
+  - `ad/adtest`: add `Options.StartTLS` support for StartTLS upgrade tests.
+
 ## 0.9.4 / SDK 0.19.4 - 2026-12-10
 
 Tags: `v0.9.4` (application) and `ad/v0.19.4` (SDK).

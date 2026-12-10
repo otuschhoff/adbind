@@ -27,6 +27,9 @@ func facadeMutation(operation adclient.MutationOperation) adclient.MutationReque
 		request.Changes = []adclient.MutationChange{{Operation: adclient.MutationAddValues, Attribute: attribute}}
 	case adclient.MutationDelete:
 		// Delete carries only the DN.
+	case adclient.MutationModifyDN:
+		request.NewRDN = "CN=renamed"
+		request.DeleteOldRDN = true
 	}
 	return request
 }

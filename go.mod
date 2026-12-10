@@ -14,7 +14,7 @@ require (
 	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jcmturner/gofork v1.7.6
-	github.com/otuschhoff/adbind/ad v0.19.4
+	github.com/otuschhoff/adbind/ad v0.19.5
 	github.com/otuschhoff/gokrb5/v9 v9.0.1
 	github.com/spf13/cobra v1.8.1
 	github.com/spf13/pflag v1.0.6

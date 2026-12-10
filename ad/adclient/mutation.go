@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
@@ -32,6 +33,7 @@ const (
 	MutationAdd           = adldap.MutationAdd
 	MutationModify        = adldap.MutationModify
 	MutationDelete        = adldap.MutationDelete
+	MutationModifyDN      = adldap.MutationModifyDN
 	MutationAddValues     = adldap.MutationAddValues
 	MutationDeleteValues  = adldap.MutationDeleteValues
 	MutationReplaceValues = adldap.MutationReplaceValues
@@ -117,4 +119,20 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 		resultErr = client.pinnedFailure
 	}
 	return result, provenance, resultErr
+}
+
+// DirectoryMutator returns a [directory.Mutator] adapter backed by client.
+//
+//nolint:ireturn // Returns the directory.Mutator interface for composition with ad/directory write helpers.
+func (client *Client) DirectoryMutator() directory.Mutator {
+	return directoryMutatorAdapter{client: client}
+}
+
+type directoryMutatorAdapter struct {
+	client *Client
+}
+
+func (a directoryMutatorAdapter) Mutate(ctx context.Context, req MutationRequest) (MutationResult, error) {
+	result, _, err := a.client.Mutate(ctx, req)
+	return result, err
 }

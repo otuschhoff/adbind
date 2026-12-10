@@ -70,6 +70,7 @@ type DomainController struct {
 	Name                   string
 	SAMAccountName         string
 	DNSHostName            string
+	Site                   string
 	OperatingSystem        string
 	OperatingSystemVersion string
 	PrimaryGroupID         uint32
@@ -187,6 +188,101 @@ func ListDomainControllers(ctx context.Context, searcher Searcher, domainBase st
 		return nil, fmt.Errorf("finish domain controller list: %w", ctxErr)
 	}
 	return dcs, nil
+}
+
+// ListDomainControllersWithSites queries domainBase for domain controllers
+// like [ListDomainControllers] and enriches each controller with its AD site
+// name from CN=Sites,<configNamingContext> when configNamingContext is
+// non-empty.
+func ListDomainControllersWithSites(
+	ctx context.Context,
+	searcher Searcher,
+	domainBase string,
+	configNamingContext string,
+) ([]DomainController, error) {
+	dcs, err := ListDomainControllers(ctx, searcher, domainBase)
+	if err != nil {
+		return nil, err
+	}
+	if configNamingContext == "" || len(dcs) == 0 {
+		return dcs, nil
+	}
+	siteMap, err := readServerSites(ctx, searcher, configNamingContext)
+	if err != nil {
+		return nil, err
+	}
+	for i := range dcs {
+		hostKey := strings.ToLower(strings.TrimSuffix(dcs[i].DNSHostName, "."))
+		if site, ok := siteMap[hostKey]; ok {
+			dcs[i].Site = site
+			continue
+		}
+		if site, ok := siteMap[strings.ToLower(dcs[i].Name)]; ok {
+			dcs[i].Site = site
+		}
+	}
+	return dcs, nil
+}
+
+func readServerSites(ctx context.Context, searcher Searcher, configNC string) (map[string]string, error) {
+	if err := validateDirectoryDN(configNC); err != nil {
+		return nil, fmt.Errorf("dc sites configurationNamingContext: %w", err)
+	}
+	req := ldap.NewSearchRequest(
+		"CN=Sites,"+configNC,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=server)",
+		[]string{schema.AttrCN, schema.AttrDNSHostName},
+		nil,
+	)
+	entries, err := searcher.Search(ctx, req)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("read server sites: %w", ctxErr)
+		}
+		if adldap.IsResultCode(err, adldap.ResultNoSuchObject) {
+			return map[string]string{}, nil
+		}
+		return nil, fmt.Errorf("search server sites: %w", err)
+	}
+	const siteKeysPerServer = 2
+	sites := make(map[string]string, len(entries)*siteKeysPerServer)
+	for i := range entries {
+		siteName := extractSiteFromServerDN(entries[i].DN)
+		if siteName == "" {
+			continue
+		}
+		if host, hErr := enrollmentStringScalar(&entries[i], schema.AttrDNSHostName, false, true); hErr == nil && host != "" {
+			sites[strings.ToLower(strings.TrimSuffix(host, "."))] = siteName
+		}
+		if cn, cErr := enrollmentStringScalar(&entries[i], schema.AttrCN, false, false); cErr == nil && cn != "" {
+			sites[strings.ToLower(cn)] = siteName
+		}
+	}
+	return sites, nil
+}
+
+func extractSiteFromServerDN(dn string) string {
+	parsed, err := adldap.ParseDN(dn)
+	if err != nil {
+		return ""
+	}
+	// Server DN shape: CN=<Server>,CN=Servers,CN=<Site>,CN=Sites,<configNC>
+	rdns := parsed.RDNs()
+	for i := 0; i+2 < len(rdns); i++ {
+		if len(rdns[i].Attributes) == 1 &&
+			strings.EqualFold(rdns[i].Attributes[0].Type, "cn") &&
+			strings.EqualFold(rdns[i].Attributes[0].Value, "Servers") &&
+			len(rdns[i+1].Attributes) == 1 &&
+			strings.EqualFold(rdns[i+1].Attributes[0].Type, "cn") {
+			return rdns[i+1].Attributes[0].Value
+		}
+	}
+	return ""
 }
 
 func domainMetadataRequest(defaultNC string) *ldap.SearchRequest {

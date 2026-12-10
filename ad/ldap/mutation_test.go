@@ -33,6 +33,9 @@ func mutationFixtureRequest(operation MutationOperation) MutationRequest {
 		}
 	case MutationDelete:
 		// Delete has no attribute or change payload.
+	case MutationModifyDN:
+		request.NewRDN = "CN=renamed"
+		request.DeleteOldRDN = true
 	}
 	request.Controls = []MutationControl{
 		{OID: "1.2.3", Critical: true, Value: []byte{0, 0xff, 0x80}},
@@ -115,6 +118,8 @@ func TestMutationTLSExactOwnedRequestsAndSessionReuse(t *testing.T) {
 					request.Changes[0].Attribute.Name = "changed"
 				case MutationDelete:
 					// The shared DN and control mutations above cover delete.
+				case MutationModifyDN:
+					request.NewRDN = "CN=mutated"
 				}
 			}}
 			client.options.Dialer = dialer
@@ -510,6 +515,8 @@ func TestMutationSnapshotCopiesEverySliceAndPreservesEmptyValues(t *testing.T) {
 			request.Changes[2].Attribute.Values[0] = []byte{42}
 		case MutationDelete:
 			// The shared DN and control mutations above cover delete.
+		case MutationModifyDN:
+			request.NewRDN = "CN=mutated"
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatal("snapshot aliases caller", got, want)
@@ -637,5 +644,42 @@ func TestMutationNilAndAlreadyCanceledContextRefusedBeforeTraceOrDial(t *testing
 				t.Fatal("pre-cancellation cause lost", err)
 			}
 		})
+	}
+}
+
+func TestMutationModifyDNWire(t *testing.T) {
+	var seen atomic.Int32
+	client, peer := fixtureClient(t, func(packet *ber.Packet) ([][]byte, error) {
+		seen.Add(1)
+		op := packet.Children[1]
+		if op.Tag != ldapwire.ApplicationModifyDNRequest {
+			t.Errorf("operation tag = %d, want ApplicationModifyDNRequest (%d)", op.Tag, ldapwire.ApplicationModifyDNRequest)
+		}
+		if len(op.Children) != 4 || op.Children[0].Data.String() != "CN=Old,OU=A,DC=example,DC=test" ||
+			op.Children[1].Data.String() != "CN=New" || op.Children[3].Data.String() != "OU=B,DC=example,DC=test" {
+			t.Errorf("unexpected ModifyDN payload children: %d", len(op.Children))
+		}
+		id, err := testldap.RequestID(packet)
+		return [][]byte{mutationFixtureReply(id, ldapwire.ApplicationModifyDNResponse, 0, nil)}, err
+	}, func(options *Options) { options.EnableMutations = true })
+	client.options.Dialer = &mutationCountingDialer{Dialer: peer}
+
+	req := MutationRequest{
+		Operation:    MutationModifyDN,
+		DN:           "CN=Old,OU=A,DC=example,DC=test",
+		NewRDN:       "CN=New",
+		DeleteOldRDN: true,
+		NewSuperior:  "OU=B,DC=example,DC=test",
+	}
+	res, err := client.Mutate(t.Context(), req)
+	if err != nil || res != (MutationResult{Outcome: MutationApplied}) || seen.Load() != 1 {
+		t.Fatalf("ModifyDN wire = (%+v, %v, seen=%d)", res, err, seen.Load())
+	}
+
+	// Reject multi-RDN NewRDN before network I/O.
+	bad := req
+	bad.NewRDN = "CN=New,OU=Extra"
+	if res, err := client.Mutate(t.Context(), bad); !errors.Is(err, ErrInvalidMutation) || res.Outcome != MutationNotSent || seen.Load() != 1 {
+		t.Fatalf("multi-RDN NewRDN = (%+v, %v, seen=%d)", res, err, seen.Load())
 	}
 }
