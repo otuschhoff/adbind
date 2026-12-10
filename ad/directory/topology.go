@@ -134,7 +134,7 @@ func DecodeContact(entry *adldap.Entry) (Contact, error) {
 
 // ListContacts returns all contact objects under baseDN, sorted by CN then DN.
 func ListContacts(ctx context.Context, searcher Searcher, baseDN string) ([]Contact, error) {
-	entries, err := searchSubtreeEntries(ctx, searcher, baseDN, ldap.ScopeWholeSubtree, "(&(objectCategory=person)(objectClass=contact))", DefaultContactAttributes())
+	entries, err := searchSubtreeEntries(ctx, searcher, baseDN, ldap.ScopeWholeSubtree, filterContacts, DefaultContactAttributes())
 	if err != nil {
 		return nil, err
 	}

@@ -63,3 +63,46 @@ func TestSDKFilterSyntax(t *testing.T) {
 		})
 	}
 }
+
+func TestDomainBaseDNHelpers(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		domain string
+		want   string
+	}{
+		{domain: "example.com", want: "DC=example,DC=com"},
+		{domain: "sub.corp.example.test", want: "DC=sub,DC=corp,DC=example,DC=test"},
+		{domain: "single", want: "DC=single"},
+		{domain: "a+b.example.com", want: `DC=a\+b,DC=example,DC=com`},
+	} {
+		got, err := ldap.DomainBaseDNString(tc.domain)
+		if err != nil || got != tc.want {
+			t.Fatalf("DomainBaseDNString(%q) = (%q, %v), want (%q, nil)", tc.domain, got, err, tc.want)
+		}
+		parsed, err := ldap.ParseDomainBaseDN(tc.domain)
+		if err != nil || !parsed.EqualFold(mustParseDN(t, tc.want)) {
+			t.Fatalf("ParseDomainBaseDN(%q) = (%v, %v), want %q", tc.domain, parsed, err, tc.want)
+		}
+	}
+
+	for _, bad := range []string{
+		"",
+		" ",
+		"example.com ",
+		" example.com",
+		"example com",
+		".example.com",
+		"example.com.",
+		"example..com",
+		"example\n.com",
+		string([]byte{0xff, 0xfe}),
+	} {
+		if _, err := ldap.DomainBaseDNString(bad); err == nil {
+			t.Errorf("DomainBaseDNString(%q) succeeded, want error", bad)
+		}
+		if _, err := ldap.ParseDomainBaseDN(bad); err == nil {
+			t.Errorf("ParseDomainBaseDN(%q) succeeded, want error", bad)
+		}
+	}
+}

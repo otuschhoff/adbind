@@ -23,6 +23,52 @@ func GroupCategoryLabel(groupType uint32) string {
 	return "DISTRIBUTION"
 }
 
+// DecodeGroupTypeLabels decodes groupType scope bits (BUILTIN_LOCAL, GLOBAL,
+// DOMAIN_LOCAL, UNIVERSAL, APP_BASIC, APP_QUERY) plus [GroupCategoryLabel]
+// ("SECURITY" or "DISTRIBUTION").
+func DecodeGroupTypeLabels(mask uint32) []string {
+	table := [...]FlagDef{
+		{GroupTypeBuiltinLocal, "BUILTIN_LOCAL"},
+		{GroupTypeAccountGlobal, "GLOBAL"},
+		{GroupTypeResourceLocal, "DOMAIN_LOCAL"},
+		{GroupTypeUniversal, "UNIVERSAL"},
+		{GroupTypeAppBasic, "APP_BASIC"},
+		{GroupTypeAppQuery, "APP_QUERY"},
+	}
+	labels := DecodeFlags(mask, table[:])
+	labels = append(labels, GroupCategoryLabel(mask))
+	return labels
+}
+
+// LookupSAMAccountType maps known sAMAccountType constants to their canonical
+// names, returning ("", false) for unrecognized values.
+func LookupSAMAccountType(value uint32) (string, bool) {
+	switch value {
+	case SAMDomainObject:
+		return "SAM_DOMAIN_OBJECT", true
+	case SAMGroupObject:
+		return "SAM_GROUP_OBJECT", true
+	case SAMNonSecurityGroupObj:
+		return "SAM_NON_SECURITY_GROUP_OBJECT", true
+	case SAMAliasObject:
+		return "SAM_ALIAS_OBJECT", true
+	case SAMNonSecurityAliasObj:
+		return "SAM_NON_SECURITY_ALIAS_OBJECT", true
+	case SAMUserObject:
+		return "SAM_USER_OBJECT", true
+	case SAMMachineAccount:
+		return "SAM_MACHINE_ACCOUNT", true
+	case SAMTrustAccount:
+		return "SAM_TRUST_ACCOUNT", true
+	case SAMAppBasicGroup:
+		return "SAM_APP_BASIC_GROUP", true
+	case SAMAppQueryGroup:
+		return "SAM_APP_QUERY_GROUP", true
+	default:
+		return "", false
+	}
+}
+
 // FormatFlagsWithRemainder formats mask using table, appending a hex remainder
 // ("0x...") whenever mask contains bits not covered by table.
 func FormatFlagsWithRemainder(mask uint32, table []FlagDef) string {

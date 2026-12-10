@@ -64,11 +64,11 @@ func FilterDisabledAccounts() string {
 func FilterGroupScope(scope GroupScope) string {
 	switch scope {
 	case GroupScopeGlobal:
-		return FilterBitAnd("groupType", syntax.GroupTypeAccountGlobal)
+		return FilterBitAnd(attrGroupType, syntax.GroupTypeAccountGlobal)
 	case GroupScopeDomainLocal:
-		return FilterBitAnd("groupType", syntax.GroupTypeResourceLocal)
+		return FilterBitAnd(attrGroupType, syntax.GroupTypeResourceLocal)
 	case GroupScopeUniversal:
-		return FilterBitAnd("groupType", syntax.GroupTypeUniversal)
+		return FilterBitAnd(attrGroupType, syntax.GroupTypeUniversal)
 	case GroupScopeUnknown:
 		return ""
 	default:
@@ -79,7 +79,7 @@ func FilterGroupScope(scope GroupScope) string {
 // FilterGroupCategory returns an LDAP filter matching security groups (when
 // security is true) or distribution groups (when security is false).
 func FilterGroupCategory(security bool) string {
-	clause := FilterBitAnd("groupType", syntax.GroupTypeSecurityEnabled)
+	clause := FilterBitAnd(attrGroupType, syntax.GroupTypeSecurityEnabled)
 	if security {
 		return clause
 	}

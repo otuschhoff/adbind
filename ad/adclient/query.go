@@ -97,6 +97,17 @@ func ParseDN(raw string) (*DN, error) {
 	return adldap.ParseDN(raw) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
 }
 
+// DomainBaseDNString converts a DNS domain (e.g. "example.com") to
+// "DC=example,DC=com".
+func DomainBaseDNString(dnsDomain string) (string, error) {
+	return adldap.DomainBaseDNString(dnsDomain) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
+}
+
+// ParseDomainBaseDN converts a DNS domain to a parsed base DN.
+func ParseDomainBaseDN(dnsDomain string) (*DN, error) {
+	return adldap.ParseDomainBaseDN(dnsDomain) //nolint:wrapcheck // Preserve the LDAP helper's diagnostic.
+}
+
 // ParentDN parses dn and returns its parent DN string, or ("", nil) when dn
 // has at most one RDN.
 func ParentDN(dn string) (string, error) {
