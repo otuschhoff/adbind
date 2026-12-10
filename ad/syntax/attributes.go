@@ -121,11 +121,25 @@ func FormatAttributeValue(attrName string, raw []byte) (string, bool) {
 	case "useraccountcontrol":
 		return formatUint32Flags(raw, DecodeUserAccountControl)
 	case "grouptype":
-		return formatUint32Flags(raw, DecodeGroupType)
+		v, ok := parseADUint32(raw)
+		if !ok {
+			return "", false
+		}
+		return FormatGroupType(v), true
 	case "instancetype":
 		return formatUint32Flags(raw, DecodeInstanceType)
 	case "systemflags":
-		return formatUint32Flags(raw, DecodeSystemFlags)
+		v, ok := parseADUint32(raw)
+		if !ok {
+			return "", false
+		}
+		return FormatSystemFlags(v), true
+	case "countrycode":
+		return formatCountryCodeAttr(raw)
+	case "msexchrecipientdisplaytype":
+		return formatRecipientDisplayTypeAttr(raw)
+	case "msexchtextmessagingstate":
+		return formatTextMessagingStateAttr(raw)
 	case "msds-supportedencryptiontypes":
 		return formatUint32Flags(raw, DecodeSupportedEncryptionTypes)
 	case "samaccounttype":
