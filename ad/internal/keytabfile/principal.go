@@ -116,6 +116,45 @@ func ParsePrincipal(explicit, realm string) ([]string, error) {
 	return components, nil
 }
 
+const invalidPrincipalTokenChars = "/@\\\x00"
+
+// AccountPrincipals returns deduplicated, order-preserving single-component
+// user or machine account principals ("<name>@<REALM>") from entries matching
+// realm case-insensitively, excluding multi-component service principals. It
+// returns an error when realm is invalid or no matching account principals
+// exist.
+func AccountPrincipals(entries []EntryMetadata, realm string) ([]string, error) {
+	realm = strings.ToUpper(strings.TrimSpace(realm))
+	if !validPrincipalToken(realm) {
+		return nil, errors.New("account principal enumeration requires a valid realm")
+	}
+	seen := make(map[string]struct{})
+	var principals []string
+	for _, entry := range entries {
+		if !strings.EqualFold(entry.Realm, realm) || len(entry.Components) != 1 {
+			continue
+		}
+		name := entry.Components[0]
+		if !validPrincipalToken(name) {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		principals = append(principals, name+"@"+realm)
+	}
+	if len(principals) == 0 {
+		return nil, errors.New("keytab has no single-component account principal in the requested realm")
+	}
+	return principals, nil
+}
+
+func validPrincipalToken(value string) bool {
+	return value != "" && !strings.ContainsAny(value, invalidPrincipalTokenChars) && !hasWhitespace(value)
+}
+
 func hasWhitespace(value string) bool {
 	return strings.IndexFunc(value, unicode.IsSpace) >= 0
 }

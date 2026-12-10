@@ -137,7 +137,10 @@ func normalizeIdentity(principal, realm string) (string, string, error) {
 }
 
 func cachePath(name string) (string, error) {
-	name = strings.TrimPrefix(name, "FILE:")
+	const filePrefix = "FILE:"
+	if len(name) >= len(filePrefix) && strings.EqualFold(name[:len(filePrefix)], filePrefix) {
+		name = name[len(filePrefix):]
+	}
 	if !filepath.IsAbs(name) {
 		return "", errors.New("external ccache requires an absolute FILE cache path; other cache types are unsupported")
 	}

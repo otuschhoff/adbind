@@ -3,6 +3,7 @@ package kerberos
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -89,24 +90,146 @@ func absoluteFileCache(name string) (string, error) {
 	return path, nil
 }
 
-// ResolveFileCCache returns an absolute Linux FILE cache path without opening
-// or creating the cache. It selects a nonempty override, then nonempty
+// ResolveFileCCache returns an absolute FILE cache path without opening or
+// creating the cache. On Linux it selects a nonempty override, then nonempty
 // KRB5CCNAME, then a configured default_ccache_name in krb5.conf, and finally
-// falls back to the standard MIT Kerberos default (/tmp/krb5cc_<euid>) when
-// krb5.conf is valid without default_ccache_name or when KRB5_CONFIG is unset
-// and /etc/krb5.conf does not exist. Explicit invalid/unsupported sources fail
-// closed without falling back. Use the result as Options.CCache or with SaveTGT.
+// falls back to /tmp/krb5cc_<euid>. On darwin it resolves override, KRB5CCNAME,
+// or /tmp/krb5cc_<euid>. On windows it resolves an explicit override or
+// KRB5CCNAME FILE: path (without misclassifying drive letters such as C:\...).
+// Explicit invalid/unsupported sources fail closed without falling back.
+// Use the result as Options.CCache or with SaveTGT (Linux only).
 func ResolveFileCCache(override string) (string, error) {
 	res, err := resolveFileCCacheDetailed(override)
 	return res.Path, err
 }
 
-// ResolveFileCCacheDetailed resolves an absolute Linux FILE cache path without
+// ResolveFileCCacheDetailed resolves an absolute FILE cache path without
 // opening or creating the cache, reporting which source was inspected
-// (including CCacheSourceDefault for the /tmp/krb5cc_<euid> fallback) and a
-// redacted failure reason when resolution fails.
+// (including CCacheSourceDefault for the /tmp/krb5cc_<euid> fallback on Linux
+// and darwin) and a redacted failure reason when resolution fails.
 func ResolveFileCCacheDetailed(override string) (CCacheResolution, error) {
 	return resolveFileCCacheDetailed(override)
+}
+
+const (
+	ccacheReasonInvalidPath         = "invalid_path"
+	ccacheReasonRelativePath        = "relative_path"
+	ccacheReasonUnsupportedScheme   = "unsupported_scheme:"
+	ccacheReasonNotConfigured       = "not_configured"
+	ccacheReasonUnsupportedPlatform = "unsupported_platform"
+	minCCacheSchemeLen              = 2
+)
+
+func resolvePortableFileCCache(override, envVal, goos string, euid int) (CCacheResolution, error) {
+	if goos != "darwin" && goos != "windows" {
+		return CCacheResolution{Source: CCacheSourceNone, Reason: ccacheReasonUnsupportedPlatform}, ErrCCacheUnsupported
+	}
+	windowsPaths := goos == "windows"
+	if override != "" {
+		return parsePortableCCacheValue(override, CCacheSourceOverride, windowsPaths)
+	}
+	if envVal != "" {
+		return parsePortableCCacheValue(envVal, CCacheSourceKRB5CCNAME, windowsPaths)
+	}
+	if goos == "darwin" {
+		return CCacheResolution{
+			Source: CCacheSourceDefault,
+			Path:   fmt.Sprintf("/tmp/krb5cc_%d", euid),
+		}, nil
+	}
+	return CCacheResolution{Source: CCacheSourceNone, Reason: ccacheReasonNotConfigured}, ErrCCacheDestination
+}
+
+func parsePortableCCacheValue(raw string, source CCacheResolutionSource, windowsPaths bool) (CCacheResolution, error) {
+	if strings.ContainsRune(raw, 0) {
+		return CCacheResolution{Source: source, Reason: ccacheReasonInvalidPath}, ErrCCacheDestination
+	}
+	path, reason := stripCCacheScheme(raw, windowsPaths)
+	if reason != "" {
+		return CCacheResolution{Source: source, Reason: reason}, ErrCCacheDestination
+	}
+	cleaned, reason := cleanAbsoluteCCachePath(path, windowsPaths)
+	if reason != "" {
+		return CCacheResolution{Source: source, Reason: reason}, ErrCCacheDestination
+	}
+	return CCacheResolution{Source: source, Path: cleaned}, nil
+}
+
+func stripCCacheScheme(raw string, windowsPaths bool) (string, string) {
+	idx := strings.IndexByte(raw, ':')
+	if idx < 0 {
+		return raw, ""
+	}
+	if idx == 0 {
+		return "", ccacheReasonInvalidPath
+	}
+	// On Windows, a single ASCII drive letter followed by ':' is a volume
+	// prefix (e.g. C:\Users\...), not a Kerberos cache scheme.
+	if windowsPaths && idx == 1 && isASCIIAlpha(raw[0]) {
+		return raw, ""
+	}
+	scheme := raw[:idx]
+	if isCCacheSchemeName(scheme) {
+		if strings.EqualFold(scheme, "FILE") {
+			return raw[idx+1:], ""
+		}
+		return "", ccacheReasonUnsupportedScheme + strings.ToUpper(scheme)
+	}
+	return raw, ""
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+func isCCacheSchemeName(s string) bool {
+	if len(s) < minCCacheSchemeLen {
+		return false
+	}
+	for i := range len(s) {
+		ch := s[i]
+		if !isASCIIAlpha(ch) && (ch < '0' || ch > '9') && ch != '_' && ch != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanAbsoluteCCachePath(path string, windowsPaths bool) (string, string) {
+	if path == "" || strings.ContainsRune(path, 0) {
+		return "", ccacheReasonInvalidPath
+	}
+	if windowsPaths {
+		return cleanWindowsAbsolutePath(path)
+	}
+	if !strings.HasPrefix(path, "/") {
+		return "", ccacheReasonRelativePath
+	}
+	cleaned := filepath.Clean(path)
+	if cleaned == "/" || cleaned != path {
+		return "", ccacheReasonInvalidPath
+	}
+	return cleaned, ""
+}
+
+func cleanWindowsAbsolutePath(path string) (string, string) {
+	const minWinAbsLen = 3
+	if len(path) < minWinAbsLen || !isASCIIAlpha(path[0]) || path[1] != ':' || (path[2] != '\\' && path[2] != '/') {
+		return "", ccacheReasonRelativePath
+	}
+	normalized := strings.ReplaceAll(path, "/", `\`)
+	// Reject root-only paths ("C:\"), trailing slashes, empty segments ("\\"),
+	// and uncleaned "." or ".." traversal segments.
+	rest := normalized[minWinAbsLen:]
+	if rest == "" {
+		return "", ccacheReasonInvalidPath
+	}
+	for part := range strings.SplitSeq(rest, `\`) {
+		if part == "" || part == "." || part == ".." {
+			return "", ccacheReasonInvalidPath
+		}
+	}
+	return normalized, ""
 }
 
 // SaveTGT explicitly creates a Linux FILE cache from the original password TGT.
