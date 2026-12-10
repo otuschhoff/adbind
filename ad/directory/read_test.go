@@ -125,7 +125,12 @@ func TestRootDSEOwnsValues(t *testing.T) {
 
 func TestRootDSERequestAndErrorBoundary(t *testing.T) {
 	want := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=*)",
-		[]string{"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext", "dnsHostName", "supportedControl"}, nil)
+		[]string{
+			"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext",
+			"schemaNamingContext", "dnsHostName", "serverName",
+			"domainFunctionality", "forestFunctionality", "domainControllerFunctionality",
+			"isGlobalCatalogReady", "supportedControl",
+		}, nil)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cause := errors.New("fixture canceled")
 	cancel(cause)

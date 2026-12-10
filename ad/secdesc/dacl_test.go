@@ -80,3 +80,74 @@ func TestSortCanonicalDACL(t *testing.T) {
 		t.Fatal("SortCanonicalDACL aliased input SID slice")
 	}
 }
+
+func TestACEHelpers(t *testing.T) {
+	t.Parallel()
+
+	for _, denyType := range []uint8{
+		secdesc.ACETypeAccessDenied,
+		secdesc.ACETypeAccessDeniedObject,
+		secdesc.ACETypeAccessDeniedCallback,
+		secdesc.ACETypeAccessDeniedCallbackObject,
+	} {
+		if !secdesc.IsDenyACEType(denyType) {
+			t.Errorf("IsDenyACEType(0x%02x) = false, want true", denyType)
+		}
+	}
+	for _, nonDeny := range []uint8{
+		secdesc.ACETypeAccessAllowed,
+		secdesc.ACETypeAccessAllowedObject,
+		secdesc.ACETypeSystemAudit,
+	} {
+		if secdesc.IsDenyACEType(nonDeny) {
+			t.Errorf("IsDenyACEType(0x%02x) = true, want false", nonDeny)
+		}
+	}
+
+	sid, _ := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
+	objGUID, _ := secdesc.LookupSchemaGUID("member")
+	inhGUID, _ := secdesc.LookupSchemaGUID("User-Force-Change-Password")
+
+	stdAllow := secdesc.NewACE(false, secdesc.RightGenericRead, sid, nil, nil)
+	if stdAllow.Type != secdesc.ACETypeAccessAllowed || stdAllow.HasObjectFields || stdAllow.ObjectFlags != 0 {
+		t.Fatalf("NewACE(std allow) = %+v", stdAllow)
+	}
+	objDeny := secdesc.NewACE(true, secdesc.RightWriteProperty, sid, &objGUID, &inhGUID)
+	if objDeny.Type != secdesc.ACETypeAccessDeniedObject || !objDeny.HasObjectFields ||
+		objDeny.ObjectFlags != (secdesc.ObjectACEObjectTypePresent|secdesc.ObjectACEInheritedObjectTypePresent) ||
+		objDeny.ObjectType == nil || *objDeny.ObjectType != objGUID ||
+		objDeny.InheritedObjectType == nil || *objDeny.InheritedObjectType != inhGUID {
+		t.Fatalf("NewACE(obj deny) = %+v", objDeny)
+	}
+
+	// EqualACE comparisons.
+	objDeny2 := secdesc.NewACE(true, secdesc.RightWriteProperty, sid, &objGUID, &inhGUID)
+	if !secdesc.EqualACE(objDeny, objDeny2) {
+		t.Fatal("identical ACEs not equal")
+	}
+	objDeny2.ApplicationData = []byte{1, 2}
+	if secdesc.EqualACE(objDeny, objDeny2) {
+		t.Fatal("ACEs with different ApplicationData compared equal")
+	}
+
+	// InsertACECanonical deduplicates non-inherited ACE and sorts canonically.
+	inheritedAllow := stdAllow
+	inheritedAllow.Flags = secdesc.ACEFlagInherited
+	aces := []secdesc.ACE{inheritedAllow}
+
+	// Adding explicit stdAllow succeeds even though inherited copy exists.
+	aces, inserted := secdesc.InsertACECanonical(aces, stdAllow)
+	if !inserted || len(aces) != 2 || aces[0].Flags != 0 || aces[1].Flags != secdesc.ACEFlagInherited {
+		t.Fatalf("InsertACECanonical(explicit over inherited) = (%+v, %v)", aces, inserted)
+	}
+	// Adding identical explicit stdAllow again is a no-op.
+	aces2, inserted := secdesc.InsertACECanonical(aces, stdAllow)
+	if inserted || len(aces2) != 2 {
+		t.Fatalf("InsertACECanonical(duplicate) = (%+v, %v), want false", aces2, inserted)
+	}
+	// Adding explicit deny sorts ahead of explicit allow.
+	aces3, inserted := secdesc.InsertACECanonical(aces, objDeny)
+	if !inserted || len(aces3) != 3 || !secdesc.IsDenyACEType(aces3[0].Type) {
+		t.Fatalf("InsertACECanonical(deny) = (%+v, %v)", aces3, inserted)
+	}
+}

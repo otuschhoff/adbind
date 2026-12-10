@@ -321,7 +321,7 @@ func evalACEForTrustee(ace ACE, targetSID SID, rightMask uint32, objectGUIDs []G
 	if isCallbackACE(ace.Type) {
 		return false, false, true
 	}
-	return isAllowACEType(ace.Type), isDenyACEType(ace.Type), false
+	return isAllowACEType(ace.Type), IsDenyACEType(ace.Type), false
 }
 
 func sidEqual(a, b SID) bool {

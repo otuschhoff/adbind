@@ -7,21 +7,64 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-ldap/ldap/v3"
-
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
+)
+
+const (
+	rdnServers    = "Servers"
+	rdnSites      = "Sites"
+	rdnTypeCN     = "cn"
+	siteRDNOffset = 2
+	ldapBoolTrue  = "TRUE"
+	ldapBoolFalse = "FALSE"
 )
 
 // RootDSEMetadata is a caller-owned projection of an AD server's root entry,
 // not proof of the server's identity or authority. Names retain their wire
 // spelling. Optional fields are empty (nil for SupportedControls) if absent.
 type RootDSEMetadata struct {
-	DefaultNamingContext       string
-	ConfigurationNamingContext string
-	RootDomainNamingContext    string
-	DNSHostName                string
-	SupportedControls          []string
+	DefaultNamingContext          string
+	ConfigurationNamingContext    string
+	RootDomainNamingContext       string
+	SchemaNamingContext           string
+	DNSHostName                   string
+	ServerName                    string
+	Site                          string
+	DomainFunctionality           string
+	ForestFunctionality           string
+	DomainControllerFunctionality string
+	IsGlobalCatalogReady          bool
+	SupportedControls             []string
+}
+
+// SiteFromServerDN extracts the Active Directory site name from a server DN of
+// the form "CN=<server>,CN=Servers,CN=<site>,CN=Sites,...", returning "" when
+// serverDN is empty, malformed, or does not contain a Servers/Sites pair.
+func SiteFromServerDN(serverDN string) string {
+	trimmed := strings.TrimSpace(serverDN)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := adldap.ParseDN(trimmed)
+	if err != nil {
+		return ""
+	}
+	rdns := parsed.RDNs()
+	for i := 0; i+siteRDNOffset < len(rdns); i++ {
+		if singleCNValue(rdns[i], rdnServers) && singleCNValue(rdns[i+siteRDNOffset], rdnSites) {
+			if len(rdns[i+1].Attributes) == 1 && strings.EqualFold(rdns[i+1].Attributes[0].Type, rdnTypeCN) {
+				return rdns[i+1].Attributes[0].Value
+			}
+		}
+	}
+	return ""
+}
+
+func singleCNValue(rdn adldap.RelativeDN, want string) bool {
+	return len(rdn.Attributes) == 1 &&
+		strings.EqualFold(rdn.Attributes[0].Type, rdnTypeCN) &&
+		strings.EqualFold(rdn.Attributes[0].Value, want)
 }
 
 // ReadRootDSE makes one unpaged base search through searcher using the same
@@ -83,8 +126,11 @@ func ReadRootDSEQuery(ctx context.Context, querier Querier) (RootDSEMetadata, er
 // DecodeRootDSE projects a complete empty-DN root entry without I/O. It
 // requires a default naming context; other projected attributes may be
 // omitted. Present scalars must have exactly one nonempty value. Naming
-// contexts must be nonempty LDAP DNs, dnsHostName must be nonempty UTF-8
-// without whitespace or controls, and supportedControl must contain distinct
+// contexts and serverName must be nonempty LDAP DNs (Site is derived from
+// serverName via [SiteFromServerDN]), dnsHostName must be nonempty UTF-8
+// without whitespace or controls, domain/forest/domainControllerFunctionality
+// must be nonempty ASCII decimal integers, isGlobalCatalogReady must be TRUE
+// or FALSE (case-insensitive), and supportedControl must contain distinct
 // numeric LDAP OIDs (returned in wire order). Unknown attributes are ignored.
 // Errors match [ErrMissingAttribute], [ErrAmbiguousAttribute],
 // [ErrIncompleteAttribute] or [ErrMalformed]; no partial metadata is returned.
@@ -101,7 +147,12 @@ func DecodeRootDSE(entry *adldap.Entry) (RootDSEMetadata, error) {
 		{name: schema.RootDSEDefaultNamingContext, dest: &result.DefaultNamingContext},
 		{name: schema.RootDSEConfigurationNamingContext, dest: &result.ConfigurationNamingContext},
 		{name: schema.RootDSERootDomainNamingContext, dest: &result.RootDomainNamingContext},
+		{name: schema.RootDSESchemaNamingContext, dest: &result.SchemaNamingContext},
 		{name: schema.RootDSEDNSHostName, dest: &result.DNSHostName},
+		{name: schema.RootDSEServerName, dest: &result.ServerName},
+		{name: schema.RootDSEDomainFunctionality, dest: &result.DomainFunctionality},
+		{name: schema.RootDSEForestFunctionality, dest: &result.ForestFunctionality},
+		{name: schema.RootDSEDomainControllerFunctionality, dest: &result.DomainControllerFunctionality},
 	} {
 		value, err := rootDSEScalar(entry, field.name)
 		if err != nil {
@@ -109,6 +160,13 @@ func DecodeRootDSE(entry *adldap.Entry) (RootDSEMetadata, error) {
 		}
 		*field.dest = value
 	}
+	result.Site = SiteFromServerDN(result.ServerName)
+
+	gcReady, err := rootDSEBool(entry, schema.RootDSEIsGlobalCatalogReady)
+	if err != nil {
+		return RootDSEMetadata{}, fmt.Errorf("root dse %s: %w", schema.RootDSEIsGlobalCatalogReady, err)
+	}
+	result.IsGlobalCatalogReady = gcReady
 
 	controls, err := rootDSEControls(entry)
 	if err != nil {
@@ -116,6 +174,27 @@ func DecodeRootDSE(entry *adldap.Entry) (RootDSEMetadata, error) {
 	}
 	result.SupportedControls = controls
 	return result, nil
+}
+
+func rootDSEBool(entry *adldap.Entry, name string) (bool, error) {
+	values, err := attributeValues(entry, name)
+	if err != nil || values == nil {
+		return false, err
+	}
+	switch {
+	case len(values) > 1:
+		return false, ErrAmbiguousAttribute
+	case len(values) == 0 || values[0] == "":
+		return false, ErrMissingAttribute
+	}
+	switch {
+	case strings.EqualFold(values[0], ldapBoolTrue):
+		return true, nil
+	case strings.EqualFold(values[0], ldapBoolFalse):
+		return false, nil
+	default:
+		return false, ErrMalformed
+	}
 }
 
 func rootDSEScalar(entry *adldap.Entry, name string) (string, error) {
@@ -143,17 +222,38 @@ func validateRootDSEScalar(name, value string) error {
 	if !utf8.ValidString(value) || strings.ContainsFunc(value, unicode.IsControl) {
 		return ErrMalformed
 	}
-	if name == schema.RootDSEDNSHostName {
+	switch name {
+	case schema.RootDSEDNSHostName:
 		if strings.ContainsFunc(value, unicode.IsSpace) {
 			return ErrMalformed
 		}
 		return nil
+	case schema.RootDSEDomainFunctionality,
+		schema.RootDSEForestFunctionality,
+		schema.RootDSEDomainControllerFunctionality:
+		if !isASCIIDigits(value) {
+			return ErrMalformed
+		}
+		return nil
+	default:
+		dn, err := adldap.ParseDN(value)
+		if err != nil || len(dn.RDNs()) == 0 {
+			return ErrMalformed
+		}
+		return nil
 	}
-	dn, err := ldap.ParseDN(value)
-	if err != nil || len(dn.RDNs) == 0 {
-		return ErrMalformed
+}
+
+func isASCIIDigits(s string) bool {
+	if s == "" {
+		return false
 	}
-	return nil
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func rootDSEControls(entry *adldap.Entry) ([]string, error) {

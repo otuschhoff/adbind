@@ -3,6 +3,7 @@ package directory
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -12,6 +13,7 @@ import (
 const (
 	attrNTSecurityDescriptor       = "nTSecurityDescriptor"
 	sdFlagsDACL              int32 = 0x04
+	sdFlagsSACL              int32 = 0x08
 )
 
 // Mutator executes bounded single-endpoint LDAP mutations. *adldap.Client
@@ -82,14 +84,32 @@ func ReadSecurityDescriptor(
 // WriteDACL encodes sd and writes its DACL portion to dn's
 // nTSecurityDescriptor attribute with LDAP_SERVER_SD_FLAGS_OID=4 (DACL).
 func WriteDACL(ctx context.Context, mutator Mutator, dn string, sd secdesc.SecurityDescriptor) error {
-	if ctx == nil || mutator == nil {
-		return fmt.Errorf("write dacl: %w: context and mutator required", ErrMalformed)
+	return writeSecurityDescriptor(ctx, mutator, dn, sd, sdFlagsDACL, "dacl")
+}
+
+// WriteSACL encodes sd and writes its SACL portion to dn's
+// nTSecurityDescriptor attribute with LDAP_SERVER_SD_FLAGS_OID=8 (SACL).
+func WriteSACL(ctx context.Context, mutator Mutator, dn string, sd secdesc.SecurityDescriptor) error {
+	return writeSecurityDescriptor(ctx, mutator, dn, sd, sdFlagsSACL, "sacl")
+}
+
+func writeSecurityDescriptor(
+	ctx context.Context,
+	mutator Mutator,
+	dn string,
+	sd secdesc.SecurityDescriptor,
+	sdFlags int32,
+	label string,
+) error {
+	if ctx == nil || mutator == nil || isNilInterface(mutator) {
+		return fmt.Errorf("write %s: %w: context and mutator required", label, ErrMalformed)
 	}
+	dn = strings.TrimSpace(dn)
 	if err := validateDirectoryDN(dn); err != nil {
-		return fmt.Errorf("write dacl dn: %w", err)
+		return fmt.Errorf("write %s dn: %w", label, err)
 	}
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("start write dacl: %w", err)
+		return fmt.Errorf("start write %s: %w", label, err)
 	}
 	wire, err := secdesc.Encode(sd)
 	if err != nil {
@@ -108,11 +128,11 @@ func WriteDACL(ctx context.Context, mutator Mutator, dn string, sd secdesc.Secur
 			},
 		},
 		Controls: []adldap.MutationControl{
-			adldap.ToMutationControl(adldap.SDFlagsControl(sdFlagsDACL)),
+			adldap.ToMutationControl(adldap.SDFlagsControl(sdFlags)),
 		},
 	}
 	if _, err := mutator.Mutate(ctx, req); err != nil {
-		return fmt.Errorf("write dacl on %q: %w", dn, err)
+		return fmt.Errorf("write %s on %q: %w", label, dn, err)
 	}
 	return nil
 }

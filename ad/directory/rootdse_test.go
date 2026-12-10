@@ -32,16 +32,29 @@ func TestDecodeRootDSEOwnsMetadata(t *testing.T) {
 	entry := rootEntry(
 		rootAttribute("configurationNamingContext", "CN=Configuration,DC=example,DC=test"),
 		rootAttribute("rootDomainNamingContext", "DC=forest,DC=test"),
+		rootAttribute("schemaNamingContext", "CN=Schema,CN=Configuration,DC=example,DC=test"),
 		rootAttribute("dnsHostName", "DC.Example.Test."),
+		rootAttribute("serverName", "CN=DC01,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=example,DC=test"),
+		rootAttribute("domainFunctionality", "7"),
+		rootAttribute("forestFunctionality", "7"),
+		rootAttribute("domainControllerFunctionality", "7"),
+		rootAttribute("isGlobalCatalogReady", "TRUE"),
 		rootAttribute("supportedControl", "1.2.840.113556.1.4.319", "1.2.3.0"),
 		rootAttribute("ignored", "\xff"),
 	)
 	want := directory.RootDSEMetadata{
-		DefaultNamingContext:       "DC=example,DC=test",
-		ConfigurationNamingContext: "CN=Configuration,DC=example,DC=test",
-		RootDomainNamingContext:    "DC=forest,DC=test",
-		DNSHostName:                "DC.Example.Test.",
-		SupportedControls:          []string{"1.2.840.113556.1.4.319", "1.2.3.0"},
+		DefaultNamingContext:          "DC=example,DC=test",
+		ConfigurationNamingContext:    "CN=Configuration,DC=example,DC=test",
+		RootDomainNamingContext:       "DC=forest,DC=test",
+		SchemaNamingContext:           "CN=Schema,CN=Configuration,DC=example,DC=test",
+		DNSHostName:                   "DC.Example.Test.",
+		ServerName:                    "CN=DC01,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=example,DC=test",
+		Site:                          "Default-First-Site-Name",
+		DomainFunctionality:           "7",
+		ForestFunctionality:           "7",
+		DomainControllerFunctionality: "7",
+		IsGlobalCatalogReady:          true,
+		SupportedControls:             []string{"1.2.840.113556.1.4.319", "1.2.3.0"},
 	}
 	got, err := directory.DecodeRootDSE(&entry)
 	if err != nil || !reflect.DeepEqual(got, want) {
@@ -122,6 +135,12 @@ func TestDecodeRootDSERejectsInvalidMetadata(t *testing.T) {
 		{name: "empty oid arc", row: rootEntry(rootAttribute("supportedControl", "1..2")), want: directory.ErrMalformed},
 		{name: "non-numeric oid arc", row: rootEntry(rootAttribute("supportedControl", "1.a")), want: directory.ErrMalformed},
 		{name: "single oid arc", row: rootEntry(rootAttribute("supportedControl", "1")), want: directory.ErrMalformed},
+		{name: "invalid gc bool", row: rootEntry(rootAttribute("isGlobalCatalogReady", "yes")), want: directory.ErrMalformed},
+		{name: "invalid schema dn", row: rootEntry(rootAttribute("schemaNamingContext", "not a dn")), want: directory.ErrMalformed},
+		{name: "invalid server dn", row: rootEntry(rootAttribute("serverName", "not a dn")), want: directory.ErrMalformed},
+		{name: "non-numeric domainFunctionality", row: rootEntry(rootAttribute("domainFunctionality", "not-a-number")), want: directory.ErrMalformed},
+		{name: "negative forestFunctionality", row: rootEntry(rootAttribute("forestFunctionality", "-1")), want: directory.ErrMalformed},
+		{name: "non-numeric dcFunctionality", row: rootEntry(rootAttribute("domainControllerFunctionality", "7a")), want: directory.ErrMalformed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := directory.DecodeRootDSE(&tt.row)
@@ -220,11 +239,32 @@ func checkRootDSERequest(ctx, callCtx context.Context, t *testing.T, req *ldap.S
 		"", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=*)",
 		[]string{
 			"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext",
-			"dnsHostName", "supportedControl",
+			"schemaNamingContext", "dnsHostName", "serverName",
+			"domainFunctionality", "forestFunctionality", "domainControllerFunctionality",
+			"isGlobalCatalogReady", "supportedControl",
 		}, nil,
 	)
 	if callCtx != ctx || !reflect.DeepEqual(req, want) {
 		t.Fatalf("search changed context or request: %+v", req)
+	}
+}
+
+func TestSiteFromServerDN(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		dn   string
+		want string
+	}{
+		{dn: "CN=DC01,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=example,DC=test", want: "Default-First-Site-Name"},
+		{dn: `CN=NTDS Settings,CN=DC01,CN=Servers,CN=HQ\, West,CN=Sites,CN=Configuration,DC=example,DC=test`, want: "HQ, West"},
+		{dn: "CN=DC01,OU=Domain Controllers,DC=example,DC=test", want: ""},
+		{dn: "not-a-dn", want: ""},
+		{dn: "", want: ""},
+	} {
+		if got := directory.SiteFromServerDN(tc.dn); got != tc.want {
+			t.Errorf("SiteFromServerDN(%q) = %q, want %q", tc.dn, got, tc.want)
+		}
 	}
 }
 
