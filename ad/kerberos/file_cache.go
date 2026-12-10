@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	posixpath "path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -232,18 +233,18 @@ func isCCacheSchemeName(s string) bool {
 	return true
 }
 
-func cleanAbsoluteCCachePath(path string, windowsPaths bool) (string, string) {
-	if path == "" || strings.ContainsRune(path, 0) {
+func cleanAbsoluteCCachePath(p string, windowsPaths bool) (string, string) {
+	if p == "" || strings.ContainsRune(p, 0) {
 		return "", ccacheReasonInvalidPath
 	}
 	if windowsPaths {
-		return cleanWindowsAbsolutePath(path)
+		return cleanWindowsAbsolutePath(p)
 	}
-	if !strings.HasPrefix(path, "/") {
+	if !strings.HasPrefix(p, "/") {
 		return "", ccacheReasonRelativePath
 	}
-	cleaned := filepath.Clean(path)
-	if cleaned == "/" || cleaned != path {
+	cleaned := posixpath.Clean(p)
+	if cleaned == "/" || cleaned != p {
 		return "", ccacheReasonInvalidPath
 	}
 	return cleaned, ""
