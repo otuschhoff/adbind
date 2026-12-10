@@ -26,6 +26,9 @@ func TestHostDomain(t *testing.T) {
 		{host: "web01.LOCALDOMAIN.", want: ""},
 		{host: "web01.localhost", want: ""},
 		{host: "web01.LocalHost.", want: ""},
+		{host: "web01..example.com", want: ""},
+		{host: "web01.bad domain", want: ""},
+		{host: "-web01.example.com", want: ""},
 	}
 	for _, tc := range cases {
 		if got := HostDomain(tc.host); got != tc.want {
@@ -267,6 +270,21 @@ func TestParseResolvConf(t *testing.T) {
 		})
 		if got != "" || !errors.Is(err, scanErr) || !errors.Is(err, closeErr) {
 			t.Fatalf("combined errors: got (%q, %v), want (\"\", both scanErr and closeErr)", got, err)
+		}
+	})
+
+	t.Run("oversized resolv.conf fails closed and preserves close error", func(t *testing.T) {
+		t.Parallel()
+		closeErr := errors.New("close failed")
+		// Build > maxResolvConfBytes of valid comment lines plus a search directive.
+		line := "# " + strings.Repeat("x", 100) + "\n"
+		oversized := "search example.test\n" + strings.Repeat(line, (maxResolvConfBytes/len(line))+2)
+		got, err := parseResolvConf(&stubReadCloser{
+			r:        strings.NewReader(oversized),
+			closeErr: closeErr,
+		})
+		if got != "" || err == nil || !errors.Is(err, closeErr) || !strings.Contains(err.Error(), "exceeds") {
+			t.Fatalf("oversized resolv.conf: got (%q, %v), want empty domain, size error, and closeErr", got, err)
 		}
 	})
 }
