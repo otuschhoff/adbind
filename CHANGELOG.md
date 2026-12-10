@@ -6,6 +6,30 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.9.0 / SDK 0.19.0 - 2026-12-10
+
+Tags: `v0.9.0` (application) and `ad/v0.19.0` (SDK).
+
+CLI development defaults advance to `v0.9.0+dev`; release builds inject `v0.9.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.19.0`.
+
+- Add ADCS PKI Enrollment Services discovery API to the nested AD SDK
+  (`github.com/otuschhoff/adbind/ad`):
+  - `ad/schema`: add `ObjectClassPKIEnrollmentService` and attribute wire-name
+    constants (`AttrCN`, `AttrDisplayName`, `AttrDNSHostName`,
+    `AttrCertificateTemplates`, `AttrCACertificate`, `AttrCACertificateDN`,
+    `AttrFlags`).
+  - `ad/directory`: add caller-owned `EnrollmentService`, pure decoder
+    `DecodeEnrollmentService` (with defensive slice copies and `ErrMissingAttribute`
+    / `ErrAmbiguousAttribute` / `ErrIncompleteAttribute` / `ErrMalformed`
+    validation), `EnrollmentServicesBaseDN`, `ListEnrollmentServices` (with
+    explicit or RootDSE-discovered `configurationNamingContext`, deterministic
+    sorting, and empty result on `LDAPResultNoSuchObject`), and
+    `FindEnrollmentServicesByHost` / `FilterEnrollmentServicesByHost` (case-
+    insensitive FQDN, trailing-dot, and single-label shortname host matching).
+  - Composable directly with `adclient.Client`, `adclient.RaceClient`, and
+    `adclient.SearchView` via `directory.Searcher`.
+
 ## 0.8.6 / SDK 0.18.2 - 2026-12-10
 
 Tags: `v0.8.6` (application) and `ad/v0.18.2` (SDK).
