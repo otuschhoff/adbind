@@ -2,6 +2,7 @@ package syntax_test
 
 import (
 	"bytes"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -75,5 +76,19 @@ func TestExtendedFormattersAndFormatRawBytes(t *testing.T) {
 	}
 	if got := syntax.FormatRawBytes(bytes.Repeat([]byte{0x01}, 40)); got != "<binary: 40 bytes>" {
 		t.Fatalf("FormatRawBytes(large binary) = %q", got)
+	}
+
+	// LookupSAMAccountType and DecodeGroupTypeLabels.
+	if name, ok := syntax.LookupSAMAccountType(syntax.SAMUserObject); !ok || name != "SAM_USER_OBJECT" {
+		t.Fatalf("LookupSAMAccountType(user) = (%q, %v)", name, ok)
+	}
+	if _, ok := syntax.LookupSAMAccountType(0xdeadbeef); ok {
+		t.Fatal("LookupSAMAccountType(unknown) returned ok=true")
+	}
+	if labels := syntax.DecodeGroupTypeLabels(syntax.GroupTypeAccountGlobal | syntax.GroupTypeSecurityEnabled); !reflect.DeepEqual(labels, []string{"GLOBAL", "SECURITY"}) {
+		t.Fatalf("DecodeGroupTypeLabels(global security) = %v", labels)
+	}
+	if labels := syntax.DecodeGroupTypeLabels(syntax.GroupTypeUniversal); !reflect.DeepEqual(labels, []string{"UNIVERSAL", "DISTRIBUTION"}) {
+		t.Fatalf("DecodeGroupTypeLabels(universal distribution) = %v", labels)
 	}
 }

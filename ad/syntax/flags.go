@@ -215,30 +215,11 @@ const (
 	SAMAccountTypeMax      uint32 = 0x7fffffff
 )
 
-// DecodeSAMAccountType returns the canonical name for a sAMAccountType value.
+// DecodeSAMAccountType returns the canonical name for a sAMAccountType value,
+// or a 0x-prefixed hex string for unknown values.
 func DecodeSAMAccountType(value uint32) string {
-	switch value {
-	case SAMDomainObject:
-		return "SAM_DOMAIN_OBJECT"
-	case SAMGroupObject:
-		return "SAM_GROUP_OBJECT"
-	case SAMNonSecurityGroupObj:
-		return "SAM_NON_SECURITY_GROUP_OBJECT"
-	case SAMAliasObject:
-		return "SAM_ALIAS_OBJECT"
-	case SAMNonSecurityAliasObj:
-		return "SAM_NON_SECURITY_ALIAS_OBJECT"
-	case SAMUserObject:
-		return "SAM_USER_OBJECT"
-	case SAMMachineAccount:
-		return "SAM_MACHINE_ACCOUNT"
-	case SAMTrustAccount:
-		return "SAM_TRUST_ACCOUNT"
-	case SAMAppBasicGroup:
-		return "SAM_APP_BASIC_GROUP"
-	case SAMAppQueryGroup:
-		return "SAM_APP_QUERY_GROUP"
-	default:
-		return fmt.Sprintf("0x%08x", value)
+	if name, ok := LookupSAMAccountType(value); ok {
+		return name
 	}
+	return fmt.Sprintf("0x%08x", value)
 }

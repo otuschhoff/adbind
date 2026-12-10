@@ -188,6 +188,9 @@ func (s *Session) Evidence() SessionEvidence {
 // session's verified controller with EnableMutations: true. Callers own closing
 // the returned client before closing the Session.
 func (s *Session) OpenWritablePin(ctx context.Context, readProfile *ReadProfile) (*Client, error) {
+	if s == nil {
+		return nil, ErrClosed
+	}
 	if ctx == nil {
 		return nil, nilOperationContext()
 	}
@@ -206,6 +209,40 @@ func (s *Session) OpenWritablePin(ctx context.Context, readProfile *ReadProfile)
 		return nil, fmt.Errorf("open writable pin for %s: %w", s.pinnedEP.Address(), err)
 	}
 	return writable, nil
+}
+
+// ClientFor returns a verified client suitable for either read-only dry-run
+// inspection (dryRun == true, returning s.Pinned() and a no-op cleanup) or
+// mutations (dryRun == false, calling s.OpenWritablePin and returning a
+// cleanup function that closes only the writable client).
+func (s *Session) ClientFor(
+	ctx context.Context,
+	dryRun bool,
+	writeProfile *ReadProfile,
+) (*Client, func(context.Context) error, error) {
+	if s == nil {
+		return nil, nil, ErrClosed
+	}
+	if ctx == nil {
+		return nil, nil, nilOperationContext()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("select session client: %w", err)
+	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil, nil, ErrClosed
+	}
+	if dryRun {
+		return s.pinned, func(context.Context) error { return nil }, nil
+	}
+	writable, err := s.OpenWritablePin(ctx, writeProfile)
+	if err != nil {
+		return nil, nil, err
+	}
+	return writable, writable.Close, nil
 }
 
 // Close closes the pinned client, revokes the fixed-lease validity context,

@@ -6,6 +6,47 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.15.0 / SDK 0.25.0 - 2026-12-10
+
+Tags: `v0.15.0` (application) and `ad/v0.25.0` (SDK).
+
+CLI development defaults advance to `v0.15.0+dev`; release builds inject `v0.15.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.25.0`.
+
+- Add generic AD container resolution, Plan → Apply move planning, fuzzy
+  principal matching/classification, domain base DN helpers, `Session.ClientFor`,
+  and additional syntax decoders to `github.com/otuschhoff/adbind/ad`:
+  - `ad/ldap` (and re-exported in `ad/adclient`):
+    - Add `DomainBaseDNString(dnsDomain string) (string, error)` and
+      `ParseDomainBaseDN(dnsDomain string) (*DN, error)`.
+  - `ad/directory`:
+    - Add container resolution and read-only move planning:
+      `ParseContainerDN` (full DN, relative DN, and slash-separated OU paths),
+      `ResolveContainer` (verifying `organizationalUnit`/`container`/`builtinDomain`
+      and canonical server DN), `MovePlan`, and `PlanMove` (validating ≥ 2 RDNs,
+      domain containment, non-descendant target, and `SameParent`).
+    - Add fuzzy principal matching and classification: `PrincipalKind`,
+      `MatchOptions`, `ErrTooManyMatches`, `TooManyMatchesError`,
+      `MatchPrincipals` (SID, DN, collapsed wildcards, exact-SAM preference,
+      `ResultSizeLimitExceeded` mapping), `ClassifyObjectClass`, and `GroupKind`.
+  - `ad/adclient`:
+    - Add `(*Session).ClientFor(ctx, dryRun, writeProfile)` returning `Pinned()`
+      + no-op cleanup on dry-run or `OpenWritablePin` + `writable.Close` on
+      writes, plus nil-receiver safety on `OpenWritablePin`.
+  - `ad/syntax`:
+    - Add `LookupSAMAccountType(uint32) (string, bool)` and
+      `DecodeGroupTypeLabels(uint32) []string` alongside existing
+      `DecodeSAMAccountType`, `DecodeInstanceType`, and `DecodeGroupType`.
+  - `ad/kerberos`:
+    - Use POSIX `path.Clean` for non-Windows ccache paths in
+      `cleanAbsoluteCCachePath` (fixing Windows runner validation of Darwin
+      ccache paths).
+- Upgrade Go dependencies across root, `ad/` SDK, and `integration/library-consumers/*`
+  (`gokrb5/v9 v9.2.0`, `asn1-ber v1.5.8`, `go-ntlmssp v0.1.1`, `x/crypto v0.61.0`,
+  `x/net v0.65.0`, `x/sys v0.51.0`, `x/term v0.49.0`, `bbolt v1.5.1`,
+  `cobra v1.10.2`, `pflag v1.1.0`, `go-systemd v22.8.0`, `go-winio v0.6.4`,
+  `color v1.19.0`).
+
 ## 0.14.0 / SDK 0.24.0 - 2026-12-10
 
 Tags: `v0.14.0` (application) and `ad/v0.24.0` (SDK).

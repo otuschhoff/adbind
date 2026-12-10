@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	ldapwire "github.com/go-ldap/ldap/v3"
 )
@@ -76,6 +78,51 @@ func (dn *DN) Parent() (*DN, bool) {
 		parentRDNs[i] = &ldapwire.RelativeDN{Attributes: attrs}
 	}
 	return &DN{parsed: ldapwire.DN{RDNs: parentRDNs}}, true
+}
+
+// DomainBaseDNString converts a non-empty DNS domain name (such as
+// "example.com") into an LDAP base DN string ("DC=example,DC=com"), escaping
+// each RDN value via [EscapeDNValue]. It rejects empty strings, whitespace,
+// control characters, invalid UTF-8, and leading, trailing, or consecutive
+// dots (empty labels).
+func DomainBaseDNString(dnsDomain string) (string, error) {
+	if dnsDomain == "" || !utf8.ValidString(dnsDomain) {
+		return "", errors.New("non-empty valid UTF-8 DNS domain required")
+	}
+	if strings.ContainsFunc(dnsDomain, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return "", fmt.Errorf("invalid DNS domain %q: whitespace and control characters are not allowed", dnsDomain)
+	}
+	if strings.HasPrefix(dnsDomain, ".") || strings.HasSuffix(dnsDomain, ".") {
+		return "", fmt.Errorf("invalid DNS domain %q: leading or trailing dot not allowed", dnsDomain)
+	}
+	labelCount := strings.Count(dnsDomain, ".") + 1
+	var b strings.Builder
+	b.Grow(len(dnsDomain) + labelCount*len("DC=,"))
+	first := true
+	for label := range strings.SplitSeq(dnsDomain, ".") {
+		if label == "" {
+			return "", fmt.Errorf("invalid DNS domain %q: empty label not allowed", dnsDomain)
+		}
+		if !first {
+			b.WriteByte(',')
+		}
+		first = false
+		b.WriteString("DC=")
+		b.WriteString(EscapeDNValue(label))
+	}
+	return b.String(), nil
+}
+
+// ParseDomainBaseDN converts dnsDomain via [DomainBaseDNString] and parses the
+// resulting base DN via [ParseDN].
+func ParseDomainBaseDN(dnsDomain string) (*DN, error) {
+	raw, err := DomainBaseDNString(dnsDomain)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDN(raw)
 }
 
 // ParentDN parses dn and returns its parent DN string, or ("", nil) when dn

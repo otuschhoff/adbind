@@ -261,18 +261,43 @@ func TestOpenSessionAutoFallbackPasswordRetriesPersistAndClose(t *testing.T) {
 	if writable.DirectoryMutator() == nil {
 		t.Fatal("writable pin missing DirectoryMutator")
 	}
-	if err := writable.Close(t.Context()); err != nil {
-		t.Fatalf("writable.Close: %v", err)
+	if closeErr := writable.Close(t.Context()); closeErr != nil {
+		t.Fatalf("writable.Close: %v", closeErr)
 	}
 
-	if err := sess.Close(t.Context()); err != nil {
-		t.Fatalf("sess.Close: %v", err)
+	// ClientFor(dryRun=true) returns Pinned() with no-op cleanup; session stays open.
+	dryClient, dryCleanup, err := sess.ClientFor(t.Context(), true, nil)
+	if err != nil || dryClient != sess.Pinned() {
+		t.Fatalf("ClientFor(dryRun=true) = (%p, %v), want Pinned %p", dryClient, err, sess.Pinned())
 	}
-	// Second Close is idempotent; OpenWritablePin after Close returns ErrClosed.
-	if err := sess.Close(t.Context()); err != nil {
-		t.Fatalf("second sess.Close: %v", err)
+	if cleanErr := dryCleanup(t.Context()); cleanErr != nil {
+		t.Fatalf("dryCleanup: %v", cleanErr)
 	}
-	if _, err := sess.OpenWritablePin(t.Context(), nil); !errors.Is(err, adclient.ErrClosed) {
-		t.Fatalf("OpenWritablePin after Close err = %v, want ErrClosed", err)
+
+	// ClientFor(dryRun=false) opens a separate writable pin and closes only that pin.
+	writeClient, writeCleanup, err := sess.ClientFor(t.Context(), false, nil)
+	if err != nil || writeClient == sess.Pinned() || writeClient.DirectoryMutator() == nil {
+		t.Fatalf("ClientFor(dryRun=false) = (%p, %v)", writeClient, err)
+	}
+	if cleanErr := writeCleanup(t.Context()); cleanErr != nil {
+		t.Fatalf("writeCleanup: %v", cleanErr)
+	}
+
+	if closeErr := sess.Close(t.Context()); closeErr != nil {
+		t.Fatalf("sess.Close: %v", closeErr)
+	}
+	// Second Close is idempotent; OpenWritablePin and ClientFor after Close return ErrClosed.
+	if closeErr := sess.Close(t.Context()); closeErr != nil {
+		t.Fatalf("second sess.Close: %v", closeErr)
+	}
+	if _, openErr := sess.OpenWritablePin(t.Context(), nil); !errors.Is(openErr, adclient.ErrClosed) {
+		t.Fatalf("OpenWritablePin after Close err = %v, want ErrClosed", openErr)
+	}
+	if _, _, clientErr := sess.ClientFor(t.Context(), true, nil); !errors.Is(clientErr, adclient.ErrClosed) {
+		t.Fatalf("ClientFor after Close err = %v, want ErrClosed", clientErr)
+	}
+	var nilSess *adclient.Session
+	if _, nilErr := nilSess.OpenWritablePin(t.Context(), nil); !errors.Is(nilErr, adclient.ErrClosed) {
+		t.Fatalf("nil OpenWritablePin err = %v, want ErrClosed", nilErr)
 	}
 }
