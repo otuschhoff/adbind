@@ -117,11 +117,11 @@ func (lease *Lease) Use(ctx context.Context, operation func(*client.Client) erro
 	select {
 	case lease.entry.operation <- struct{}{}:
 	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
+		return fmt.Errorf("wait for Kerberos lease slot: %w", ctx.Err())
 	}
 	defer func() { <-lease.entry.operation }()
 	if err := ctx.Err(); err != nil {
-		return err //nolint:wrapcheck // Preserve the exact context error for callers.
+		return fmt.Errorf("use Kerberos lease: %w", err)
 	}
 	lease.cache.mu.Lock()
 	expired := !lease.cache.now().Before(lease.entry.expires)
@@ -321,13 +321,13 @@ func awaitAbandonedCreation(ctx context.Context, done <-chan struct{}) error {
 	case <-done:
 		return errRetryClientAcquire
 	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
+		return fmt.Errorf("wait for abandoned Kerberos creation: %w", ctx.Err())
 	}
 }
 
 func validateAcquireRequest(ctx context.Context, key string, creator func(context.Context) (*client.Client, *Control, error)) error {
 	if err := ctx.Err(); err != nil {
-		return err //nolint:wrapcheck // Preserve the exact context error for callers.
+		return fmt.Errorf("validate Kerberos cache acquire: %w", err)
 	}
 	if key == "" || len(key) > 4096 || creator == nil {
 		return errors.New("invalid Kerberos client cache request")
@@ -356,14 +356,14 @@ func (c *Cache) awaitCreation(ctx context.Context, creation *clientCreation, sha
 	select {
 	case <-ctx.Done():
 		c.leaveCreation(creation)
-		return nil, false, ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
+		return nil, false, fmt.Errorf("wait for Kerberos client creation: %w", ctx.Err())
 	case <-creation.done:
 	}
 	if err := ctx.Err(); err != nil {
 		if creation.entry != nil {
 			c.release(creation.entry)
 		}
-		return nil, false, err //nolint:wrapcheck // Preserve the exact context error for callers.
+		return nil, false, fmt.Errorf("complete Kerberos client creation: %w", err)
 	}
 	// A larger profile can replace a timed-out producer, not an actual provider rejection.
 	if creation.timedOut && operationbudget.Timeout(ctx, defaultClientTimeout) > creation.timeout {

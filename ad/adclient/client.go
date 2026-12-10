@@ -49,12 +49,20 @@ type (
 
 // NewTrust loads a trust snapshot explicitly, outside client construction.
 func NewTrust(policy TrustPolicy) (*Trust, error) {
-	return adldap.NewTrust(policy) //nolint:wrapcheck // Expose the underlying trust constructor error unchanged.
+	trust, err := adldap.NewTrust(policy)
+	if err != nil {
+		return nil, fmt.Errorf("create AD trust: %w", err)
+	}
+	return trust, nil
 }
 
 // NewTrustFromPEM builds a trust snapshot using the supplied PEM data.
 func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
-	return adldap.NewTrustFromPEM(policy, body) //nolint:wrapcheck // Expose the underlying trust constructor error unchanged.
+	trust, err := adldap.NewTrustFromPEM(policy, body)
+	if err != nil {
+		return nil, fmt.Errorf("create AD trust from PEM: %w", err)
+	}
+	return trust, nil
 }
 
 // Options borrows Locator, Credentials or Authentication, Trust, DialContext and Hooks. The
@@ -153,7 +161,7 @@ func New(options Options) (*Client, error) {
 		options.Protection = "tls"
 	}
 	if policyErr := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: options.Protection}); policyErr != nil {
-		return nil, policyErr //nolint:wrapcheck // Preserve the transport policy error unchanged.
+		return nil, fmt.Errorf("validate AD client transport policy: %w", policyErr)
 	}
 	if options.Protection == "tls" && options.Trust == nil {
 		return nil, errors.New("verified TLS trust snapshot required")
@@ -168,7 +176,7 @@ func New(options Options) (*Client, error) {
 func normalizeClientOptions(options *Options) error {
 	profile, err := adldap.ValidateReadProfile(options.ReadProfile)
 	if err != nil {
-		return err //nolint:wrapcheck // Preserve the read-profile validation error unchanged.
+		return fmt.Errorf("validate AD client read profile: %w", err)
 	}
 	options.ReadProfile = profile
 	if options.EnableMutations && (options.Endpoint == nil || options.Authentication == nil) {
@@ -198,7 +206,11 @@ func newCredentialsBinder(options *Options) (*gssapi.Binder, error) {
 	if options.Principal != "" {
 		return nil, errors.New("configure principal constraints on the credential owner, not Options.Principal")
 	}
-	return gssapi.New(options.Credentials, options.Realm) //nolint:wrapcheck // Preserve the binder constructor error unchanged.
+	binder, err := gssapi.New(options.Credentials, options.Realm)
+	if err != nil {
+		return nil, fmt.Errorf("create GSSAPI binder: %w", err)
+	}
+	return binder, nil
 }
 
 func normalizeBrokerIdentity(options *Options) (operationBinder, error) {
@@ -217,13 +229,13 @@ func normalizeBrokerIdentity(options *Options) (operationBinder, error) {
 func NewKeytab(options KeytabOptions) (*Client, error) {
 	profile, err := adldap.ValidateReadProfile(options.ReadProfile)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the read-profile validation error unchanged.
+		return nil, fmt.Errorf("validate keytab client read profile: %w", err)
 	}
 	options.ReadProfile = profile
 	options.Discovery.Hooks = options.Discovery.Hooks.InheritLogger(options.Hooks, "discovery").WithDiagnostics(options.Hooks)
 	locator, err := discovery.New(options.Discovery)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the discovery constructor error unchanged.
+		return nil, fmt.Errorf("create AD discovery locator: %w", err)
 	}
 	kerbHooks := options.Hooks.WithComponent("kerberos")
 	provider, err := kdcdiscovery.New(locator, options.Realm, kerbHooks)
@@ -249,6 +261,115 @@ func NewKeytab(options KeytabOptions) (*Client, error) {
 	return client, nil
 }
 
+// FindUnique performs one complete authenticated read with no automatic replay.
+// Directory absence/ambiguity is not attributed as a transport failure. Each
+// call consults current discovery; no referrals or other domains are inferred.
+func (client *Client) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (*adldap.Entry, error) {
+	return client.findUnique(ctx, selector, attributes, SearchOptions{})
+}
+
+// FindUniqueWithProvenance returns a complete unique read and its own routing
+// receipt, not a racy last-operation snapshot. The receipt may disclose topology.
+func (client *Client) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
+	return client.findUniqueWithProvenance(ctx, selector, attributes, SearchOptions{})
+}
+
+// Search performs a complete, bounded, authenticated LDAP search without
+// replaying failed reads. The caller supplies the exact base, filter, scope,
+// attributes and non-paging controls; paging is owned by the bounded engine.
+// An empty base remains RootDSE, not the default base.
+// Requests must not be mutated concurrently. Results are owned snapshots.
+func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
+	return client.SearchWithOptions(ctx, request, SearchOptions{})
+}
+
+// SearchWithOptions applies a copied policy to this operation only. It never
+// replays a failed search without its critical controls.
+func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) ([]adldap.Entry, error) {
+	entries, _, resultErr := client.SearchWithProvenance(ctx, request, options)
+	return entries, resultErr
+}
+
+// SearchWithProvenance returns a complete read and per-operation target/socket
+// evidence. A receipt on error never authorizes partial data or proves a DC's
+// physical identity. Existing Search/WithSearchOptions behavior is unchanged.
+func (client *Client) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) ([]Entry, EndpointProvenance, error) {
+	var entries []Entry
+	result := client.initialReadResult()
+	resultErr := client.runRead(ctx, "ad_search", func(ctx context.Context) error {
+		private, err := searchRequest(request, options)
+		if err != nil {
+			return err
+		}
+		return client.read(ctx, false, &result, func(search *searcher, _ string) (*adldap.Entry, error) {
+			var searchErr error
+			entries, searchErr = search.Search(ctx, private)
+			return nil, searchErr
+		})
+	})
+	if resultErr != nil {
+		entries = nil
+	}
+	return entries, result.provenance, resultErr
+}
+
+// Close stops admission and joins queries/hooks, then closes owned sessions,
+// credentials, discovery and AD-aware DNS in that order. Borrowed owners remain open.
+// A canceled cleanup still stops work; a later Close can finish the drain.
+func (client *Client) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("AD cleanup context is nil")
+	}
+	client.mu.Lock()
+	client.closed = true
+	client.cancel()
+	client.mu.Unlock()
+	for {
+		client.mu.Lock()
+		active, changed := client.active, client.changed
+		client.mu.Unlock()
+		if active == 0 {
+			break
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return fmt.Errorf("drain AD client operations: %w", ctx.Err())
+		}
+	}
+	select {
+	case client.gate <- struct{}{}:
+		defer func() { <-client.gate }()
+	case <-ctx.Done():
+		return fmt.Errorf("acquire AD client close gate: %w", ctx.Err())
+	}
+	client.mu.Lock()
+	racers := make([]*RaceClient, 0, len(client.racers))
+	for racer := range client.racers {
+		racers = append(racers, racer)
+	}
+	client.mu.Unlock()
+	for _, racer := range racers {
+		if err := racer.Close(ctx); err != nil {
+			return err
+		}
+	}
+	var result error
+	if client.session != nil {
+		result = client.session.Close(ctx)
+	}
+	if client.owned {
+		result = errors.Join(result, client.options.Credentials.Close(ctx), client.options.Locator.Close(ctx))
+	}
+	if client.discoveryDNS != nil {
+		result = errors.Join(result, client.discoveryDNS.Close(ctx))
+	}
+	if client.dns != nil {
+		result = errors.Join(result, client.dns.Close(ctx))
+	}
+	return result
+}
+
 func nilOperationContext() error {
 	return errors.New("AD operation context is nil")
 }
@@ -258,7 +379,7 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 		return nil, nil, nilOperationContext()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err //nolint:wrapcheck // Preserve the caller's context error unchanged.
+		return nil, nil, fmt.Errorf("start AD operation: %w", err)
 	}
 	client.mu.Lock()
 	if client.closed {
@@ -284,7 +405,7 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 	case <-work.Done():
 		err := work.Err()
 		finish()
-		return nil, nil, err //nolint:wrapcheck // Preserve the operation context error unchanged.
+		return nil, nil, fmt.Errorf("acquire AD client admission: %w", err)
 	}
 	release := func() {
 		<-client.gate
@@ -381,25 +502,15 @@ type searcher struct {
 func (search *searcher) Search(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
 	rows, err := search.client.Search(ctx, request)
 	search.err = errors.Join(search.err, err)
-	return rows, err //nolint:wrapcheck // Keep the search error identical to the error attributed to the endpoint.
-}
-
-// FindUnique performs one complete authenticated read with no automatic replay.
-// Directory absence/ambiguity is not attributed as a transport failure. Each
-// call consults current discovery; no referrals or other domains are inferred.
-func (client *Client) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (entry *adldap.Entry, resultErr error) { //nolint:nonamedreturns // Preserve the public result names.
-	return client.findUnique(ctx, selector, attributes, SearchOptions{})
+	if err != nil {
+		return rows, fmt.Errorf("execute LDAP search: %w", err)
+	}
+	return rows, nil
 }
 
 func (client *Client) findUnique(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (*adldap.Entry, error) {
 	entry, _, resultErr := client.findUniqueWithProvenance(ctx, selector, attributes, options)
 	return entry, resultErr
-}
-
-// FindUniqueWithProvenance returns a complete unique read and its own routing
-// receipt, not a racy last-operation snapshot. The receipt may disclose topology.
-func (client *Client) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
-	return client.findUniqueWithProvenance(ctx, selector, attributes, SearchOptions{})
 }
 
 func (client *Client) findUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (*adldap.Entry, EndpointProvenance, error) {
@@ -413,44 +524,6 @@ func (client *Client) findUniqueWithProvenance(ctx context.Context, selector dir
 		result.entry = nil
 	}
 	return result.entry, result.provenance, resultErr
-}
-
-// Search performs a complete, bounded, authenticated LDAP search without
-// replaying failed reads. The caller supplies the exact base, filter, scope,
-// attributes and non-paging controls; paging is owned by the bounded engine.
-// An empty base remains RootDSE, not the default base.
-// Requests must not be mutated concurrently. Results are owned snapshots.
-func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (entries []adldap.Entry, resultErr error) { //nolint:nonamedreturns // Preserve the public result names.
-	return client.SearchWithOptions(ctx, request, SearchOptions{})
-}
-
-// SearchWithOptions applies a copied policy to this operation only. It never
-// replays a failed search without its critical controls.
-func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) (entries []adldap.Entry, resultErr error) { //nolint:nonamedreturns // Preserve the public result names.
-	entries, _, resultErr = client.SearchWithProvenance(ctx, request, options)
-	return entries, resultErr
-}
-
-// SearchWithProvenance returns a complete read and per-operation target/socket
-// evidence. A receipt on error never authorizes partial data or proves a DC's
-// physical identity. Existing Search/WithSearchOptions behavior is unchanged.
-func (client *Client) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) (entries []Entry, provenance EndpointProvenance, resultErr error) { //nolint:nonamedreturns // Preserve the public result names.
-	result := client.initialReadResult()
-	resultErr = client.runRead(ctx, "ad_search", func(ctx context.Context) error {
-		private, err := searchRequest(request, options)
-		if err != nil {
-			return err
-		}
-		return client.read(ctx, false, &result, func(search *searcher, _ string) (*adldap.Entry, error) {
-			var searchErr error
-			entries, searchErr = search.Search(ctx, private)
-			return nil, searchErr
-		})
-	})
-	if resultErr != nil {
-		entries = nil
-	}
-	return entries, result.provenance, resultErr
 }
 
 func (client *Client) runRead(ctx context.Context, name string, operation func(context.Context) error) (resultErr error) {
@@ -496,7 +569,7 @@ func (client *Client) readCandidate(ctx context.Context) (discovery.Endpoint, di
 	}
 	found, err := client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP})
 	if err != nil {
-		return discovery.Endpoint{}, discovery.Attempt{}, err //nolint:wrapcheck // Preserve the locator error and its endpoint evidence unchanged.
+		return discovery.Endpoint{}, discovery.Attempt{}, fmt.Errorf("locate LDAP candidate: %w", err)
 	}
 	var failures []error
 	for _, candidate := range found.Candidates {
@@ -506,7 +579,7 @@ func (client *Client) readCandidate(ctx context.Context) (discovery.Endpoint, di
 			continue
 		}
 		if attemptErr != nil {
-			return discovery.Endpoint{}, discovery.Attempt{}, attemptErr //nolint:wrapcheck // Preserve the discovery admission error unchanged.
+			return discovery.Endpoint{}, discovery.Attempt{}, fmt.Errorf("begin LDAP candidate attempt: %w", attemptErr)
 		}
 		return candidate, token, nil
 	}
@@ -525,7 +598,10 @@ func (client *Client) recordReadOutcome(attempt discovery.Attempt, outcome error
 	if ldap.IsErrorWithCode(outcome, ldap.LDAPResultBusy) || ldap.IsErrorWithCode(outcome, ldap.LDAPResultUnavailable) {
 		outcome = errors.Join(outcome, &net.DNSError{Err: "LDAP service unavailable", IsTemporary: true})
 	}
-	return client.options.Locator.FinishAttempt(attempt, outcome) //nolint:wrapcheck // The caller joins the unchanged discovery completion error.
+	if err := client.options.Locator.FinishAttempt(attempt, outcome); err != nil {
+		return fmt.Errorf("finish LDAP candidate attempt: %w", err)
+	}
+	return nil
 }
 
 func (client *Client) read(ctx context.Context, defaultBase bool, result *readResult, operation func(*searcher, string) (*adldap.Entry, error)) (resultErr error) {
@@ -564,11 +640,11 @@ func (client *Client) read(ctx context.Context, defaultBase bool, result *readRe
 func readDefaultBase(ctx context.Context, search *searcher) (string, error) {
 	metadata, err := directory.RootDSE(ctx, search)
 	if err != nil {
-		return "", err //nolint:wrapcheck // Preserve the directory read error unchanged.
+		return "", fmt.Errorf("read directory root DSE: %w", err)
 	}
 	base, err := directory.SingleValue(metadata, schema.RootDSEDefaultNamingContext)
 	if err != nil {
-		return "", err //nolint:wrapcheck // Preserve the directory metadata error unchanged.
+		return "", fmt.Errorf("read default naming context: %w", err)
 	}
 	if _, parseErr := ldap.ParseDN(base); parseErr != nil {
 		return "", errors.Join(directory.ErrMalformed, parseErr)
@@ -584,7 +660,7 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 		err := client.session.Close(ctx)
 		client.session, client.base = nil, ""
 		if err != nil {
-			return err //nolint:wrapcheck // Preserve the session close error unchanged.
+			return fmt.Errorf("close previous LDAP session: %w", err)
 		}
 	}
 	var singleUse *bool
@@ -606,7 +682,7 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 	options.EnableMutations = client.options.EnableMutations
 	session, err := adldap.New(options)
 	if err != nil {
-		return err //nolint:wrapcheck // Preserve the LDAP constructor error unchanged.
+		return fmt.Errorf("create LDAP session: %w", err)
 	}
 	client.session, client.endpoint, client.base = session, endpoint, client.options.BaseDN
 	if auth, _ := ctx.Value(authenticationKey{}).(*operationAuthentication); auth != nil {
@@ -627,7 +703,9 @@ func (client *Client) dropSession(ctx context.Context) error {
 	client.session, client.base = nil, ""
 	client.sessionIdentity = AuthenticationIdentity{}
 	if session != nil {
-		return session.Close(ctx) //nolint:wrapcheck // Preserve the close error for the caller's cleanup or error aggregation.
+		if err := session.Close(ctx); err != nil {
+			return fmt.Errorf("close LDAP session: %w", err)
+		}
 	}
 	return nil
 }
@@ -664,7 +742,7 @@ func (dialer addressDialer) dialConnection(ctx context.Context, network string, 
 			return connection, err
 		}, hooks, "ldap")
 	if err != nil {
-		return connection, err //nolint:wrapcheck // Preserve the dialer's aggregate error and numeric endpoint evidence.
+		return connection, fmt.Errorf("dial LDAP endpoint: %w", err)
 	}
 	if dialer.connected == nil {
 		return connection, nil
@@ -682,61 +760,4 @@ func (dialer addressDialer) dialConnection(ctx context.Context, network string, 
 	}
 	dialer.connected(target.address, peer)
 	return connection, nil
-}
-
-// Close stops admission and joins queries/hooks, then closes owned sessions,
-// credentials, discovery and AD-aware DNS in that order. Borrowed owners remain open.
-// A canceled cleanup still stops work; a later Close can finish the drain.
-func (client *Client) Close(ctx context.Context) error {
-	if ctx == nil {
-		return errors.New("AD cleanup context is nil")
-	}
-	client.mu.Lock()
-	client.closed = true
-	client.cancel()
-	client.mu.Unlock()
-	for {
-		client.mu.Lock()
-		active, changed := client.active, client.changed
-		client.mu.Unlock()
-		if active == 0 {
-			break
-		}
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return ctx.Err() //nolint:wrapcheck // Preserve the caller's cleanup context error unchanged.
-		}
-	}
-	select {
-	case client.gate <- struct{}{}:
-		defer func() { <-client.gate }()
-	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck // Preserve the caller's cleanup context error unchanged.
-	}
-	client.mu.Lock()
-	racers := make([]*RaceClient, 0, len(client.racers))
-	for racer := range client.racers {
-		racers = append(racers, racer)
-	}
-	client.mu.Unlock()
-	for _, racer := range racers {
-		if err := racer.Close(ctx); err != nil {
-			return err
-		}
-	}
-	var result error
-	if client.session != nil {
-		result = client.session.Close(ctx)
-	}
-	if client.owned {
-		result = errors.Join(result, client.options.Credentials.Close(ctx), client.options.Locator.Close(ctx))
-	}
-	if client.discoveryDNS != nil {
-		result = errors.Join(result, client.discoveryDNS.Close(ctx))
-	}
-	if client.dns != nil {
-		result = errors.Join(result, client.dns.Close(ctx))
-	}
-	return result
 }

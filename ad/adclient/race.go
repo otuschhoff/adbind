@@ -3,6 +3,7 @@ package adclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -158,6 +159,96 @@ func (racer *RaceClient) Users() *directory.Users { return directory.NewUsers(ra
 // Groups returns group lookups that use racing.
 func (racer *RaceClient) Groups() *directory.Groups { return directory.NewGroups(racer) }
 
+// Search returns entries from the first complete candidate search.
+func (racer *RaceClient) Search(ctx context.Context, request *ldap.SearchRequest) ([]Entry, error) {
+	return racer.SearchWithOptions(ctx, request, SearchOptions{})
+}
+
+// SearchWithOptions applies the supplied search policy to each candidate.
+func (racer *RaceClient) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) ([]Entry, error) {
+	entries, _, err := racer.SearchWithProvenance(ctx, request, options)
+	return entries, err
+}
+
+// SearchWithProvenance also reports the endpoint of the elected response.
+func (racer *RaceClient) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) ([]Entry, EndpointProvenance, error) {
+	private, requestErr := searchRequest(request, options)
+	if requestErr != nil {
+		return nil, EndpointProvenance{}, requestErr
+	}
+	if _, err := ldap.CompileFilter(private.Filter); err != nil {
+		return nil, EndpointProvenance{}, fmt.Errorf("compile LDAP search filter: %w", err)
+	}
+	result, err := racer.read(ctx, "ad_race_search", func(ctx context.Context, search *searcher, _ *raceSession) raceRead {
+		entries, err := search.Search(ctx, private)
+		return raceRead{entries: entries, err: err}
+	})
+	return result.entries, result.provenance, err
+}
+
+// FindUnique looks up exactly one entry on the first candidate with a complete response.
+func (racer *RaceClient) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, error) {
+	return racer.findUnique(ctx, selector, attributes, SearchOptions{})
+}
+
+// FindUniqueWithProvenance also reports the endpoint of the elected response.
+func (racer *RaceClient) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
+	return racer.findUniqueWithProvenance(ctx, selector, attributes, SearchOptions{})
+}
+
+// WithSearchOptions returns a borrowed racing view with the supplied per-search policy.
+func (racer *RaceClient) WithSearchOptions(options SearchOptions) *SearchView {
+	return &SearchView{client: racer, options: options}
+}
+
+// Close cancels operations immediately, joins all workers/leases/hooks and
+// closes retained sessions. No borrowed parent, broker, locator or credentials
+// are closed. A canceled Close leaves retirement in force; retry to finish it.
+func (racer *RaceClient) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("AD racing cleanup context is nil")
+	}
+	racer.mu.Lock()
+	racer.closed = true
+	racer.cancel()
+	racer.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("start AD race client close: %w", err)
+	}
+	select {
+	case racer.closeGate <- struct{}{}:
+		defer func() { <-racer.closeGate }()
+	case <-ctx.Done():
+		return fmt.Errorf("acquire AD race client close gate: %w", ctx.Err())
+	}
+	racer.mu.Lock()
+	for racer.active != 0 {
+		changed := racer.changed
+		racer.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return fmt.Errorf("drain AD race client operations: %w", ctx.Err())
+		}
+		racer.mu.Lock()
+	}
+	lanes := make([]*raceSession, 0, len(racer.allocated))
+	for lane := range racer.allocated {
+		lanes = append(lanes, lane)
+	}
+	racer.mu.Unlock()
+	var result error
+	for _, lane := range lanes {
+		result = errors.Join(result, racer.release(ctx, lane, true))
+	}
+	if result == nil {
+		racer.parent.mu.Lock()
+		delete(racer.parent.racers, racer)
+		racer.parent.mu.Unlock()
+	}
+	return result
+}
+
 func (racer *RaceClient) admitRead() error {
 	racer.parent.mu.Lock()
 	defer racer.parent.mu.Unlock()
@@ -257,51 +348,9 @@ type raceRead struct {
 	err        error
 }
 
-// Search returns entries from the first complete candidate search.
-func (racer *RaceClient) Search(ctx context.Context, request *ldap.SearchRequest) ([]Entry, error) {
-	return racer.SearchWithOptions(ctx, request, SearchOptions{})
-}
-
-// SearchWithOptions applies the supplied search policy to each candidate.
-func (racer *RaceClient) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) ([]Entry, error) {
-	entries, _, err := racer.SearchWithProvenance(ctx, request, options)
-	return entries, err
-}
-
-// SearchWithProvenance also reports the endpoint of the elected response.
-func (racer *RaceClient) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) ([]Entry, EndpointProvenance, error) {
-	private, requestErr := searchRequest(request, options)
-	if requestErr != nil {
-		return nil, EndpointProvenance{}, requestErr
-	}
-	if _, err := ldap.CompileFilter(private.Filter); err != nil {
-		return nil, EndpointProvenance{}, err //nolint:wrapcheck // Return the original LDAP filter error, as a non-racing search does.
-	}
-	result, err := racer.read(ctx, "ad_race_search", func(ctx context.Context, search *searcher, _ *raceSession) raceRead {
-		entries, err := search.Search(ctx, private)
-		return raceRead{entries: entries, err: err}
-	})
-	return result.entries, result.provenance, err
-}
-
-// FindUnique looks up exactly one entry on the first candidate with a complete response.
-func (racer *RaceClient) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, error) {
-	return racer.findUnique(ctx, selector, attributes, SearchOptions{})
-}
-
 func (racer *RaceClient) findUnique(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (*Entry, error) {
 	entry, _, err := racer.findUniqueWithProvenance(ctx, selector, attributes, options)
 	return entry, err
-}
-
-// FindUniqueWithProvenance also reports the endpoint of the elected response.
-func (racer *RaceClient) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
-	return racer.findUniqueWithProvenance(ctx, selector, attributes, SearchOptions{})
-}
-
-// WithSearchOptions returns a borrowed racing view with the supplied per-search policy.
-func (racer *RaceClient) WithSearchOptions(options SearchOptions) *SearchView {
-	return &SearchView{client: racer, options: options}
 }
 
 func (racer *RaceClient) findUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (*Entry, EndpointProvenance, error) {
@@ -352,7 +401,7 @@ func (racer *RaceClient) read(ctx context.Context, stage string, read func(conte
 	defer func() { racer.parent.options.Hooks.Completed(ctx, stage, started, resultErr) }()
 	found, err := racer.parent.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP})
 	if err != nil {
-		return raceRead{}, err //nolint:wrapcheck // Lifecycle hooks and final cleanup receive the original discovery error.
+		return raceRead{}, fmt.Errorf("locate LDAP race candidates: %w", err)
 	}
 	if reconcileErr := racer.reconcile(ctx, found); reconcileErr != nil {
 		return raceRead{}, reconcileErr
@@ -374,7 +423,7 @@ func (racer *RaceClient) read(ctx context.Context, stage string, read func(conte
 	}
 	elected, err := readrace.Immediate(ctx, attempts, nil)
 	if err != nil {
-		return raceRead{}, err //nolint:wrapcheck // Keep the election's original aggregate for hooks and final cleanup.
+		return raceRead{}, fmt.Errorf("elect LDAP race response: %w", err)
 	}
 	return elected.Value, elected.Value.err
 }
@@ -518,7 +567,7 @@ func (racer *RaceClient) attempt(ctx context.Context, lease *raceLease, read fun
 		lease.resultErr = resultErr
 	}()
 	if err := ctx.Err(); err != nil {
-		return raceRead{}, err //nolint:wrapcheck // Attempt accounting receives the original context error.
+		return raceRead{}, fmt.Errorf("start LDAP race attempt: %w", err)
 	}
 	search := &searcher{}
 	defer func() {
@@ -527,7 +576,7 @@ func (racer *RaceClient) attempt(ctx context.Context, lease *raceLease, read fun
 	auth, _ := ctx.Value(authenticationKey{}).(*operationAuthentication)
 	if lane.client != nil && auth != nil && lane.identity != auth.identity {
 		if err := lane.client.Close(ctx); err != nil {
-			return raceRead{}, err //nolint:wrapcheck // Retain the original session-close error for attempt accounting.
+			return raceRead{}, fmt.Errorf("close retired race session: %w", err)
 		}
 		lane.client, lane.base = nil, racer.parent.options.BaseDN
 	}
@@ -541,7 +590,7 @@ func (racer *RaceClient) attempt(ctx context.Context, lease *raceLease, read fun
 		lane.client, err = adldap.New(options)
 		if err != nil {
 			search.err = err
-			return raceRead{}, err //nolint:wrapcheck // Retain the original LDAP construction error for attempt accounting.
+			return raceRead{}, fmt.Errorf("create race LDAP session: %w", err)
 		}
 		if auth != nil {
 			lane.identity = auth.identity
@@ -550,7 +599,7 @@ func (racer *RaceClient) attempt(ctx context.Context, lease *raceLease, read fun
 	search.client = lane.client
 	result = read(ctx, search, lane)
 	if err := ctx.Err(); err != nil {
-		return raceRead{}, err //nolint:wrapcheck // Cancellation keeps its original identity in attempt accounting.
+		return raceRead{}, fmt.Errorf("finish LDAP race attempt: %w", err)
 	}
 	// Directory-level absence/ambiguity after successful protocol work is a
 	// complete response, not a reason to hunt for a different replica's answer.
@@ -586,7 +635,9 @@ func (racer *RaceClient) release(ctx context.Context, lane *raceSession, discard
 	racer.mu.Unlock()
 	var result error
 	if lane.client != nil {
-		result = lane.client.Close(ctx)
+		if err := lane.client.Close(ctx); err != nil {
+			result = fmt.Errorf("close race LDAP session: %w", err)
+		}
 	}
 	racer.mu.Lock()
 	defer racer.mu.Unlock()
@@ -594,7 +645,7 @@ func (racer *RaceClient) release(ctx context.Context, lane *raceSession, discard
 	if result == nil {
 		delete(racer.allocated, lane)
 	}
-	return result //nolint:wrapcheck // The lease owner joins the original session-close error in cleanup order.
+	return result
 }
 
 func (racer *RaceClient) retireAuthentication(ctx context.Context, identity AuthenticationIdentity) error {
@@ -613,54 +664,6 @@ func (racer *RaceClient) retireAuthentication(ctx context.Context, identity Auth
 	var result error
 	for _, lane := range lanes {
 		result = errors.Join(result, racer.release(cleanup, lane, true))
-	}
-	return result
-}
-
-// Close cancels operations immediately, joins all workers/leases/hooks and
-// closes retained sessions. No borrowed parent, broker, locator or credentials
-// are closed. A canceled Close leaves retirement in force; retry to finish it.
-func (racer *RaceClient) Close(ctx context.Context) error {
-	if ctx == nil {
-		return errors.New("AD racing cleanup context is nil")
-	}
-	racer.mu.Lock()
-	racer.closed = true
-	racer.cancel()
-	racer.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err //nolint:wrapcheck // Close returns the exact context error when interrupted.
-	}
-	select {
-	case racer.closeGate <- struct{}{}:
-		defer func() { <-racer.closeGate }()
-	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck // Close returns the exact context error when interrupted.
-	}
-	racer.mu.Lock()
-	for racer.active != 0 {
-		changed := racer.changed
-		racer.mu.Unlock()
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return ctx.Err() //nolint:wrapcheck // Close returns the exact context error when interrupted.
-		}
-		racer.mu.Lock()
-	}
-	lanes := make([]*raceSession, 0, len(racer.allocated))
-	for lane := range racer.allocated {
-		lanes = append(lanes, lane)
-	}
-	racer.mu.Unlock()
-	var result error
-	for _, lane := range lanes {
-		result = errors.Join(result, racer.release(ctx, lane, true))
-	}
-	if result == nil {
-		racer.parent.mu.Lock()
-		delete(racer.parent.racers, racer)
-		racer.parent.mu.Unlock()
 	}
 	return result
 }

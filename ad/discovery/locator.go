@@ -87,6 +87,62 @@ func New(options Options) (*Locator, error) {
 	return locator, nil
 }
 
+// Locate discovers controllers for one role and returns an owned snapshot.
+func (locator *Locator) Locate(ctx context.Context, request Request) (Result, error) {
+	ctx, observed := locator.hooks.StartOperation(ctx, "discovery.locate")
+	var err error
+	defer func() { observed(err) }()
+	started := time.Now()
+	defer func() { locator.hooks.Completed(ctx, "discovery.locate", started, err) }()
+	result, err := locator.locateRequest(ctx, request)
+	return result, err
+}
+
+// Close stops owned discovery work without closing a borrowed resolver.
+func (locator *Locator) Close(ctx context.Context) error {
+	locator.mu.Lock()
+	locator.closed = true
+	clear(locator.fresh)
+	clear(locator.freshSite)
+	locator.mu.Unlock()
+	err := errors.Join(locator.calls.Close(ctx), locator.routes.Close(ctx), locator.dnsHealth.Close(ctx))
+	if locator.cache != nil {
+		err = errors.Join(err, locator.cache.Close(ctx))
+	}
+	return err
+}
+
+// BeginAttempt admits an attempt against a currently owned endpoint.
+func (locator *Locator) BeginAttempt(endpoint Endpoint) (Attempt, error) {
+	locator.mu.RLock()
+	defer locator.mu.RUnlock()
+	if locator.closed {
+		return Attempt{}, ErrClosed
+	}
+	if current, owned := locator.endpoints[endpoint.Role][endpoint.Address()]; !owned || !slices.Equal(current.Addresses, endpoint.Addresses) {
+		return Attempt{}, ErrUnknownEndpoint
+	}
+	token, admitted := locator.routes.BeginAttempt(endpoint.Address(), route.DCRole(endpoint.Role))
+	if !admitted {
+		return Attempt{}, ErrBackoff
+	}
+	return Attempt{owner: locator, token: token, finished: &atomic.Bool{}}, nil
+}
+
+// FinishAttempt records the outcome of an admitted attempt exactly once.
+func (locator *Locator) FinishAttempt(attempt Attempt, err error) error {
+	if attempt.owner != locator || attempt.finished == nil || !attempt.finished.CompareAndSwap(false, true) {
+		return ErrInvalidAttempt
+	}
+	locator.mu.RLock()
+	defer locator.mu.RUnlock()
+	if locator.closed {
+		return ErrClosed
+	}
+	locator.routes.FinishAttempt(attempt.token, err)
+	return nil
+}
+
 func (locator *Locator) configureBorrowedResolver(options Options) error {
 	if len(options.DNSServers)+len(options.FallbackDNSServers) != 0 || options.DialContext != nil ||
 		options.FallbackDelay != 0 || options.CacheMaxEntries != 0 || options.CacheMaxBytes != 0 {
@@ -203,17 +259,6 @@ func serviceName(domain, site string, role Role) string {
 		return service + "._tcp." + site + "._sites.dc._msdcs." + domain
 	}
 	return service + "._tcp.dc._msdcs." + domain
-}
-
-// Locate discovers controllers for one role and returns an owned snapshot.
-func (locator *Locator) Locate(ctx context.Context, request Request) (Result, error) {
-	ctx, observed := locator.hooks.StartOperation(ctx, "discovery.locate")
-	var err error
-	defer func() { observed(err) }()
-	started := time.Now()
-	defer func() { locator.hooks.Completed(ctx, "discovery.locate", started, err) }()
-	result, err := locator.locateRequest(ctx, request)
-	return result, err
 }
 
 func discoveryContextErr(ctx context.Context) error {
@@ -424,49 +469,4 @@ func (locator *Locator) addSite(ctx context.Context, role Role, site string, ref
 func cloneEndpoint(endpoint Endpoint) Endpoint {
 	endpoint.Addresses = append([]netip.Addr(nil), endpoint.Addresses...)
 	return endpoint
-}
-
-// Close stops owned discovery work without closing a borrowed resolver.
-func (locator *Locator) Close(ctx context.Context) error {
-	locator.mu.Lock()
-	locator.closed = true
-	clear(locator.fresh)
-	clear(locator.freshSite)
-	locator.mu.Unlock()
-	err := errors.Join(locator.calls.Close(ctx), locator.routes.Close(ctx), locator.dnsHealth.Close(ctx))
-	if locator.cache != nil {
-		err = errors.Join(err, locator.cache.Close(ctx))
-	}
-	return err
-}
-
-// BeginAttempt admits an attempt against a currently owned endpoint.
-func (locator *Locator) BeginAttempt(endpoint Endpoint) (Attempt, error) {
-	locator.mu.RLock()
-	defer locator.mu.RUnlock()
-	if locator.closed {
-		return Attempt{}, ErrClosed
-	}
-	if current, owned := locator.endpoints[endpoint.Role][endpoint.Address()]; !owned || !slices.Equal(current.Addresses, endpoint.Addresses) {
-		return Attempt{}, ErrUnknownEndpoint
-	}
-	token, admitted := locator.routes.BeginAttempt(endpoint.Address(), route.DCRole(endpoint.Role))
-	if !admitted {
-		return Attempt{}, ErrBackoff
-	}
-	return Attempt{owner: locator, token: token, finished: &atomic.Bool{}}, nil
-}
-
-// FinishAttempt records the outcome of an admitted attempt exactly once.
-func (locator *Locator) FinishAttempt(attempt Attempt, err error) error {
-	if attempt.owner != locator || attempt.finished == nil || !attempt.finished.CompareAndSwap(false, true) {
-		return ErrInvalidAttempt
-	}
-	locator.mu.RLock()
-	defer locator.mu.RUnlock()
-	if locator.closed {
-		return ErrClosed
-	}
-	locator.routes.FinishAttempt(attempt.token, err)
-	return nil
 }

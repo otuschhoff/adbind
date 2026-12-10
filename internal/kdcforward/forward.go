@@ -70,7 +70,7 @@ func selectReply(ctx context.Context, results <-chan outcome, count int) ([]byte
 	for range count {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err() //nolint:wrapcheck // Preserve context identity.
+			return nil, fmt.Errorf("wait for KDC reply: %w", ctx.Err())
 		case outcome := <-results:
 			if outcome.err == nil && len(outcome.data) > 0 {
 				return outcome.data, nil
@@ -131,7 +131,7 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, err //nolint:wrapcheck // Preserve context identity.
+		return nil, fmt.Errorf("start KDC exchange: %w", err)
 	}
 	dial := options.DialContext
 	if dial == nil {
@@ -146,7 +146,7 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 	defer stop()
 	if deadline, ok := ctx.Deadline(); ok {
 		if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
-			return nil, deadlineErr //nolint:wrapcheck // Preserve the socket error for classification.
+			return nil, fmt.Errorf("set KDC socket deadline: %w", deadlineErr)
 		}
 	}
 	if transport == "tcp" {
@@ -157,12 +157,15 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 	}
 	n, err := conn.Write(payload)
 	if err != nil {
-		return nil, err //nolint:wrapcheck // Preserve the socket error for classification.
+		return nil, fmt.Errorf("write KDC UDP payload: %w", err)
 	}
 	if n != len(payload) {
 		return nil, io.ErrShortWrite
 	}
 	buffer := make([]byte, 65535)
 	n, err = conn.Read(buffer)
-	return buffer[:n], err //nolint:wrapcheck // Preserve partial data and the socket error.
+	if err != nil {
+		return buffer[:n], fmt.Errorf("read KDC UDP response: %w", err)
+	}
+	return buffer[:n], nil
 }

@@ -163,16 +163,16 @@ Every phase below is sized to be executed independently by an LLM or engineer in
 
 ## 6. Next Implementation Phases (LLM-Executable)
 
-All prior phases (`P0`–`P10`) are complete (see Section 1). The remaining backlog is organized into six self-contained phases (`P11`–`P16`):
+All phases (`P0`–`P16`) are complete:
 
-| Phase | Track | Depends On | Est. PR Size | Primary Outcome |
-|---|---|---|---|---|
-| **P11** | Security & Hygiene | None | Small | Bound `exec.CommandContext` in `pkg/domain/trust_scanner.go`, clear final 5 prod `modernize` sites, audit write-path ignored `.Close()` calls, bump root `go.mod` when `ad/v0.19.0` is tagged |
-| **P12** | Complexity / Quality | None | Medium | Eliminate remaining 14 prod `funlen` sites (`14 → 0`) and decompose top `cyclop` (>20) functions across `pkg/krb5`, `pkg/config`, `pkg/windowsjoin`, `pkg/hostconfig`, `pkg/ldapproxy`, `pkg/directoryquery`, `cmd/adbind` |
-| **P13** | Magic Values | None | Medium | Reduce remaining root prod `mnd` (`1,172`) and `goconst` (`153`) by ≥50% in `cmd/strace-decode`, `pkg/ldapproxy`, `pkg/automount`, `pkg/config`, `pkg/domain`, `pkg/join`, `pkg/logging`, `internal/eventresource` |
-| **P14** | Heap Allocations | None | Medium | Custom CBOR unmarshaler for `ldapcache.IdentityRecord` (eliminating per-record `AttributeExpiry`/`Attributes` maps in `scan_decode`) + bounded revision-fenced negative cache in `pkg/persist` (`StoreLookup/missing`) |
-| **P15** | SDK Adoption | P11 | Large (split P15a–P15c) | Migrate `pkg/domain`, `pkg/join`, and `pkg/windowsservice` AD reads/credentials off legacy `pkg/ldapclient` / `pkg/krb5` / `pkg/dcrouter` onto `ad/adclient`, `ad/kerberos`, `ad/discovery`, and `ad/observe` |
-| **P16** | Error & `nolint` Hygiene | P12 | Small–Medium | Audit and prune redundant `//nolint:wrapcheck` / `//nolint:gosec` directives (`500` prod total) and clean up `funcorder` in `ad/` |
+| Phase | Track | Status | Primary Outcome |
+|---|---|---|---|
+| **P11** | Security & Hygiene | Done (`a3b9124e`, `9a0a2782`) | Removed legacy Samba `net getlocalsid` subprocess from `pkg/domain/trust_scanner.go`, cleared final 5 prod `modernize` (`5 → 0`), audited all 37 ignored `.Close()` calls |
+| **P12** | Complexity / Quality | Done (`8370401a`) | Eliminated all remaining prod `funlen` (`14 → 0`) and all prod `cyclop > 20` (`14 → 0`) across 22 files in root and `ad/` |
+| **P13** | Magic Values | Done (`5eeb3722`) | Reduced root prod `mnd` (`1,178 → 578`, -50.9%) and `goconst` (`153 → 67`, -56.2%) across 53 production files with colocated constants |
+| **P14** | Heap Allocations | Done (`dc3fab22`) | Direct CBOR unmarshaler for `ldapcache.IdentityRecord` (`scan_decode` -84.2% B/op, -76.0% allocs/op) + bounded revision-fenced negative cache in `pkg/persist` (`StoreLookup/missing` -98.8% B/op, -94.7% allocs/op) |
+| **P15** | SDK Adoption | Done (`6a42ec6c`) | Migrated `pkg/join` verification onto `ad/kerberos` + `ad/ldap`, plumbed `ad/observe.Hooks` into `pkg/windowsservice` and `pkg/domain`, and migrated `pkg/domain/dc_scanner.go` onto `ad/discovery.Locator` |
+| **P16** | Error & `nolint` Hygiene | Done | Reduced production `//nolint:` directives (`503 → 371`, -26.2%) with contextual `%w` wrapping and reduced `ad/` prod `funcorder` (`130 → 49`, -62.3%) |
 
 ---
 

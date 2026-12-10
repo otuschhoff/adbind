@@ -72,7 +72,7 @@ func (d SocketDialer) setupContext(ctx context.Context) context.Context {
 
 // ParseEndpoint validates an LDAP or LDAPS URL without opening a socket.
 func ParseEndpoint(server string) (*url.URL, error) {
-	return transport.Endpoint(server) //nolint:wrapcheck // Preserve the original validation error.
+	return transport.Endpoint(server) //nolint:wrapcheck // Preserve exact validation error text for callers wrapping ParseEndpoint.
 }
 
 // DialTLS starts an unbound LDAP session after verifying StartTLS or implicit TLS.
@@ -85,11 +85,11 @@ func (d SocketDialer) DialTLS(
 	ctx = d.setupContext(ctx)
 	switch frames {
 	case TLSUnbounded:
-		return transport.Dial(ctx, server, trust, d.Dialer, d.Wrap) //nolint:wrapcheck // Preserve dial errors.
+		return transport.Dial(ctx, server, trust, d.Dialer, d.Wrap) //nolint:wrapcheck // Preserve exact transport error chain for callers wrapping DialTLS.
 	case TLSProxy:
-		return transport.DialProxy(ctx, server, trust, d.Dialer, d.Wrap) //nolint:wrapcheck // Preserve dial errors.
+		return transport.DialProxy(ctx, server, trust, d.Dialer, d.Wrap) //nolint:wrapcheck // Preserve exact transport error chain for callers wrapping DialTLS.
 	case TLSAdministrative:
-		return transport.DialAdministrative(ctx, server, trust, d.Dialer, d.Wrap) //nolint:wrapcheck // Preserve dial errors.
+		return transport.DialAdministrative(ctx, server, trust, d.Dialer, d.Wrap) //nolint:wrapcheck // Preserve exact transport error chain for callers wrapping DialTLS.
 	default:
 		return nil, nil, fmt.Errorf("%w: invalid LDAP TLS frame mode %d", ErrUnsupportedProtection, frames)
 	}
@@ -98,14 +98,11 @@ func (d SocketDialer) DialTLS(
 // DialSealed consumes bind.Client and starts LDAP only after negotiating GSSAPI
 // confidentiality. It does not combine SASL sealing with TLS.
 func (d SocketDialer) DialSealed(ctx context.Context, server string, bind SealedBind) (*ldapwire.Conn, net.Conn, error) {
-	return transport.DialSealed( //nolint:wrapcheck // Preserve dial, protection and bind errors.
-		d.setupContext(ctx),
-		server,
-		nil,
-		d.Dialer,
-		d.Wrap,
-		bind,
-	)
+	conn, raw, err := transport.DialSealed(d.setupContext(ctx), server, nil, d.Dialer, d.Wrap, bind)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dial sealed LDAP: %w", err)
+	}
+	return conn, raw, nil
 }
 
 // DialMachine starts the LDAP reader only after completing the machine bind.
@@ -115,12 +112,9 @@ func (d SocketDialer) DialMachine(
 	trust *tls.Config,
 	bind MachineBind,
 ) (*ldapwire.Conn, net.Conn, error) {
-	return transport.DialMachine( //nolint:wrapcheck // Preserve dial, protection and bind errors.
-		d.setupContext(ctx),
-		server,
-		trust,
-		d.Dialer,
-		d.Wrap,
-		bind,
-	)
+	conn, raw, err := transport.DialMachine(d.setupContext(ctx), server, trust, d.Dialer, d.Wrap, bind)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dial machine LDAP: %w", err)
+	}
+	return conn, raw, nil
 }
