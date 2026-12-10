@@ -13,42 +13,44 @@ func proxyError(err error) (uint16, string) {
 		return policy.code, policy.message
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return 3, "directory request deadline or cancellation"
+		return ldapResultTimeEx, "directory request deadline or cancellation"
 	}
+	const maxForwardedLDAPResult = 80
 	var upstream *ldap.Error
-	if errors.As(err, &upstream) && upstream.ResultCode > 0 && upstream.ResultCode <= 80 {
+	if errors.As(err, &upstream) && upstream.ResultCode > 0 && upstream.ResultCode <= maxForwardedLDAPResult {
 		return upstream.ResultCode, "upstream LDAP search failed"
 	}
 	return ldapResultUnavail, "protected directory search is unavailable"
 }
 
 func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, error) {
+	const berTagSearchResultEntry = 4
 	var output []byte
 	for _, entry := range result.Entries {
-		op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchResultEntry")
-		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, entry.DN, "objectName"))
+		op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, berTagSearchResultEntry, nil, "SearchResultEntry")
+		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, entry.DN, "objectName"))
 		list := ber.NewSequence("attributes")
 		for _, attr := range entry.Attributes {
 			attribute := ber.NewSequence("attribute")
-			attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, attr.Name, "type"))
+			attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, attr.Name, "type"))
 			values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
 			for _, value := range attr.ByteValues {
-				values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, string(value), "value"))
+				values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, string(value), "value"))
 			}
 			attribute.AppendChild(values)
 			list.AppendChild(attribute)
 		}
 		op.AppendChild(list)
 		output = append(output, envelope(id, op).Bytes()...)
-		if len(output) > MaxFrame-4096 {
-			return nil, denied(11, "encoded complete result exceeds byte budget")
+		if len(output) > MaxFrame-rangeFrameHeadroom {
+			return nil, denied(ldapResultAdminLimit, "encoded complete result exceeds byte budget")
 		}
 	}
 	done := resultPacket(id, berTagSearchDone, ldapResultSuccess, "", "")
 	if len(result.Controls) != 0 {
 		page, ok := result.Controls[0].(*ldap.ControlPaging)
 		if !ok || page == nil {
-			return nil, denied(12, "unsupported upstream response controls")
+			return nil, denied(ldapResultCritExt, "unsupported upstream response controls")
 		}
 		control := ldap.NewControlPaging(page.PagingSize)
 		control.SetCookie(cookie)
@@ -58,7 +60,7 @@ func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, e
 	}
 	output = append(output, done.Bytes()...)
 	if len(output) > MaxFrame {
-		return nil, denied(11, "complete result exceeds wire byte budget")
+		return nil, denied(ldapResultAdminLimit, "complete result exceeds wire byte budget")
 	}
 	return output, nil
 }

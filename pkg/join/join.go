@@ -42,6 +42,16 @@ const (
 	workstationTrustAccountUAC      = 0x1000
 	msDSSupportedEncryptionTypesAES = 24
 	generatedMachinePasswordLength  = 32
+
+	maxJoinArtifactBytes  = 4 << 20
+	maxJoinHistoryEntries = 128
+	modePrivateDir        = 0o700
+	modePrivateFile       = 0o600
+	modePublicFile        = 0o644
+	joinUniqueSearchLimit = 2
+	joinSearchTimeoutSec  = 5
+	joinVerifyTimeoutSec  = 60
+	joinVerifyPollSec     = 20
 )
 
 // Options contains administrator and target-file inputs for a host join.
@@ -683,7 +693,7 @@ func connectAdminLDAPWithResolver(ctx context.Context, appLogger *logging.Logger
 	if err != nil {
 		return nil, fmt.Errorf("connect protected LDAP %s: %w", ldapURL, err)
 	}
-	conn.SetTimeout(5 * time.Second)
+	conn.SetTimeout(joinSearchTimeoutSec * time.Second)
 	stopCancel := closeOnCancel(ctx, conn)
 	defer func() {
 		if closeErr := stopCancel(); closeErr != nil {
@@ -733,7 +743,7 @@ func discoverDomainMetadata(conn interface {
 		return "", "", errors.New("verified LDAP rootDSE lacks a valid controller identity")
 	}
 	controller, err := conn.Search(ldap.NewSearchRequest(ntdsDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		2, 5, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", schema.AttrObjectGUID}, nil))
+		joinUniqueSearchLimit, joinSearchTimeoutSec, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", schema.AttrObjectGUID}, nil))
 	if err != nil {
 		return "", "", fmt.Errorf("verify writable join controller: %w", err)
 	}
@@ -960,8 +970,8 @@ func findExistingComputer(conn computerDirectory, baseDN string, computerAccount
 		baseDN,
 		ldap.ScopeWholeSubtree,
 		ldap.NeverDerefAliases,
-		2,
-		5,
+		joinUniqueSearchLimit,
+		joinSearchTimeoutSec,
 		false,
 		fmt.Sprintf("(sAMAccountName=%s)", ldap.EscapeFilter(computerAccount)),
 		computerIdentityAttributes(),
@@ -1010,8 +1020,8 @@ func readComputerKVNO(conn computerDirectory, computerDN string) (uint32, error)
 		computerDN,
 		ldap.ScopeBaseObject,
 		ldap.NeverDerefAliases,
-		2,
-		5,
+		joinUniqueSearchLimit,
+		joinSearchTimeoutSec,
 		false,
 		"(objectClass=computer)",
 		[]string{"msDS-KeyVersionNumber"},
@@ -1088,7 +1098,7 @@ func loadExistingKeytab(path string) (*keytab.Keytab, error) {
 		}
 		read = netutil.ReadRootPrivateFile
 	}
-	body, err := read(path, 4<<20)
+	body, err := read(path, maxJoinArtifactBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -1280,8 +1290,8 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) (retErr err
 
 func newJoinResolver(appLogger *logging.Logger, routing *dcrouter.Owner, primaryDomain string) *dns.CachingResolver {
 	return dns.NewResolverWithOptions(appLogger, dns.ResolverOptions{
-		NegativeTTL:   60 * time.Minute,
-		FallbackWait:  20 * time.Millisecond,
+		NegativeTTL:   joinVerifyTimeoutSec * time.Minute,
+		FallbackWait:  joinVerifyPollSec * time.Millisecond,
 		PrimaryDomain: primaryDomain,
 		Topology:      routing.DNSProvider(primaryDomain),
 	})

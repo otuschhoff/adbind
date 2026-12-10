@@ -177,7 +177,7 @@ func (l Lifecycle) compensateCreation(ctx context.Context, p Plan, r *Record, ca
 }
 
 func validateCandidate(p Plan, object Identity, data []byte) error {
-	if len(data) == 0 || len(data) > 65536 || object.KVNO == 0 {
+	if len(data) == 0 || len(data) > maxCandidateBytes || object.KVNO == 0 {
 		return errors.New("candidate requires a bounded keytab and confirmed nonzero KVNO")
 	}
 	k := keytab.New()
@@ -189,13 +189,14 @@ func validateCandidate(p Plan, object Identity, data []byte) error {
 			clear(entry.Key.KeyValue)
 		}
 	}()
-	if len(k.Entries) < 1 || len(k.Entries) > 2 {
+	const maxAESKeyEntries = 2
+	if len(k.Entries) < 1 || len(k.Entries) > maxAESKeyEntries {
 		return errors.New("candidate must contain only usable AES machine keys")
 	}
 	seen := make(map[int32]bool)
 	for _, entry := range k.Entries {
 		keyType, keySize := entry.Key.KeyType, len(entry.Key.KeyValue)
-		validAES := keyType == 17 && keySize == 16 || keyType == 18 && keySize == 32
+		validAES := keyType == aes128Etype && keySize == aes128KeyBytes || keyType == aes256Etype && keySize == aes256KeyBytes
 		if entry.Principal.String() != p.Principal || entry.KVNO != object.KVNO ||
 			!validAES || seen[keyType] {
 			return errors.New("candidate principal, KVNO or encryption type does not match the confirmed account")
@@ -216,10 +217,11 @@ func validateRecord(r Record) error {
 }
 
 func validateJournalRecord(r Record) error {
+	const minUpdatedGeneration = 2
 	if r.SchemaVersion != SchemaVersion || !operationID.MatchString(r.OperationID) ||
-		r.Plan.SchemaVersion != SchemaVersion || r.Plan.DryRun || r.Plan.Mode == "resume" ||
-		r.Generation == 0 || r.NewObject != (r.Plan.Mode == "create") ||
-		r.NewObject && r.Generation != 1 || !r.NewObject && r.Generation < 2 ||
+		r.Plan.SchemaVersion != SchemaVersion || r.Plan.DryRun || r.Plan.Mode == planModeResume ||
+		r.Generation == 0 || r.NewObject != (r.Plan.Mode == planModeCreate) ||
+		r.NewObject && r.Generation != 1 || !r.NewObject && r.Generation < minUpdatedGeneration ||
 		!guidText.MatchString(r.Host.GUID) || !validSID(r.Host.SID) {
 		return errors.New("ownership/recovery evidence is invalid")
 	}
@@ -230,10 +232,10 @@ func validateJournalRecord(r Record) error {
 		Domain: r.Plan.Domain, Account: r.Plan.Account, OU: r.Plan.OU,
 		Server: r.Plan.Server, Keytab: r.Plan.Keytab, User: r.Plan.Authority, Timeout: r.Plan.Timeout,
 		OwnershipRecord: r.Plan.OwnershipRecord, AccountGUID: r.Object.GUID, AccountSID: r.Object.SID,
-		AdoptExisting: r.Plan.Mode == "adopt", Rotate: r.Plan.Mode == "rotate",
-		AcknowledgeAccountChange: r.Plan.Mode == "adopt" || r.Plan.Mode == "rotate",
+		AdoptExisting: r.Plan.Mode == planModeAdopt, Rotate: r.Plan.Mode == planModeRotate,
+		AcknowledgeAccountChange: r.Plan.Mode == planModeAdopt || r.Plan.Mode == planModeRotate,
 	}
-	if r.Plan.Mode == "create" {
+	if r.Plan.Mode == planModeCreate {
 		o.AccountGUID, o.AccountSID = "", ""
 	}
 	if p, err := BuildPlan(o, "confirmed-separate-host"); err != nil || p != r.Plan {

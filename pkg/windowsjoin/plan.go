@@ -12,7 +12,26 @@ import (
 )
 
 // SchemaVersion identifies the on-disk and result schema emitted by this package.
-const SchemaVersion = 1
+const (
+	SchemaVersion = 1
+
+	planModeCreate = "create"
+	planModeAdopt  = "adopt"
+	planModeRotate = "rotate"
+	planModeResume = "resume"
+
+	maxDNSNameLen     = 253
+	maxAuthorityLen   = 256
+	maxPlanTimeout    = 5 * time.Minute
+	sidFullPartCount  = 8
+	sidPrefixParts    = 4
+	maxSIDComponent   = 10
+	maxCandidateBytes = 65536
+	aes128Etype       = 17
+	aes128KeyBytes    = 16
+	aes256Etype       = 18
+	aes256KeyBytes    = 32
+)
 
 var (
 	accountName = regexp.MustCompile(`^[A-Z0-9_][A-Z0-9_-]{0,14}\$$`)
@@ -51,7 +70,7 @@ type Plan struct {
 }
 
 func dnsName(name string) bool {
-	if len(name) > 253 || !strings.Contains(name, ".") || net.ParseIP(name) != nil {
+	if len(name) > maxDNSNameLen || !strings.Contains(name, ".") || net.ParseIP(name) != nil {
 		return false
 	}
 	for label := range strings.SplitSeq(name, ".") {
@@ -63,18 +82,18 @@ func dnsName(name string) bool {
 }
 
 func resolvePlanMode(o Options) (string, error) {
-	mode := "create"
+	mode := planModeCreate
 	modes := 0
 	if o.AdoptExisting {
-		mode = "adopt"
+		mode = planModeAdopt
 		modes++
 	}
 	if o.Rotate {
-		mode = "rotate"
+		mode = planModeRotate
 		modes++
 	}
 	if o.Resume != "" {
-		mode = "resume"
+		mode = planModeResume
 		modes++
 	}
 	if modes > 1 {
@@ -92,7 +111,7 @@ func validResumeOptions(o Options) bool {
 // Windows host's remote SID/GUID before acquiring any mutation capability.
 func BuildPlan(o Options, hostShort string) (Plan, error) {
 	p := Plan{
-		SchemaVersion: SchemaVersion, Mode: "create", Domain: strings.ToLower(o.Domain),
+		SchemaVersion: SchemaVersion, Mode: planModeCreate, Domain: strings.ToLower(o.Domain),
 		Server: strings.ToLower(o.Server), Account: strings.ToUpper(o.Account), Keytab: o.Keytab,
 		Authority: o.User, OwnershipRecord: o.OwnershipRecord, Timeout: o.Timeout, DryRun: o.DryRun, Permission: "unverified",
 	}
@@ -104,10 +123,10 @@ func BuildPlan(o Options, hostShort string) (Plan, error) {
 	if p.Timeout == 0 {
 		p.Timeout = time.Minute
 	}
-	if p.Timeout < time.Second || p.Timeout > 5*time.Minute {
+	if p.Timeout < time.Second || p.Timeout > maxPlanTimeout {
 		return Plan{}, errors.New("timeout must be between one second and five minutes")
 	}
-	if p.Authority == "" || len(p.Authority) > 256 || strings.ContainsAny(p.Authority, "\x00\r\n") {
+	if p.Authority == "" || len(p.Authority) > maxAuthorityLen || strings.ContainsAny(p.Authority, "\x00\r\n") {
 		return Plan{}, errors.New("explicit delegated authority user is required; do not supply a password")
 	}
 	mode, err := resolvePlanMode(o)
@@ -115,7 +134,7 @@ func BuildPlan(o Options, hostShort string) (Plan, error) {
 		return Plan{}, err
 	}
 	p.Mode = mode
-	if p.Mode == "resume" {
+	if p.Mode == planModeResume {
 		if !validResumeOptions(o) {
 			return Plan{}, errors.New("resume requires an operation ID and ownership record, without new-operation options")
 		}
@@ -138,10 +157,10 @@ func buildAccountPlan(p Plan, o Options, hostShort string) (Plan, error) {
 		return Plan{}, errors.New("distinct explicit keytab and ownership-record paths are required")
 	}
 	p.Principal = p.Account + "@" + p.Realm
-	if p.Mode == "create" && (o.AccountGUID != "" || o.AccountSID != "" || o.AcknowledgeAccountChange) {
+	if p.Mode == planModeCreate && (o.AccountGUID != "" || o.AccountSID != "" || o.AcknowledgeAccountChange) {
 		return Plan{}, errors.New("new-account creation does not accept existing-account identity/change options")
 	}
-	if p.Mode != "create" && (!guidText.MatchString(o.AccountGUID) || !validSID(o.AccountSID) || !o.AcknowledgeAccountChange) {
+	if p.Mode != planModeCreate && (!guidText.MatchString(o.AccountGUID) || !validSID(o.AccountSID) || !o.AcknowledgeAccountChange) {
 		return Plan{}, errors.New("adoption/rotation requires exact account GUID, SID, durable ownership and acknowledgement")
 	}
 	return p, nil
@@ -165,10 +184,10 @@ func targetContainer(container, baseDN string) (*adldap.DN, error) {
 
 func validSID(value string) bool {
 	parts := strings.Split(value, "-")
-	if len(parts) != 8 || strings.Join(parts[:4], "-") != "S-1-5-21" {
+	if len(parts) != sidFullPartCount || strings.Join(parts[:sidPrefixParts], "-") != "S-1-5-21" {
 		return false
 	}
-	for _, part := range parts[4:] {
+	for _, part := range parts[sidPrefixParts:] {
 		if !validSIDComponent(part) {
 			return false
 		}
@@ -177,7 +196,7 @@ func validSID(value string) bool {
 }
 
 func validSIDComponent(part string) bool {
-	if part == "" || len(part) > 10 || part[0] == '0' {
+	if part == "" || len(part) > maxSIDComponent || part[0] == '0' {
 		return false
 	}
 	var n uint64

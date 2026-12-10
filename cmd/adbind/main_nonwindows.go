@@ -405,7 +405,8 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 }
 
 func shutdownLegacyKerberos(owner *krb5.Owner) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	const shutdownTimeout = 5 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := owner.Service().Shutdown(ctx); err != nil {
 		log.Printf("Kerberos resource drain failed: %v", err)
@@ -429,12 +430,26 @@ func logLegacyStartup(cfg *config.Config, logger *logging.Logger) {
 }
 
 func (opts *linuxCommandOptions) startLegacyProfiler(logger *logging.Logger) (func(), error) {
+	const (
+		profilerReadHeaderTimeout = 2 * time.Second
+		profilerReadTimeout       = 5 * time.Second
+		profilerWriteTimeout      = 60 * time.Second
+		profilerIdleTimeout       = 5 * time.Second
+		profilerMaxHeaderBytes    = 8192
+	)
 	addr := configureLegacyProfiling(logger, opts.pprofAddr, opts.pprofBlockRate, opts.pprofMutexFrac)
 	listener, statsListenLoopbackErr := stats.ListenLoopback(addr)
 	if statsListenLoopbackErr != nil {
 		return nil, fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)
 	}
-	profiler := &http.Server{Handler: profilerHandler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+	profiler := &http.Server{
+		Handler:           profilerHandler(),
+		ReadHeaderTimeout: profilerReadHeaderTimeout,
+		ReadTimeout:       profilerReadTimeout,
+		WriteTimeout:      profilerWriteTimeout,
+		IdleTimeout:       profilerIdleTimeout,
+		MaxHeaderBytes:    profilerMaxHeaderBytes,
+	}
 	stop := func() {
 		if closeErr := profiler.Close(); closeErr != nil {
 			logger.Warnf("Profiler close failed: %v", closeErr)

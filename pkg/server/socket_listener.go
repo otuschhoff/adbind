@@ -446,15 +446,16 @@ func exchangeWinbinddNull(ctx context.Context, appLogger *logging.Logger, socket
 		return fmt.Errorf("write winbind probe request: %w", err)
 	}
 
-	header := make([]byte, 8)
+	const probeHeaderBytes = 8
+	header := make([]byte, probeHeaderBytes)
 	if _, err := io.ReadFull(conn, header); err != nil {
 		return fmt.Errorf("read winbind probe response header: %w", err)
 	}
 	length := binary.LittleEndian.Uint32(header[:4])
-	if length < 8 {
+	if length < probeHeaderBytes {
 		return fmt.Errorf("invalid response length %d", length)
 	}
-	if remaining := int64(length - 8); remaining > 0 {
+	if remaining := int64(length - probeHeaderBytes); remaining > 0 {
 		if _, err := io.CopyN(io.Discard, conn, remaining); err != nil {
 			return fmt.Errorf("drain winbind probe response body: %w", err)
 		}
@@ -463,7 +464,14 @@ func exchangeWinbinddNull(ctx context.Context, appLogger *logging.Logger, socket
 }
 
 func buildNullRequest(pid uint32) ([]byte, error) {
-	const requestLen = 24 + (256 * 3) + 8 + 1024
+	const (
+		probeReqHeaderBytes  = 24
+		probeFixedStrCount   = 3
+		probeFixedStrBytes   = protocol.WinbindFixedStringLen
+		probeReqTrailerBytes = 8
+		probeReqDataBytes    = 1024
+		requestLen           = probeReqHeaderBytes + (probeFixedStrBytes * probeFixedStrCount) + probeReqTrailerBytes + probeReqDataBytes
+	)
 	buf := bytes.NewBuffer(make([]byte, 0, requestLen))
 	if err := binary.Write(buf, binary.LittleEndian, uint32(requestLen)); err != nil {
 		return nil, fmt.Errorf("encode winbind probe request length: %w", err)
@@ -483,16 +491,16 @@ func buildNullRequest(pid uint32) ([]byte, error) {
 	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
 		return nil, fmt.Errorf("encode winbind probe winbind flags: %w", err)
 	}
-	buf.Write(make([]byte, 256))
-	buf.Write(make([]byte, 256))
-	buf.Write(make([]byte, 256))
+	buf.Write(make([]byte, probeFixedStrBytes))
+	buf.Write(make([]byte, probeFixedStrBytes))
+	buf.Write(make([]byte, probeFixedStrBytes))
 	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
 		return nil, fmt.Errorf("encode winbind probe extra data field: %w", err)
 	}
 	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
 		return nil, fmt.Errorf("encode winbind probe extra data length: %w", err)
 	}
-	buf.Write(make([]byte, 1024))
+	buf.Write(make([]byte, probeReqDataBytes))
 	return buf.Bytes(), nil
 }
 

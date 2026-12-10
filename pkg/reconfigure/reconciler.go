@@ -165,18 +165,24 @@ func (manager *Manager) notifyLocked() {
 	manager.changed = make(chan struct{})
 }
 
+const (
+	reloadInitialBackoff = 30 * time.Second
+	reloadMaxBackoff     = 5 * time.Minute
+	reloadTotalTimeout   = 20 * time.Second
+)
+
 func (manager *Manager) recordReloadFailureLocked(fingerprint [32]byte, commitFailed bool, err error) {
 	if manager.failedFingerprint != fingerprint {
 		manager.failedAttempts = 0
 	}
 	manager.failedFingerprint = fingerprint
 	manager.failedAttempts++
-	delay := 30 * time.Second
-	for index := 1; index < manager.failedAttempts && delay < 5*time.Minute; index++ {
+	delay := reloadInitialBackoff
+	for index := 1; index < manager.failedAttempts && delay < reloadMaxBackoff; index++ {
 		delay *= 2
 	}
-	if delay > 5*time.Minute {
-		delay = 5 * time.Minute
+	if delay > reloadMaxBackoff {
+		delay = reloadMaxBackoff
 	}
 	semanticFailure := dcrouter.ClassifyError(err) == dcrouter.FailureCredentials ||
 		dcrouter.ClassifyError(err) == dcrouter.FailureAuthorization
@@ -188,7 +194,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if ctx == nil || source == nil || manager.prepare == nil {
 		return errors.New("reload requires context, source and resource factory")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, reloadTotalTimeout)
 	defer cancel()
 	stop := context.AfterFunc(manager.lifecycle, cancel)
 	defer stop()

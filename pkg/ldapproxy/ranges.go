@@ -73,20 +73,20 @@ func attrValues(attr *ldap.EntryAttribute) [][]byte {
 
 func completeRanges(ctx context.Context, session *readLease, q Query, result *ldap.SearchResult) error {
 	if len(result.Referrals) != 0 {
-		return denied(53, "referrals are not followed by the proxy")
+		return denied(ldapResultUnwilling, "referrals are not followed by the proxy")
 	}
 	if len(result.Entries) > int(q.Size) {
-		return denied(4, "upstream result exceeds requested size limit")
+		return denied(ldapResultSizeLimit, "upstream result exceeds requested size limit")
 	}
 	if err := validateResultControls(q.Page, result); err != nil {
 		return err
 	}
 	var budget rangeBudget
 	for _, entry := range result.Entries {
-		if entry == nil || !entryInQuery(q, entry.DN) || len(entry.Attributes) > 128 {
-			return denied(50, "upstream entry is outside the authorized query")
+		if entry == nil || !entryInQuery(q, entry.DN) || len(entry.Attributes) > maxSearchAttrCount {
+			return denied(ldapResultInsuffAcc, "upstream entry is outside the authorized query")
 		}
-		budget.bytes += len(entry.DN) + 32
+		budget.bytes += len(entry.DN) + entryByteOverhead
 		seen := make(map[string]bool)
 		for _, attr := range entry.Attributes {
 			if err := budget.completeAttribute(ctx, session, q, entry.DN, attr, seen); err != nil {
@@ -99,17 +99,17 @@ func completeRanges(ctx context.Context, session *readLease, q Query, result *ld
 
 func validateResultControls(request *PageRequest, result *ldap.SearchResult) error {
 	if request == nil && len(result.Controls) != 0 || len(result.Controls) > 1 {
-		return denied(12, "unsupported upstream response controls")
+		return denied(ldapResultCritExt, "unsupported upstream response controls")
 	}
 	if request == nil {
 		return nil
 	}
 	if request.Size == 0 && len(result.Entries) != 0 {
-		return denied(2, "paging abandonment returned entries")
+		return denied(ldapResultProtocol, "paging abandonment returned entries")
 	}
 	page, ok := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
-	if !ok || page == nil || len(page.Cookie) > 4096 {
-		return denied(12, "upstream did not return bounded paging state")
+	if !ok || page == nil || len(page.Cookie) > maxPagingCookieSize {
+		return denied(ldapResultCritExt, "upstream did not return bounded paging state")
 	}
 	return nil
 }
@@ -120,11 +120,11 @@ type rangeBudget struct {
 
 func (b *rangeBudget) account(chunk [][]byte) error {
 	for _, value := range chunk {
-		b.bytes += len(value) + 8
+		b.bytes += len(value) + valueByteOverhead
 		b.values++
 	}
-	if b.bytes > MaxFrame-4096 || b.values > 8192 {
-		return denied(11, "complete result byte/value limit exceeded")
+	if b.bytes > MaxFrame-rangeFrameHeadroom || b.values > maxRangeValues {
+		return denied(ldapResultAdminLimit, "complete result byte/value limit exceeded")
 	}
 	return nil
 }
@@ -153,22 +153,22 @@ func explicitAttribute(requested []string, name string, r attributeRange, count 
 
 func (b *rangeBudget) completeAttribute(ctx context.Context, session *readLease, q Query, dn string, attr *ldap.EntryAttribute, seen map[string]bool) error {
 	if attr == nil {
-		return denied(2, "invalid upstream attribute")
+		return denied(ldapResultProtocol, "invalid upstream attribute")
 	}
 	r, err := rangeAttribute(attr.Name)
 	current := attrValues(attr)
 	explicit := explicitAttribute(q.Attributes, attr.Name, r, len(current))
 	if err != nil || !explicit && !slices.Contains(q.Attributes, r.base) || seen[r.base] {
-		return denied(50, "upstream returned an unrequested or duplicate attribute")
+		return denied(ldapResultInsuffAcc, "upstream returned an unrequested or duplicate attribute")
 	}
 	seen[r.base] = true
 	if q.TypesOnly && len(current) != 0 {
-		return denied(2, "upstream returned values for a types-only request")
+		return denied(ldapResultProtocol, "upstream returned values for a types-only request")
 	}
 	if r.ranged && !q.TypesOnly && !r.terminal && len(current) != r.end-r.start+1 {
-		return denied(2, "attribute range cardinality is incomplete")
+		return denied(ldapResultProtocol, "attribute range cardinality is incomplete")
 	}
-	b.bytes += len(attr.Name) + 16
+	b.bytes += len(attr.Name) + attrByteOverhead
 	if budgetErr := b.account(current); budgetErr != nil {
 		return budgetErr
 	}
@@ -185,7 +185,7 @@ func (b *rangeBudget) completeAttribute(ctx context.Context, session *readLease,
 
 func (b *rangeBudget) finishRange(ctx context.Context, session *readLease, q Query, dn string, r attributeRange, current [][]byte) ([][]byte, error) {
 	if r.start != 0 {
-		return nil, denied(2, "incomplete initial attribute range")
+		return nil, denied(ldapResultProtocol, "incomplete initial attribute range")
 	}
 	for !r.terminal {
 		actual, added, err := b.nextRange(ctx, session, q.Time, dn, r)
@@ -206,8 +206,8 @@ func (b *rangeBudget) nextRange(ctx context.Context, session *readLease, timeout
 		return attributeRange{}, nil, fmt.Errorf("complete LDAP attribute range: %w", err)
 	}
 	b.requests++
-	if b.requests > 32 || r.end >= 8192 {
-		return attributeRange{}, nil, denied(11, "attribute range request limit exceeded")
+	if b.requests > maxRangeRequests || r.end >= maxRangeValues {
+		return attributeRange{}, nil, denied(ldapResultAdminLimit, "attribute range request limit exceeded")
 	}
 	next := r.end + 1
 	name := r.base + ";range=" + strconv.Itoa(next) + "-*"
@@ -223,23 +223,23 @@ func (b *rangeBudget) nextRange(ctx context.Context, session *readLease, timeout
 	actual, err := rangeAttribute(chunk.Name)
 	added := attrValues(chunk)
 	if err != nil || !actual.continues(r.base, next, len(added)) {
-		return attributeRange{}, nil, denied(2, "attribute range gap or malformed continuation")
+		return attributeRange{}, nil, denied(ldapResultProtocol, "attribute range gap or malformed continuation")
 	}
 	return actual, added, nil
 }
 
 func rangeContinuation(page *ldap.SearchResult, owner string) (*ldap.EntryAttribute, error) {
 	if page == nil || len(page.Entries) != 1 || page.Entries[0] == nil || len(page.Referrals) != 0 || len(page.Controls) != 0 {
-		return nil, denied(2, "attribute range continuation is incomplete")
+		return nil, denied(ldapResultProtocol, "attribute range continuation is incomplete")
 	}
 	entry := page.Entries[0]
 	if len(entry.Attributes) != 1 || entry.Attributes[0] == nil {
-		return nil, denied(2, "attribute range continuation is incomplete")
+		return nil, denied(ldapResultProtocol, "attribute range continuation is incomplete")
 	}
 	dn, err := ldap.ParseDN(entry.DN)
 	expected, expectedErr := ldap.ParseDN(owner)
 	if err != nil || expectedErr != nil || !expected.EqualFold(dn) {
-		return nil, denied(50, "attribute range changed its owning object")
+		return nil, denied(ldapResultInsuffAcc, "attribute range changed its owning object")
 	}
 	return entry.Attributes[0], nil
 }

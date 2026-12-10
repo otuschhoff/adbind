@@ -19,6 +19,15 @@ const (
 	LegacyQueryProfile = "adbind-existing"
 	// MaxQueryEndpoints excludes the automatically added legacy endpoint.
 	MaxQueryEndpoints = 16
+
+	queryKindWinbind    = "winbind"
+	queryKindUserDB     = "userdb"
+	queryKindSSSDNSS    = "sssd-nss"
+	queryKindSSSDAutofs = "sssd-autofs"
+	queryKindSSSDSSH    = "sssd-ssh"
+	queryKindSSSDSudo   = "sssd-sudo"
+	queryKindNSLCD      = "nslcd"
+	osLinux             = "linux"
 )
 
 var (
@@ -98,7 +107,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 	result := make([]EffectiveQueryEndpoint, 0)
 	if c.WinbindEnabled() {
 		result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: QueryEndpointConfig{
-			Name: LegacyQueryEndpoint, Enabled: true, Kind: "winbind", Path: c.SocketPath,
+			Name: LegacyQueryEndpoint, Enabled: true, Kind: queryKindWinbind, Path: c.SocketPath,
 			Profile: LegacyQueryProfile, Mode: "0666", Limits: global,
 		}, Legacy: true, CodecAvailable: true, Enumeration: true})
 	}
@@ -186,7 +195,7 @@ func resolveQueryEndpoint(endpoint QueryEndpointConfig, global netutil.Limits, f
 	if endpoint.Name == LegacyQueryEndpoint || endpoint.Profile == LegacyQueryProfile {
 		return EffectiveQueryEndpoint{}, errors.New("identity_queries: legacy endpoint/profile is reserved for socket_path/protocol_version")
 	}
-	if endpoint.Kind == "userdb" {
+	if endpoint.Kind == queryKindUserDB {
 		if endpoint.Service == "" {
 			endpoint.Service = protocol.UserDBService
 		}
@@ -198,7 +207,7 @@ func resolveQueryEndpoint(endpoint QueryEndpointConfig, global netutil.Limits, f
 	if err != nil {
 		return EffectiveQueryEndpoint{}, err
 	}
-	if endpoint.Kind != "userdb" && endpoint.Service != "" {
+	if endpoint.Kind != queryKindUserDB && endpoint.Service != "" {
 		return EffectiveQueryEndpoint{}, fmt.Errorf("identity_queries endpoint %q: service is only defined for userdb providers", endpoint.Name)
 	}
 	endpoint.UID, endpoint.GID = cloneValue(endpoint.UID), cloneValue(endpoint.GID)
@@ -222,17 +231,17 @@ func queryEndpointRuntimeGate(endpoint QueryEndpointConfig) (string, error) {
 	var family string
 	var profileErr error
 	switch endpoint.Kind {
-	case "winbind":
+	case queryKindWinbind:
 		family = "native winbind"
 		_, profileErr = protocol.NativeWinbindProfileByID(endpoint.Profile)
-	case "sssd-nss", "sssd-autofs", "sssd-ssh", "sssd-sudo":
+	case queryKindSSSDNSS, queryKindSSSDAutofs, queryKindSSSDSSH, queryKindSSSDSudo:
 		family = "SSSD"
 		_, profileErr = protocol.SSSDProfileByID(endpoint.Profile)
-	case "nslcd":
-		family = "nslcd"
+	case queryKindNSLCD:
+		family = queryKindNSLCD
 		_, profileErr = protocol.NSLCDProfileByID(endpoint.Profile)
-	case "userdb":
-		family = "userdb"
+	case queryKindUserDB:
+		family = queryKindUserDB
 		_, profileErr = protocol.UserDBProfileByID(endpoint.Profile)
 	default:
 		return "", fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss, sssd-autofs, sssd-ssh, sssd-sudo, nslcd or userdb (no authentication/private sockets)", endpoint.Name)
@@ -244,28 +253,28 @@ func queryProfileGate(family string, knownProfile bool) string {
 	if !knownProfile {
 		return "unknown " + family + " profile; select an exact frozen tuple ID"
 	}
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	if runtime.GOOS != osLinux || runtime.GOARCH != "amd64" {
 		return family + " server is qualified only on Linux amd64"
 	}
 	return ""
 }
 
 func (f queryFeatures) forEndpoint(endpoint QueryEndpointConfig) EffectiveQueryEndpoint {
-	database := endpoint.Kind == "sssd-nss" || endpoint.Kind == "nslcd"
+	database := endpoint.Kind == queryKindSSSDNSS || endpoint.Kind == queryKindNSLCD
 	return EffectiveQueryEndpoint{
 		QueryEndpointConfig: endpoint,
-		Enumeration:         f.enumeration && (endpoint.Kind == "winbind" || database || endpoint.Kind == "userdb"),
+		Enumeration:         f.enumeration && (endpoint.Kind == queryKindWinbind || database || endpoint.Kind == queryKindUserDB),
 		Netgroups:           database && f.netgroups,
 		Services:            database && f.services,
 		Hosts:               database && f.hosts,
 		Networks:            database && f.networks,
-		Automount:           endpoint.Kind == "sssd-autofs" && f.automount,
-		SSHUsers:            endpoint.Kind == "sssd-ssh" && f.sshUsers,
-		SSHHosts:            endpoint.Kind == "sssd-ssh" && f.sshHosts,
-		Sudo:                endpoint.Kind == "sssd-sudo" && f.sudo,
-		SubIDs:              endpoint.Kind == "sssd-nss" && f.subIDs,
-		Certificates:        endpoint.Kind == "sssd-nss" && f.certificates,
-		WINS:                endpoint.Kind == "winbind" && f.wins,
+		Automount:           endpoint.Kind == queryKindSSSDAutofs && f.automount,
+		SSHUsers:            endpoint.Kind == queryKindSSSDSSH && f.sshUsers,
+		SSHHosts:            endpoint.Kind == queryKindSSSDSSH && f.sshHosts,
+		Sudo:                endpoint.Kind == queryKindSSSDSudo && f.sudo,
+		SubIDs:              endpoint.Kind == queryKindSSSDNSS && f.subIDs,
+		Certificates:        endpoint.Kind == queryKindSSSDNSS && f.certificates,
+		WINS:                endpoint.Kind == queryKindWinbind && f.wins,
 	}
 }
 
@@ -278,11 +287,11 @@ func validateQueryAdmission(endpoint *EffectiveQueryEndpoint) error {
 	switch {
 	case legacySubIDs:
 		return fmt.Errorf("identity_queries endpoint %q: Ubuntu 22.04 frozen packages have no native subordinate ID client pair", endpoint.Name)
-	case endpoint.Kind == "sssd-sudo" && !endpoint.Sudo:
+	case endpoint.Kind == queryKindSSSDSudo && !endpoint.Sudo:
 		return fmt.Errorf("identity_queries endpoint %q requires an enabled sudo provider", endpoint.Name)
-	case endpoint.Kind == "sssd-ssh" && !endpoint.SSHUsers && !endpoint.SSHHosts:
+	case endpoint.Kind == queryKindSSSDSSH && !endpoint.SSHUsers && !endpoint.SSHHosts:
 		return fmt.Errorf("identity_queries endpoint %q requires at least one enabled SSH provider", endpoint.Name)
-	case endpoint.Kind == "sssd-autofs" && !endpoint.Automount:
+	case endpoint.Kind == queryKindSSSDAutofs && !endpoint.Automount:
 		return fmt.Errorf("identity_queries endpoint %q requires enabled automount provider", endpoint.Name)
 	}
 	reservation := queryConnectionReservation(endpoint)
@@ -295,13 +304,13 @@ func validateQueryAdmission(endpoint *EffectiveQueryEndpoint) error {
 func queryConnectionReservation(endpoint *EffectiveQueryEndpoint) int64 {
 	reservation := netutil.FramedQueryConnectionBytes
 	switch {
-	case endpoint.Kind == "sssd-autofs":
+	case endpoint.Kind == queryKindSSSDAutofs:
 		reservation = netutil.FramedQueryAutofsConnectionBytes
-	case endpoint.Kind == "sssd-ssh":
+	case endpoint.Kind == queryKindSSSDSSH:
 		reservation = netutil.FramedQuerySSHConnectionBytes
-	case endpoint.Kind == "sssd-sudo":
+	case endpoint.Kind == queryKindSSSDSudo:
 		reservation = netutil.FramedQuerySudoConnectionBytes
-	case endpoint.Kind == "userdb":
+	case endpoint.Kind == queryKindUserDB:
 		reservation = netutil.UserDBConnectionBytes
 	case endpoint.Enumeration:
 		reservation = netutil.FramedQueryEnumerationConnectionBytes

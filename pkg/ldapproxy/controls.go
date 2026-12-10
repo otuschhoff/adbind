@@ -18,16 +18,16 @@ type PageRequest struct {
 }
 
 func pageControl(body []byte) (*PageRequest, error) {
-	control, remaining, err := expected(body, 0x30)
+	control, remaining, err := expected(body, berTagSequence)
 	if err != nil || len(remaining) != 0 {
-		return nil, denied(12, "only one paging control is supported")
+		return nil, denied(ldapResultCritExt, "only one paging control is supported")
 	}
-	oid, rest, err := expected(control, 4)
+	oid, rest, err := expected(control, berTagOctetString)
 	if err != nil || string(oid) != ldap.ControlTypePaging {
-		return nil, denied(12, "unsupported LDAP search control")
+		return nil, denied(ldapResultCritExt, "unsupported LDAP search control")
 	}
-	if len(rest) > 0 && rest[0] == 1 {
-		_, rest, err = expected(rest, 1)
+	if len(rest) > 0 && rest[0] == berTagBoolean {
+		_, rest, err = expected(rest, berTagBoolean)
 		if err != nil {
 			return nil, err
 		}
@@ -36,21 +36,22 @@ func pageControl(body []byte) (*PageRequest, error) {
 }
 
 func decodePageValue(body []byte) (*PageRequest, error) {
-	value, rest, err := expected(body, 4)
+	const maxPagingSize = 5000
+	value, rest, err := expected(body, berTagOctetString)
 	if err != nil || len(rest) != 0 {
 		return nil, errors.New("invalid paging value")
 	}
-	value, rest, err = expected(value, 0x30)
+	value, rest, err = expected(value, berTagSequence)
 	if err != nil || len(rest) != 0 {
 		return nil, errors.New("invalid paging sequence")
 	}
-	size, value, err := expected(value, 2)
+	size, value, err := expected(value, berTagInteger)
 	limit, sizeErr := integer(size)
-	if err != nil || sizeErr != nil || limit < 0 || limit > 5000 {
-		return nil, denied(11, "paging size exceeds policy limit")
+	if err != nil || sizeErr != nil || limit < 0 || limit > maxPagingSize {
+		return nil, denied(ldapResultAdminLimit, "paging size exceeds policy limit")
 	}
-	cookie, rest, err := expected(value, 4)
-	if err != nil || len(rest) != 0 || len(cookie) > 4096 {
+	cookie, rest, err := expected(value, berTagOctetString)
+	if err != nil || len(rest) != 0 || len(cookie) > maxPagingCookieSize {
 		return nil, errors.New("invalid bounded paging cookie")
 	}
 	return &PageRequest{Size: uint32(limit), Cookie: bytes.Clone(cookie)}, nil
@@ -77,8 +78,12 @@ func queryKey(q Query) [32]byte {
 		return [32]byte{}
 	}
 	// Keep the existing query-key format: one octet per field except size.
-	body = append(body, 0, 0, 0, 5,
-		byte(q.Scope&0xff), byte(q.Deref&0xff), byte(q.Size>>8&0xff), byte(q.Size&0xff), byte(q.Time&0xff))
+	const (
+		queryKeyParamBytes = 5
+		byteMask           = 0xff
+	)
+	body = append(body, 0, 0, 0, queryKeyParamBytes,
+		byte(q.Scope&byteMask), byte(q.Deref&byteMask), byte(q.Size>>berOctetBits&byteMask), byte(q.Size&byteMask), byte(q.Time&byteMask))
 	var typesOnly byte
 	if q.TypesOnly {
 		typesOnly = 1

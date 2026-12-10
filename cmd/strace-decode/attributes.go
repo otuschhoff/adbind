@@ -130,7 +130,7 @@ func addXIDRequestAttributes(attrs map[string]string, sideband []byte) {
 		return
 	}
 	attrs["xid_count"] = strconv.Itoa(len(xids))
-	attrs["xid_sample"] = formatListSample(xids, 5)
+	attrs["xid_sample"] = formatListSample(xids, samplePreviewLimit)
 	if len(xids) != 1 {
 		return
 	}
@@ -183,36 +183,35 @@ func addTrustDomainAttributes(attrs map[string]string, extra []byte) {
 		}
 	}
 	if len(names) > 0 {
-		attrs["trustdom_names"] = formatListSample(names, 5)
+		attrs["trustdom_names"] = formatListSample(names, samplePreviewLimit)
 	}
 	if len(summaries) > 0 {
-		attrs["trustdom_sample"] = formatListSample(summaries, 5)
+		attrs["trustdom_sample"] = formatListSample(summaries, samplePreviewLimit)
 	}
 }
 
 func extractResponseAttributesForCmd(meta traceMetadata, data []byte, cmd uint32, cmdName string) map[string]string {
 	attrs := make(map[string]string)
-	if len(data) < 8 {
+	if len(data) < respHeaderSize {
 		attrs["error"] = fmt.Sprintf("short response: %d bytes", len(data))
 		return attrs
 	}
 	effectiveCmd := resolveEffectiveResponseCmd(meta, cmd, cmdName)
-	length := binary.LittleEndian.Uint32(data[0:4])
-	structVersion := binary.LittleEndian.Uint32(data[4:8])
+	length := binary.LittleEndian.Uint32(data[0:sizeUint32])
+	structVersion := binary.LittleEndian.Uint32(data[sizeUint32:respHeaderSize])
 	attrs["length"] = strconv.FormatUint(uint64(length), 10)
 	attrs["struct_version"] = strconv.FormatUint(uint64(structVersion), 10)
 
-	const dataStart = 8
-	dataEnd := min(dataStart+4000, len(data))
-	payload := data[dataStart:dataEnd]
+	dataEnd := min(respHeaderSize+respDataSize, len(data))
+	payload := data[respHeaderSize:dataEnd]
 	var extra []byte
 	if dataEnd < len(data) {
 		extra = data[dataEnd:]
 	}
-	attrs["data_preview"] = formatBytesPreview(payload, 64)
+	attrs[attrKeyDataPreview] = formatBytesPreview(payload, reqDataPreviewBytes)
 	if len(extra) > 0 {
 		attrs["extra_len"] = strconv.Itoa(len(extra))
-		attrs["extra_preview"] = formatBytesPreview(extra, 64)
+		attrs[attrKeyExtraPreview] = formatBytesPreview(extra, reqDataPreviewBytes)
 	}
 
 	addResponseRecordAttributes(attrs, effectiveCmd, payload, extra)
@@ -266,7 +265,7 @@ func addMachineAccountAttributes(attrs map[string]string, payload, extra []byte)
 		for _, entry := range entries {
 			sample = append(sample, entry.summary())
 		}
-		attrs["machine_account_sample"] = formatListSample(sample, 5)
+		attrs["machine_account_sample"] = formatListSample(sample, samplePreviewLimit)
 	}
 }
 
@@ -276,7 +275,7 @@ func addResponseListAttributes(attrs map[string]string, effectiveCmd uint32, pay
 		if len(extra) > 0 {
 			list := parseStringList(extra)
 			attrs["list_count"] = strconv.Itoa(len(list))
-			attrs["list_sample"] = formatListSample(list, 5)
+			attrs["list_sample"] = formatListSample(list, samplePreviewLimit)
 		}
 	case compatWinbinddXIDsToSIDs:
 		addSIDListAttributes(attrs, nil, extra, "")
@@ -294,8 +293,8 @@ func addResponseListAttributes(attrs map[string]string, effectiveCmd uint32, pay
 			attrs["gids"] = formatUint32List(gids)
 		}
 	case protocol.WinbindCmdListTrustedDomains:
-		if len(payload) >= 4 {
-			trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
+		if len(payload) >= sizeUint32 {
+			trustdomCnt := binary.LittleEndian.Uint32(payload[:sizeUint32])
 			attrs["TrustdomCnt"] = strconv.FormatUint(uint64(trustdomCnt), 10)
 		}
 		addTrustDomainAttributes(attrs, extra)
@@ -303,15 +302,15 @@ func addResponseListAttributes(attrs map[string]string, effectiveCmd uint32, pay
 }
 
 func addSIDListAttributes(attrs map[string]string, payload, extra []byte, firstKey string) {
-	if len(payload) >= 4 {
-		attrs["sid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
+	if len(payload) >= sizeUint32 {
+		attrs["sid_count_header"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:sizeUint32])), 10)
 	}
 	if len(extra) == 0 {
 		return
 	}
 	sids := parseStringList(extra)
 	attrs["sid_count"] = strconv.Itoa(len(sids))
-	attrs["sid_sample"] = formatListSample(sids, 5)
+	attrs["sid_sample"] = formatListSample(sids, samplePreviewLimit)
 	if firstKey != "" && len(sids) > 0 {
 		attrs[firstKey] = formatString(sids[0])
 	}
@@ -325,8 +324,8 @@ func addResponseLookupAttributes(attrs map[string]string, cmd, effectiveCmd uint
 		if sid := protocol.ExtractString(payload); sid != "" {
 			attrs["sid"] = formatString(sid)
 		}
-		if len(payload) > 256 {
-			attrs["account_type"] = strconv.FormatUint(uint64(payload[256]), 10)
+		if len(payload) > fstringBytes {
+			attrs["account_type"] = strconv.FormatUint(uint64(payload[fstringBytes]), 10)
 		}
 	case protocol.WinbindCmdLookupSID, compatWinbinddLookupSid:
 		addLookupSIDAttributes(attrs, payload)
@@ -345,8 +344,8 @@ func addLookupSIDAttributes(attrs map[string]string, payload []byte) {
 			attrs["name"] = formatString(name)
 		}
 	}
-	if len(payload) >= width*2+4 {
-		accountType := binary.LittleEndian.Uint32(payload[width*2 : width*2+4])
+	if len(payload) >= width*2+sizeUint32 {
+		accountType := binary.LittleEndian.Uint32(payload[width*2 : width*2+sizeUint32])
 		attrs["account_type"] = strconv.FormatUint(uint64(accountType), 10)
 	}
 }
@@ -370,8 +369,8 @@ func addInterfaceVersionAttributes(attrs map[string]string, cmd uint32, payload,
 			return
 		}
 	}
-	if len(payload) >= 4 {
-		attrs["interface_version"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
+	if len(payload) >= sizeUint32 {
+		attrs["interface_version"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:sizeUint32])), 10)
 	}
 }
 
@@ -415,10 +414,10 @@ func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
 
 func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]string {
 	attrs := make(map[string]string)
-	if len(payload) >= 4 {
-		attrs["nt_status_code"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:4])), 10)
+	if len(payload) >= sizeUint32 {
+		attrs["nt_status_code"] = strconv.FormatUint(uint64(binary.LittleEndian.Uint32(payload[:sizeUint32])), 10)
 	}
-	statusOffset := 4
+	statusOffset := sizeUint32
 	if len(payload) >= statusOffset+protocol.WinbindFixedStringLen {
 		if status := protocol.ExtractString(payload[statusOffset : statusOffset+protocol.WinbindFixedStringLen]); status != "" {
 			attrs["nt_status"] = formatString(status)
@@ -431,8 +430,8 @@ func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]st
 		}
 	}
 	pamErrorOffset := messageOffset + protocol.WinbindFixedStringLen
-	if len(payload) >= pamErrorOffset+4 {
-		pamError := binary.LittleEndian.Uint32(payload[pamErrorOffset : pamErrorOffset+4])
+	if len(payload) >= pamErrorOffset+sizeUint32 {
+		pamError := binary.LittleEndian.Uint32(payload[pamErrorOffset : pamErrorOffset+sizeUint32])
 		attrs["pam_error"] = strconv.FormatUint(uint64(pamError), 10)
 	}
 	regions := findNonZeroRegions(payload, 0)
@@ -444,12 +443,12 @@ func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]st
 		entries := parseStringList(extra)
 		attrs["pam_extra_entries"] = strconv.Itoa(len(entries))
 		if len(entries) > 0 {
-			attrs["pam_extra_sample"] = formatListSample(entries, 5)
+			attrs["pam_extra_sample"] = formatListSample(entries, samplePreviewLimit)
 		}
 		decodedEntries, malformedCount := parsePamAuthExtraEntries(entries)
 		if len(decodedEntries) > 0 {
 			attrs["pam_extra_attr_counts"] = formatPamAuthAttrCounts(decodedEntries)
-			attrs["pam_extra_decoded_sample"] = formatPamAuthDecodedSample(decodedEntries, 5)
+			attrs["pam_extra_decoded_sample"] = formatPamAuthDecodedSample(decodedEntries, samplePreviewLimit)
 		}
 		if malformedCount > 0 {
 			attrs["pam_extra_malformed"] = strconv.Itoa(malformedCount)
@@ -507,49 +506,55 @@ type pamAuthFieldDef struct {
 
 func pamAuthResponseFieldDefs() []pamAuthFieldDef {
 	f := protocol.WinbindFixedStringLen
+	const (
+		u32 = sizeUint32
+		u64 = sizeUint64
+		key = sizeSessionKey
+	)
+	base := u32 + f + f + u32 + key + u64 + f + u32
 	defs := []pamAuthFieldDef{
-		{name: "auth.nt_status", offset: 0, size: 4, kind: "u32"},
-		{name: "auth.nt_status_string", offset: 4, size: f, kind: "fstring"},
-		{name: "auth.error_string", offset: 4 + f, size: f, kind: "fstring"},
-		{name: "auth.pam_error", offset: 4 + f + f, size: 4, kind: "u32"},
-		{name: "auth.user_session_key", offset: 4 + f + f + 4, size: 16, kind: "bytes"},
-		{name: "auth.first_8_lm_hash", offset: 4 + f + f + 4 + 16, size: 8, kind: "bytes"},
-		{name: "auth.krb5ccname", offset: 4 + f + f + 4 + 16 + 8, size: f, kind: "fstring"},
-		{name: "auth.reject_reason", offset: 4 + f + f + 4 + 16 + 8 + f, size: 4, kind: "u32"},
-		{name: "auth.authoritative", offset: 4 + f + f + 4 + 16 + 8 + f + 4, size: 1, kind: "u8"},
-		{name: "auth.validation_level", offset: 4 + f + f + 4 + 16 + 8 + f + 4 + 2, size: 2, kind: "u16"},
-		{name: "auth.policy.min_length_password", offset: 808, size: 4, kind: "u32"},
-		{name: "auth.policy.password_history", offset: 812, size: 4, kind: "u32"},
-		{name: "auth.policy.password_properties", offset: 816, size: 4, kind: "u32"},
-		{name: "auth.policy.padding", offset: 820, size: 4, kind: "u32"},
-		{name: "auth.policy.expire", offset: 824, size: 8, kind: "time64"},
-		{name: "auth.policy.min_passwordage", offset: 832, size: 8, kind: "time64"},
-		{name: "auth.info3.logon_time", offset: 840, size: 8, kind: "time64"},
-		{name: "auth.info3.logoff_time", offset: 848, size: 8, kind: "time64"},
-		{name: "auth.info3.kickoff_time", offset: 856, size: 8, kind: "time64"},
-		{name: "auth.info3.pass_last_set_time", offset: 864, size: 8, kind: "time64"},
-		{name: "auth.info3.pass_can_change_time", offset: 872, size: 8, kind: "time64"},
-		{name: "auth.info3.pass_must_change_time", offset: 880, size: 8, kind: "time64"},
-		{name: "auth.info3.logon_count", offset: 888, size: 4, kind: "u32"},
-		{name: "auth.info3.bad_pw_count", offset: 892, size: 4, kind: "u32"},
-		{name: "auth.info3.user_rid", offset: 896, size: 4, kind: "u32"},
-		{name: "auth.info3.group_rid", offset: 900, size: 4, kind: "u32"},
-		{name: "auth.info3.num_groups", offset: 904, size: 4, kind: "u32"},
-		{name: "auth.info3.user_flgs", offset: 908, size: 4, kind: "u32"},
-		{name: "auth.info3.acct_flags", offset: 912, size: 4, kind: "u32"},
-		{name: "auth.info3.num_other_sids", offset: 916, size: 4, kind: "u32"},
-		{name: "auth.info3.dom_sid", offset: 920, size: f, kind: "fstring"},
-		{name: "auth.info3.user_name", offset: 920 + f, size: f, kind: "fstring"},
-		{name: "auth.info3.full_name", offset: 920 + f*2, size: f, kind: "fstring"},
-		{name: "auth.info3.logon_script", offset: 920 + f*3, size: f, kind: "fstring"},
-		{name: "auth.info3.profile_path", offset: 920 + f*4, size: f, kind: "fstring"},
-		{name: "auth.info3.home_dir", offset: 920 + f*5, size: f, kind: "fstring"},
-		{name: "auth.info3.dir_drive", offset: 920 + f*6, size: f, kind: "fstring"},
-		{name: "auth.info3.logon_srv", offset: 920 + f*7, size: f, kind: "fstring"},
-		{name: "auth.info3.logon_dom", offset: 920 + f*8, size: f, kind: "fstring"},
-		{name: "auth.info6.dns_domainname", offset: 3224, size: f, kind: "fstring"},
-		{name: "auth.info6.principal_name", offset: 3224 + f, size: f, kind: "fstring"},
-		{name: "auth.unix_username", offset: 3224 + f*2, size: f, kind: "fstring"},
+		{name: "auth.nt_status", offset: 0, size: u32, kind: pamFieldKindU32},
+		{name: "auth.nt_status_string", offset: u32, size: f, kind: pamFieldKindFString},
+		{name: "auth.error_string", offset: u32 + f, size: f, kind: pamFieldKindFString},
+		{name: "auth.pam_error", offset: u32 + f*2, size: u32, kind: pamFieldKindU32},
+		{name: "auth.user_session_key", offset: u32 + f*2 + u32, size: key, kind: pamFieldKindBytes},
+		{name: "auth.first_8_lm_hash", offset: u32 + f*2 + u32 + key, size: u64, kind: pamFieldKindBytes},
+		{name: "auth.krb5ccname", offset: u32 + f*2 + u32 + key + u64, size: f, kind: pamFieldKindFString},
+		{name: "auth.reject_reason", offset: u32 + f*2 + u32 + key + u64 + f, size: u32, kind: pamFieldKindU32},
+		{name: "auth.authoritative", offset: base, size: 1, kind: pamFieldKindU8},
+		{name: "auth.validation_level", offset: base + sizeUint16, size: sizeUint16, kind: pamFieldKindU16},
+		{name: "auth.policy.min_length_password", offset: pamPolicyMinLenOffset, size: u32, kind: pamFieldKindU32},
+		{name: "auth.policy.password_history", offset: pamPolicyMinLenOffset + u32, size: u32, kind: pamFieldKindU32},
+		{name: "auth.policy.password_properties", offset: pamPolicyMinLenOffset + u32*2, size: u32, kind: pamFieldKindU32},
+		{name: "auth.policy.padding", offset: pamPolicyMinLenOffset + u32*3, size: u32, kind: pamFieldKindU32},
+		{name: "auth.policy.expire", offset: pamPolicyMinLenOffset + u32*4, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.policy.min_passwordage", offset: pamPolicyMinLenOffset + u32*4 + u64, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.info3.logon_time", offset: pamInfo3LogonTimeOffset, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.info3.logoff_time", offset: pamInfo3LogonTimeOffset + u64, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.info3.kickoff_time", offset: pamInfo3LogonTimeOffset + u64*2, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.info3.pass_last_set_time", offset: pamInfo3LogonTimeOffset + u64*3, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.info3.pass_can_change_time", offset: pamInfo3LogonTimeOffset + u64*4, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.info3.pass_must_change_time", offset: pamInfo3LogonTimeOffset + u64*5, size: u64, kind: pamFieldKindTime64},
+		{name: "auth.info3.logon_count", offset: pamInfo3LogonCountOffset, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.bad_pw_count", offset: pamInfo3LogonCountOffset + u32, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.user_rid", offset: pamInfo3LogonCountOffset + u32*2, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.group_rid", offset: pamInfo3LogonCountOffset + u32*3, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.num_groups", offset: pamInfo3LogonCountOffset + u32*4, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.user_flgs", offset: pamInfo3LogonCountOffset + u32*5, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.acct_flags", offset: pamInfo3LogonCountOffset + u32*6, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.num_other_sids", offset: pamInfo3LogonCountOffset + u32*7, size: u32, kind: pamFieldKindU32},
+		{name: "auth.info3.dom_sid", offset: pamInfo3DomSIDOffset, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.user_name", offset: pamInfo3DomSIDOffset + f, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.full_name", offset: pamInfo3DomSIDOffset + f*2, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.logon_script", offset: pamInfo3DomSIDOffset + f*3, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.profile_path", offset: pamInfo3DomSIDOffset + f*4, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.home_dir", offset: pamInfo3DomSIDOffset + f*5, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.dir_drive", offset: pamInfo3DomSIDOffset + f*6, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.logon_srv", offset: pamInfo3DomSIDOffset + f*7, size: f, kind: pamFieldKindFString},
+		{name: "auth.info3.logon_dom", offset: pamInfo3DomSIDOffset + f*8, size: f, kind: pamFieldKindFString},
+		{name: "auth.info6.dns_domainname", offset: pamInfo6DNSDomainOffset, size: f, kind: pamFieldKindFString},
+		{name: "auth.info6.principal_name", offset: pamInfo6DNSDomainOffset + f, size: f, kind: pamFieldKindFString},
+		{name: "auth.unix_username", offset: pamInfo6DNSDomainOffset + f*2, size: f, kind: pamFieldKindFString},
 	}
 	return defs
 }
@@ -574,31 +579,32 @@ func describePamAuthFieldValue(payload []byte, field pamAuthFieldDef) string {
 	value := payload[field.offset:end]
 
 	switch field.kind {
-	case "fstring":
+	case pamFieldKindFString:
 		text := protocol.ExtractString(value)
 		if text == "" {
 			return "text=\"\""
 		}
 		return "text=" + strconv.Quote(text)
-	case "u32":
-		if len(value) >= 4 {
-			return fmt.Sprintf("u32=%d (0x%08X)", binary.LittleEndian.Uint32(value[:4]), binary.LittleEndian.Uint32(value[:4]))
+	case pamFieldKindU32:
+		if len(value) >= sizeUint32 {
+			v := binary.LittleEndian.Uint32(value[:sizeUint32])
+			return fmt.Sprintf("u32=%d (0x%08X)", v, v)
 		}
-	case "u16":
-		if len(value) >= 2 {
-			v := binary.LittleEndian.Uint16(value[:2])
+	case pamFieldKindU16:
+		if len(value) >= sizeUint16 {
+			v := binary.LittleEndian.Uint16(value[:sizeUint16])
 			return fmt.Sprintf("u16=%d (0x%04X)", v, v)
 		}
-	case "u8":
+	case pamFieldKindU8:
 		if len(value) >= 1 {
 			return fmt.Sprintf("u8=%d (0x%02X)", value[0], value[0])
 		}
-	case "time64":
-		if len(value) >= 8 {
-			v := binary.LittleEndian.Uint64(value[:8])
+	case pamFieldKindTime64:
+		if len(value) >= sizeUint64 {
+			v := binary.LittleEndian.Uint64(value[:sizeUint64])
 			return fmt.Sprintf("time64=0x%016X", v)
 		}
-	case "bytes":
+	case pamFieldKindBytes:
 		return "hex=" + hex.EncodeToString(value)
 	}
 

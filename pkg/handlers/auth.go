@@ -13,6 +13,25 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+const (
+	ntStatusNoSuchUser             = 0xC0000064
+	ntStatusWrongPassword          = 0xC000006A
+	pamErrUserUnknown              = 10
+	pamErrAuthError                = 7
+	pamCmdDataMinBytes             = 512
+	pamAgentTargetOffset           = 40
+	pamAgentAltTargetOffset        = 32
+	pamValidationLevel6            = 6
+	pamUserFlagsDefault            = 0x00000120
+	pamUserFlagsWithKrb5CC         = 0x00000220
+	pamAcctFlagsNormal             = 0x00000210
+	pamSizeUint16                  = 2
+	pamSizeUint32                  = 4
+	pamSizeUint64                  = 8
+	pamSizeSessionKey              = 16
+	pamNeverTime            uint64 = 0x000000D4098444E5
+)
+
 // handlePamAuth performs PAM-style authentication for a user.
 // It validates credentials against Active Directory via LDAP bind.
 func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
@@ -42,11 +61,11 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		switch {
 		case isNoSuchUserAuthError(err):
 			resp.StructVersion = 0
-			setPamAuthResponseData(resp, 0xC0000064, 10, "NT_STATUS_NO_SUCH_USER", "The specified account does not exist.")
+			setPamAuthResponseData(resp, ntStatusNoSuchUser, pamErrUserUnknown, "NT_STATUS_NO_SUCH_USER", "The specified account does not exist.")
 			setPamAuthAuthoritative(resp, 1)
 		case isWrongPasswordAuthError(err):
 			resp.StructVersion = 0
-			setPamAuthResponseData(resp, 0xC000006A, 7, "NT_STATUS_WRONG_PASSWORD", "When trying to update a password, this return status indicates that the value provided as the current password is not correct.")
+			setPamAuthResponseData(resp, ntStatusWrongPassword, pamErrAuthError, "NT_STATUS_WRONG_PASSWORD", "When trying to update a password, this return status indicates that the value provided as the current password is not correct.")
 			setPamAuthAuthoritative(resp, 1)
 		default:
 			setPamAuthResponseData(resp, 1, 1, "NT_STATUS_LOGON_FAILURE", "Logon failure")
@@ -78,8 +97,8 @@ func extractPamAuthUsername(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
 	}
-	if len(req.CommandData) >= 512 {
-		return protocol.ExtractString(req.CommandData[:256])
+	if len(req.CommandData) >= pamCmdDataMinBytes {
+		return protocol.ExtractString(req.CommandData[:protocol.WinbindFixedStringLen])
 	}
 
 	candidateFromField := func(field []byte) string {
@@ -91,11 +110,11 @@ func extractPamAuthUsername(req *protocol.WinbinddRequest) string {
 	}
 
 	for _, field := range [][]byte{
-		req.Agent[40:],
-		req.Agent[32:],
-		req.AgentExtra[40:],
-		req.AgentExtra[32:],
-		req.Data[256:],
+		req.Agent[pamAgentTargetOffset:],
+		req.Agent[pamAgentAltTargetOffset:],
+		req.AgentExtra[pamAgentTargetOffset:],
+		req.AgentExtra[pamAgentAltTargetOffset:],
+		req.Data[protocol.WinbindFixedStringLen:],
 	} {
 		if username := candidateFromField(field); username != "" {
 			if idx := strings.Index(username, "\\"); idx != -1 {
@@ -117,17 +136,17 @@ func extractPamAuthPassword(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
 	}
-	if len(req.CommandData) >= 512 {
-		return protocol.ExtractString(req.CommandData[256:512])
+	if len(req.CommandData) >= pamCmdDataMinBytes {
+		return protocol.ExtractString(req.CommandData[protocol.WinbindFixedStringLen:pamCmdDataMinBytes])
 	}
 
-	full := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[32:]))
+	full := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[pamAgentAltTargetOffset:]))
 	if full != "" && !isKnownWinbindClientTag(full) {
 		return full
 	}
 
 	prefix := strings.TrimSpace(protocol.ExtractString(req.Data[:]))
-	tail := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[40:]))
+	tail := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[pamAgentTargetOffset:]))
 	if tail != "" && isKnownWinbindClientTag(tail) {
 		tail = ""
 	}
@@ -145,18 +164,23 @@ func setPamAuthResponseData(resp *protocol.WinbinddResponse, ntStatusCode uint32
 	if resp == nil {
 		return
 	}
-	binary.LittleEndian.PutUint32(resp.Data[0:4], ntStatusCode)
-	protocol.SetString(resp.Data[4:4+protocol.WinbindFixedStringLen], ntStatus)
-	protocol.SetString(resp.Data[4+protocol.WinbindFixedStringLen:4+2*protocol.WinbindFixedStringLen], message)
+	const (
+		ntStatusStrOff = pamSizeUint32
+		errStrOff      = ntStatusStrOff + protocol.WinbindFixedStringLen
+		pamErrOff      = errStrOff + protocol.WinbindFixedStringLen
+	)
+	binary.LittleEndian.PutUint32(resp.Data[0:pamSizeUint32], ntStatusCode)
+	protocol.SetString(resp.Data[ntStatusStrOff:errStrOff], ntStatus)
+	protocol.SetString(resp.Data[errStrOff:pamErrOff], message)
 	// Canonical pam_error field location in Samba auth_reply.
-	binary.LittleEndian.PutUint32(resp.Data[4+2*protocol.WinbindFixedStringLen:4+2*protocol.WinbindFixedStringLen+4], pamError)
+	binary.LittleEndian.PutUint32(resp.Data[pamErrOff:pamErrOff+pamSizeUint32], pamError)
 }
 
 func setPamAuthAuthoritative(resp *protocol.WinbinddResponse, authoritative uint8) {
 	if resp == nil {
 		return
 	}
-	const authAuthoritativeOffset = 4 + protocol.WinbindFixedStringLen + protocol.WinbindFixedStringLen + 4 + 16 + 8 + protocol.WinbindFixedStringLen + 4
+	const authAuthoritativeOffset = pamSizeUint32 + protocol.WinbindFixedStringLen*2 + pamSizeUint32 + pamSizeSessionKey + pamSizeUint64 + protocol.WinbindFixedStringLen + pamSizeUint32
 	resp.Data[authAuthoritativeOffset] = authoritative
 }
 
@@ -188,59 +212,58 @@ func isNoSuchUserAuthError(err error) bool {
 func writePamAuthInfo3Metadata(resp *protocol.WinbinddResponse, req *protocol.WinbinddRequest, userInfo *ldapclient.UserInfo, entries []string) bool {
 	const (
 		authOffset             = 0
-		authKrb5CCNameOffset   = authOffset + 4 + protocol.WinbindFixedStringLen + protocol.WinbindFixedStringLen + 4 + 16 + 8
-		authAuthoritative      = authOffset + 4 + protocol.WinbindFixedStringLen + protocol.WinbindFixedStringLen + 4 + 16 + 8 + protocol.WinbindFixedStringLen + 4
-		authValidationLevel    = authAuthoritative + 2
+		authKrb5CCNameOffset   = authOffset + pamSizeUint32 + protocol.WinbindFixedStringLen*2 + pamSizeUint32 + pamSizeSessionKey + pamSizeUint64
+		authAuthoritative      = authKrb5CCNameOffset + protocol.WinbindFixedStringLen + pamSizeUint32
+		authValidationLevel    = authAuthoritative + pamSizeUint16
 		info3Offset            = 840
 		info3LogonTime         = info3Offset + 0
-		info3LogoffTime        = info3Offset + 8
-		info3KickoffTime       = info3Offset + 16
-		info3PassLastSetTime   = info3Offset + 24
-		info3PassCanChangeTime = info3Offset + 32
-		info3PassMustChange    = info3Offset + 40
-		info3LogonCount        = info3Offset + 48
-		info3UserRID           = info3Offset + 56
-		info3GroupRID          = info3Offset + 60
-		info3NumGroups         = info3Offset + 64
-		info3UserFlags         = info3Offset + 68
-		info3AcctFlags         = info3Offset + 72
-		info3NumOtherSIDs      = info3Offset + 76
+		info3LogoffTime        = info3Offset + pamSizeUint64
+		info3KickoffTime       = info3Offset + pamSizeUint64*2
+		info3PassLastSetTime   = info3Offset + pamSizeUint64*3
+		info3PassCanChangeTime = info3Offset + pamSizeUint64*4
+		info3PassMustChange    = info3Offset + pamSizeUint64*5
+		info3LogonCount        = info3Offset + pamSizeUint64*6
+		info3UserRID           = info3Offset + pamSizeUint64*7
+		info3GroupRID          = info3UserRID + pamSizeUint32
+		info3NumGroups         = info3GroupRID + pamSizeUint32
+		info3UserFlags         = info3NumGroups + pamSizeUint32
+		info3AcctFlags         = info3UserFlags + pamSizeUint32
+		info3NumOtherSIDs      = info3AcctFlags + pamSizeUint32
 	)
 	cc := derivePamAuthKrb5CCName(req)
 	if cc != "" {
 		protocol.SetString(resp.Data[authKrb5CCNameOffset:authKrb5CCNameOffset+protocol.WinbindFixedStringLen], cc)
 	}
 	resp.Data[authAuthoritative] = 1
-	binary.LittleEndian.PutUint16(resp.Data[authValidationLevel:authValidationLevel+2], 6)
+	binary.LittleEndian.PutUint16(resp.Data[authValidationLevel:authValidationLevel+pamSizeUint16], pamValidationLevel6)
 
-	var now [8]byte
+	var now [pamSizeUint64]byte
 	if _, err := binary.Encode(now[:], binary.LittleEndian, time.Now().Unix()); err != nil {
 		return false
 	}
-	const never uint64 = 0x000000D4098444E5
 	copy(resp.Data[info3LogonTime:], now[:])
-	binary.LittleEndian.PutUint64(resp.Data[info3LogoffTime:info3LogoffTime+8], never)
-	binary.LittleEndian.PutUint64(resp.Data[info3KickoffTime:info3KickoffTime+8], never)
+	binary.LittleEndian.PutUint64(resp.Data[info3LogoffTime:info3LogoffTime+pamSizeUint64], pamNeverTime)
+	binary.LittleEndian.PutUint64(resp.Data[info3KickoffTime:info3KickoffTime+pamSizeUint64], pamNeverTime)
 	copy(resp.Data[info3PassLastSetTime:], now[:])
 	copy(resp.Data[info3PassCanChangeTime:], now[:])
-	binary.LittleEndian.PutUint64(resp.Data[info3PassMustChange:info3PassMustChange+8], never)
-	binary.LittleEndian.PutUint32(resp.Data[info3LogonCount:info3LogonCount+4], 1)
+	binary.LittleEndian.PutUint64(resp.Data[info3PassMustChange:info3PassMustChange+pamSizeUint64], pamNeverTime)
+	binary.LittleEndian.PutUint32(resp.Data[info3LogonCount:info3LogonCount+pamSizeUint32], 1)
 
 	if rid, ok := sidRID(userInfo.SID); ok {
-		binary.LittleEndian.PutUint32(resp.Data[info3UserRID:info3UserRID+4], rid)
+		binary.LittleEndian.PutUint32(resp.Data[info3UserRID:info3UserRID+pamSizeUint32], rid)
 	}
-	binary.LittleEndian.PutUint32(resp.Data[info3GroupRID:info3GroupRID+4], userInfo.GID)
+	binary.LittleEndian.PutUint32(resp.Data[info3GroupRID:info3GroupRID+pamSizeUint32], userInfo.GID)
 
 	numGroups, numOther := countPamAuthEntryClasses(entries)
-	binary.LittleEndian.PutUint32(resp.Data[info3NumGroups:info3NumGroups+4], numGroups)
-	binary.LittleEndian.PutUint32(resp.Data[info3NumOtherSIDs:info3NumOtherSIDs+4], numOther)
+	binary.LittleEndian.PutUint32(resp.Data[info3NumGroups:info3NumGroups+pamSizeUint32], numGroups)
+	binary.LittleEndian.PutUint32(resp.Data[info3NumOtherSIDs:info3NumOtherSIDs+pamSizeUint32], numOther)
 
-	userFlags := uint32(0x00000120)
+	userFlags := uint32(pamUserFlagsDefault)
 	if cc != "" {
-		userFlags = 0x00000220
+		userFlags = pamUserFlagsWithKrb5CC
 	}
-	binary.LittleEndian.PutUint32(resp.Data[info3UserFlags:info3UserFlags+4], userFlags)
-	binary.LittleEndian.PutUint32(resp.Data[info3AcctFlags:info3AcctFlags+4], 0x00000210)
+	binary.LittleEndian.PutUint32(resp.Data[info3UserFlags:info3UserFlags+pamSizeUint32], userFlags)
+	binary.LittleEndian.PutUint32(resp.Data[info3AcctFlags:info3AcctFlags+pamSizeUint32], pamAcctFlagsNormal)
 	return true
 }
 

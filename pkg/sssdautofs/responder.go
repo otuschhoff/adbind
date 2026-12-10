@@ -86,8 +86,15 @@ func problem(code identityquery.Code, message string) error {
 	return &identityquery.Error{Code: code, Cause: errors.New(message)}
 }
 
+const (
+	autofsWordBytes       = 4
+	autofsPageRangeBytes  = 8
+	autofsEmptyReplyBytes = 8
+	autofsErrnoMsgSize    = 90
+)
+
 func word(n uint32) []byte {
-	data := make([]byte, 4)
+	data := make([]byte, autofsWordBytes)
 	binary.LittleEndian.PutUint32(data, n)
 	return data
 }
@@ -101,14 +108,14 @@ func name(data []byte, limit int) (string, error) {
 }
 
 func sizedName(data []byte, limit int) (string, []byte, error) {
-	if len(data) < 4 {
+	if len(data) < autofsWordBytes {
 		return "", nil, problem(identityquery.InvalidRequest, "missing autofs string length")
 	}
 	size := binary.LittleEndian.Uint32(data)
 	if uint64(size)+5 > uint64(len(data)) {
 		return "", nil, problem(identityquery.InvalidRequest, "autofs string length exceeds request")
 	}
-	value, err := name(data[4:5+int(size)], limit)
+	value, err := name(data[autofsWordBytes:5+int(size)], limit)
 	return value, data[5+int(size):], err
 }
 
@@ -198,7 +205,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 }
 
 func autofsVersion(body []byte) ([]byte, error) {
-	if len(body) != 4 {
+	if len(body) != autofsWordBytes {
 		return nil, problem(identityquery.InvalidRequest, "autofs version must be one uint32")
 	}
 	if binary.LittleEndian.Uint32(body) != 1 {
@@ -293,10 +300,10 @@ func autofsKeyBody(ctx context.Context, service *identityquery.Service, mapname,
 }
 
 func pageRange(rest []byte) (uint32, uint32, error) {
-	if len(rest) != 8 || binary.LittleEndian.Uint32(rest[4:]) == 0 {
+	if len(rest) != autofsPageRangeBytes || binary.LittleEndian.Uint32(rest[autofsWordBytes:]) == 0 {
 		return 0, 0, problem(identityquery.InvalidRequest, "autofs GET requires index and positive count")
 	}
-	return binary.LittleEndian.Uint32(rest), binary.LittleEndian.Uint32(rest[4:]), nil
+	return binary.LittleEndian.Uint32(rest), binary.LittleEndian.Uint32(rest[autofsWordBytes:]), nil
 }
 
 func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, state *session) ([]byte, error) {
@@ -308,7 +315,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	switch identityquery.CodeOf(err) {
 	case identityquery.Found:
 	case identityquery.NotFound, identityquery.EnumerationEnd:
-		body = make([]byte, 8)
+		body = make([]byte, autofsEmptyReplyBytes)
 	case identityquery.InvalidRequest:
 		status, body = 22, nil
 	case identityquery.Unsupported:
@@ -318,7 +325,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	case identityquery.Denied:
 		status, body = 13, nil
 	case identityquery.TooLarge:
-		status, body = 90, nil
+		status, body = autofsErrnoMsgSize, nil
 	case identityquery.Deadline:
 		status, body = 110, nil
 	case identityquery.Cancelled:
@@ -333,7 +340,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	reply, encodeErr := protocol.MarshalSSSDResponse(request.Command, status, body)
 	if encodeErr != nil {
 		var fallbackErr error
-		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, 90, nil)
+		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, autofsErrnoMsgSize, nil)
 		encodeErr = errors.Join(encodeErr, fallbackErr)
 	}
 	return reply, errors.Join(err, encodeErr)

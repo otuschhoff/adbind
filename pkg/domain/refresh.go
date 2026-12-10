@@ -380,10 +380,20 @@ type refreshScan struct {
 	seen         map[string]bool
 }
 
+const (
+	refreshPageSize          = 500
+	refreshMaxPages          = 100
+	refreshSearchTimeLimit   = 2
+	refreshPruneBatchSize    = 128
+	refreshCheckpointTTL     = 24 * time.Hour
+	refreshCheckpointMaxKeys = 256
+	refreshCheckpointMaxSize = 1 << 20
+)
+
 func (d *Domain) scanRefreshPages(ctx context.Context, scan refreshScan) error {
-	paging := ldap.NewControlPaging(500)
+	paging := ldap.NewControlPaging(refreshPageSize)
 	cookies := make(map[string]bool)
-	for range 100 {
+	for range refreshMaxPages {
 		control, err := d.readRefreshPage(ctx, scan, paging, cookies)
 		if err != nil {
 			return err
@@ -401,7 +411,7 @@ func (d *Domain) readRefreshPage(ctx context.Context, scan refreshScan, paging *
 	if connectionErr := checkRefreshConnection(ctx, scan.current); connectionErr != nil {
 		return nil, connectionErr
 	}
-	request := ldap.NewSearchRequest(d.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, scan.filter,
+	request := ldap.NewSearchRequest(d.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, refreshSearchTimeLimit, false, scan.filter,
 		refreshProjection(), []ldap.Control{paging, ldap.NewControlString("1.2.840.113556.1.4.417", true, "")})
 	result, err := scan.search(ctx, request)
 	if err != nil {
@@ -413,7 +423,7 @@ func (d *Domain) readRefreshPage(ctx context.Context, scan refreshScan, paging *
 	if result == nil {
 		return nil, errors.New("missing refresh page")
 	}
-	if len(result.Entries) > 500 {
+	if len(result.Entries) > refreshPageSize {
 		return nil, errors.New("refresh page exceeds entry budget")
 	}
 	control, err := validateRefreshPage(result, cookies)
@@ -467,7 +477,7 @@ func (d *Domain) deleteRefreshTombstone(store *persist.Store, entry *ldap.Entry)
 
 func (d *Domain) pruneRefreshCache(ctx context.Context, store *persist.Store, seen map[string]bool) error {
 	writer := d.cfg.CacheWriter.ForStore(store)
-	removed := make([]string, 0, 128)
+	removed := make([]string, 0, refreshPruneBatchSize)
 	collect := func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != d.dnsDomain || seen[strings.ToLower(record.DN)] {
 			return nil
@@ -510,7 +520,7 @@ func (d *Domain) saveRefreshCheckpoint(ctx context.Context, store *persist.Store
 	if full {
 		checkpoint.LastFullAt = time.Now().UTC()
 	}
-	if err := store.SetCBORBounded(key, checkpointPrefix, checkpoint, time.Now().Add(24*time.Hour), 256, 1<<20); err != nil {
+	if err := store.SetCBORBounded(key, checkpointPrefix, checkpoint, time.Now().Add(refreshCheckpointTTL), refreshCheckpointMaxKeys, refreshCheckpointMaxSize); err != nil {
 		store.ReportFailure(persist.DomainIndex, persist.Write, err)
 		return fmt.Errorf("store completed ldap refresh checkpoint: %w", err)
 	}

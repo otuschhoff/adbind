@@ -17,7 +17,22 @@ import (
 
 type nativeMembershipSearch func(*ldap.SearchRequest) (*ldap.SearchResult, error)
 
-const nativeMembershipByteLimit = 512 << 10
+const (
+	nativeMembershipByteLimit = 512 << 10
+	nativeUniqueSearchLimit   = 2
+	maxNativeGroupDepth       = 32
+
+	// Active Directory groupType scope bits (MS-ADTS 2.2.14).
+	adGroupScopeMask        = 0xE
+	adGroupScopeGlobal      = 2
+	adGroupScopeDomainLocal = 4
+	adGroupScopeUniversal   = 8
+
+	// Winbind SID_NAME_USE values.
+	sidNameTypeUser  = 1
+	sidNameTypeGroup = 2
+	sidNameTypeAlias = 4
+)
 
 // NativeSIDNameType resolves a SID's native account type in the joined domain
 // over a pinned machine read session, rejecting results from a retired session.
@@ -52,7 +67,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 		return 0, fmt.Errorf("classify native SID: %w", err)
 	}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
-		2, nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")",
+		nativeUniqueSearchLimit, nativeMembershipSeconds, false, "(objectSid="+ldap.EscapeFilter(sid)+")",
 		[]string{schema.AttrObjectSID, attrObjectClass, attrGroupType}, nil))
 	if err != nil {
 		return 0, err
@@ -70,7 +85,7 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 		return 0, membershipFailure(attrObjectClass)
 	}
 	if user {
-		return nativeSIDTypeResult(ctx, 1)
+		return nativeSIDTypeResult(ctx, sidNameTypeUser)
 	}
 	raw, err := ldapattr.SingleAttribute(entry, attrGroupType)
 	if err != nil {
@@ -80,11 +95,11 @@ func readNativeSIDNameType(ctx context.Context, base, sid string, search nativeM
 	if err != nil || value < -1<<31 || value > 1<<32-1 {
 		return 0, membershipFailure(attrGroupType)
 	}
-	switch uint32(value) & 0xE {
-	case 4:
-		return nativeSIDTypeResult(ctx, 4)
-	case 2, 8:
-		return nativeSIDTypeResult(ctx, 2)
+	switch uint32(value) & adGroupScopeMask {
+	case adGroupScopeDomainLocal:
+		return nativeSIDTypeResult(ctx, sidNameTypeAlias)
+	case adGroupScopeGlobal, adGroupScopeUniversal:
+		return nativeSIDTypeResult(ctx, sidNameTypeGroup)
 	default:
 		return 0, membershipFailure(attrGroupType)
 	}
@@ -183,7 +198,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 	}
 	attributes := []string{schema.AttrObjectSID, attrObjectClass, attrGroupType, attrMember}
 	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
-		2, nativeMembershipSeconds, false, "(&(objectClass=group)(objectSid="+ldap.EscapeFilter(sid)+"))", attributes, nil))
+		nativeUniqueSearchLimit, nativeMembershipSeconds, false, "(&(objectClass=group)(objectSid="+ldap.EscapeFilter(sid)+"))", attributes, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -234,14 +249,14 @@ type nativeGroupWalk struct {
 }
 
 func (w *nativeGroupWalk) loadNode(node nativeGroupNode) (*ldap.Entry, error) {
-	if node.depth > 32 || len(w.queue) > maxNativeMembershipSIDs {
+	if node.depth > maxNativeGroupDepth || len(w.queue) > maxNativeMembershipSIDs {
 		return nil, membershipTooLarge()
 	}
 	if node.entry != nil {
 		return node.entry, nil
 	}
 	result, err := w.search(ldap.NewSearchRequest(node.dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		2, nativeMembershipSeconds, false, "(objectClass=*)", w.attributes, nil))
+		nativeUniqueSearchLimit, nativeMembershipSeconds, false, "(objectClass=*)", w.attributes, nil))
 	if err != nil {
 		return nil, err
 	}

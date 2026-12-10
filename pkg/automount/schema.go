@@ -28,6 +28,14 @@ const (
 	MaxObjects       = 10000
 	MaxSnapshotBytes = 32 << 20
 	MaxValueBytes    = 64 << 10
+
+	schemaRFC2307Bis     = "rfc2307bis"
+	classAutomountMap    = "automountmap"
+	classAutomount       = "automount"
+	maxAutomountDNBytes  = 4096
+	maxAutomountAttrs    = 128
+	recordBudgetOverhead = 128
+	attrBudgetOverhead   = 96
 )
 
 // Directory decoding errors distinguish invalid schema from objects outside
@@ -80,10 +88,10 @@ type schemaProfile struct {
 
 func profile(name string) (schemaProfile, error) {
 	switch name {
-	case "rfc2307bis":
-		return schemaProfile{"automountmap", "automountmapname", "automount", "automountkey", "automountinformation"}, nil
+	case schemaRFC2307Bis:
+		return schemaProfile{classAutomountMap, "automountmapname", classAutomount, "automountkey", "automountinformation"}, nil
 	case "sun":
-		return schemaProfile{"automountmap", "ou", "automount", "cn", "automountinformation"}, nil
+		return schemaProfile{classAutomountMap, "ou", classAutomount, "cn", "automountinformation"}, nil
 	case "nis":
 		return schemaProfile{"nismap", "nismapname", "nisobject", "cn", "nismapentry"}, nil
 	default:
@@ -110,10 +118,10 @@ func record(entry *ldap.Entry, budget *int) (decodedRecord, error) {
 }
 
 func decodeRecord(entry *ldap.Entry, budget *int) (decodedRecord, error) {
-	if !text(entry.DN, 4096, false) || len(entry.Attributes) > 128 {
+	if !text(entry.DN, maxAutomountDNBytes, false) || len(entry.Attributes) > maxAutomountAttrs {
 		return decodedRecord{}, fmt.Errorf("%w: invalid record envelope", ErrSchema)
 	}
-	*budget += len(entry.DN) + 128
+	*budget += len(entry.DN) + recordBudgetOverhead
 	if *budget > MaxSnapshotBytes {
 		return decodedRecord{}, ErrLimit
 	}
@@ -148,7 +156,7 @@ func decodeRecord(entry *ldap.Entry, budget *int) (decodedRecord, error) {
 func validRecordDNAttributes(dn *ldap.DN) bool {
 	for _, rdn := range dn.RDNs {
 		for _, attribute := range rdn.Attributes {
-			if !ldappolicy.DNAttributeType(attribute.Type) || !text(attribute.Value, 4096, false) {
+			if !ldappolicy.DNAttributeType(attribute.Type) || !text(attribute.Value, maxAutomountDNBytes, false) {
 				return false
 			}
 		}
@@ -157,18 +165,19 @@ func validRecordDNAttributes(dn *ldap.DN) bool {
 }
 
 func decodeAttributeValues(attribute *ldap.EntryAttribute, budget *int) ([]string, error) {
-	*budget += len(attribute.Name) + 96
+	const valueBudgetOverhead = 32
+	*budget += len(attribute.Name) + attrBudgetOverhead
 	if *budget > MaxSnapshotBytes {
 		return nil, ErrLimit
 	}
 	if len(attribute.ByteValues) != 0 {
 		return checkedByteValues(attribute, budget)
 	}
-	if len(attribute.Values) > 128 {
+	if len(attribute.Values) > maxAutomountAttrs {
 		return nil, ErrLimit
 	}
 	for _, value := range attribute.Values {
-		*budget += len(value) + 32
+		*budget += len(value) + valueBudgetOverhead
 		if len(value) > MaxValueBytes || *budget > MaxSnapshotBytes {
 			return nil, ErrLimit
 		}
@@ -177,16 +186,17 @@ func decodeAttributeValues(attribute *ldap.EntryAttribute, budget *int) ([]strin
 }
 
 func checkedByteValues(attribute *ldap.EntryAttribute, budget *int) ([]string, error) {
+	const valueBudgetOverhead = 32
 	raw, values := attribute.ByteValues, attribute.Values
 	hasText := len(values) != 0
 	if hasText && len(values) != len(raw) {
 		return nil, fmt.Errorf("%w: inconsistent attribute representations", ErrSchema)
 	}
-	if len(raw) > 128 {
+	if len(raw) > maxAutomountAttrs {
 		return nil, ErrLimit
 	}
 	for index, value := range raw {
-		*budget += len(value) + 32
+		*budget += len(value) + valueBudgetOverhead
 		if len(value) > MaxValueBytes || *budget > MaxSnapshotBytes {
 			return nil, ErrLimit
 		}
@@ -217,17 +227,21 @@ func validateRecordClasses(classes []string) error {
 }
 
 func (r *decodedRecord) identity() (err error) {
+	const (
+		objectGUIDBytes = 16
+		maxUSNDigits    = 20
+	)
 	defer func() { err = sourceFailure(r.rawDN, err) }()
 	guid, err := r.single("objectguid")
-	if err != nil || len(guid) != 16 {
+	if err != nil || len(guid) != objectGUIDBytes {
 		return fmt.Errorf("%w: missing or invalid objectGUID", ErrSchema)
 	}
 	copy(r.guid[:], guid)
-	if r.guid == ([16]byte{}) {
+	if r.guid == ([objectGUIDBytes]byte{}) {
 		return fmt.Errorf("%w: zero objectGUID", ErrSchema)
 	}
 	usn, err := r.single("usnchanged")
-	if err != nil || len(usn) > 20 {
+	if err != nil || len(usn) > maxUSNDigits {
 		return fmt.Errorf("%w: missing or invalid uSNChanged", ErrSchema)
 	}
 	for _, char := range usn {

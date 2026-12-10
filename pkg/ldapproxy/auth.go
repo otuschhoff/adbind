@@ -216,16 +216,16 @@ type authVotes struct {
 
 func (v authVotes) decision(expired bool) (uint16, bool) {
 	if v.selected == 0 {
-		return 52, true
+		return ldapResultUnavail, true
 	}
 	if v.negatives == v.selected {
-		return 49, true
+		return ldapResultInvalidCrd, true
 	}
 	if expired || v.completed == v.selected {
 		if v.negatives > v.selected/2 {
-			return 49, true
+			return ldapResultInvalidCrd, true
 		}
-		return 52, true
+		return ldapResultUnavail, true
 	}
 	return 0, false
 }
@@ -259,11 +259,11 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 	}
 	if identity == "" || dn == "" || ctx.Err() != nil {
 		a.stats.unavailable.Add(1)
-		return failure(52)
+		return failure(ldapResultUnavail)
 	}
 	accountRelease, ok := a.account(identity)
 	if !ok {
-		return failure(51)
+		return failure(ldapResultBusy)
 	}
 	limit := a.policy.MaxDCs
 	if a.policy.Mode == authModeSingleDC {
@@ -281,7 +281,7 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 	if err != nil && !usable || ctx.Err() != nil {
 		accountRelease()
 		a.stats.unavailable.Add(1)
-		decision := failure(52)
+		decision := failure(ldapResultUnavail)
 		decision.outageOnly = credentialOutage(err)
 		decision.accountAdmitted = true
 		return decision
@@ -297,14 +297,14 @@ func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name s
 
 func (a *authenticator) identityResolutionFailure(err error, password []byte, hooks *credentialHooks, failure func(uint16) bindDecision) bindDecision {
 	if hooks != nil && hooks.previous != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
-		hooks.store.observe(hooks.previous.identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
+		hooks.store.observe(hooks.previous.identity, password, !credentialRejection(err) || credentialReason(err) >= credReasonPolicyRestriction)
 	}
 	if credentialRejection(err) {
 		a.stats.negatives.Add(1)
-		return failure(49)
+		return failure(ldapResultInvalidCrd)
 	}
 	a.stats.unavailable.Add(1)
-	decision := failure(52)
+	decision := failure(ldapResultUnavail)
 	decision.outageOnly = credentialOutage(err)
 	return decision
 }
@@ -334,14 +334,26 @@ func credentialRejection(err error) bool {
 	return ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials)
 }
 
+const (
+	credReasonUnknown = iota
+	credReasonUserNotFound
+	credReasonInvalidCredentials
+	credReasonPolicyRestriction
+	credReasonPasswordExpired
+	credReasonAccountDisabled
+	credReasonAccountExpired
+	credReasonMustResetPassword
+	credReasonAccountLocked
+)
+
 func credentialReason(err error) int {
 	var failure *ldap.Error
 	if !errors.As(err, &failure) || failure.Err == nil {
-		return 0
+		return credReasonUnknown
 	}
 	message := failure.Err.Error()
-	if len(message) > 4096 {
-		return 0
+	if len(message) > maxBaseDNLen {
+		return credReasonUnknown
 	}
 	parts := strings.FieldsFunc(strings.ToLower(message), func(r rune) bool { return r == ' ' || r == ',' || r == ':' || r == '\t' })
 	for index, part := range parts {
@@ -350,24 +362,24 @@ func credentialReason(err error) int {
 		}
 		switch parts[index+1] {
 		case "525":
-			return 1
+			return credReasonUserNotFound
 		case "52e":
-			return 2
+			return credReasonInvalidCredentials
 		case "530", "531":
-			return 3
+			return credReasonPolicyRestriction
 		case "532":
-			return 4
+			return credReasonPasswordExpired
 		case "533":
-			return 5
+			return credReasonAccountDisabled
 		case "701":
-			return 6
+			return credReasonAccountExpired
 		case "773":
-			return 7
+			return credReasonMustResetPassword
 		case "775":
-			return 8
+			return credReasonAccountLocked
 		}
 	}
-	return 0
+	return credReasonUnknown
 }
 
 func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, password []byte, candidates []bindCandidate, release func(), hooks *credentialHooks) bindDecision {

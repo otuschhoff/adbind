@@ -185,7 +185,7 @@ func (tx *joinTransaction) createRecoveryDirectory(keytabPath string) error {
 		return fmt.Errorf("generate recovery directory token: %w", readErr)
 	}
 	dir := filepath.Join(filepath.Dir(keytabPath), ".adjoin-recovery-"+hex.EncodeToString(token[:]))
-	if mkdirErr := os.Mkdir(dir, 0o700); mkdirErr != nil {
+	if mkdirErr := os.Mkdir(dir, modePrivateDir); mkdirErr != nil {
 		return fmt.Errorf("create join recovery directory: %w", mkdirErr)
 	}
 	tx.dir = dir
@@ -203,7 +203,7 @@ func (tx *joinTransaction) backupArtifact(index int, path string, isKeytab bool)
 	if err != nil {
 		return fmt.Errorf("inspect original join artifact: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Size() > 4<<20 {
+	if !info.Mode().IsRegular() || info.Size() > maxJoinArtifactBytes {
 		return errors.New("join artifact must be a bounded regular file")
 	}
 	original.Exists, original.Mode = true, info.Mode().Perm()
@@ -218,7 +218,7 @@ func (tx *joinTransaction) backupArtifact(index int, path string, isKeytab bool)
 			read = netutil.ReadRootPrivateFile
 		}
 	}
-	body, err := read(path, 4<<20)
+	body, err := read(path, maxJoinArtifactBytes)
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func (tx *joinTransaction) backupArtifact(index int, path string, isKeytab bool)
 }
 
 func (tx *joinTransaction) stage(name string, body []byte) error {
-	if name != filepath.Base(name) || name == "." || len(body) > 4<<20 {
+	if name != filepath.Base(name) || name == "." || len(body) > maxJoinArtifactBytes {
 		return errors.New("invalid bounded join recovery artifact")
 	}
 	if tx.hook != nil {
@@ -242,7 +242,7 @@ func (tx *joinTransaction) stage(name string, body []byte) error {
 			return err
 		}
 	}
-	return writeFileAtomically(filepath.Join(tx.dir, name), body, 0o600)
+	return writeFileAtomically(filepath.Join(tx.dir, name), body, modePrivateFile)
 }
 
 func (tx *joinTransaction) save(stage string) error {
@@ -254,7 +254,7 @@ func (tx *joinTransaction) save(stage string) error {
 	record := tx.record
 	record.Stage = stage
 	record.History = append(append([]string(nil), record.History...), stage)
-	if len(record.History) > 128 {
+	if len(record.History) > maxJoinHistoryEntries {
 		return errors.New("join recovery stage history exceeded its bound")
 	}
 	body, err := json.MarshalIndent(record, "", "  ")
@@ -287,7 +287,7 @@ func (tx *joinTransaction) intent(ctx context.Context, stage string) error {
 		if err != nil {
 			return fmt.Errorf("encode join pending marker: %w", err)
 		}
-		if err := writeFileAtomically(tx.marker, body, 0o644); err != nil {
+		if err := writeFileAtomically(tx.marker, body, modePublicFile); err != nil {
 			// A rename may have succeeded even when directory sync failed.
 			tx.mutated = true
 			return err
@@ -315,7 +315,7 @@ func (tx *joinTransaction) publish(ctx context.Context, path, candidate, stage s
 	if intentErr := tx.intent(ctx, "publishing_"+stage); intentErr != nil {
 		return intentErr
 	}
-	body, err := netutil.ReadPrivateFile(filepath.Join(tx.dir, candidate), 4<<20)
+	body, err := netutil.ReadPrivateFile(filepath.Join(tx.dir, candidate), maxJoinArtifactBytes)
 	if err != nil {
 		return fmt.Errorf("read staged join artifact for publication: %w", err)
 	}
@@ -359,7 +359,7 @@ func readJoinOriginal(path, keytabPath string) ([]byte, error) {
 			read = netutil.ReadRootPrivateFile
 		}
 	}
-	return read(path, 4<<20)
+	return read(path, maxJoinArtifactBytes)
 }
 
 func (tx *joinTransaction) commit(ctx context.Context) error {

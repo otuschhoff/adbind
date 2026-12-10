@@ -119,12 +119,32 @@ type sinkWorker struct {
 	err        error
 }
 
+const (
+	sinkStateHealthy   = "healthy"
+	sinkStateDegraded  = "degraded"
+	logCompLogging     = "logging"
+	errCodeWriteTimout = "write_timeout"
+
+	instanceIDBytes       = 16
+	maxInstanceIDLen      = 128
+	defaultMaxQueueEvents = 1024
+	defaultMaxQueueBytes  = 4 << 20
+	defaultWriteTimeout   = 2 * time.Second
+	defaultMinRetryDelay  = 100 * time.Millisecond
+	defaultMaxRetryDelay  = 60 * time.Second
+	maxAllowedQueueEvents = 65536
+	maxAllowedQueueBytes  = 64 << 20
+	maxAllowedWriteTimout = 30 * time.Second
+	maxDispatcherSinks    = 8
+	emergencyChanBuffer   = 16
+)
+
 func sinkErrorCode(err error) string {
 	switch {
 	case errors.Is(err, context.Canceled):
 		return "write_cancelled"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
-		return "write_timeout"
+		return errCodeWriteTimout
 	case errors.Is(err, ErrSyslogTLS):
 		return "tls_failed"
 	case logDiskFull(err):
@@ -146,13 +166,13 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 		return nil, err
 	}
 	if opts.Instance == "" {
-		var id [16]byte
+		var id [instanceIDBytes]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return nil, fmt.Errorf("generate logging service instance: %w", err)
 		}
 		opts.Instance = hex.EncodeToString(id[:])
 	}
-	if len(opts.Instance) > 128 || sensitiveText(opts.Instance) {
+	if len(opts.Instance) > maxInstanceIDLen || sensitiveText(opts.Instance) {
 		return nil, errors.New("invalid logging service instance identifier")
 	}
 	return startDispatcher(opts, specs), nil
@@ -160,27 +180,27 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 
 func dispatcherDefaults(opts DispatcherOptions) DispatcherOptions {
 	if opts.MaxQueueEvents == 0 {
-		opts.MaxQueueEvents = 1024
+		opts.MaxQueueEvents = defaultMaxQueueEvents
 	}
 	if opts.MaxQueueBytes == 0 {
-		opts.MaxQueueBytes = 4 << 20
+		opts.MaxQueueBytes = defaultMaxQueueBytes
 	}
 	if opts.WriteTimeout == 0 {
-		opts.WriteTimeout = 2 * time.Second
+		opts.WriteTimeout = defaultWriteTimeout
 	}
 	if opts.RetryMin == 0 {
-		opts.RetryMin = 100 * time.Millisecond
+		opts.RetryMin = defaultMinRetryDelay
 	}
 	if opts.RetryMax == 0 {
-		opts.RetryMax = 60 * time.Second
+		opts.RetryMax = defaultMaxRetryDelay
 	}
 	return opts
 }
 
 func validateDispatcher(opts DispatcherOptions, specs []SinkSpec) error {
-	if opts.MaxQueueEvents < 1 || opts.MaxQueueEvents > 65536 || opts.MaxQueueBytes < MaxEventBytes || opts.MaxQueueBytes > 64<<20 ||
-		opts.WriteTimeout < time.Millisecond || opts.WriteTimeout > 30*time.Second || opts.RetryMin < time.Millisecond ||
-		opts.RetryMax < opts.RetryMin || opts.RetryMax > 60*time.Second || len(specs) == 0 || len(specs) > 8 {
+	if opts.MaxQueueEvents < 1 || opts.MaxQueueEvents > maxAllowedQueueEvents || opts.MaxQueueBytes < MaxEventBytes || opts.MaxQueueBytes > maxAllowedQueueBytes ||
+		opts.WriteTimeout < time.Millisecond || opts.WriteTimeout > maxAllowedWriteTimout || opts.RetryMin < time.Millisecond ||
+		opts.RetryMax < opts.RetryMin || opts.RetryMax > defaultMaxRetryDelay || len(specs) == 0 || len(specs) > maxDispatcherSinks {
 		return errors.New("invalid logging dispatcher bounds")
 	}
 	local, names := false, make(map[string]bool)
@@ -197,14 +217,14 @@ func validateDispatcher(opts DispatcherOptions, specs []SinkSpec) error {
 }
 
 func startDispatcher(opts DispatcherOptions, specs []SinkSpec) *Dispatcher {
-	d := &Dispatcher{opts: opts, emergency: make(chan Event, 16), done: make(chan struct{}), stop: make(chan struct{})}
+	d := &Dispatcher{opts: opts, emergency: make(chan Event, emergencyChanBuffer), done: make(chan struct{}), stop: make(chan struct{})}
 	d.generation.Store(opts.Generation)
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	for _, spec := range specs {
 		w := &sinkWorker{
 			dispatcher: d, spec: spec, wake: make(chan struct{}, 1), done: make(chan struct{}),
-			health: SinkHealth{Name: spec.Name, Local: spec.Local, State: "healthy"},
+			health: SinkHealth{Name: spec.Name, Local: spec.Local, State: sinkStateHealthy},
 		}
 		if sink, ok := spec.Sink.(describedSink); ok {
 			info := sink.Description()
@@ -269,7 +289,7 @@ func (d *Dispatcher) enqueueLocalEmergency(event Event) {
 			continue
 		}
 		w.mu.Lock()
-		healthy := w.health.State == "healthy"
+		healthy := w.health.State == sinkStateHealthy
 		w.mu.Unlock()
 		if healthy {
 			w.enqueue(record)
@@ -304,7 +324,7 @@ func (d *Dispatcher) Emit(event Event) error {
 	if err != nil {
 		d.rejected++
 		d.mu.Unlock()
-		d.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", ErrorCode: "invalid_event"})
+		d.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: logCompLogging, ErrorCode: "invalid_event"})
 		return err
 	}
 	defer d.mu.Unlock()
@@ -349,7 +369,7 @@ func (w *sinkWorker) enqueue(record Record) bool {
 	}
 	w.health.QueueEvents = len(w.queue)
 	if w.health.Dropped != before {
-		w.health.State, w.health.LastErrorCode = "degraded", "queue_full"
+		w.health.State, w.health.LastErrorCode = sinkStateDegraded, "queue_full"
 	}
 	return accepted
 }
@@ -409,7 +429,7 @@ func (d *Dispatcher) Close(ctx context.Context) error {
 		for _, w := range d.workers {
 			w.mu.Lock()
 			if w.health.State != "closed" {
-				w.health.State, w.health.LastErrorCode = "degraded", "drain_timeout"
+				w.health.State, w.health.LastErrorCode = sinkStateDegraded, "drain_timeout"
 			}
 			w.mu.Unlock()
 		}
@@ -423,9 +443,9 @@ func (w *sinkWorker) write(ctx context.Context, record Record) error {
 	timerDone := make(chan struct{})
 	timer := time.AfterFunc(w.dispatcher.opts.WriteTimeout, func() {
 		w.mu.Lock()
-		w.health.State, w.health.LastErrorCode = "degraded", "write_timeout"
+		w.health.State, w.health.LastErrorCode = sinkStateDegraded, errCodeWriteTimout
 		w.mu.Unlock()
-		w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: "write_timeout"})
+		w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: logCompLogging, Endpoint: w.spec.Name, ErrorCode: errCodeWriteTimout})
 		close(timerDone)
 	})
 	err := w.spec.Sink.Write(ctx, record)

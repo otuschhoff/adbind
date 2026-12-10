@@ -354,9 +354,9 @@ func setSIDListCompatTrailer(resp *protocol.WinbinddResponse, cmd uint32) {
 
 // handleLookupSid converts a Windows SID to an account name.
 func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	sid := strings.TrimSpace(protocol.ExtractString(req.Agent[40:]))
-	if len(req.CommandData) >= 256 {
-		sid = strings.TrimSpace(protocol.ExtractString(req.CommandData[:256]))
+	sid := strings.TrimSpace(protocol.ExtractString(req.Agent[pamAgentTargetOffset:]))
+	if len(req.CommandData) >= protocol.WinbindFixedStringLen {
+		sid = strings.TrimSpace(protocol.ExtractString(req.CommandData[:protocol.WinbindFixedStringLen]))
 	}
 	if sid == "" {
 		sid = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
@@ -406,15 +406,15 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 // handleLookupName converts an account name to a Windows SID.
 func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	// For LOOKUPNAME, some wbinfo packets place domain in Agent[40:] and username in AgentExtra[40:].
-	name := protocol.ExtractString(req.AgentExtra[40:])
+	name := protocol.ExtractString(req.AgentExtra[pamAgentTargetOffset:])
 	if name == "" {
-		name = protocol.ExtractString(req.Agent[40:])
+		name = protocol.ExtractString(req.Agent[pamAgentTargetOffset:])
 	}
 	if name == "" {
 		name = protocol.ExtractString(req.Data[:])
 	}
-	if len(req.CommandData) >= 512 {
-		name = protocol.ExtractString(req.CommandData[256:512])
+	if len(req.CommandData) >= pamCmdDataMinBytes {
+		name = protocol.ExtractString(req.CommandData[protocol.WinbindFixedStringLen:pamCmdDataMinBytes])
 	}
 	if h.queries != nil {
 		if selector := lookupNameDomainSelector(req); selector != "" {
@@ -451,7 +451,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 
 	protocol.SetString(resp.Data[:], sid)
 	// LOOKUPNAME uses a single byte for the same backend value.
-	resp.Data[256] = byte(accountType & math.MaxUint8)
+	resp.Data[protocol.WinbindFixedStringLen] = byte(accountType & math.MaxUint8)
 
 	h.logger.Infof("Name %s resolved to SID %s (type %d)", name, sid, accountType)
 
@@ -459,11 +459,11 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 }
 
 func lookupNameDomainSelector(req *protocol.WinbinddRequest) string {
-	if len(req.CommandData) >= 512 {
-		return protocol.ExtractString(req.CommandData[:256])
+	if len(req.CommandData) >= pamCmdDataMinBytes {
+		return protocol.ExtractString(req.CommandData[:protocol.WinbindFixedStringLen])
 	}
-	if protocol.ExtractString(req.AgentExtra[40:]) != "" {
-		if agent := protocol.ExtractString(req.Agent[40:]); !isKnownWinbindClientTag(agent) {
+	if protocol.ExtractString(req.AgentExtra[pamAgentTargetOffset:]) != "" {
+		if agent := protocol.ExtractString(req.Agent[pamAgentTargetOffset:]); !isKnownWinbindClientTag(agent) {
 			return agent
 		}
 	}

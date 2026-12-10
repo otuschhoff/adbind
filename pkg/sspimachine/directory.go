@@ -23,12 +23,22 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+const (
+	sspiVerifyTimeout       = 5 * time.Second
+	sspiSearchTimeLimitSec  = 2
+	sspiGUIDBytes           = 16
+	sspiDomainSIDBytes      = 28
+	sspiMaxIdentityAttrs    = 16
+	sspiUACWorkstationTrust = 0x1000
+	sspiUACServerTrust      = 0x2000
+)
+
 func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *Client) error {
-	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, sspiVerifyTimeout)
 	defer cancel()
 	stop := netutil.CloseOnCancel(bounded, raw)
 	defer stop()
-	root, err := searchDirectory(bounded, conn, owner.options.DC, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
+	root, err := searchDirectory(bounded, conn, owner.options.DC, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, sspiSearchTimeLimitSec, false,
 		"(objectClass=*)", []string{schema.RootDSEDefaultNamingContext, schema.RootDSEDNSHostName}, nil))
 	if err != nil {
 		return err
@@ -137,7 +147,7 @@ func searchDirectory(ctx context.Context, conn *ldap.Conn, dc string, request *l
 }
 
 func machineAccountSearch(base, computer string) *ldap.SearchRequest {
-	return ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, 2, false,
+	return ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, sspiSearchTimeLimitSec, false,
 		"(&(objectClass=computer)(sAMAccountName="+ldap.EscapeFilter(computer+"$")+"))",
 		[]string{"objectClass", schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrSAMAccountName, schema.AttrUserAccountControl},
 		[]ldap.Control{ldap.NewControlString("1.2.840.113556.1.4.1339", true, "")})
@@ -180,12 +190,12 @@ func confirmedMachineIDs(entry *ldap.Entry, computerName string) (string, string
 	guids := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
 	sids := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectSID)
 	if len(accounts) != 1 || !strings.EqualFold(accounts[0], computerName+"$") || len(uac) != 1 || len(uac[0]) > 10 ||
-		len(guids) != 1 || len(guids[0]) != 16 || bytes.Equal(guids[0], make([]byte, 16)) || len(sids) != 1 || len(sids[0]) != 28 {
+		len(guids) != 1 || len(guids[0]) != sspiGUIDBytes || bytes.Equal(guids[0], make([]byte, sspiGUIDBytes)) || len(sids) != 1 || len(sids[0]) != sspiDomainSIDBytes {
 		return "", "", false
 	}
 	flags, err := strconv.ParseUint(uac[0], 10, 32)
-	trust := flags & (0x1000 | 0x2000)
-	if err != nil || flags&2 != 0 || (trust != 0x1000 && trust != 0x2000) || flags&0x200 != 0 {
+	trust := flags & (sspiUACWorkstationTrust | sspiUACServerTrust)
+	if err != nil || flags&2 != 0 || (trust != sspiUACWorkstationTrust && trust != sspiUACServerTrust) || flags&0x200 != 0 {
 		return "", "", false
 	}
 	computer := false
@@ -200,7 +210,7 @@ func confirmedMachineIDs(entry *ldap.Entry, computerName string) (string, string
 }
 
 func validateIdentityAttributes(entry *ldap.Entry) error {
-	if len(entry.Attributes) > 16 {
+	if len(entry.Attributes) > sspiMaxIdentityAttrs {
 		return errors.New("SSPI identity response exceeds its attribute bound")
 	}
 	seen := make(map[string]bool)

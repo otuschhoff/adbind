@@ -74,8 +74,16 @@ func boundedText(text string, limit int, truncated *bool) string {
 	return strings.Clone(text)
 }
 
+const (
+	maxSafeCodeLen       = 64
+	minEventSerialLimit  = 1024
+	maxEventFieldLen     = 128
+	maxEventEndpointLen  = 512
+	messageTruncateRatio = 2
+)
+
 func safeCode(code string) string {
-	if len(code) > 64 {
+	if len(code) > maxSafeCodeLen {
 		return "invalid_code"
 	}
 	for _, c := range code {
@@ -96,7 +104,7 @@ func EncodeEvent(event Event) (Record, error) {
 }
 
 func encodeEventLimit(event Event, limit int) (Record, error) {
-	if limit < 1024 || limit > MaxEventBytes {
+	if limit < minEventSerialLimit || limit > MaxEventBytes {
 		return Record{}, errors.New("invalid structured event serialization limit")
 	}
 	if event.ID == 0 || event.Severity < SevEmerg || event.Severity > SevDebug || event.Duration < 0 {
@@ -109,11 +117,11 @@ func encodeEventLimit(event Event, limit int) (Record, error) {
 		event.Timestamp = event.Timestamp.UTC()
 	}
 	original := max(len(event.Message), event.OriginalBytes)
-	event.Instance = boundedText(event.Instance, 128, &event.Truncated)
-	event.Component = boundedText(event.Component, 128, &event.Truncated)
-	event.CorrelationID = boundedText(event.CorrelationID, 128, &event.Truncated)
-	event.Endpoint = boundedText(event.Endpoint, 512, &event.Truncated)
-	event.Outcome = boundedText(event.Outcome, 128, &event.Truncated)
+	event.Instance = boundedText(event.Instance, maxEventFieldLen, &event.Truncated)
+	event.Component = boundedText(event.Component, maxEventFieldLen, &event.Truncated)
+	event.CorrelationID = boundedText(event.CorrelationID, maxEventFieldLen, &event.Truncated)
+	event.Endpoint = boundedText(event.Endpoint, maxEventEndpointLen, &event.Truncated)
+	event.Outcome = boundedText(event.Outcome, maxEventFieldLen, &event.Truncated)
 	event.ErrorCode = safeCode(event.ErrorCode)
 	event.Message = boundedText(event.Message, MaxEventBytes, &event.Truncated)
 	if event.Truncated {
@@ -137,7 +145,7 @@ func encodeEventLimit(event Event, limit int) (Record, error) {
 }
 
 func shortenEventMessage(message string, excess int) string {
-	length := len(message) - min(excess, (len(message)+1)/2)
+	length := len(message) - min(excess, (len(message)+1)/messageTruncateRatio)
 	for length > 0 && !utf8.RuneStart(message[length]) {
 		length--
 	}

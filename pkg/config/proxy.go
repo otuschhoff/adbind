@@ -27,6 +27,28 @@ import (
 const (
 	LinuxWinbindProfile = "linux_winbind"
 	WindowsProxyProfile = "windows_proxy"
+
+	listenerNameLDAP      = "ldap"
+	protectionModeTLS     = "tls"
+	protectionModeGSSSeal = "gss_seal"
+	transportTCP          = "tcp"
+	transportUDP          = "udp"
+
+	defaultProxyNegativeTTL      = 5 * time.Second
+	defaultProxyAuthDeadline     = 10 * time.Second
+	defaultProxyAuthMaxDCs       = 3
+	defaultProxyAuthMaxConcur    = 64
+	defaultProxyCallerRatePerSec = 10
+	defaultProxyAcctRatePerSec   = 1
+	defaultPasswordCacheFreshTTL = 60 * time.Second
+	defaultPasswordCacheVerifTTL = 8 * time.Hour
+	defaultPasswordCacheMaxEnts  = 1000
+	defaultPasswordCacheMaxBytes = int64(4 << 20)
+	maxTCPUDPPort                = 65535
+	maxDNSNameLen                = 253
+	maxDNSLabelLen               = 63
+	maxProxySearchBases          = 64
+	maxProxyAllowedAttrs         = 128
 )
 
 // ErrRuntimeUnsupported identifies Windows proxy policy without its native runtime.
@@ -423,9 +445,9 @@ func (c *Config) resolveProxyListeners(settings *ProxySettings) error {
 	}{
 		{"dns", serviceport.DNS, listeners.DNS, &settings.DNS},
 		{"kerberos", serviceport.Kerberos, listeners.Kerberos, &settings.Kerberos},
-		{"ldap", serviceport.LDAP, listeners.LDAP, &settings.LDAP},
+		{listenerNameLDAP, serviceport.LDAP, listeners.LDAP, &settings.LDAP},
 	} {
-		enabled := settings.Profile == WindowsProxyProfile || item.name != "ldap"
+		enabled := settings.Profile == WindowsProxyProfile || item.name != listenerNameLDAP
 		listener, err := effectiveListenerWithDefault(item.name, item.port, item.raw, enabled)
 		if err != nil {
 			return err
@@ -447,23 +469,23 @@ func (c *Config) resolveLDAPProxy(domain string) (EffectiveLDAPProxy, error) {
 	auth, cache := proxy.Auth, proxy.Auth.PasswordCache
 	settings := EffectiveLDAPProxy{
 		CacheEnabled: *cmp.Or(proxy.CacheEnabled, new(true)),
-		NegativeTTL:  *cmp.Or(proxy.NegativeTTL, new(5*time.Second)),
+		NegativeTTL:  *cmp.Or(proxy.NegativeTTL, new(defaultProxyNegativeTTL)),
 		SearchBases:  slices.Clone(proxy.SearchBases), AllowedAttributes: slices.Clone(proxy.AllowedAttributes),
 		Protection: protection,
 		Auth: EffectiveAuth{
 			Mode:                 defaultString(auth.Mode, "single_dc"),
-			Deadline:             *cmp.Or(auth.Deadline, new(10*time.Second)),
-			MaxDCs:               *cmp.Or(auth.MaxDCs, new(3)),
-			MaxConcurrent:        *cmp.Or(auth.MaxConcurrent, new(64)),
-			CallerRatePerSecond:  *cmp.Or(auth.CallerRatePerSecond, new(10)),
-			AccountRatePerSecond: *cmp.Or(auth.AccountRatePerSecond, new(1)),
+			Deadline:             *cmp.Or(auth.Deadline, new(defaultProxyAuthDeadline)),
+			MaxDCs:               *cmp.Or(auth.MaxDCs, new(defaultProxyAuthMaxDCs)),
+			MaxConcurrent:        *cmp.Or(auth.MaxConcurrent, new(defaultProxyAuthMaxConcur)),
+			CallerRatePerSecond:  *cmp.Or(auth.CallerRatePerSecond, new(defaultProxyCallerRatePerSec)),
+			AccountRatePerSecond: *cmp.Or(auth.AccountRatePerSecond, new(defaultProxyAcctRatePerSec)),
 			PasswordCache: EffectivePasswordCache{
 				Enabled:     *cmp.Or(cache.Enabled, new(false)),
-				FreshTTL:    *cmp.Or(cache.FreshTTL, new(60*time.Second)),
+				FreshTTL:    *cmp.Or(cache.FreshTTL, new(defaultPasswordCacheFreshTTL)),
 				AbsoluteTTL: *cmp.Or(cache.AbsoluteTTL, new(time.Hour)),
-				VerifierTTL: *cmp.Or(cache.VerifierTTL, new(8*time.Hour)),
-				MaxEntries:  *cmp.Or(cache.MaxEntries, new(1000)),
-				MaxBytes:    *cmp.Or(cache.MaxBytes, new(int64(4<<20))),
+				VerifierTTL: *cmp.Or(cache.VerifierTTL, new(defaultPasswordCacheVerifTTL)),
+				MaxEntries:  *cmp.Or(cache.MaxEntries, new(defaultPasswordCacheMaxEnts)),
+				MaxBytes:    *cmp.Or(cache.MaxBytes, new(defaultPasswordCacheMaxBytes)),
 			},
 		},
 	}
@@ -478,15 +500,15 @@ func (c *Config) resolveLDAPProxy(domain string) (EffectiveLDAPProxy, error) {
 
 func (c *Config) proxyMachineProtection(override string) (string, error) {
 	if override == "" {
-		return defaultString(c.LDAP.Protection, "tls"), nil
+		return defaultString(c.LDAP.Protection, protectionModeTLS), nil
 	}
 	if c.Profile() != LinuxWinbindProfile {
 		return "", errors.New("ldap_proxy.machine_protection is Linux proxy-only; Windows uses ldap.protection")
 	}
 	switch override {
-	case "tls":
+	case protectionModeTLS:
 		return override, nil
-	case "gss_seal":
+	case protectionModeGSSSeal:
 		if !c.LinuxLDAPProxyEnabled() {
 			return "", errors.New("ldap_proxy.machine_protection: gss_seal requires an enabled LDAP proxy")
 		}
@@ -495,7 +517,7 @@ func (c *Config) proxyMachineProtection(override string) (string, error) {
 	}
 	if c.LDAP.Server != "" {
 		endpoint, err := ldaptransport.Endpoint(c.LDAP.Server)
-		if err != nil || endpoint.Scheme != "ldap" {
+		if err != nil || endpoint.Scheme != listenerNameLDAP {
 			return "", errors.New("proxy machine sealing requires ldap.server: ldap://; winbind and user Bind still require verified StartTLS")
 		}
 	}
@@ -561,9 +583,9 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 	}
 	transports := slices.Clone(cfg.Transports)
 	if transports == nil {
-		transports = []string{"udp", "tcp"}
-		if name == "ldap" {
-			transports = []string{"tcp"}
+		transports = []string{transportUDP, transportTCP}
+		if name == listenerNameLDAP {
+			transports = []string{transportTCP}
 		}
 	}
 	result := EffectiveListener{
@@ -578,7 +600,7 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 		return result, err
 	}
 	result.Address = ip.String()
-	if result.Port < 1 || result.Port > 65535 || len(transports) == 0 {
+	if result.Port < 1 || result.Port > maxTCPUDPPort || len(transports) == 0 {
 		return result, fmt.Errorf("listeners.%s requires port 1-65535 and at least one transport", name)
 	}
 	if transportErr := validateListenerTransports(name, transports); transportErr != nil {
@@ -591,7 +613,7 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 	if result.Enabled && !ip.IsLoopback() && len(result.AllowedClients) == 0 {
 		return result, fmt.Errorf("non-loopback listeners.%s requires allowed_clients", name)
 	}
-	if name == "ldap" {
+	if name == listenerNameLDAP {
 		result.TrustedLocal = *cmp.Or(cfg.TrustedLocal, new(ip.IsLoopback()))
 		return result, validateLDAPListenerTrust(&result, ip.IsLoopback())
 	}
@@ -604,7 +626,7 @@ func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, en
 func validateListenerTransports(name string, transports []string) error {
 	seen := make(map[string]bool)
 	for _, transport := range transports {
-		if (transport != "tcp" && transport != "udp") || (name == "ldap" && transport != "tcp") || seen[transport] {
+		if (transport != transportTCP && transport != transportUDP) || (name == listenerNameLDAP && transport != transportTCP) || seen[transport] {
 			return fmt.Errorf("listeners.%s has unsupported or duplicate transports", name)
 		}
 		seen[transport] = true
@@ -662,11 +684,11 @@ func listenerEndpointsOverlap(a, b *EffectiveListener) bool {
 
 func dnsDomain(raw string) (string, error) {
 	domain := strings.ToLower(strings.TrimSuffix(raw, "."))
-	if domain == "" || len(domain) > 253 || net.ParseIP(domain) != nil {
+	if domain == "" || len(domain) > maxDNSNameLen || net.ParseIP(domain) != nil {
 		return "", errors.New("domain.dns_domain must be an AD DNS domain")
 	}
 	for label := range strings.SplitSeq(domain, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		if len(label) == 0 || len(label) > maxDNSLabelLen || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", errors.New("domain.dns_domain has an invalid DNS label")
 		}
 		for _, char := range label {
@@ -682,7 +704,7 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 	if err := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: p.Protection}); err != nil {
 		return fmt.Errorf("validate ldap proxy protection: %w", err)
 	}
-	if c.Profile() == WindowsProxyProfile && c.LDAP.UseTLS != (p.Protection != "gss_seal") {
+	if c.Profile() == WindowsProxyProfile && c.LDAP.UseTLS != (p.Protection != protectionModeGSSSeal) {
 		return errors.New("ldap.use_tls must match ldap.protection; TLS cannot be silently disabled")
 	}
 	if (c.Profile() == WindowsProxyProfile || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled()) && (c.LDAP.BindDN != "" || c.LDAP.BindPassword != "") {
@@ -695,7 +717,7 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 }
 
 func validateLDAPProxySearch(baseDN, domain string, p *EffectiveLDAPProxy) error {
-	if p.NegativeTTL < 0 || p.NegativeTTL > 5*time.Second || len(p.SearchBases) == 0 || len(p.SearchBases) > 64 || len(p.AllowedAttributes) == 0 || len(p.AllowedAttributes) > 128 {
+	if p.NegativeTTL < 0 || p.NegativeTTL > defaultProxyNegativeTTL || len(p.SearchBases) == 0 || len(p.SearchBases) > maxProxySearchBases || len(p.AllowedAttributes) == 0 || len(p.AllowedAttributes) > maxProxyAllowedAttrs {
 		return errors.New("ldap_proxy requires bounded negative TTL, search bases and allowed attributes")
 	}
 	base, err := ldap.ParseDN(defaultString(baseDN, domainToBaseDN(domain)))

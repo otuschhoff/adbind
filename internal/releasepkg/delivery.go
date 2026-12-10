@@ -16,7 +16,7 @@ import (
 )
 
 func deliveryTargets() []string {
-	return []string{"windows-amd64", "linux-amd64", "linux-arm64"}
+	return []string{targetWindowsAMD64, targetLinuxAMD64, targetLinuxARM64}
 }
 
 // DeliveryFiles is the exact publication/attestation allowlist. An empty target
@@ -26,8 +26,8 @@ func DeliveryFiles(version, target string) ([]string, error) {
 		return nil, err
 	}
 	var names []string
-	if target == "" || target == "linux-amd64" {
-		names = []string{"adbind", "adctl", "sbom.cdx.json"}
+	if target == "" || target == targetLinuxAMD64 {
+		names = []string{binAdbind, binAdctl, "sbom.cdx.json"}
 	}
 	targets := deliveryTargets()
 	if target != "" {
@@ -45,11 +45,11 @@ func DeliveryFiles(version, target string) ([]string, error) {
 func inputLimit(name string) int64 {
 	switch {
 	case strings.HasSuffix(name, ".zip"):
-		return 384 << 20
-	case name == "adbind" || name == "adctl" || name == "adbind.exe" || name == "adctl.exe":
-		return 128 << 20
+		return maxArchiveBytes
+	case name == binAdbind || name == binAdctl || name == binAdbindExe || name == binAdctlExe:
+		return maxBinaryBytes
 	case strings.HasPrefix(name, "sbom."):
-		return 16 << 20
+		return maxSBOMBytes
 	default:
 		return maxOperatorBytes
 	}
@@ -77,7 +77,7 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 	if err != nil {
 		return err
 	}
-	for _, command := range []string{"adbind", "adctl"} {
+	for _, command := range []string{binAdbind, binAdctl} {
 		if commandErr := validateArchivedCommand(payload, command, target, version, verify); commandErr != nil {
 			return commandErr
 		}
@@ -129,7 +129,7 @@ func readDeliveryZIP(reader *zip.Reader, target string, operator map[string][]by
 
 func validateArchivedCommand(payload map[string][]byte, command, target, version string, verify func([]byte, string, string) error) error {
 	name := command
-	if target == "windows-amd64" {
+	if target == targetWindowsAMD64 {
 		name += ".exe"
 	}
 	if err := verify(payload[name], name, version); err != nil {
@@ -209,8 +209,8 @@ func checksumArtifacts(appLogger *logging.Logger, root *os.Root, names []string,
 			return nil, fmt.Errorf("delivery %s: %w", name, err)
 		}
 		switch name {
-		case "adbind", "adctl":
-			err = verifyLinuxExecutable(body, name, version, "linux-amd64")
+		case binAdbind, binAdctl:
+			err = verifyLinuxExecutable(body, name, version, targetLinuxAMD64)
 			rawHashes[name] = sha256.Sum256(body)
 		case "sbom.cdx.json":
 			err = verifyModuleInventory(body)
@@ -230,14 +230,14 @@ func validateDeliveryZIP(body []byte, name, version string, windows, linux map[s
 		if name != "adbind-"+version+"-"+target+".zip" {
 			continue
 		}
-		if target == "windows-amd64" {
+		if target == targetWindowsAMD64 {
 			return validateArchive(body, version, target, windows, verifyExecutable)
 		}
 		verify := func(body []byte, name, version string) error {
 			if err := verifyLinuxExecutable(body, name, version, target); err != nil {
 				return err
 			}
-			if target == "linux-amd64" && sha256.Sum256(body) != rawHashes[name] {
+			if target == targetLinuxAMD64 && sha256.Sum256(body) != rawHashes[name] {
 				return fmt.Errorf("%s differs from the raw Linux amd64 executable", name)
 			}
 			return nil

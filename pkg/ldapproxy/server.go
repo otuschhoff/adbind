@@ -323,49 +323,49 @@ func (c *connection) clearAuthorization() {
 }
 
 func (c *connection) dispatch(req request) bool {
-	if req.op.tag == 0x42 {
+	if req.op.tag == berTagUnbindRequest {
 		return false
 	}
-	if req.op.tag == 0x50 {
+	if req.op.tag == berTagAbandonRequest {
 		return c.abandon(req)
 	}
-	if req.op.tag != 0x60 && c.bindPending() {
-		if req.op.tag == 0x63 {
+	if req.op.tag != berTagBindRequest && c.bindPending() {
+		if req.op.tag == berTagSearchRequest {
 			return c.write(result(req.id, berTagSearchDone, ldapResultBusy, "Bind is still pending", ""))
 		}
 		return c.write(result(req.id, berTagExtendedResp, ldapResultOperations, "Bind is still pending", ""))
 	}
 	responseTag := byte(0)
 	switch req.op.tag {
-	case 0x60:
+	case berTagBindRequest:
 		responseTag = berTagBindResponse
 		c.clearAuthorization()
-	case 0x63:
+	case berTagSearchRequest:
 		responseTag = berTagSearchDone
-	case 0x77:
+	case berTagExtendedReq:
 		responseTag = berTagExtendedResp
-	case 0x66, 0x68, 0x4a, 0x6c, 0x6e:
+	case berTagModifyRequest, berTagAddRequest, berTagDelRequest, berTagModifyDNReq, berTagCompareRequest:
 		responseTag = req.op.tag + 1
 	default:
 		c.write(result(0, berTagExtendedResp, ldapResultProtocol, "unsupported LDAP operation", disconnectOID))
 		return false
 	}
-	if req.controls && (req.op.tag != 0x63 || c.server.backend == nil) {
-		return c.write(result(req.id, responseTag, 12, "LDAP controls are not implemented", ""))
+	if req.controls && (req.op.tag != berTagSearchRequest || c.server.backend == nil) {
+		return c.write(result(req.id, responseTag, ldapResultCritExt, "LDAP controls are not implemented", ""))
 	}
-	if req.op.tag == 0x77 {
+	if req.op.tag == berTagExtendedReq {
 		return c.extended(req)
 	}
 	if !c.local && !c.secure {
-		return c.write(result(req.id, responseTag, 13, "TLS is required for this listener", ""))
+		return c.write(result(req.id, responseTag, ldapResultConfidentiality, "TLS is required for this listener", ""))
 	}
 	switch req.op.tag {
-	case 0x60:
+	case berTagBindRequest:
 		return c.bind(req)
-	case 0x63:
+	case berTagSearchRequest:
 		return c.searchRequest(req)
 	default:
-		return c.write(result(req.id, responseTag, 53, "LDAP writes and administrative operations are not supported", ""))
+		return c.write(result(req.id, responseTag, ldapResultUnwilling, "LDAP writes and administrative operations are not supported", ""))
 	}
 }
 
@@ -395,24 +395,25 @@ func (c *connection) bindPending() bool {
 }
 
 func (c *connection) bind(req request) bool {
-	version, rest, err := expected(req.op.data, 2)
+	const ldapVersion3 = 3
+	version, rest, err := expected(req.op.data, berTagInteger)
 	value, valueErr := integer(version)
-	if err != nil || valueErr != nil || value != 3 {
+	if err != nil || valueErr != nil || value != ldapVersion3 {
 		return c.write(result(req.id, berTagBindResponse, ldapResultProtocol, "only LDAPv3 Bind is supported", ""))
 	}
-	name, rest, err := expected(rest, 4)
+	name, rest, err := expected(rest, berTagOctetString)
 	if err != nil {
 		return c.write(result(req.id, berTagBindResponse, ldapResultProtocol, "invalid Bind name", ""))
 	}
-	username, err := text(name, 1024)
+	username, err := text(name, maxBindNameLen)
 	auth, rest, authErr := take(rest)
 	if err != nil || authErr != nil || len(rest) != 0 {
 		return c.write(result(req.id, berTagBindResponse, ldapResultProtocol, "invalid Bind request", ""))
 	}
-	if auth.tag != 0x80 {
+	if auth.tag != berTagContext0 {
 		return c.write(result(req.id, berTagBindResponse, ldapResultAuthMethod, "inbound SASL authentication is not supported", ""))
 	}
-	if len(auth.data) > 65536 {
+	if len(auth.data) > maxBindPasswordLen {
 		return c.write(result(req.id, berTagBindResponse, ldapResultAdminLimit, "password length limit exceeded", ""))
 	}
 	if username == "" && len(auth.data) == 0 {
@@ -429,7 +430,7 @@ func (c *connection) bind(req request) bool {
 }
 
 func (c *connection) extended(req request) bool {
-	name, rest, err := expected(req.op.data, 0x80)
+	name, rest, err := expected(req.op.data, berTagContext0)
 	if err != nil || len(rest) != 0 || string(name) != StartTLSOID {
 		return c.write(result(req.id, berTagExtendedResp, ldapResultProtocol, "unsupported LDAP extended request", ""))
 	}
@@ -486,7 +487,7 @@ func (c *connection) searchRequest(req request) bool {
 		credit = searchCredit
 	}
 	c.mu.Lock()
-	busy := len(c.ops) >= 16
+	busy := len(c.ops) >= maxInFlightOps
 	c.mu.Unlock()
 	if busy || !c.work.Acquire(credit) {
 		if pin != nil {

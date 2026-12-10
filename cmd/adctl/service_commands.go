@@ -115,8 +115,16 @@ func writeServiceJSON(out io.Writer, description string, value any) error {
 
 type logQuery func(context.Context, servicelog.Source, servicelog.Options, func(logging.Event) error) error
 
+const (
+	logSourceAuto     = "auto"
+	logSourceEventLog = "eventlog"
+	logSourceFile     = "file"
+	logOutputJSON     = "json"
+	logOutputShort    = "short"
+)
+
 func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
-	name, sourceKind, output := "adbind", "auto", "short"
+	name, sourceKind, output := "adbind", logSourceAuto, logOutputShort
 	opts := servicelog.Options{Lines: servicelog.DefaultLines}
 	jsonOutput, noPager := false, false
 	cmd := &cobra.Command{
@@ -129,7 +137,7 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 			}
 			output = resolvedOutput
 			switch sourceKind {
-			case "auto", "eventlog", "file":
+			case logSourceAuto, logSourceEventLog, logSourceFile:
 			default:
 				return errors.New("--source must be auto, eventlog or file")
 			}
@@ -164,27 +172,27 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 	flags.StringVar(&opts.Component, "component", "", "Exact component name")
 	flags.Uint32Var(&opts.EventID, "event-id", 0, "Exact stable event ID (0 selects all)")
 	flags.StringVar(&opts.Grep, "grep", "", "Regular expression matched against the message")
-	flags.StringVar(&output, "output", "short", "Output format: short or json (UTC)")
-	flags.StringVar(&sourceKind, "source", "auto", "Local source: auto, eventlog or file")
+	flags.StringVar(&output, "output", logOutputShort, "Output format: short or json (UTC)")
+	flags.StringVar(&sourceKind, "source", logSourceAuto, "Local source: auto, eventlog or file")
 	flags.BoolVar(&noPager, "no-pager", false, "Explicitly disable paging (output is never paged)")
 	return cmd
 }
 
 func resolveLogOutput(output string, jsonOutput, outputChanged bool) (string, error) {
 	if jsonOutput {
-		if outputChanged && output != "json" {
+		if outputChanged && output != logOutputJSON {
 			return "", errors.New("--json conflicts with --output short")
 		}
-		return "json", nil
+		return logOutputJSON, nil
 	}
-	if output != "short" && output != "json" {
+	if output != logOutputShort && output != logOutputJSON {
 		return "", errors.New("--output must be short or json")
 	}
 	return output, nil
 }
 
 func writeLogEvent(w io.Writer, output string, event logging.Event) error {
-	if output == "json" {
+	if output == logOutputJSON {
 		if err := json.NewEncoder(w).Encode(event); err != nil {
 			return fmt.Errorf("write json log event: %w", err)
 		}
@@ -203,24 +211,24 @@ func writeLogEvent(w io.Writer, output string, event logging.Event) error {
 }
 
 func localLogSource(view windowsinstall.ServiceView, kind string) (servicelog.Source, error) {
-	if kind != "auto" && kind != "eventlog" && kind != "file" {
+	if kind != logSourceAuto && kind != logSourceEventLog && kind != logSourceFile {
 		return servicelog.Source{}, errors.New("invalid local log source")
 	}
 	if !view.Installed || view.Settings == nil {
 		return servicelog.Source{}, errors.New("owned service is not installed; no configured local log source")
 	}
 	settings := view.Settings.Logging
-	if kind == "auto" {
+	if kind == logSourceAuto {
 		switch {
 		case settings.EventLogEnabled:
-			kind = "eventlog"
+			kind = logSourceEventLog
 		case settings.FileEnabled:
-			kind = "file"
+			kind = logSourceFile
 		default:
 			return servicelog.Source{}, fmt.Errorf("no queryable local history configured; TCP syslog collector %q is output-only and cannot be queried by service log", settings.SyslogAddress)
 		}
 	}
-	if kind == "eventlog" {
+	if kind == logSourceEventLog {
 		if !settings.EventLogEnabled {
 			return servicelog.Source{}, errors.New("event log is not configured for this service")
 		}
@@ -229,5 +237,5 @@ func localLogSource(view windowsinstall.ServiceView, kind string) (servicelog.So
 	if !settings.FileEnabled {
 		return servicelog.Source{}, errors.New("file history is not configured for this service")
 	}
-	return servicelog.Source{Kind: "file", Path: settings.FilePath}, nil
+	return servicelog.Source{Kind: logSourceFile, Path: settings.FilePath}, nil
 }

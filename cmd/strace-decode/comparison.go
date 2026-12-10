@@ -212,11 +212,15 @@ func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string)
 	if len(ref) != len(live) {
 		return false, ""
 	}
-	if len(ref) < 8+4000 {
+	if len(ref) < respHeaderSize+respDataSize {
 		return false, ""
 	}
-	allowedStart := 8 + 3992
-	allowedEnd := 8 + 3997
+	const (
+		paddingGarbageStart = 3992
+		paddingGarbageEnd   = 3997
+	)
+	allowedStart := respHeaderSize + paddingGarbageStart
+	allowedEnd := respHeaderSize + paddingGarbageEnd
 	foundDiff := false
 	for i := range ref {
 		if ref[i] == live[i] {
@@ -784,20 +788,20 @@ func highlightDiffValues(refVal string, targetVal string) (string, string) {
 
 func (r *reportOutput) printCompareDataField(refData []byte, targetData []byte, pidOnly bool) {
 	label := fmt.Sprintf("  %-6s ", "data")
-	refPreview := formatBytesPreview(refData, 64)
-	targetPreview := formatBytesPreview(targetData, 64)
+	refPreview := formatBytesPreview(refData, reqDataPreviewBytes)
+	targetPreview := formatBytesPreview(targetData, reqDataPreviewBytes)
 	if refPreview == targetPreview {
 		grey := color.New(color.FgHiBlack)
 		r.printf("%sval=%s\n", label, grey.Sprint(refPreview))
 		return
 	}
 	if pidOnly {
-		refStyled, targetStyled := highlightPIDHexBytes(refData, targetData, 64)
+		refStyled, targetStyled := highlightPIDHexBytes(refData, targetData, reqDataPreviewBytes)
 		r.printf("%sref=%s\n", label, refStyled)
 		r.printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
 		return
 	}
-	refStyled, targetStyled := highlightHexByteDiff(refData, targetData, 64)
+	refStyled, targetStyled := highlightHexByteDiff(refData, targetData, reqDataPreviewBytes)
 	r.printf("%sref=%s\n", label, refStyled)
 	r.printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
 }
@@ -819,7 +823,7 @@ func highlightPIDHexBytes(refData []byte, targetData []byte, limit int) (string,
 	var targetBuf strings.Builder
 	for i := range max(len(ref), len(target)) {
 		style := base
-		if i >= 12 && i < 16 {
+		if i >= reqOffPid && i < reqOffFlags {
 			style = pidStyle
 		}
 		if i < len(ref) {
@@ -871,7 +875,7 @@ func isPIDOnlyDataDiff(ref comparePacket, target comparePacket) bool {
 	if len(ref.data) != len(target.data) {
 		return false
 	}
-	if len(ref.data) < 16 {
+	if len(ref.data) < reqOffFlags {
 		return false
 	}
 	pidDiff := false
@@ -879,7 +883,7 @@ func isPIDOnlyDataDiff(ref comparePacket, target comparePacket) bool {
 		if ref.data[i] == target.data[i] {
 			continue
 		}
-		if i >= 12 && i < 16 {
+		if i >= reqOffPid && i < reqOffFlags {
 			pidDiff = true
 			continue
 		}
@@ -921,15 +925,14 @@ func (r *reportOutput) printDataAttributeDiffs(ref comparePacket, target compare
 }
 
 func splitResponsePayload(data []byte) ([]byte, []byte) {
-	if len(data) < 8 {
+	if len(data) < respHeaderSize {
 		return nil, nil
 	}
-	dataStart := 8
-	dataEnd := min(dataStart+4000, len(data))
-	payload := data[dataStart:dataEnd]
+	dataEnd := min(respHeaderSize+respDataSize, len(data))
+	payload := data[respHeaderSize:dataEnd]
 	var extra []byte
-	if len(data) > dataStart+4000 {
-		extra = data[dataStart+4000:]
+	if len(data) > respHeaderSize+respDataSize {
+		extra = data[respHeaderSize+respDataSize:]
 	}
 	return payload, extra
 }
