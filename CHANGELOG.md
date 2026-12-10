@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.10.0 / SDK 0.20.0 - 2026-12-10
+
+Tags: `v0.10.0` (application) and `ad/v0.20.0` (SDK).
+
+CLI development defaults advance to `v0.10.0+dev`; release builds inject `v0.10.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.20.0`.
+
+- Add opt-in leaf package `ad/kerberos/prompt` to `github.com/otuschhoff/adbind/ad`
+  for interactive controlling-terminal (`/dev/tty`) Kerberos password prompting
+  without coupling `ad/adclient`, `ad/kerberos`, `ad/ldap`, `ad/directory`, or
+  `ad/discovery` to terminal/TTY behavior:
+  - Exports `ErrNoTerminal`, `ErrEmptyPassword`, `ErrInvalidUsername`,
+    `PasswordRequest`, `ValidUsername(username string) bool`, and
+    `Password(ctx context.Context, req PasswordRequest) (string, []byte, error)`.
+  - On Linux: verifies foreground `/dev/tty` (`TIOCGPGRP == Getpgrp()`), honors
+    `ctx` cancellation via `unix.Poll` on reads and writes, uses noncanonical
+    no-echo mode (`ISIG` preserved, `TCSETSF` restored on exit) supporting
+    immediate `Esc` or empty-Enter username switching, UTF-8 backspace, line
+    kill, retry/non-persistence notices, and internal buffer zeroing.
+  - On non-Linux (`!linux`): returns `ErrNoTerminal`.
+
 ## 0.9.5 / SDK 0.19.5 - 2026-12-10
 
 Tags: `v0.9.5` (application) and `ad/v0.19.5` (SDK).
