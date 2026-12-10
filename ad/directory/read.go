@@ -284,7 +284,13 @@ func rootDSEAttributes() []string {
 		schema.RootDSEDefaultNamingContext,
 		schema.RootDSEConfigurationNamingContext,
 		schema.RootDSERootDomainNamingContext,
+		schema.RootDSESchemaNamingContext,
 		schema.RootDSEDNSHostName,
+		schema.RootDSEServerName,
+		schema.RootDSEDomainFunctionality,
+		schema.RootDSEForestFunctionality,
+		schema.RootDSEDomainControllerFunctionality,
+		schema.RootDSEIsGlobalCatalogReady,
 		schema.RootDSESupportedControl,
 	}
 }

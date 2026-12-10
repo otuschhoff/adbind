@@ -6,6 +6,33 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.16.0 / SDK 0.26.0 - 2026-12-11
+
+Tags: `v0.16.0` (application) and `ad/v0.26.0` (SDK).
+
+CLI development defaults advance to `v0.16.0+dev`; release builds inject `v0.16.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.26.0`.
+
+- Complete RootDSE metadata projection and add `secdesc` ACE/SACL helpers in
+  `github.com/otuschhoff/adbind/ad`:
+  - `ad/schema`:
+    - Add `RootDSESchemaNamingContext`, `RootDSEServerName`,
+      `RootDSEDomainFunctionality`, `RootDSEForestFunctionality`,
+      `RootDSEDomainControllerFunctionality`, and `RootDSEIsGlobalCatalogReady`.
+  - `ad/directory`:
+    - Extend `RootDSEMetadata` (and `DecodeRootDSE` / `ReadRootDSE*`) with
+      `SchemaNamingContext`, `ServerName`, `Site`, `DomainFunctionality`,
+      `ForestFunctionality`, `DomainControllerFunctionality` (validated as
+      ASCII decimal digits), and `IsGlobalCatalogReady bool`.
+    - Add `SiteFromServerDN(serverDN string) string`.
+    - Add `WriteSACL(ctx, mutator, dn, sd) error` using
+      `LDAP_SERVER_SD_FLAGS_OID=8` (`SACL`), sharing `writeSecurityDescriptor`
+      with `WriteDACL` (with typed-nil `Mutator` guard and DN trimming).
+  - `ad/secdesc`:
+    - Export `IsDenyACEType(aceType uint8) bool`, `NewACE`, `EqualACE`, and
+      `InsertACECanonical` (single-allocation canonical insertion with
+      non-inherited duplicate detection).
+
 ## 0.15.0 / SDK 0.25.0 - 2026-12-10
 
 Tags: `v0.15.0` (application) and `ad/v0.25.0` (SDK).

@@ -69,6 +69,44 @@ func TestReadSecurityDescriptorAndWriteDACL(t *testing.T) {
 	if len(mut.requests) != 1 || len(mut.requests[0].Controls) != 1 || mut.requests[0].Controls[0].OID != adldap.ControlOIDSDFlags {
 		t.Fatalf("unexpected WriteDACL request: %+v", mut.requests)
 	}
+	if flags, ok := adldap.DecodeSDFlagsControl(adldap.SearchControl{
+		OID:         mut.requests[0].Controls[0].OID,
+		Criticality: mut.requests[0].Controls[0].Critical,
+		Value:       mut.requests[0].Controls[0].Value,
+	}); !ok || flags != 4 {
+		t.Fatalf("WriteDACL SDFlags = (%d, %v), want (4, true)", flags, ok)
+	}
+
+	saclSD := secdesc.SecurityDescriptor{
+		Control: secdesc.ControlSelfRelative | secdesc.ControlSACLPresent,
+		SACL: &secdesc.ACL{
+			ACEs: []secdesc.ACE{{
+				Type:       secdesc.ACETypeSystemAudit,
+				Flags:      secdesc.ACEFlagSuccessfulAccess | secdesc.ACEFlagFailedAccess,
+				AccessMask: secdesc.RightWriteDAC,
+				SID:        sysSID,
+			}},
+		},
+	}
+	mut.requests = nil
+	if err := directory.WriteSACL(t.Context(), mut, "CN=Target,DC=example,DC=test", saclSD); err != nil {
+		t.Fatalf("WriteSACL: %v", err)
+	}
+	if len(mut.requests) != 1 || len(mut.requests[0].Controls) != 1 || mut.requests[0].Controls[0].OID != adldap.ControlOIDSDFlags {
+		t.Fatalf("unexpected WriteSACL request: %+v", mut.requests)
+	}
+	if flags, ok := adldap.DecodeSDFlagsControl(adldap.SearchControl{
+		OID:         mut.requests[0].Controls[0].OID,
+		Criticality: mut.requests[0].Controls[0].Critical,
+		Value:       mut.requests[0].Controls[0].Value,
+	}); !ok || flags != 8 {
+		t.Fatalf("WriteSACL SDFlags = (%d, %v), want (8, true)", flags, ok)
+	}
+
+	var typedNilMut *recordingMutator
+	if nilErr := directory.WriteSACL(t.Context(), typedNilMut, "CN=Target,DC=example,DC=test", saclSD); !errors.Is(nilErr, directory.ErrMalformed) {
+		t.Fatalf("WriteSACL(typed-nil mutator) err = %v, want ErrMalformed", nilErr)
+	}
 }
 
 func TestMoveObjectRenameGroupAndUserMutations(t *testing.T) {
