@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	ldapgssapi "github.com/otuschhoff/adbind/ad/ldap/gssapi"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
@@ -232,29 +234,58 @@ func sameSPNOwner(entry, own *ldap.Entry) bool {
 		strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue(schema.AttrObjectGUID)), hex.EncodeToString(own.GetRawAttributeValue(schema.AttrObjectGUID)))
 }
 
-func verifyProtectedComputerIdentity(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {
-	client, err := ldapclient.NewADClientContext(ctx, appLogger, ldapclient.Config{
-		Dialer: joinDirectoryDialer{logger: appLogger, resolver: opts.resolver}, Resolver: opts.resolver, Routing: opts.routing,
-		LoopGuard: opts.resolver.LoopGuard(),
-		Server:    ldapURL, DNSDomain: opts.Domain, BaseDN: baseDN, UseTLS: true,
-		TLSCAFile: opts.TLSCAPath, Protection: "tls", ProxySearch: true, Isolated: true,
-		KerberosKeytab: keytabPath, KerberosPrincipal: opts.ComputerPrincipal,
-		KerberosServiceSPN: "ldap/" + ldapHost + "@" + opts.Realm, KerberosKDCOverride: ldapHost,
+func verifyProtectedComputerIdentity(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (_ *ldap.Entry, resultErr error) {
+	const closeTimeout = 5 * time.Second
+	creds, err := newJoinCredentials(appLogger, opts, keytabPath, ldapHost)
+	if err != nil {
+		return nil, fmt.Errorf("authenticate candidate machine over verified TLS: %w", err)
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		resultErr = errors.Join(resultErr, creds.Close(cleanup))
+	}()
+	binder, err := ldapgssapi.New(creds, joinRealm(opts))
+	if err != nil {
+		return nil, fmt.Errorf("authenticate candidate machine over verified TLS: %w", err)
+	}
+	trust, err := adldap.NewTrust(adldap.TrustPolicy{Protection: "tls", CAFile: opts.TLSCAPath})
+	if err != nil {
+		return nil, fmt.Errorf("authenticate candidate machine over verified TLS: %w", err)
+	}
+	client, err := adldap.New(adldap.Options{
+		Endpoint:   ldapURL,
+		Trust:      trust,
+		Protection: "tls",
+		Dialer:     joinDirectoryDialer{logger: appLogger, resolver: opts.resolver},
+		Binder:     binder,
+		Hooks:      joinObserveHooks(appLogger),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("authenticate candidate machine over verified TLS: %w", err)
 	}
-	defer client.Close()
-	result, err := client.ProxyReadContext(ctx, ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases, 2, 5, false, "(sAMAccountName="+ldap.EscapeFilter(opts.ComputerAccount)+")",
-		computerIdentityAttributes(), domainOnlyControls()))
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		resultErr = errors.Join(resultErr, client.Close(cleanup))
+	}()
+	entries, err := client.Query(ctx, adldap.SearchRequest{
+		BaseDN:       baseDN,
+		Scope:        adldap.ScopeWholeSubtree,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    joinUniqueSearchLimit,
+		TimeLimit:    joinSearchTimeoutSec,
+		Filter:       "(sAMAccountName=" + adldap.EscapeFilter(opts.ComputerAccount) + ")",
+		Attributes:   computerIdentityAttributes(),
+		Controls:     []adldap.SearchControl{{OID: "1.2.840.113556.1.4.1339", Criticality: true}},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("protected machine identity read: %w", err)
 	}
-	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
+	if len(entries) != 1 {
 		return nil, errors.New("protected machine identity is missing, ambiguous or referred")
 	}
-	entry := result.Entries[0]
+	entry := sdkEntryToLDAPEntry(entries[0])
 	if err := validateComputerObject(entry, opts.ComputerAccount); err != nil {
 		return nil, err
 	}
@@ -262,6 +293,24 @@ func verifyProtectedComputerIdentity(ctx context.Context, appLogger *logging.Log
 		return nil, errors.New("protected computer DNS identity does not match this physical host")
 	}
 	return entry, nil
+}
+
+func sdkEntryToLDAPEntry(entry adldap.Entry) *ldap.Entry {
+	attrs := make([]*ldap.EntryAttribute, 0, len(entry.Attributes))
+	for _, attr := range entry.Attributes {
+		values := make([]string, len(attr.Values))
+		byteValues := make([][]byte, len(attr.Values))
+		for i, raw := range attr.Values {
+			byteValues[i] = append([]byte(nil), raw...)
+			values[i] = string(raw)
+		}
+		attrs = append(attrs, &ldap.EntryAttribute{
+			Name:       attr.Name,
+			Values:     values,
+			ByteValues: byteValues,
+		})
+	}
+	return &ldap.Entry{DN: entry.DN, Attributes: attrs}
 }
 
 func stageCandidateKeytab(path string, body []byte) (_ string, err error) {

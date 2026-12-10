@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
@@ -44,6 +45,7 @@ type Config struct {
 	MachineService    *krb5.Service
 	KerberosOwner     *krb5.Owner
 	Resolver          *dns.CachingResolver
+	Observe           observe.Hooks
 	CredentialBackend credentialbackend.Kind
 	ServiceLimits     netutil.Limits
 	DNSDomain         string

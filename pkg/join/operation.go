@@ -5,14 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 
-	"github.com/otuschhoff/adbind/pkg/credentialbackend"
+	"github.com/otuschhoff/adbind/ad/kerberos"
+	"github.com/otuschhoff/adbind/ad/observe"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dns"
-	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -163,30 +165,81 @@ func closeDirectoryOnExit(ctx context.Context, conn *ldap.Conn, resultErr *error
 	}
 }
 
-func verifyCandidateTGT(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, candidate, preferredKDC string) (err error) {
-	cfg := krb5.Config{Keytab: candidate, Principal: opts.ComputerPrincipal, DNSDomain: opts.Domain, Resolver: opts.resolver}
-	owner := krb5.NewOwner(appLogger, krb5.RoutingTopology{Routing: opts.routing})
-	service, err := owner.NewMachineContextService(ctx, credentialbackend.Keytab, cfg, preferredKDC)
+func joinObserveHooks(appLogger *logging.Logger) observe.Hooks {
+	if appLogger == nil {
+		return observe.Hooks{}
+	}
+	return observe.Hooks{Logger: appLogger.Slog()}
+}
+
+func joinKDCAddress(preferredKDC string) string {
+	host := strings.TrimSpace(preferredKDC)
+	if host == "" {
+		return ""
+	}
+	if _, _, err := net.SplitHostPort(host); err == nil {
+		return host
+	}
+	return net.JoinHostPort(host, strconv.Itoa(serviceport.Kerberos))
+}
+
+func joinRealm(opts *resolvedOptions) string {
+	if opts.Realm != "" {
+		return strings.ToUpper(opts.Realm)
+	}
+	return strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(opts.Domain), "."))
+}
+
+func newJoinCredentials(appLogger *logging.Logger, opts *resolvedOptions, keytabPath, preferredKDC string) (*kerberos.Credentials, error) {
+	kdcAddr := joinKDCAddress(preferredKDC)
+	if kdcAddr == "" {
+		return nil, errors.New("join Kerberos verification requires an explicit KDC address")
+	}
+	dialer := joinDirectoryDialer{logger: appLogger, resolver: opts.resolver}
+	creds, err := kerberos.New(kerberos.Options{
+		Source:    kerberos.SourceKeytab,
+		Keytab:    keytabPath,
+		Principal: opts.ComputerPrincipal,
+		Realm:     joinRealm(opts),
+		KDCProvider: kerberos.KDCProviderFunc(func(context.Context, string) ([]string, error) {
+			return []string{kdcAddr}, nil
+		}),
+		DialContext: dialer.DialContext,
+		Hooks:       joinObserveHooks(appLogger),
+	})
 	if err != nil {
-		return fmt.Errorf("initialize candidate keytab verification: %w", err)
+		return nil, fmt.Errorf("initialize candidate keytab verification: %w", err)
+	}
+	return creds, nil
+}
+
+func verifyCandidateTGT(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, candidate, preferredKDC string) (err error) {
+	const (
+		maxVerifyAttempts = 5
+		retryBackoff      = 2 * time.Second
+		closeTimeout      = 5 * time.Second
+	)
+	creds, err := newJoinCredentials(appLogger, opts, candidate, preferredKDC)
+	if err != nil {
+		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()
-		err = errors.Join(err, service.Shutdown(cleanup))
+		err = errors.Join(err, creds.Close(cleanup))
 	}()
-	for attempt := range 5 {
+	for attempt := range maxVerifyAttempts {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fmt.Errorf("verify candidate TGT: %w", ctxErr)
 		}
-		lease, _, acquireErr := service.AcquireClient(ctx, cfg, preferredKDC, true)
+		lease, acquireErr := creds.Acquire(ctx)
 		if acquireErr == nil {
 			lease.Release()
 			return nil
 		}
 		err = acquireErr
-		if attempt < 4 {
-			timer := time.NewTimer(2 * time.Second)
+		if attempt < maxVerifyAttempts-1 {
+			timer := time.NewTimer(retryBackoff)
 			select {
 			case <-ctx.Done():
 				timer.Stop()

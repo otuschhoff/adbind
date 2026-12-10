@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/kerberos"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/proxywiring"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -174,7 +176,14 @@ func installedProxyConfig(appLogger *logging.Logger, cfg *config.Config) (*confi
 func newInstalledProxyManager(cfg *config.Config, opts InstalledOptions, logger *logging.Logger, routing *dcrouter.Owner, resolver *dns.CachingResolver) *reconfigure.Manager {
 	first := true
 	writer := ldapcache.Writer{State: ldapcache.NewState(logger, nil), Health: persist.NewHealthTracker(logger)}
-	bootstrap := domain.BootstrapOptions{Logger: logger, Routing: routing, CacheWriter: writer, Resolver: resolver, ExternalInfrastructure: true}
+	var hooks observe.Hooks
+	if logger != nil {
+		hooks = observe.Hooks{Logger: logger.Slog()}
+	}
+	bootstrap := domain.BootstrapOptions{
+		Logger: logger, Routing: routing, CacheWriter: writer, Resolver: resolver,
+		Observe: hooks, ExternalInfrastructure: true,
+	}
 	var manager *reconfigure.Manager
 	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
 		if first {
@@ -288,11 +297,17 @@ func (e *credentialFailure) Error() string {
 func (e *credentialFailure) Unwrap() error { return e.cause }
 
 func credentialFailureCode(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
 		return "deadline_exceeded"
-	}
-	if errors.Is(err, context.Canceled) {
+	case errors.Is(err, context.Canceled):
 		return "canceled"
+	case errors.Is(err, kerberos.ErrCapacity):
+		return "capacity_exhausted"
+	case errors.Is(err, kerberos.ErrExpired):
+		return "credential_expired"
+	case errors.Is(err, kerberos.ErrUnavailable):
+		return "credential_unavailable"
 	}
 	if protocol, ok := errors.AsType[messages.KRBError](err); ok {
 		return fmt.Sprintf("kdc_error_%d", protocol.ErrorCode)
