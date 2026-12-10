@@ -15,11 +15,14 @@ import (
 )
 
 const (
-	hiddenLineBufferLen  = terminalLineLimit - 2
-	terminalPollInterval = 50
-	terminalCleanupWait  = 100 * time.Millisecond
-	asciiEsc             = 0x1b
-	asciiDEL             = 0x7f
+	controllingTTYPath     = "/dev/tty"
+	switchUsernameHint     = "Enter empty or Esc to change username"
+	crlfLen                = 2
+	hiddenLineBufferLen    = terminalLineLimit - crlfLen
+	terminalPollIntervalMs = 50
+	terminalCleanupWait    = 100 * time.Millisecond
+	asciiEsc               = 0x1b
+	asciiDEL               = 0x7f
 )
 
 type unixTerminal struct {
@@ -31,23 +34,30 @@ var (
 	_ contextTerminal = (*unixTerminal)(nil)
 )
 
-func (t *unixTerminal) Read(p []byte) (int, error) {
-	for {
-		if err := waitTerminal(context.Background(), t.fd, unix.POLLIN); err != nil {
-			return 0, err
-		}
-		n, err := unix.Read(t.fd, p)
-		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
-			continue
-		}
-		if err != nil {
-			return 0, fmt.Errorf("read controlling terminal: %w", err)
-		}
-		if n == 0 {
-			return 0, io.EOF
-		}
-		return n, nil
+func openUnixTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific controlling terminal behind Terminal interface.
+	fd, err := unix.Open(controllingTTYPath, unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, ErrNoTerminal
 	}
+	foreground, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+	if err != nil || foreground != unix.Getpgrp() {
+		return nil, errors.Join(ErrNoTerminal, unix.Close(fd))
+	}
+	if _, err := unix.IoctlGetTermios(fd, termiosGetReq); err != nil {
+		return nil, errors.Join(ErrNoTerminal, unix.Close(fd))
+	}
+	return &unixTerminal{fd: fd}, nil
+}
+
+func (t *unixTerminal) Read(p []byte) (int, error) {
+	n, err := readFDOnce(context.Background(), t.fd, p)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
 }
 
 func (t *unixTerminal) Write(p []byte) (int, error) {
@@ -58,7 +68,12 @@ func (t *unixTerminal) Write(p []byte) (int, error) {
 }
 
 func (t *unixTerminal) Close() error {
-	if err := unix.Close(t.fd); err != nil {
+	if t.fd < 0 {
+		return nil
+	}
+	fd := t.fd
+	t.fd = -1
+	if err := unix.Close(fd); err != nil {
 		return fmt.Errorf("close controlling terminal: %w", err)
 	}
 	return nil
@@ -73,6 +88,10 @@ func (t *unixTerminal) readLineContext(ctx context.Context) ([]byte, error) {
 }
 
 func (t *unixTerminal) ReadPassword(ctx context.Context) ([]byte, error) {
+	return t.readPasswordWithLabel(ctx, "", nil)
+}
+
+func (t *unixTerminal) readPasswordWithLabel(ctx context.Context, label string, onPrompt func()) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
@@ -89,7 +108,19 @@ func (t *unixTerminal) ReadPassword(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("disable terminal echo: %w", err)
 	}
 
-	secret, readErr := readHiddenInput(ctx, t.fd, original.Cc[:])
+	var secret []byte
+	var readErr error
+	if label != "" {
+		if err := writeTerminal(ctx, t.fd, []byte(label)); err != nil {
+			readErr = fmt.Errorf("write password prompt: %w", err)
+		}
+	}
+	if readErr == nil {
+		if onPrompt != nil {
+			onPrompt()
+		}
+		secret, readErr = readHiddenInput(ctx, t.fd, original.Cc[:])
+	}
 	restoreErr := restoreTerminal(ctx, t.fd, original)
 	finalErr := errors.Join(readErr, restoreErr)
 	if finalErr != nil {
@@ -145,23 +176,31 @@ func readHiddenInput(ctx context.Context, fd int, cc []uint8) ([]byte, error) {
 	}
 }
 
-func readTerminalByte(ctx context.Context, fd int, key []byte) (byte, error) {
+func readFDOnce(ctx context.Context, fd int, buf []byte) (int, error) {
 	for {
 		if err := waitTerminal(ctx, fd, unix.POLLIN); err != nil {
 			return 0, err
 		}
-		n, err := unix.Read(fd, key)
+		n, err := unix.Read(fd, buf)
 		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if err != nil {
 			return 0, fmt.Errorf("read controlling terminal: %w", err)
 		}
-		if n == 0 {
-			return 0, io.ErrUnexpectedEOF
-		}
-		return key[0], nil
+		return n, nil
 	}
+}
+
+func readTerminalByte(ctx context.Context, fd int, key []byte) (byte, error) {
+	n, err := readFDOnce(ctx, fd, key)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return key[0], nil
 }
 
 func applyHiddenByte(b byte, cc []uint8, line []byte, length *int) (bool, bool, error) {
@@ -185,7 +224,7 @@ func applyHiddenByte(b byte, cc []uint8, line []byte, length *int) (bool, bool, 
 		return false, false, nil
 	default:
 		if *length == len(line) {
-			return false, false, errors.New("input exceeds the terminal line limit")
+			return false, false, errLineLimitExceeded
 		}
 		line[*length] = b
 		*length++
@@ -196,24 +235,28 @@ func applyHiddenByte(b byte, cc []uint8, line []byte, length *int) (bool, bool, 
 func readLineFD(ctx context.Context, fd int) ([]byte, error) {
 	var line [terminalLineLimit]byte
 	defer clear(line[:])
+	total := 0
 	for {
-		if err := waitTerminal(ctx, fd, unix.POLLIN); err != nil {
+		if total >= len(line) {
+			return nil, errLineLimitExceeded
+		}
+		n, err := readFDOnce(ctx, fd, line[total:])
+		if err != nil {
 			return nil, err
 		}
-		n, err := unix.Read(fd, line[:])
-		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read controlling terminal: %w", err)
-		}
-		if n == 0 || line[n-1] != '\n' {
+		if n == 0 {
+			if total > 0 {
+				return copyTrimmedLine(line[:total]), nil
+			}
 			return nil, io.ErrUnexpectedEOF
 		}
-		if n == len(line) {
-			return nil, errors.New("input exceeds the terminal line limit")
+		end := total + n
+		for i := total; i < end; i++ {
+			if line[i] == '\n' {
+				return copyTrimmedLine(line[:i]), nil
+			}
 		}
-		return append([]byte(nil), line[:n-1]...), nil
+		total = end
 	}
 }
 
@@ -241,21 +284,29 @@ func waitTerminal(ctx context.Context, fd int, events int16) error {
 	if fd < 0 || fd > math.MaxInt32 {
 		return unix.EBADF
 	}
-	poll := []unix.PollFd{{Fd: int32(fd), Events: events}}
+	var poll [1]unix.PollFd
+	poll[0] = unix.PollFd{Fd: int32(fd), Events: events}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err //nolint:wrapcheck // Preserve caller context cancellation.
 		}
-		ready, err := unix.Poll(poll, terminalPollInterval)
+		ready, err := unix.Poll(poll[:], terminalPollIntervalMs)
 		if errors.Is(err, unix.EINTR) || (ready == 0 && err == nil) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("poll controlling terminal: %w", err)
 		}
-		if poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
+		if pollReventsEOF(poll[0].Revents, events) {
 			return io.ErrUnexpectedEOF
 		}
 		return ctx.Err() //nolint:wrapcheck // Preserve caller context cancellation.
 	}
+}
+
+func pollReventsEOF(revents, events int16) bool {
+	if revents&(unix.POLLERR|unix.POLLNVAL) != 0 {
+		return true
+	}
+	return revents&unix.POLLHUP != 0 && revents&events == 0
 }
