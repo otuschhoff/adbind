@@ -237,7 +237,8 @@ func TestDNSHistoricalDCRouterDeclarations(t *testing.T) {
 func historicalADNSDeclaration(declaration string) (string, bool, error) {
 	declaration = historicalADNSResultNames(declaration)
 	if declaration == "type BootstrapMethod string" ||
-		declaration == "const (\n\tBootstrapExplicit BootstrapMethod = \"explicit\"\n\tBootstrapOS       BootstrapMethod = \"os\"\n)" {
+		declaration == "const (\n\tBootstrapExplicit BootstrapMethod = \"explicit\"\n\tBootstrapOS       BootstrapMethod = \"os\"\n)" ||
+		declaration == "func ParseBootstrap(servers []string) ([]netip.AddrPort, error)" {
 		return "", true, nil
 	}
 	if !strings.HasPrefix(declaration, "type Options struct {") {
@@ -278,6 +279,7 @@ func TestDNSHistoricalADDNSDeclarationsPreserveTypeChanges(t *testing.T) {
 		"func (client *Client) Diagnose(ctx context.Context, lookupErr error) *DiagnosticResult",
 		"func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (*dns.Result, error)",
 		"func (client *Client) Refresh(ctx context.Context) (TopologyResult, bool)",
+		"func ParseBootstrap(servers []string) ([]string, error)",
 	} {
 		got, excluded, err := historicalADNSDeclaration(changed)
 		if err != nil || excluded || got != changed {
