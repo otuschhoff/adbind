@@ -340,7 +340,9 @@ func (s *Store) GetCBOR(key string, out any) (bool, error) {
 		return false, nil
 	}
 	revBefore := s.revision.Load()
-	if cached, ok := s.readCache.get(revBefore, key); ok {
+	cached, state := s.readCache.lookup(revBefore, key)
+	switch state {
+	case readCacheHit:
 		if isExpired(cached.expiry) {
 			return false, nil
 		}
@@ -348,6 +350,9 @@ func (s *Store) GetCBOR(key string, out any) (bool, error) {
 			return false, fmt.Errorf("%w: %w", ErrCorrupt, err)
 		}
 		return true, nil
+	case readCacheAbsent:
+		return false, nil
+	case readCacheMiss:
 	}
 	return s.getCBORFromDB(revBefore, key, out)
 }
@@ -366,10 +371,16 @@ func (s *Store) getCBORFromDB(revBefore uint64, key string, out any) (bool, erro
 	keyBytes := appendKeyBytes(keyBuf[:0], key)
 	v := b.Get(keyBytes)
 	if v == nil {
+		if revBefore%2 == 0 && s.revision.Load() == revBefore {
+			s.readCache.putMissing(revBefore, key)
+		}
 		return false, nil
 	}
 	expiry, body := decodeValue(v)
 	if isExpired(expiry) {
+		if revBefore%2 == 0 && s.revision.Load() == revBefore {
+			s.readCache.putMissing(revBefore, key)
+		}
 		return false, nil
 	}
 	if err := cacheDecoder.Unmarshal(body, out); err != nil {

@@ -6,9 +6,21 @@ import (
 )
 
 const (
-	readCacheMaxEntries = 256
-	readCacheMaxBytes   = 256 << 10
-	readCacheMaxValue   = 16 << 10
+	readCacheMaxEntries   = 256
+	readCacheMaxBytes     = 256 << 10
+	readCacheMaxValue     = 16 << 10
+	readCacheInitCap      = 32
+	readCacheMaxMissing   = 256
+	readCacheMaxMissKey   = 512
+	readCacheMaxMissBytes = 32 << 10
+)
+
+type readCacheState uint8
+
+const (
+	readCacheMiss readCacheState = iota
+	readCacheHit
+	readCacheAbsent
 )
 
 type cachedRecord struct {
@@ -17,29 +29,42 @@ type cachedRecord struct {
 }
 
 // storeReadCache is a small, bounded, revision-fenced cache of copied CBOR
-// payloads owned by one Store. Any Store mutation or Close clears it, and
-// callers always unmarshal into their own output values rather than borrowing
-// cached bytes.
+// payloads and absent keys owned by one Store. Any Store mutation or Close
+// clears it, and callers always unmarshal into their own output values rather
+// than borrowing cached bytes.
 type storeReadCache struct {
-	mu       sync.RWMutex
-	revision uint64
-	closed   bool
-	bytes    int
-	entries  map[string]cachedRecord
+	mu        sync.RWMutex
+	revision  uint64
+	closed    bool
+	bytes     int
+	entries   map[string]cachedRecord
+	missBytes int
+	missing   map[string]struct{}
 }
 
-func (c *storeReadCache) get(revision uint64, key string) (cachedRecord, bool) {
+func (c *storeReadCache) lookup(revision uint64, key string) (cachedRecord, readCacheState) {
 	if revision%2 != 0 {
-		return cachedRecord{}, false
+		return cachedRecord{}, readCacheMiss
 	}
 	c.mu.RLock()
-	if c.closed || c.revision != revision || len(c.entries) == 0 {
+	if c.closed || c.revision != revision {
 		c.mu.RUnlock()
-		return cachedRecord{}, false
+		return cachedRecord{}, readCacheMiss
 	}
-	entry, ok := c.entries[key]
+	if len(c.entries) != 0 {
+		if entry, ok := c.entries[key]; ok {
+			c.mu.RUnlock()
+			return entry, readCacheHit
+		}
+	}
+	if len(c.missing) != 0 {
+		if _, ok := c.missing[key]; ok {
+			c.mu.RUnlock()
+			return cachedRecord{}, readCacheAbsent
+		}
+	}
 	c.mu.RUnlock()
-	return entry, ok
+	return cachedRecord{}, readCacheMiss
 }
 
 func (c *storeReadCache) put(revision uint64, key string, expiry time.Time, body []byte) {
@@ -53,12 +78,14 @@ func (c *storeReadCache) put(revision uint64, key string, expiry time.Time, body
 		return
 	}
 	if c.revision != revision {
-		c.revision = revision
-		c.bytes = 0
-		clear(c.entries)
+		c.resetRevisionLocked(revision)
 	}
 	if c.entries == nil {
-		c.entries = make(map[string]cachedRecord, 32)
+		c.entries = make(map[string]cachedRecord, readCacheInitCap)
+	}
+	if _, wasMissing := c.missing[key]; wasMissing {
+		delete(c.missing, key)
+		c.missBytes -= len(key)
 	}
 	if existing, exists := c.entries[key]; exists {
 		c.bytes -= len(existing.body) + len(key)
@@ -70,6 +97,43 @@ func (c *storeReadCache) put(revision uint64, key string, expiry time.Time, body
 	c.bytes += len(copied) + len(key)
 }
 
+func (c *storeReadCache) putMissing(revision uint64, key string) {
+	if revision%2 != 0 || len(key) > readCacheMaxMissKey {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
+	if c.revision != revision {
+		c.resetRevisionLocked(revision)
+	}
+	if _, exists := c.entries[key]; exists {
+		return
+	}
+	if c.missing == nil {
+		c.missing = make(map[string]struct{}, readCacheInitCap)
+	}
+	if _, exists := c.missing[key]; exists {
+		return
+	}
+	if len(c.missing) >= readCacheMaxMissing || c.missBytes+len(key) > readCacheMaxMissBytes {
+		clear(c.missing)
+		c.missBytes = 0
+	}
+	c.missing[key] = struct{}{}
+	c.missBytes += len(key)
+}
+
+func (c *storeReadCache) resetRevisionLocked(revision uint64) {
+	c.revision = revision
+	clear(c.entries)
+	c.bytes = 0
+	clear(c.missing)
+	c.missBytes = 0
+}
+
 func (c *storeReadCache) invalidate(closed bool) {
 	c.mu.Lock()
 	if closed {
@@ -77,5 +141,7 @@ func (c *storeReadCache) invalidate(closed bool) {
 	}
 	clear(c.entries)
 	c.bytes = 0
+	clear(c.missing)
+	c.missBytes = 0
 	c.mu.Unlock()
 }

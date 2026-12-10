@@ -202,16 +202,49 @@ func isASCII(s string) bool {
 }
 
 // IdentityRecord is a narrow typed projection of ObjectRecord decoded during
-// cold identity-candidate rebuilds to avoid materializing per-DC variants and
-// DC-observation maps.
+// cold identity-candidate rebuilds to avoid materializing per-DC variants,
+// DC-observation maps, or Go maps for AttributeExpiry and Attributes.
 type IdentityRecord struct {
-	Version         int                  `cbor:"1,keyasint"`
-	DN              string               `cbor:"2,keyasint"`
-	UpdatedAt       time.Time            `cbor:"3,keyasint"`
-	ExpiresAt       time.Time            `cbor:"4,keyasint"`
-	AttributeExpiry map[string]time.Time `cbor:"5,keyasint,omitempty"`
-	Attributes      map[string][]string  `cbor:"6,keyasint,omitempty"`
+	Version    int                `cbor:"1,keyasint"`
+	DN         string             `cbor:"2,keyasint"`
+	UpdatedAt  time.Time          `cbor:"3,keyasint"`
+	ExpiresAt  time.Time          `cbor:"4,keyasint"`
+	AttrExpiry identityAttrExpiry `cbor:"5,keyasint,omitempty"`
+	Attrs      identityAttrValues `cbor:"6,keyasint,omitempty"`
+
+	minExpiry time.Time
 }
+
+func (r *IdentityRecord) reset() {
+	r.Version = 0
+	r.DN = ""
+	r.UpdatedAt = time.Time{}
+	r.ExpiresAt = time.Time{}
+	r.minExpiry = time.Time{}
+	r.AttrExpiry.reset()
+	r.Attrs.reset()
+}
+
+// ObjectClass returns the live objectClass values decoded for this record.
+func (r *IdentityRecord) ObjectClass() []string { return r.Attrs.values[identityAttrObjectClass] }
+
+// SAMAccountName returns the live sAMAccountName values decoded for this record.
+func (r *IdentityRecord) SAMAccountName() []string {
+	return r.Attrs.values[identityAttrSAMAccountName]
+}
+
+// UIDNumber returns the live uidNumber values decoded for this record.
+func (r *IdentityRecord) UIDNumber() []string { return r.Attrs.values[identityAttrUIDNumber] }
+
+// GIDNumber returns the live gidNumber values decoded for this record.
+func (r *IdentityRecord) GIDNumber() []string { return r.Attrs.values[identityAttrGIDNumber] }
+
+// ObjectSID returns the live objectSid values decoded for this record.
+func (r *IdentityRecord) ObjectSID() []string { return r.Attrs.values[identityAttrObjectSID] }
+
+// MinExpiry returns the earliest live expiry boundary across ExpiresAt and the
+// live identity attributes of this record.
+func (r *IdentityRecord) MinExpiry() time.Time { return r.minExpiry }
 
 // IterateDomainIdentityRecordsContext scans the domain key prefix and decodes
 // only the fields required for identity candidate indexing.
@@ -237,7 +270,7 @@ func (s *State) IterateDomainIdentityRecordsContext(
 	var callbackErr error
 	var scratch IdentityRecord
 	newRecord := func() any {
-		scratch = IdentityRecord{}
+		scratch.reset()
 		return &scratch
 	}
 	err := store.IterateCBORPrefixContext(ctx, prefix, newRecord, func(key string, value any) error {
@@ -266,10 +299,10 @@ func (s *State) prepareIdentityRecord(rec *IdentityRecord, key, domain string, p
 	now := time.Now()
 	trimmedDN := strings.TrimSpace(rec.DN)
 	recordDomain := DomainForDN(trimmedDN)
-	if !equalKeyForDN(key, recordDomain, trimmedDN) || !validIdentityRecordMetadata(*rec, now, policy.TTL) {
+	if !equalKeyForDN(key, recordDomain, trimmedDN) || !validIdentityRecordMetadata(rec, now, policy.TTL) {
 		return false, persist.ErrCorrupt
 	}
-	if !freshIdentityRecord(*rec, now, policy.TTL) {
+	if !freshIdentityRecord(rec, now, policy.TTL) {
 		return false, nil
 	}
 	pruneIdentityAttributes(rec, now)
@@ -279,32 +312,47 @@ func (s *State) prepareIdentityRecord(rec *IdentityRecord, key, domain string, p
 	return strings.EqualFold(recordDomain, domain), nil
 }
 
-func validIdentityRecordMetadata(record IdentityRecord, now time.Time, ttl time.Duration) bool {
+func validIdentityRecordMetadata(record *IdentityRecord, now time.Time, ttl time.Duration) bool {
 	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(now) ||
 		record.ExpiresAt.IsZero() || !record.ExpiresAt.After(record.UpdatedAt) ||
 		record.ExpiresAt.After(record.UpdatedAt.Add(ttl))) {
 		return false
 	}
-	for _, expiry := range record.AttributeExpiry {
-		if expiry.After(record.ExpiresAt) {
-			return false
-		}
+	if record.AttrExpiry.hasMaxExpiry && record.AttrExpiry.maxExpiry.After(record.ExpiresAt) {
+		return false
 	}
 	return true
 }
 
-func freshIdentityRecord(record IdentityRecord, now time.Time, ttl time.Duration) bool {
+func freshIdentityRecord(record *IdentityRecord, now time.Time, ttl time.Duration) bool {
 	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) &&
 		record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) &&
 		!record.ExpiresAt.After(record.UpdatedAt.Add(ttl))
 }
 
 func pruneIdentityAttributes(record *IdentityRecord, now time.Time) {
-	for name := range record.Attributes {
-		expiry := record.AttributeExpiry[name]
-		if expiry.IsZero() || expiry.After(record.ExpiresAt) || !now.Before(expiry) {
-			delete(record.Attributes, name)
-			delete(record.AttributeExpiry, name)
+	minExpiry := record.ExpiresAt
+	for slot := range identityAttrCount {
+		bit := uint8(1) << slot
+		hasAttr := record.Attrs.presentMask&bit != 0
+		hasExp := record.AttrExpiry.hasMask&bit != 0
+		expiry := record.AttrExpiry.expiries[slot]
+		if !hasAttr {
+			if hasExp && expiry.Before(minExpiry) {
+				minExpiry = expiry
+			}
+			continue
+		}
+		if !hasExp || expiry.IsZero() || expiry.After(record.ExpiresAt) || !now.Before(expiry) {
+			clear(record.Attrs.values[slot])
+			record.Attrs.values[slot] = record.Attrs.values[slot][:0]
+			record.Attrs.presentMask &^= bit
+			record.AttrExpiry.hasMask &^= bit
+			continue
+		}
+		if expiry.Before(minExpiry) {
+			minExpiry = expiry
 		}
 	}
+	record.minExpiry = minExpiry
 }

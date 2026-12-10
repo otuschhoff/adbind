@@ -2,6 +2,7 @@ package persist
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -84,5 +85,62 @@ func TestGetCBORReadCacheInvalidatesOnMutationExpiryAndClose(t *testing.T) {
 	}
 	if found, getErr := store.GetCBOR("user:closed", &afterUpdate); getErr == nil || found {
 		t.Fatalf("closed store read must error: found=%t err=%v", found, getErr)
+	}
+}
+
+func TestGetCBORNegativeCacheInvalidationAndBounds(t *testing.T) {
+	store, err := Open(nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type record struct {
+		Name string `cbor:"name"`
+	}
+
+	// First miss populates the negative cache; second miss hits it.
+	var dst record
+	for i := range 2 {
+		found, getErr := store.GetCBOR("user:absent", &dst)
+		if getErr != nil || found {
+			t.Fatalf("miss %d: found=%t err=%v", i, found, getErr)
+		}
+	}
+	if _, state := store.readCache.lookup(store.Revision(), "user:absent"); state != readCacheAbsent {
+		t.Fatalf("expected readCacheAbsent for repeated miss, got state=%d", state)
+	}
+
+	// Writing the key must invalidate the negative cache entry.
+	if err := store.SetCBOR("user:absent", record{Name: "appeared"}); err != nil {
+		t.Fatal(err)
+	}
+	if found, getErr := store.GetCBOR("user:absent", &dst); getErr != nil || !found || dst.Name != "appeared" {
+		t.Fatalf("negative cache masked newly written key: found=%t err=%v got=%+v", found, getErr, dst)
+	}
+
+	// Negative cache must stay bounded by readCacheMaxMissing.
+	for i := range readCacheMaxMissing + 50 {
+		key := fmt.Sprintf("user:missing:%04d", i)
+		if found, getErr := store.GetCBOR(key, &dst); getErr != nil || found {
+			t.Fatalf("missing key %s: found=%t err=%v", key, found, getErr)
+		}
+	}
+	store.readCache.mu.RLock()
+	missCount := len(store.readCache.missing)
+	missBytes := store.readCache.missBytes
+	store.readCache.mu.RUnlock()
+	if missCount > readCacheMaxMissing || missBytes > readCacheMaxMissBytes {
+		t.Fatalf("negative cache exceeded bounds: count=%d bytes=%d", missCount, missBytes)
+	}
+
+	// Close must invalidate the negative cache and cause subsequent reads to error.
+	if found, getErr := store.GetCBOR("user:absent-before-close", &dst); getErr != nil || found {
+		t.Fatalf("pre-close miss: found=%t err=%v", found, getErr)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if found, getErr := store.GetCBOR("user:absent-before-close", &dst); getErr == nil || found {
+		t.Fatalf("closed store negative-cached read must error: found=%t err=%v", found, getErr)
 	}
 }
