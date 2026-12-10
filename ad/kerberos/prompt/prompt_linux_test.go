@@ -76,7 +76,7 @@ func TestPasswordOnFDExpectedPrincipalAndEmptyPassword(t *testing.T) {
 		}
 		ch := make(chan result, 1)
 		go func() {
-			p, pw, err := passwordOnFD(t.Context(), slaveFD, PasswordRequest{
+			p, pw, err := PasswordWithTerminal(t.Context(), &unixTerminal{fd: slaveFD}, PasswordRequest{
 				ExpectedPrincipal: "admin@EXAMPLE.TEST",
 				PersistTGT:        true,
 			})
@@ -101,7 +101,7 @@ func TestPasswordOnFDExpectedPrincipalAndEmptyPassword(t *testing.T) {
 		master, slaveFD := openTestPTY(t)
 		ch := make(chan error, 1)
 		go func() {
-			_, _, err := passwordOnFD(t.Context(), slaveFD, PasswordRequest{
+			_, _, err := PasswordWithTerminal(t.Context(), &unixTerminal{fd: slaveFD}, PasswordRequest{
 				ExpectedPrincipal: "admin@EXAMPLE.TEST",
 				PersistTGT:        true,
 			})
@@ -130,7 +130,7 @@ func TestPasswordOnFDUsernameSwitchBackspaceKillAndNotices(t *testing.T) {
 		}
 		ch := make(chan result, 1)
 		go func() {
-			p, pw, err := passwordOnFD(t.Context(), slaveFD, PasswordRequest{
+			p, pw, err := PasswordWithTerminal(t.Context(), &unixTerminal{fd: slaveFD}, PasswordRequest{
 				Domain:          "example.test",
 				DefaultUsername: "alice",
 				PersistTGT:      false,
@@ -147,7 +147,7 @@ func TestPasswordOnFDUsernameSwitchBackspaceKillAndNotices(t *testing.T) {
 		if _, err := master.Write([]byte{asciiEsc}); err != nil {
 			t.Fatal(err)
 		}
-		waitForPromptOutput(t, master, "Username (without domain): ")
+		waitForPromptOutput(t, master, "Username: ")
 		if _, err := master.Write([]byte("bob\n")); err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +167,7 @@ func TestPasswordOnFDUsernameSwitchBackspaceKillAndNotices(t *testing.T) {
 		master, slaveFD := openTestPTY(t)
 		ch := make(chan error, 1)
 		go func() {
-			_, _, err := passwordOnFD(t.Context(), slaveFD, PasswordRequest{
+			_, _, err := PasswordWithTerminal(t.Context(), &unixTerminal{fd: slaveFD}, PasswordRequest{
 				Domain:          "example.test",
 				DefaultUsername: "alice",
 				PersistTGT:      true,
@@ -183,7 +183,7 @@ func TestPasswordOnFDUsernameSwitchBackspaceKillAndNotices(t *testing.T) {
 		if _, err := master.Write([]byte("\n")); err != nil {
 			t.Fatal(err)
 		}
-		waitForPromptOutput(t, master, "Username (without domain): ")
+		waitForPromptOutput(t, master, "Username: ")
 		if _, err := master.Write([]byte("bad@user\n")); err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +205,7 @@ func TestPasswordOnFDCancellationRestoresTermios(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	ch := make(chan error, 1)
 	go func() {
-		_, _, runErr := passwordOnFD(ctx, slaveFD, PasswordRequest{
+		_, _, runErr := PasswordWithTerminal(ctx, &unixTerminal{fd: slaveFD}, PasswordRequest{
 			ExpectedPrincipal: "alice@EXAMPLE.TEST",
 			PersistTGT:        true,
 		})

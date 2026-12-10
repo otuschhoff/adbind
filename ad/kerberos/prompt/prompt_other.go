@@ -1,9 +1,7 @@
-//go:build !linux
+//go:build !linux && !darwin && !windows
 
 package prompt
 
-import "context"
-
-func readTerminalPassword(context.Context, PasswordRequest) (string, []byte, error) {
-	return "", nil, ErrNoTerminal
+func openPlatformTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific controlling terminal behind Terminal interface.
+	return nil, ErrNoTerminal
 }

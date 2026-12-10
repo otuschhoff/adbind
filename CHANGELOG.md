@@ -6,6 +6,34 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.11.0 / SDK 0.21.0 - 2026-12-10
+
+Tags: `v0.11.0` (application) and `ad/v0.21.0` (SDK).
+
+CLI development defaults advance to `v0.11.0+dev`; release builds inject `v0.11.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.21.0`.
+
+- Enhance `ad/kerberos/prompt` with cross-platform terminal support, explicit
+  realm handling, injectable `Terminal`, and prompt lifecycle hooks:
+  - Cross-platform controlling terminals: adds `darwin` (`/dev/tty` with
+    `TIOCGETA`/`TIOCSETA` + `unix.Poll` cancellation) and `windows`
+    (`CONIN$`/`CONOUT$` with `GetConsoleMode` console check, `ReadConsole`, and
+    `CancelIoEx` cancellation, plus native `DETACHED_PROCESS` test); retains
+    `ErrNoTerminal` on unsupported platforms.
+  - Explicit `Realm` and username normalization: adds `PasswordRequest.Realm`
+    (uppercase override, allowed without `Domain`), normalizes
+    `os/user.Current().Username` by stripping `DOMAIN\`/`host/` prefixes and
+    `@suffix`, and accepts both bare usernames and case-insensitively matching
+    `user@realm` principals while rejecting mismatched realms with
+    `ErrInvalidUsername`.
+  - Injectable terminal API: exports `Terminal`, `OpenTerminal() (Terminal, error)`,
+    and `PasswordWithTerminal(ctx, term, req)`, treating any write error or
+    short write as fatal before reading credentials and zeroing partial
+    password bytes on every error path.
+  - Optional prompt customization: adds `SuppressPersistNotice`,
+    `OnPasswordPrompt`, and `Notice` to `PasswordRequest` while keeping
+    `Password(ctx, req)` defaults backwards-compatible.
+
 ## 0.10.0 / SDK 0.20.0 - 2026-12-10
 
 Tags: `v0.10.0` (application) and `ad/v0.20.0` (SDK).

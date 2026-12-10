@@ -10,7 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-var version = "v0.10.0+dev"
+var version = "v0.11.0+dev"
 
 func main() {
 	os.Exit(controlMain())
