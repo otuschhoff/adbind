@@ -6,6 +6,32 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.13.0 / SDK 0.23.0 - 2026-12-10
+
+Tags: `v0.13.0` (application) and `ad/v0.23.0` (SDK).
+
+CLI development defaults advance to `v0.13.0+dev`; release builds inject `v0.13.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.23.0`.
+
+- Add opt-in leaf package `ad/hostinfo` to `github.com/otuschhoff/adbind/ad`
+  for cross-platform host FQDN and AD DNS domain discovery without implicit
+  host integration in `adclient.NewAD`:
+  - Exports `ErrHostDomainUnavailable`, `HostInfo` (`FQDN`, `Domain`),
+    `HostDomain(host string) string`, `PlatformHostname() (string, error)`,
+    `PlatformDomain() (string, error)`, and
+    `DiscoverHost(ctx context.Context, domainOverride string) (HostInfo, error)`.
+  - Linux / macOS: `os.Hostname()` and `/etc/resolv.conf` parsing (`search` and
+    `domain` directives, stripping `#` and `;` comments in either order, last
+    matching directive's first domain, preserving both scan and `Close()` errors
+    via `errors.Join` and failing closed on close error).
+  - Windows: `kernel32.dll` `GetComputerNameExW` (`ComputerNameDnsFullyQualified`
+    and `ComputerNameDnsDomain`).
+  - Unsupported platforms (`!linux && !darwin && !windows`): fail closed with
+    `ErrHostDomainUnavailable`.
+  - Fail-closed DNS validation via `ad/internal/dnsname`, ignoring `localdomain`
+    and `localhost` suffixes, normalizing explicit overrides without consulting
+    the OS suffix, and preserving caller context cancellation.
+
 ## 0.12.1 / SDK 0.22.1 - 2026-12-10
 
 Tags: `v0.12.1` (application) and `ad/v0.22.1` (SDK).
