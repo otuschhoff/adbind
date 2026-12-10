@@ -1,0 +1,156 @@
+package ldap
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/otuschhoff/adbind/ad/secdesc"
+)
+
+const (
+	attrObjectGUID = "objectGUID"
+	attrObjectSID  = "objectSid"
+	decimalBase    = 10
+	int64BitSize   = 64
+	uint32BitSize  = 32
+)
+
+// Text returns the single valid UTF-8 string value for attr (matched
+// case-insensitively). It returns "" when e is nil, attr is absent, ranged,
+// multivalued, duplicated, or not valid UTF-8.
+func (e *Entry) Text(attr string) string {
+	raw, ok := e.Bytes(attr)
+	if !ok || !utf8.Valid(raw) {
+		return ""
+	}
+	return string(raw)
+}
+
+// Texts returns all valid UTF-8 string values for attr (matched
+// case-insensitively), skipping invalid UTF-8 values. Returns nil if e is nil
+// or attr has no valid UTF-8 values.
+func (e *Entry) Texts(attr string) []string {
+	raws := e.AllBytes(attr)
+	if len(raws) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raws))
+	for _, raw := range raws {
+		if utf8.Valid(raw) {
+			out = append(out, string(raw))
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// Bytes returns a caller-owned copy of the exact single raw value for attr
+// (matched case-insensitively). It returns (nil, false) when e is nil, attr is
+// empty, absent, multivalued, duplicated across attribute blocks, or present
+// with an attribute option/range (such as attr;range=0-1499).
+func (e *Entry) Bytes(attr string) ([]byte, bool) {
+	if e == nil || attr == "" {
+		return nil, false
+	}
+	var found []byte
+	matched := false
+	for _, a := range e.Attributes {
+		base, hasOpt := splitAttrOption(a.Name)
+		if !strings.EqualFold(base, attr) {
+			continue
+		}
+		if hasOpt || matched || len(a.Values) != 1 {
+			return nil, false
+		}
+		found = slices.Clone(a.Values[0])
+		matched = true
+	}
+	if !matched {
+		return nil, false
+	}
+	return found, true
+}
+
+// AllBytes returns caller-owned copies of all raw values for attr (matched
+// case-insensitively on exact attribute name without options).
+func (e *Entry) AllBytes(attr string) [][]byte {
+	if e == nil || attr == "" {
+		return nil
+	}
+	var out [][]byte
+	for _, a := range e.Attributes {
+		if !strings.EqualFold(a.Name, attr) {
+			continue
+		}
+		for _, v := range a.Values {
+			out = append(out, slices.Clone(v))
+		}
+	}
+	return out
+}
+
+// Int64 parses the single text value of attr as a base-10 int64.
+func (e *Entry) Int64(attr string) (int64, bool) {
+	s := strings.TrimSpace(e.Text(attr))
+	if s == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(s, decimalBase, int64BitSize)
+	if err != nil {
+		return 0, false
+	}
+	return v, true
+}
+
+// Uint32 parses the single text value of attr as a base-10 uint32, also
+// accepting AD's signed 32-bit decimal encoding (e.g. groupType/systemFlags
+// with bit 31 set).
+func (e *Entry) Uint32(attr string) (uint32, bool) {
+	s := strings.TrimSpace(e.Text(attr))
+	if s == "" {
+		return 0, false
+	}
+	if v, err := strconv.ParseUint(s, decimalBase, uint32BitSize); err == nil {
+		return uint32(v), true
+	}
+	if signed, err := strconv.ParseInt(s, decimalBase, uint32BitSize); err == nil {
+		return uint32(signed), true //nolint:gosec // Intentional two's-complement bitmask reinterpretation for AD uint32 flags.
+	}
+	return 0, false
+}
+
+// GUID decodes the entry's 16-byte objectGUID attribute, rejecting all-zero
+// GUIDs.
+func (e *Entry) GUID() (secdesc.GUID, bool) {
+	raw, ok := e.Bytes(attrObjectGUID)
+	if !ok {
+		return secdesc.GUID{}, false
+	}
+	g, err := secdesc.DecodeGUID(raw)
+	if err != nil || g == (secdesc.GUID{}) {
+		return secdesc.GUID{}, false
+	}
+	return g, true
+}
+
+// SID decodes the entry's binary objectSid attribute.
+func (e *Entry) SID() (secdesc.SID, bool) {
+	raw, ok := e.Bytes(attrObjectSID)
+	if !ok {
+		return secdesc.SID{}, false
+	}
+	sid, consumed, err := secdesc.DecodeSID(raw)
+	if err != nil || consumed != len(raw) {
+		return secdesc.SID{}, false
+	}
+	return sid, true
+}
+
+func splitAttrOption(name string) (string, bool) {
+	base, _, hasOpt := strings.Cut(name, ";")
+	return base, hasOpt
+}

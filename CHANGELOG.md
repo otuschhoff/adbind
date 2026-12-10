@@ -6,6 +6,52 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.14.0 / SDK 0.24.0 - 2026-12-10
+
+Tags: `v0.14.0` (application) and `ad/v0.24.0` (SDK).
+
+CLI development defaults advance to `v0.14.0+dev`; release builds inject `v0.14.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.24.0`.
+
+- Expand `github.com/otuschhoff/adbind/ad` with high-leverage AD/LDAP
+  primitives so downstream apps never need to hand-wire entry decoding,
+  batched DN lookups, structured user/group searches, attribute diffs,
+  session lifecycle orchestration, or Exchange/ISO attribute formatters:
+  - `ad/ldap`:
+    - Add ergonomic typed accessors on `*Entry`: `Text`, `Texts`, `Bytes`
+      (rejecting multivalued/duplicated/ranged attributes), `AllBytes`,
+      `Int64`, `Uint32` (handling signed AD 32-bit flags), `GUID` (rejecting
+      all-zero GUIDs), and `SID`.
+  - `ad/directory`:
+    - Add batched DN resolution: `ResolveDNs` (validates/canonicalizes DNs,
+      filters out-of-domain DNs, deduplicates, queries in batches of 32).
+    - Add structured search & selector resolution: `SearchUsers`
+      (`UserSearchOptions`), `SearchGroups` (`GroupSearchOptions`),
+      `ResolveSelector` (`ObjectKind`, supporting `guid:`, `dn:`, `sam:`,
+      `upn:`, `sid:`, bare DNs, and flexible search with exact SAM/UPN
+      preference), `ResolvePrincipal`, and `IsNotFound`.
+    - Add generic LDAP attribute diff & patch helpers: `AttrAction`
+      (`AttrSet`, `AttrAdd`, `AttrRemove`), `AttributeOp`,
+      `PlanAttributeChanges` (idempotent diffing), and `ApplyAttributeChanges`
+      (validating `MutationApplied`).
+    - Add `Querier`-first `*Query` overloads: `ReadDomainMetadataQuery`,
+      `ListDomainControllersQuery`, `ListDomainControllersWithSitesQuery`,
+      `EffectiveGroupUsersQuery`, `EffectiveUserGroupsQuery`,
+      `ReadTokenGroupsQuery`, `ResolveSIDsQuery`,
+      `ReadSecurityDescriptorQuery`, and `ReadRangedValuesQuery`.
+  - `ad/adclient`:
+    - Add high-level authenticated session builder: `OpenSession`
+      (`SessionOptions`, `SessionAuthSource`, `Session`, `SessionEvidence`,
+      `SessionAttempt`) unifying `NewAD`, credential acquisition (`auto`
+      keytab → ccache → password/prompt with retries and zeroing), identity
+      verification, `ConnectPinned`, optional `SaveTGTWithPolicy`,
+      `OpenWritablePin`, and idempotent `Close`.
+  - `ad/syntax`:
+    - Add `DecodeCountryCode`, `DecodeRecipientDisplayType`,
+      `DecodeTextMessagingState`, `GroupCategoryLabel`, `FormatGroupType`,
+      `FormatSystemFlags`, `FormatFlagsWithRemainder`, and `FormatRawBytes`,
+      and wire them into `FormatAttributeValue`.
+
 ## 0.13.1 / SDK 0.23.1 - 2026-12-10
 
 Tags: `v0.13.1` (application) and `ad/v0.23.1` (SDK).
