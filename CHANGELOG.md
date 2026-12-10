@@ -6,6 +6,51 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.12.0 / SDK 0.22.0 - 2026-12-10
+
+Tags: `v0.12.0` (application) and `ad/v0.22.0` (SDK).
+
+CLI development defaults advance to `v0.12.0+dev`; release builds inject `v0.12.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.22.0`.
+
+- Reduce downstream AD/LDAP boilerplate across `ad/directory`, `ad/adclient`,
+  `ad/kerberos`, and `ad/secdesc` so callers never need to import
+  `go-ldap/ldap/v3`:
+  - `ad/directory`:
+    - Add `SearcherFromQuerier(q Querier) Searcher` converting
+      `*ldap.SearchRequest` ↔ `adldap.SearchRequest` (preserving `Controls`
+      such as `SDFlagsControl`, `Scope`, `DerefAliases`, `SizeLimit`,
+      `TimeLimit`, `TypesOnly`, `ReadProfile`, and `*adclient.SearchView`
+      options such as `SingleNamingContext: true`).
+    - Add `ModifyGroupMembers` (atomic `MutationAddValues` /
+      `MutationDeleteValues` on `member`, never replacing `member`) and
+      `ReadDirectMembers` (base lookup + `ReadRangedValues` with GUID drift
+      verification).
+    - Add `WalkMemberOf` (`WalkOptions`, `MemberOfEdge`, `MemberOfGraph`,
+      `ErrWalkLimitExceeded`) for bounded iterative transitive `memberOf`
+      traversal with domain-NC scoping, cycle detection, and `MaxGroups` /
+      `MaxLinks` caps.
+    - Add RFC 2307 / POSIX helpers: `ListUsedUIDNumbers`, `ListUsedGIDNumbers`,
+      `SetUserPOSIXAttributes` (`POSIXUserAttributes`), and `SetGroupGIDNumber`.
+  - `ad/adclient`:
+    - Add multi-DC replica roster & reconciliation primitives: `ReplicaRole`,
+      `ReplicaEntry`, `ReconciledController`, `RosterReconciliation`,
+      `ParseReplicaRoster`, `RosterFromDomainControllers`, and
+      `ReconcileReplicaRoster`.
+    - Add `(*Client).ConnectPinned` (`ConnectPinnedOptions`) to refresh
+      topology and return the first healthy, RootDSE-verified pinned DC client.
+    - Add `FanOut[T]` (`FanOutOptions`, `FanOutResult[T]`, `EndpointLocker`)
+      for bounded concurrent per-DC execution with per-endpoint timeouts and
+      optional per-DC serialization.
+  - `ad/kerberos`:
+    - Reject relative paths in `ResolveFileCCache` /
+      `ResolveFileCCacheDetailed` explicit overrides (e.g. `"FILE:relative"` or
+      `"relative"`) with `Source: CCacheSourceOverride, Reason: "relative_path"`
+      and `ErrCCacheDestination` instead of resolving against CWD.
+  - `ad/secdesc`:
+    - Add `LookupWellKnownSID(name string) (SID, string, bool)` for
+      case-insensitive reverse lookup of well-known Windows SID names.
+
 ## 0.11.1 / SDK 0.21.1 - 2026-12-10
 
 Tags: `v0.11.1` (application) and `ad/v0.21.1` (SDK).

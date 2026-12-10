@@ -96,9 +96,8 @@ func absoluteFileCache(name string) (string, error) {
 // falls back to /tmp/krb5cc_<euid>. On darwin it resolves override, KRB5CCNAME,
 // or /tmp/krb5cc_<euid>. On windows it resolves an explicit override or
 // KRB5CCNAME FILE: path (without misclassifying drive letters such as C:\...).
-// Explicit relative override paths (for example "./cache" or "FILE:./cache")
-// are normalized via filepath.Abs across all platforms; KRB5CCNAME and
-// krb5.conf paths remain fail-closed and must already be absolute.
+// Relative paths in override, KRB5CCNAME, or krb5.conf fail closed with
+// ErrCCacheDestination (Reason: "relative_path").
 // Explicit invalid/unsupported sources fail closed without falling back.
 // Use the result as Options.CCache or with SaveTGT (Linux only).
 func ResolveFileCCache(override string) (string, error) {
@@ -123,32 +122,28 @@ const (
 	minCCacheSchemeLen              = 2
 )
 
-// normalizeOverrideCCache normalizes a relative explicit override path
-// ("./cache" or "FILE:./cache") to an absolute FILE: path via filepath.Abs
-// while preserving unsupported schemes (KCM:, DIR:, etc.) and empty/invalid
-// paths so callers still fail closed on them.
-func normalizeOverrideCCache(override string, windowsPaths bool) (string, string) {
-	if override == "" || strings.ContainsRune(override, 0) {
-		return override, ""
+// validateOverrideCCache rejects relative or malformed explicit override paths
+// (such as "relative" or "FILE:relative") with Reason "relative_path" /
+// "invalid_path" while preserving unsupported schemes (KCM:, DIR:, etc.) so
+// callers fail closed without resolving relative to CWD.
+func validateOverrideCCache(override string, windowsPaths bool) string {
+	if override == "" {
+		return ""
+	}
+	if strings.ContainsRune(override, 0) {
+		return ccacheReasonInvalidPath
 	}
 	path, reason := stripCCacheScheme(override, windowsPaths)
 	if reason != "" {
-		return "", reason
+		return reason
 	}
 	if path == "" {
-		return "", ccacheReasonInvalidPath
+		return ccacheReasonInvalidPath
 	}
-	if isAbsoluteCCachePath(path, windowsPaths) {
-		return override, ""
+	if !isAbsoluteCCachePath(path, windowsPaths) {
+		return ccacheReasonRelativePath
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", ccacheReasonInvalidPath
-	}
-	if windowsPaths {
-		abs = strings.ReplaceAll(abs, "/", `\`)
-	}
-	return "FILE:" + abs, ""
+	return ""
 }
 
 func isAbsoluteCCachePath(path string, windowsPaths bool) bool {
@@ -165,11 +160,10 @@ func resolvePortableFileCCache(override, envVal, goos string, euid int) (CCacheR
 	}
 	windowsPaths := goos == "windows"
 	if override != "" {
-		normalized, reason := normalizeOverrideCCache(override, windowsPaths)
-		if reason != "" {
+		if reason := validateOverrideCCache(override, windowsPaths); reason != "" {
 			return CCacheResolution{Source: CCacheSourceOverride, Reason: reason}, ErrCCacheDestination
 		}
-		return parsePortableCCacheValue(normalized, CCacheSourceOverride, windowsPaths)
+		return parsePortableCCacheValue(override, CCacheSourceOverride, windowsPaths)
 	}
 	if envVal != "" {
 		return parsePortableCCacheValue(envVal, CCacheSourceKRB5CCNAME, windowsPaths)
