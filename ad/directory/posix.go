@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -84,11 +85,24 @@ func listUsedPOSIXNumbers(ctx context.Context, q Querier, baseDN, attr string) (
 		if decErr != nil {
 			return nil, decErr
 		}
-		if ok {
+		if !ok {
+			continue
+		}
+		if existing, exists := used[num]; !exists || preferSAMAccountName(sam, existing) {
 			used[num] = sam
 		}
 	}
 	return used, nil
+}
+
+func preferSAMAccountName(candidate, existing string) bool {
+	if existing == "" {
+		return candidate != ""
+	}
+	if candidate == "" {
+		return false
+	}
+	return compareFold(candidate, existing) < 0
 }
 
 func decodePOSIXNumberEntry(entry *adldap.Entry, attr string) (int, string, bool, error) {
@@ -100,7 +114,7 @@ func decodePOSIXNumberEntry(entry *adldap.Entry, attr string) (int, string, bool
 		return 0, "", false, fmt.Errorf("read %s on %q: %w", attr, entry.DN, numErr)
 	}
 	num, convErr := strconv.Atoi(strings.TrimSpace(rawNum))
-	if convErr != nil || num < 0 {
+	if convErr != nil || num < 0 || num > math.MaxInt32 {
 		return 0, "", false, fmt.Errorf("parse %s %q on %q: %w", attr, rawNum, entry.DN, ErrMalformed)
 	}
 	sam, samErr := SingleValue(entry, schema.AttrSAMAccountName)
@@ -170,8 +184,8 @@ func SetGroupGIDNumber(
 	if gidNumber == nil {
 		change = deleteAttributeChange(schema.AttrGIDNumber)
 	} else {
-		if *gidNumber < 0 {
-			return fmt.Errorf("set group gidNumber: %w: gidNumber must be non-negative", ErrMalformed)
+		if *gidNumber < 0 || *gidNumber > math.MaxInt32 {
+			return fmt.Errorf("set group gidNumber: %w: gidNumber must be between 0 and %d", ErrMalformed, math.MaxInt32)
 		}
 		change = replaceTextChange(schema.AttrGIDNumber, strconv.Itoa(*gidNumber))
 	}
@@ -218,8 +232,8 @@ func appendPOSIXIntChange(changes []adldap.MutationChange, name string, val *int
 	if val == nil {
 		return changes, nil
 	}
-	if *val < 0 {
-		return nil, fmt.Errorf("set user posix attributes: %w: %s must be non-negative", ErrMalformed, name)
+	if *val < 0 || *val > math.MaxInt32 {
+		return nil, fmt.Errorf("set user posix attributes: %w: %s must be between 0 and %d", ErrMalformed, name, math.MaxInt32)
 	}
 	return append(changes, replaceTextChange(name, strconv.Itoa(*val))), nil
 }

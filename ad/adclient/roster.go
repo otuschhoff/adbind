@@ -95,13 +95,19 @@ func ParseReplicaRoster(entries []ReplicaEntry) ([]ReplicaEntry, error) {
 }
 
 // RosterFromDomainControllers converts a [directory.ListDomainControllers]
-// result into a validated canonical replica roster.
+// result into a validated canonical replica roster. Controllers with neither
+// IsRODC nor IsWritable set are rejected with [ErrInvalidEndpoint].
 func RosterFromDomainControllers(dcs []directory.DomainController) ([]ReplicaEntry, error) {
 	entries := make([]ReplicaEntry, 0, len(dcs))
 	for _, dc := range dcs {
-		role := ReplicaRoleWritable
-		if dc.IsRODC {
+		var role ReplicaRole
+		switch {
+		case dc.IsRODC:
 			role = ReplicaRoleRODC
+		case dc.IsWritable:
+			role = ReplicaRoleWritable
+		default:
+			return nil, fmt.Errorf("%w: controller %q has unknown writable/RODC role", ErrInvalidEndpoint, dc.DNSHostName)
 		}
 		entries = append(entries, ReplicaEntry{
 			FQDN: dc.DNSHostName,
@@ -111,8 +117,12 @@ func RosterFromDomainControllers(dcs []directory.DomainController) ([]ReplicaEnt
 	return ParseReplicaRoster(entries)
 }
 
+func normalizeHostname(raw string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+}
+
 func canonicalReplicaFQDN(raw string) (string, error) {
-	fqdn := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	fqdn := normalizeHostname(raw)
 	_, ipErr := netip.ParseAddr(fqdn)
 	if !dnsname.Valid(fqdn) || ipErr == nil {
 		return "", fmt.Errorf("%w: invalid replica FQDN %q", ErrInvalidEndpoint, raw)
@@ -180,7 +190,7 @@ func reconcileOneController(
 	res *RosterReconciliation,
 ) {
 	rc := ReconciledController{FQDN: entry.FQDN, Role: entry.Role}
-	if info, ok := discMap[entry.FQDN]; ok && len(info.addresses) > 0 {
+	if info, ok := discMap[entry.FQDN]; ok && info.port != 0 && len(info.addresses) > 0 {
 		rc.Port = info.port
 		rc.Addresses = slices.Clone(info.addresses)
 	} else {
@@ -223,7 +233,7 @@ func collectExtraHosts[V any](observed map[string]V, expected map[string]Replica
 func indexDiscoveredLDAPHosts(candidates []discovery.Endpoint) map[string]discoveredHostInfo {
 	out := make(map[string]discoveredHostInfo, len(candidates))
 	for _, cand := range candidates {
-		fqdn := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(cand.FQDN), "."))
+		fqdn := normalizeHostname(cand.FQDN)
 		if fqdn == "" {
 			continue
 		}
@@ -232,6 +242,9 @@ func indexDiscoveredLDAPHosts(candidates []discovery.Endpoint) map[string]discov
 			info.port = cand.Port
 		}
 		for _, addr := range cand.Addresses {
+			if len(info.addresses) >= discovery.MaxAddresses {
+				break
+			}
 			addr = addr.Unmap()
 			if addr.IsValid() && !slices.Contains(info.addresses, addr) {
 				info.addresses = append(info.addresses, addr)
@@ -245,7 +258,7 @@ func indexDiscoveredLDAPHosts(candidates []discovery.Endpoint) map[string]discov
 func indexDirectoryControllers(dcs []directory.DomainController) map[string]directory.DomainController {
 	out := make(map[string]directory.DomainController, len(dcs))
 	for _, dc := range dcs {
-		fqdn := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dc.DNSHostName), "."))
+		fqdn := normalizeHostname(dc.DNSHostName)
 		if fqdn == "" {
 			continue
 		}
@@ -297,6 +310,9 @@ func (client *Client) ConnectPinned(
 	var refreshErr error
 	if !opts.SkipRefresh {
 		_, refreshErr = client.Refresh(ctx)
+		if errors.Is(refreshErr, ErrClosed) || errors.Is(refreshErr, ErrAuthenticationInvalidated) {
+			return nil, directory.RootDSEMetadata{}, fmt.Errorf("connect pinned refresh: %w", refreshErr)
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, directory.RootDSEMetadata{}, fmt.Errorf("connect pinned refresh: %w", ctxErr)
 		}
@@ -364,29 +380,51 @@ func (client *Client) tryPinCandidate(
 // across concurrent [FanOut] calls (for example, single-active-mutation-per-DC).
 type EndpointLocker struct {
 	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	locks map[string]chan struct{}
 }
 
-// Lock acquires the per-endpoint mutex for ep and returns an unlock function.
-func (l *EndpointLocker) Lock(ep Endpoint) func() {
+func (l *EndpointLocker) slot(ep Endpoint) chan struct{} {
 	key := canonicalEndpointKey(ep)
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.locks == nil {
-		l.locks = make(map[string]*sync.Mutex)
+		l.locks = make(map[string]chan struct{})
 	}
-	m, ok := l.locks[key]
+	ch, ok := l.locks[key]
 	if !ok {
-		m = &sync.Mutex{}
-		l.locks[key] = m
+		ch = make(chan struct{}, 1)
+		l.locks[key] = ch
 	}
-	l.mu.Unlock()
-	m.Lock()
-	return m.Unlock
+	return ch
+}
+
+// Lock acquires the per-endpoint lock for ep and returns an unlock function.
+func (l *EndpointLocker) Lock(ep Endpoint) func() {
+	ch := l.slot(ep)
+	ch <- struct{}{}
+	return func() { <-ch }
+}
+
+// LockContext acquires the per-endpoint lock for ep, honoring ctx cancellation
+// while waiting.
+func (l *EndpointLocker) LockContext(ctx context.Context, ep Endpoint) (func(), error) {
+	if ctx == nil {
+		return nil, nilOperationContext()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
+	}
+	ch := l.slot(ep)
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err() //nolint:wrapcheck // Preserve caller context cancellation.
+	}
 }
 
 func canonicalEndpointKey(ep Endpoint) string {
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(ep.Hostname), "."))
-	return host + ":" + strconv.Itoa(int(ep.Port))
+	return normalizeHostname(ep.Hostname) + ":" + strconv.Itoa(int(ep.Port))
 }
 
 // FanOutOptions configures bounded per-DC execution in [FanOut].
@@ -492,12 +530,12 @@ func runFanOutItem[T any](
 		return zero, err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
 	if locker != nil {
-		unlock := locker.Lock(ep)
-		defer unlock()
-		if err := ctx.Err(); err != nil {
+		unlock, err := locker.LockContext(ctx, ep)
+		if err != nil {
 			var zero T
-			return zero, err //nolint:wrapcheck // Preserve caller context cancellation.
+			return zero, err
 		}
+		defer unlock()
 	}
 	itemCtx := ctx
 	var cancel context.CancelFunc

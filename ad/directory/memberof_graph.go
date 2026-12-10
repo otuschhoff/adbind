@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
@@ -117,6 +119,7 @@ func (s *walkState) run(ctx context.Context) error {
 			return fmt.Errorf("walk memberOf: %w", err)
 		}
 		cur := s.queue[0]
+		s.queue[0] = walkNode{}
 		s.queue = s.queue[1:]
 		if _, done := s.visited[cur.key]; done {
 			continue
@@ -133,15 +136,20 @@ func (s *walkState) run(ctx context.Context) error {
 }
 
 func (s *walkState) expandNode(ctx context.Context, cur walkNode) error {
-	parents, err := readNodeMemberOf(ctx, s.querier, s.searcher, cur.dn, s.ranged)
+	parents, err := readBaseRangedAttr(ctx, s.querier, s.searcher, cur.dn, schema.AttrMemberOf, s.ranged, true)
 	if err != nil {
 		return err
 	}
+	seenParents := make(map[string]struct{}, len(parents))
 	for _, parentDN := range parents {
 		parentKey, ok := filterWalkDN(parentDN, s.domainDN)
 		if !ok {
 			continue
 		}
+		if _, dup := seenParents[parentKey]; dup {
+			continue
+		}
+		seenParents[parentKey] = struct{}{}
 		if len(s.edges) >= s.maxLinks {
 			return fmt.Errorf("%w: exceeded MaxLinks (%d)", ErrWalkLimitExceeded, s.maxLinks)
 		}
@@ -220,41 +228,7 @@ func filterWalkDN(dn string, domainDN *adldap.DN) (string, bool) {
 	if domainDN != nil && !domainDN.EqualOrAncestorOf(parsed) {
 		return "", false
 	}
-	return strings.ToLower(dn), true
-}
-
-func readNodeMemberOf(
-	ctx context.Context,
-	q Querier,
-	searcher Searcher,
-	dn string,
-	rangedOpts RangedOptions,
-) ([]string, error) {
-	req := adldap.SearchRequest{
-		BaseDN:       dn,
-		Scope:        adldap.ScopeBaseObject,
-		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    uniqueSearchSizeLimit,
-		Filter:       "(objectClass=*)",
-		Attributes:   []string{schema.AttrObjectGUID, schema.AttrMemberOf},
-	}
-	entries, err := q.Query(ctx, req)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("walk memberOf query %q: %w", dn, ctxErr)
-		}
-		if adldap.IsResultCode(err, adldap.ResultNoSuchObject) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("walk memberOf query %q: %w", dn, err)
-	}
-	if len(entries) == 0 {
-		return nil, nil
-	}
-	if len(entries) != 1 {
-		return nil, fmt.Errorf("walk memberOf %q expected 1 entry, got %d: %w", dn, len(entries), ErrMalformed)
-	}
-	return ReadRangedValues(ctx, searcher, &entries[0], schema.AttrMemberOf, rangedOpts)
+	return strings.ToLower(adldap.FormatRDNs(parsed.RDNs())), true
 }
 
 func buildMemberOfGraph(
@@ -266,12 +240,22 @@ func buildMemberOfGraph(
 	for _, dn := range visited {
 		nodes = append(nodes, dn)
 	}
-	slices.SortFunc(nodes, func(a, b string) int {
-		return cmp.Compare(strings.ToLower(a), strings.ToLower(b))
-	})
+	slices.SortFunc(nodes, compareFold)
 
 	slices.SortFunc(edges, compareMemberOfEdges)
+	directCount := 0
+	for _, e := range edges {
+		if e.Direct {
+			directCount++
+		}
+	}
 	var direct, indirect []MemberOfEdge
+	if directCount > 0 {
+		direct = make([]MemberOfEdge, 0, directCount)
+	}
+	if len(edges) > directCount {
+		indirect = make([]MemberOfEdge, 0, len(edges)-directCount)
+	}
 	for _, e := range edges {
 		if e.Direct {
 			direct = append(direct, e)
@@ -290,10 +274,10 @@ func buildMemberOfGraph(
 }
 
 func compareMemberOfEdges(a, b MemberOfEdge) int {
-	if d := cmp.Compare(strings.ToLower(a.FromDN), strings.ToLower(b.FromDN)); d != 0 {
+	if d := compareFold(a.FromDN, b.FromDN); d != 0 {
 		return d
 	}
-	if d := cmp.Compare(strings.ToLower(a.ToDN), strings.ToLower(b.ToDN)); d != 0 {
+	if d := compareFold(a.ToDN, b.ToDN); d != 0 {
 		return d
 	}
 	if a.Direct == b.Direct {
@@ -303,6 +287,21 @@ func compareMemberOfEdges(a, b MemberOfEdge) int {
 		return -1
 	}
 	return 1
+}
+
+// compareFold performs a zero-allocation case-insensitive lexicographical
+// comparison of two UTF-8 strings.
+func compareFold(a, b string) int {
+	for len(a) > 0 && len(b) > 0 {
+		ra, sa := utf8.DecodeRuneInString(a)
+		rb, sb := utf8.DecodeRuneInString(b)
+		if d := cmp.Compare(unicode.ToLower(ra), unicode.ToLower(rb)); d != 0 {
+			return d
+		}
+		a = a[sa:]
+		b = b[sb:]
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 func detectGraphCycle(adj map[string][]string) bool {

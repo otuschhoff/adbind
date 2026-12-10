@@ -45,7 +45,7 @@ func ReadSecurityDescriptor(
 		Scope:        adldap.ScopeBaseObject,
 		DerefAliases: adldap.NeverDerefAliases,
 		SizeLimit:    uniqueSearchSizeLimit,
-		Filter:       "(objectClass=*)",
+		Filter:       filterAllObjects,
 		Attributes:   []string{attrNTSecurityDescriptor},
 		Controls:     []adldap.SearchControl{adldap.SDFlagsControl(sdFlags)},
 	})

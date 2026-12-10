@@ -3,6 +3,7 @@ package directory_test
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -39,6 +40,10 @@ func TestSearcherFromQuerierPreservesControlsAndSDFlags(t *testing.T) {
 
 	if directory.SearcherFromQuerier(nil) != nil {
 		t.Fatal("SearcherFromQuerier(nil) != nil")
+	}
+	var typedNil *stubQuerier
+	if directory.SearcherFromQuerier(typedNil) != nil {
+		t.Fatal("SearcherFromQuerier(typedNil) != nil")
 	}
 
 	owner, _ := secdesc.ParseSID("S-1-5-32-544")
@@ -118,6 +123,10 @@ func TestModifyGroupMembers(t *testing.T) {
 		if _, err := directory.ModifyGroupMembers(t.Context(), mut, groupDN, []string{aliceDN}, []string{strings.ToLower(aliceDN)}); !errors.Is(err, directory.ErrMalformed) {
 			t.Fatalf("overlap err = %v, want ErrMalformed", err)
 		}
+		// Semantically identical DN with different spacing must also be caught as overlap.
+		if _, err := directory.ModifyGroupMembers(t.Context(), mut, groupDN, []string{"CN=Alice, OU=Users, DC=example, DC=test"}, []string{aliceDN}); !errors.Is(err, directory.ErrMalformed) {
+			t.Fatalf("canonicalized DN overlap err = %v, want ErrMalformed", err)
+		}
 		if _, err := directory.ModifyGroupMembers(t.Context(), mut, "not-a-dn", []string{aliceDN}, nil); err == nil {
 			t.Fatal("invalid group DN succeeded")
 		}
@@ -181,7 +190,7 @@ func TestWalkMemberOfCyclesDomainFilterAndCaps(t *testing.T) {
 	guid := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 
 	graphData := map[string][]string{
-		strings.ToLower(user): {gA, gForeign},
+		strings.ToLower(user): {gA, "CN=GroupA, OU=Groups, DC=example, DC=test", gForeign},
 		strings.ToLower(gA):   {gB},
 		strings.ToLower(gB):   {gA}, // cycle gA <-> gB
 	}
@@ -290,14 +299,14 @@ func TestPOSIXHelpers(t *testing.T) {
 	uid, gid := 10003, 20001
 	shell := "/bin/bash"
 	home := "/home/carol"
-	if err := directory.SetUserPOSIXAttributes(t.Context(), mut, "CN=Carol,"+base, directory.POSIXUserAttributes{
+	if setErr := directory.SetUserPOSIXAttributes(t.Context(), mut, "CN=Carol,"+base, directory.POSIXUserAttributes{
 		UIDNumber:         &uid,
 		GIDNumber:         &gid,
 		LoginShell:        &shell,
 		UnixHomeDirectory: &home,
 		ClearGECOS:        true,
-	}); err != nil {
-		t.Fatalf("SetUserPOSIXAttributes: %v", err)
+	}); setErr != nil {
+		t.Fatalf("SetUserPOSIXAttributes: %v", setErr)
 	}
 	if len(mut.requests) != 1 || len(mut.requests[0].Changes) != 5 {
 		t.Fatalf("unexpected POSIX user mutation: %+v", mut.requests)
@@ -307,24 +316,57 @@ func TestPOSIXHelpers(t *testing.T) {
 	}
 
 	// Reject no-op and contradictory flags.
-	if err := directory.SetUserPOSIXAttributes(t.Context(), mut, "CN=Carol,"+base, directory.POSIXUserAttributes{}); !errors.Is(err, directory.ErrMalformed) {
-		t.Fatalf("no-op SetUserPOSIXAttributes err = %v, want ErrMalformed", err)
+	if noopErr := directory.SetUserPOSIXAttributes(t.Context(), mut, "CN=Carol,"+base, directory.POSIXUserAttributes{}); !errors.Is(noopErr, directory.ErrMalformed) {
+		t.Fatalf("no-op SetUserPOSIXAttributes err = %v, want ErrMalformed", noopErr)
 	}
-	if err := directory.SetUserPOSIXAttributes(t.Context(), mut, "CN=Carol,"+base, directory.POSIXUserAttributes{UIDNumber: &uid, ClearUIDNumber: true}); !errors.Is(err, directory.ErrMalformed) {
-		t.Fatalf("contradictory SetUserPOSIXAttributes err = %v, want ErrMalformed", err)
+	if conflictErr := directory.SetUserPOSIXAttributes(t.Context(), mut, "CN=Carol,"+base, directory.POSIXUserAttributes{UIDNumber: &uid, ClearUIDNumber: true}); !errors.Is(conflictErr, directory.ErrMalformed) {
+		t.Fatalf("contradictory SetUserPOSIXAttributes err = %v, want ErrMalformed", conflictErr)
 	}
 
-	// SetGroupGIDNumber: set then delete.
+	// SetGroupGIDNumber: set, reject > MaxInt32, then delete.
 	mut.requests = nil
-	if err := directory.SetGroupGIDNumber(t.Context(), mut, "CN=Devs,"+base, &gid); err != nil {
-		t.Fatalf("SetGroupGIDNumber set: %v", err)
+	if setErr := directory.SetGroupGIDNumber(t.Context(), mut, "CN=Devs,"+base, &gid); setErr != nil {
+		t.Fatalf("SetGroupGIDNumber set: %v", setErr)
 	}
-	if err := directory.SetGroupGIDNumber(t.Context(), mut, "CN=Devs,"+base, nil); err != nil {
-		t.Fatalf("SetGroupGIDNumber delete: %v", err)
+	tooBig := math.MaxInt32 + 1
+	if bigErr := directory.SetGroupGIDNumber(t.Context(), mut, "CN=Devs,"+base, &tooBig); !errors.Is(bigErr, directory.ErrMalformed) {
+		t.Fatalf("SetGroupGIDNumber(>MaxInt32) err = %v, want ErrMalformed", bigErr)
+	}
+	if bigErr := directory.SetUserPOSIXAttributes(t.Context(), mut, "CN=Carol,"+base, directory.POSIXUserAttributes{UIDNumber: &tooBig}); !errors.Is(bigErr, directory.ErrMalformed) {
+		t.Fatalf("SetUserPOSIXAttributes(>MaxInt32) err = %v, want ErrMalformed", bigErr)
+	}
+	if delErr := directory.SetGroupGIDNumber(t.Context(), mut, "CN=Devs,"+base, nil); delErr != nil {
+		t.Fatalf("SetGroupGIDNumber delete: %v", delErr)
 	}
 	if len(mut.requests) != 2 ||
 		mut.requests[0].Changes[0].Operation != adldap.MutationReplaceValues ||
 		mut.requests[1].Changes[0].Operation != adldap.MutationDeleteValues {
 		t.Fatalf("unexpected SetGroupGIDNumber mutations: %+v", mut.requests)
+	}
+
+	// Deterministic collision resolution in ListUsedUIDNumbers regardless of entry order.
+	collisionQ := &stubQuerier{
+		fn: func(_ context.Context, _ adldap.SearchRequest) ([]adldap.Entry, error) {
+			return []adldap.Entry{
+				{
+					DN: "CN=Zed," + base,
+					Attributes: []adldap.Attribute{
+						{Name: schema.AttrUIDNumber, Values: [][]byte{[]byte("10001")}},
+						{Name: schema.AttrSAMAccountName, Values: [][]byte{[]byte("zed")}},
+					},
+				},
+				{
+					DN: "CN=Alice," + base,
+					Attributes: []adldap.Attribute{
+						{Name: schema.AttrUIDNumber, Values: [][]byte{[]byte("10001")}},
+						{Name: schema.AttrSAMAccountName, Values: [][]byte{[]byte("alice")}},
+					},
+				},
+			}, nil
+		},
+	}
+	collided, err := directory.ListUsedUIDNumbers(t.Context(), collisionQ, base)
+	if err != nil || collided[10001] != "alice" {
+		t.Fatalf("deterministic collision resolution = (%v, %v), want 10001->alice", collided, err)
 	}
 }
