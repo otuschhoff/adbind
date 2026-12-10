@@ -3,11 +3,14 @@ package domain
 import (
 	"context"
 	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	sdkdiscovery "github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -75,7 +78,7 @@ func (d *Domain) RefreshDomainDCs() {
 			results <- struct {
 				domain string
 				dcs    []CachedDC
-			}{domain: targetDomain, dcs: lookupDomainDCs(targetDomain)}
+			}{domain: targetDomain, dcs: lookupDomainDCs(targetDomain, d.cfg.Observe)}
 		}(domain)
 	}
 
@@ -277,43 +280,58 @@ func dcSetChanged(oldDCs, newDCs []CachedDC) bool {
 	return false
 }
 
-func lookupDomainDCs(domain string) []CachedDC {
+type systemDiscoveryResolver struct {
+	resolver *net.Resolver
+}
+
+func (r systemDiscoveryResolver) LookupSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
+	return r.resolver.LookupSRV(ctx, "", "", name) //nolint:wrapcheck // SDK discovery classifies raw resolver errors.
+}
+
+func (r systemDiscoveryResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+	return r.resolver.LookupHost(ctx, host) //nolint:wrapcheck // SDK discovery classifies raw resolver errors.
+}
+
+func lookupDomainDCs(domain string, hooks observe.Hooks) []CachedDC {
 	if domain == "" {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	const dcLookupTimeout = 5 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), dcLookupTimeout)
 	defer cancel()
 
-	service := "_ldap._tcp.dc._msdcs." + domain
-	resolver := &net.Resolver{}
-	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
-	if err != nil || len(addrs) == 0 {
+	locator, err := sdkdiscovery.New(sdkdiscovery.Options{
+		Domain:   domain,
+		Resolver: systemDiscoveryResolver{resolver: &net.Resolver{}},
+		Hooks:    hooks,
+	})
+	if err != nil {
+		return nil
+	}
+	defer func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), time.Second)
+		_ = locator.Close(closeCtx)
+		closeCancel()
+	}()
+
+	discovered, err := locator.Locate(ctx, sdkdiscovery.Request{Role: sdkdiscovery.RoleLDAP})
+	if err != nil || len(discovered.Candidates) == 0 {
 		return nil
 	}
 
-	dcMap := make(map[string]CachedDC, len(addrs))
-	for _, srv := range addrs {
-		name := strings.TrimSuffix(srv.Target, ".")
-		if name == "" {
+	result := make([]CachedDC, 0, len(discovered.Candidates))
+	for _, candidate := range discovered.Candidates {
+		if candidate.FQDN == "" || len(candidate.Addresses) == 0 {
 			continue
 		}
-
-		ipAddrs, err := resolver.LookupIPAddr(ctx, name)
-		if err != nil || len(ipAddrs) == 0 {
-			continue
-		}
-
-		dcMap[strings.ToLower(name)] = CachedDC{Name: name, IP: preferredDCAddress(ipAddrs).String()}
+		result = append(result, CachedDC{
+			Name: candidate.FQDN,
+			IP:   preferredEndpointAddress(candidate.Addresses).String(),
+		})
 	}
-
-	if len(dcMap) == 0 {
+	if len(result) == 0 {
 		return nil
-	}
-
-	result := make([]CachedDC, 0, len(dcMap))
-	for _, dc := range dcMap {
-		result = append(result, dc)
 	}
 	sort.Slice(result, func(i, j int) bool {
 		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
@@ -321,11 +339,11 @@ func lookupDomainDCs(domain string) []CachedDC {
 	return result
 }
 
-func preferredDCAddress(addrs []net.IPAddr) net.IP {
+func preferredEndpointAddress(addrs []netip.Addr) netip.Addr {
 	for _, addr := range addrs {
-		if addr.IP.To4() != nil {
-			return addr.IP
+		if addr.Is4() {
+			return addr
 		}
 	}
-	return addrs[0].IP
+	return addrs[0]
 }

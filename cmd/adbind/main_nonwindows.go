@@ -553,6 +553,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 	kerberos := krb5.NewOwnerWithPersistence(logger, writer.State.Persistence(), nil, krb5.RoutingTopology{Routing: routing})
 	defer shutdownLegacyKerberos(kerberos)
 	ldapConfig, bootstrapOptions := opts.legacyDomainConfigs(cfg, routing, metrics, writer, kerberos, records, effectiveDNSFallback)
+	bootstrapOptions.Observe = sdkObserveHooks(logger)
 	var hostOwner *hostconfig.Manager
 	if cfg.HostIntegration.Enabled() {
 		hostOwner, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)

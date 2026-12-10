@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -27,6 +28,7 @@ type BootstrapOptions struct {
 	Metrics     *stats.Collector
 	CacheWriter ldapcache.Writer
 	Resolver    *dns.CachingResolver
+	Observe     observe.Hooks
 
 	// MachineService is borrowed from the composition root across all domains
 	// and protected LDAP variants within the same application generation.
@@ -60,8 +62,12 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 	if pollInterval <= 0 {
 		pollInterval = 1 * time.Minute
 	}
+	observeHooks := opts.Observe
+	if observeHooks.Logger == nil && opts.Logger != nil {
+		observeHooks.Logger = opts.Logger.Slog()
+	}
 	domainCfg := Config{
-		Routing: opts.Routing, Metrics: opts.Metrics, Resolver: opts.Resolver,
+		Routing: opts.Routing, Metrics: opts.Metrics, Resolver: opts.Resolver, Observe: observeHooks,
 		CacheWriter: opts.CacheWriter, MachineService: opts.MachineService, KerberosOwner: opts.KerberosOwner,
 		CredentialBackend: cfg.CredentialBackend(), ServiceLimits: cfg.ServiceLimits,
 		WatchedDNLimit: cfg.CacheLimits.WatchedDNLimit, DNSDomain: cfg.Domain.DNSDomain,
