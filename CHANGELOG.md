@@ -6,6 +6,28 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.11.1 / SDK 0.21.1 - 2026-12-10
+
+Tags: `v0.11.1` (application) and `ad/v0.21.1` (SDK).
+
+CLI development defaults advance to `v0.11.1+dev`; release builds inject `v0.11.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.21.1`.
+
+- Harden and refine `ad/kerberos/prompt`:
+  - Flush TTY input queues on echo disable/restore (`TCSETSF` on Linux,
+    `TIOCSETAF` on macOS) and disable echo before writing the password prompt
+    label to eliminate early-keystroke echo races.
+  - Add foreground process-group check (`TIOCGPGRP == Getpgrp()`) on macOS
+    matching Linux, and handle `POLLIN|POLLHUP` without dropping buffered data.
+  - Eliminate early-cancellation race on Windows `ReadConsole` by retrying
+    `CancelIoEx` until the blocked read returns, return unwrapped `io.EOF` from
+    `windowsTerminal.Read`, and size `decodeUTF16Bytes` to exact UTF-8 length.
+  - Reject control/escape characters in `Notice`, `ExpectedPrincipal`, `Domain`,
+    and `Realm` before writing to the terminal; make `Close()` idempotent;
+    handle partial reads and `\r\n` in Unix canonical username reads; use
+    accurate platform prompt hints (`Esc` only on Unix); and remove per-byte
+    `PollFd` slice allocation and duplicated validation/read loops.
+
 ## 0.11.0 / SDK 0.21.0 - 2026-12-10
 
 Tags: `v0.11.0` (application) and `ad/v0.21.0` (SDK).

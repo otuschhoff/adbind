@@ -8,10 +8,19 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/sys/windows"
+)
+
+const (
+	consoleInputPath           = "CONIN$"
+	consoleOutputPath          = "CONOUT$"
+	consoleCRLF                = "\r\n"
+	switchUsernameHint         = "Enter empty to change username"
+	consoleCancelRetryInterval = 20 * time.Millisecond
 )
 
 type windowsTerminal struct {
@@ -25,19 +34,17 @@ var (
 )
 
 func openPlatformTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific controlling terminal behind Terminal interface.
-	in, err := os.OpenFile("CONIN$", os.O_RDWR, 0)
+	in, err := os.OpenFile(consoleInputPath, os.O_RDWR, 0)
 	if err != nil {
 		return nil, ErrNoTerminal
 	}
 	var mode uint32
 	if modeErr := windows.GetConsoleMode(windows.Handle(in.Fd()), &mode); modeErr != nil {
-		_ = in.Close()
-		return nil, ErrNoTerminal
+		return nil, errors.Join(ErrNoTerminal, in.Close())
 	}
-	out, err := os.OpenFile("CONOUT$", os.O_WRONLY, 0)
+	out, err := os.OpenFile(consoleOutputPath, os.O_WRONLY, 0)
 	if err != nil {
-		_ = in.Close()
-		return nil, ErrNoTerminal
+		return nil, errors.Join(ErrNoTerminal, in.Close())
 	}
 	return &windowsTerminal{in: in, out: out}, nil
 }
@@ -45,6 +52,9 @@ func openPlatformTerminal() (Terminal, error) { //nolint:ireturn // Platform-spe
 func (t *windowsTerminal) Read(p []byte) (int, error) {
 	n, err := t.in.Read(p)
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return n, io.EOF
+		}
 		return n, fmt.Errorf("read controlling terminal: %w", err)
 	}
 	return n, nil
@@ -61,10 +71,14 @@ func (t *windowsTerminal) Write(p []byte) (int, error) {
 func (t *windowsTerminal) Close() error {
 	var inErr, outErr error
 	if t.in != nil {
-		inErr = t.in.Close()
+		in := t.in
+		t.in = nil
+		inErr = in.Close()
 	}
 	if t.out != nil {
-		outErr = t.out.Close()
+		out := t.out
+		t.out = nil
+		outErr = out.Close()
 	}
 	return errors.Join(inErr, outErr)
 }
@@ -88,6 +102,10 @@ func (t *windowsTerminal) readLineContext(ctx context.Context) ([]byte, error) {
 }
 
 func (t *windowsTerminal) ReadPassword(ctx context.Context) ([]byte, error) {
+	return t.readPasswordWithLabel(ctx, "", nil)
+}
+
+func (t *windowsTerminal) readPasswordWithLabel(ctx context.Context, label string, onPrompt func()) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
@@ -101,15 +119,27 @@ func (t *windowsTerminal) ReadPassword(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("disable console echo: %w", err)
 	}
 
-	secret, readErr := readConsoleLine(ctx, inHandle)
+	var secret []byte
+	var readErr error
+	if label != "" {
+		if err := t.writeContext(ctx, []byte(label)); err != nil {
+			readErr = fmt.Errorf("write password prompt: %w", err)
+		}
+	}
+	if readErr == nil {
+		if onPrompt != nil {
+			onPrompt()
+		}
+		secret, readErr = readConsoleLine(ctx, inHandle)
+	}
 
 	var restoreErr error
 	if err := windows.SetConsoleMode(inHandle, origMode); err != nil {
 		restoreErr = fmt.Errorf("restore console mode: %w", err)
 	}
-	if n, err := t.out.Write([]byte("\r\n")); err != nil {
+	if n, err := t.out.Write([]byte(consoleCRLF)); err != nil {
 		restoreErr = errors.Join(restoreErr, fmt.Errorf("write controlling terminal: %w", err))
-	} else if n != 2 {
+	} else if n != len(consoleCRLF) {
 		restoreErr = errors.Join(restoreErr, io.ErrShortWrite)
 	}
 
@@ -121,28 +151,42 @@ func (t *windowsTerminal) ReadPassword(ctx context.Context) ([]byte, error) {
 	return secret, nil
 }
 
+type consoleReadResult struct {
+	data []byte
+	err  error
+}
+
 func readConsoleLine(ctx context.Context, handle windows.Handle) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
-	type readResult struct {
-		data []byte
-		err  error
-	}
-	ch := make(chan readResult, 1)
+	ch := make(chan consoleReadResult, 1)
 	go func() {
 		data, err := readConsoleUTF8Line(handle)
-		ch <- readResult{data: data, err: err}
+		ch <- consoleReadResult{data: data, err: err}
 	}()
 
 	select {
 	case res := <-ch:
 		return res.data, res.err
 	case <-ctx.Done():
-		_ = windows.CancelIoEx(handle, nil)
-		res := <-ch
-		clear(res.data)
+		cancelConsoleRead(handle, ch)
 		return nil, ctx.Err() //nolint:wrapcheck // Preserve caller context cancellation.
+	}
+}
+
+func cancelConsoleRead(handle windows.Handle, ch <-chan consoleReadResult) {
+	ticker := time.NewTicker(consoleCancelRetryInterval)
+	defer ticker.Stop()
+	_ = windows.CancelIoEx(handle, nil)
+	for {
+		select {
+		case res := <-ch:
+			clear(res.data)
+			return
+		case <-ticker.C:
+			_ = windows.CancelIoEx(handle, nil)
+		}
 	}
 }
 
@@ -152,7 +196,7 @@ func readConsoleUTF8Line(handle windows.Handle) ([]byte, error) {
 	total := 0
 	for {
 		if total >= len(raw) {
-			return nil, errors.New("input exceeds the terminal line limit")
+			return nil, errLineLimitExceeded
 		}
 		var n uint32
 		if err := windows.ReadConsole(handle, &raw[total], uint32(len(raw)-total), &n, nil); err != nil {
@@ -177,7 +221,11 @@ func decodeUTF16Bytes(units []uint16) []byte {
 	}
 	runes := utf16.Decode(units)
 	defer clear(runes)
-	out := make([]byte, 0, len(runes)*utf8.UTFMax)
+	size := 0
+	for _, r := range runes {
+		size += utf8.RuneLen(r)
+	}
+	out := make([]byte, 0, size)
 	var encoded [utf8.UTFMax]byte
 	defer clear(encoded[:])
 	for _, r := range runes {

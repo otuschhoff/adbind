@@ -29,6 +29,8 @@ var (
 	// ErrInvalidUsername indicates that the user entered an invalid username
 	// or a principal whose realm does not match the target realm.
 	ErrInvalidUsername = errors.New("invalid username")
+
+	errLineLimitExceeded = errors.New("input exceeds the terminal line limit")
 )
 
 // Terminal represents an interactive terminal used for writing prompts/notices
@@ -45,10 +47,12 @@ type Terminal interface {
 }
 
 // contextTerminal is an optional internal interface implemented by platform
-// terminals to honor ctx cancellation on prompt writes and username line reads.
+// terminals to honor ctx cancellation on prompt writes and username line reads
+// and to disable terminal echo before writing password labels.
 type contextTerminal interface {
 	writeContext(ctx context.Context, p []byte) error
 	readLineContext(ctx context.Context) ([]byte, error)
+	readPasswordWithLabel(ctx context.Context, label string, onPrompt func()) ([]byte, error)
 }
 
 // PasswordRequest configures one interactive Kerberos password prompt.
@@ -93,21 +97,22 @@ type PasswordRequest struct {
 // username (non-empty valid UTF-8, no whitespace, control, or Unicode format
 // characters, and none of '@', '/', or '\').
 func ValidUsername(username string) bool {
-	return username != "" &&
-		utf8.ValidString(username) &&
-		!strings.ContainsAny(username, `@\/`) &&
-		!strings.ContainsFunc(username, func(r rune) bool {
+	return validKerberosToken(username)
+}
+
+func validKerberosToken(s string) bool {
+	return s != "" &&
+		utf8.ValidString(s) &&
+		!strings.ContainsAny(s, `@\/`) &&
+		!strings.ContainsFunc(s, func(r rune) bool {
 			return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.In(r, unicode.Cf)
 		})
 }
 
-func validRealm(realm string) bool {
-	return realm != "" &&
-		utf8.ValidString(realm) &&
-		!strings.ContainsAny(realm, `@\/`) &&
-		!strings.ContainsFunc(realm, func(r rune) bool {
-			return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.In(r, unicode.Cf)
-		})
+func hasUnsafeTerminalRune(s string) bool {
+	return !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf)
+	})
 }
 
 // OpenTerminal opens the current platform's controlling terminal (/dev/tty on
@@ -121,6 +126,7 @@ func OpenTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific co
 // the controlling terminal. Callers should zero the returned password slice
 // with clear(password) when done.
 func Password(ctx context.Context, req PasswordRequest) (string, []byte, error) {
+	// Keep explicit nil check at each public entrypoint for nilaway flow analysis.
 	if ctx == nil {
 		return "", nil, errors.New("prompt requires a non-nil context")
 	}
@@ -143,6 +149,7 @@ func Password(ctx context.Context, req PasswordRequest) (string, []byte, error) 
 // bytes using the provided Terminal. Callers own closing term and zeroing the
 // returned password slice with clear(password) when done.
 func PasswordWithTerminal(ctx context.Context, term Terminal, req PasswordRequest) (string, []byte, error) {
+	// Keep explicit nil check at each public entrypoint for nilaway flow analysis.
 	if ctx == nil {
 		return "", nil, errors.New("prompt requires a non-nil context")
 	}
@@ -163,8 +170,21 @@ func validateRequest(ctx context.Context, req PasswordRequest) error {
 	if err := ctx.Err(); err != nil {
 		return err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
-	if strings.TrimSpace(req.ExpectedPrincipal) == "" && resolveTargetRealm(req) == "" {
+	if banner := strings.TrimSpace(req.Notice); banner != "" && hasUnsafeTerminalRune(banner) {
+		return errors.New("prompt Notice contains invalid control characters")
+	}
+	if expected := strings.TrimSpace(req.ExpectedPrincipal); expected != "" {
+		if hasUnsafeTerminalRune(expected) {
+			return errors.New("prompt ExpectedPrincipal contains invalid control characters")
+		}
+		return nil
+	}
+	realm := resolveTargetRealm(req)
+	if realm == "" {
 		return errors.New("prompt requires Domain, Realm, or ExpectedPrincipal")
+	}
+	if !validKerberosToken(realm) {
+		return errors.New("prompt Domain or Realm contains invalid characters")
 	}
 	return nil
 }
@@ -225,7 +245,7 @@ func parseEnteredPrincipal(raw, targetRealm string) (string, string, error) {
 		return trimmed, trimmed + "@" + targetRealm, nil
 	}
 	userPart, realmPart, ok := strings.Cut(trimmed, "@")
-	if !ok || strings.Contains(realmPart, "@") || !ValidUsername(userPart) || !validRealm(realmPart) {
+	if !ok || strings.Contains(realmPart, "@") || !ValidUsername(userPart) || !validKerberosToken(realmPart) {
 		return "", "", fmt.Errorf("%w: enter a valid username or principal", ErrInvalidUsername)
 	}
 	if !strings.EqualFold(realmPart, targetRealm) {
@@ -264,7 +284,7 @@ func promptWithTerminal(ctx context.Context, term Terminal, req PasswordRequest,
 	targetRealm := resolveTargetRealm(req)
 	display := displayRealm(req, targetRealm)
 	if ValidUsername(username) {
-		label := "Kerberos password for " + username + "@" + display + " (Enter empty or Esc to change username): "
+		label := "Kerberos password for " + username + "@" + display + " (" + switchUsernameHint + "): "
 		password, err := readLabeledPassword(ctx, term, req, label)
 		if err != nil {
 			clear(password)
@@ -301,6 +321,14 @@ func passwordForPrincipalWithTerminal(ctx context.Context, term Terminal, req Pa
 }
 
 func readLabeledPassword(ctx context.Context, term Terminal, req PasswordRequest, label string) ([]byte, error) {
+	if ct, ok := term.(contextTerminal); ok {
+		password, err := ct.readPasswordWithLabel(ctx, label, req.OnPasswordPrompt)
+		if err != nil {
+			clear(password)
+			return nil, err
+		}
+		return password, nil
+	}
 	if err := writeTerminalAll(ctx, term, []byte(label)); err != nil {
 		return nil, fmt.Errorf("write password prompt: %w", err)
 	}
@@ -358,7 +386,7 @@ func readLineGeneric(ctx context.Context, r io.Reader) ([]byte, error) {
 				return copyTrimmedLine(line[:length]), nil
 			}
 			if length == len(line) {
-				return nil, errors.New("input exceeds the terminal line limit")
+				return nil, errLineLimitExceeded
 			}
 			line[length] = single[0]
 			length++

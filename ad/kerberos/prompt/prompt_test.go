@@ -134,6 +134,26 @@ func TestPasswordInputValidation(t *testing.T) {
 	if _, _, err := prompt.PasswordWithTerminal(t.Context(), nil, prompt.PasswordRequest{Realm: "EXAMPLE.TEST"}); err == nil {
 		t.Fatal("PasswordWithTerminal(nil terminal) succeeded")
 	}
+
+	// Reject control / escape characters in Notice, ExpectedPrincipal, Domain, and Realm.
+	for _, tc := range []struct {
+		name string
+		req  prompt.PasswordRequest
+	}{
+		{name: "Notice with ESC", req: prompt.PasswordRequest{Realm: "EXAMPLE.TEST", Notice: "hello\x1b[31m"}},
+		{name: "Notice with newline", req: prompt.PasswordRequest{Realm: "EXAMPLE.TEST", Notice: "line1\nline2"}},
+		{name: "ExpectedPrincipal with ESC", req: prompt.PasswordRequest{ExpectedPrincipal: "alice\x1b@EXAMPLE.TEST"}},
+		{name: "Realm with ESC", req: prompt.PasswordRequest{Realm: "EXAMPLE\x1b.TEST"}},
+		{name: "Domain with space", req: prompt.PasswordRequest{Domain: "example test"}},
+	} {
+		term := &fakeTerminal{passwords: [][]byte{[]byte("secret")}}
+		if _, _, err := prompt.PasswordWithTerminal(t.Context(), term, tc.req); err == nil {
+			t.Errorf("PasswordWithTerminal(%s) succeeded, want error", tc.name)
+		}
+		if term.writeCalls != 0 || term.passwordCalls != 0 {
+			t.Errorf("PasswordWithTerminal(%s) touched terminal on invalid request", tc.name)
+		}
+	}
 }
 
 func TestPasswordWithTerminalRealmAndPrincipalSelection(t *testing.T) {
@@ -163,7 +183,7 @@ func TestPasswordWithTerminalRealmAndPrincipalSelection(t *testing.T) {
 		if strings.Contains(out, "will not save") {
 			t.Fatalf("unexpected non-persistence notice when SuppressPersistNotice=true: %q", out)
 		}
-		if !strings.Contains(out, "Kerberos password for alice@EXAMPLE.TEST (Enter empty or Esc to change username): ") {
+		if !strings.Contains(out, "Kerberos password for alice@EXAMPLE.TEST (") || !strings.Contains(out, "to change username): ") {
 			t.Fatalf("unexpected prompt label in %q", out)
 		}
 	})
