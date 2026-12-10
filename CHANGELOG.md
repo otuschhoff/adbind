@@ -6,6 +6,22 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.13.1 / SDK 0.23.1 - 2026-12-10
+
+Tags: `v0.13.1` (application) and `ad/v0.23.1` (SDK).
+
+CLI development defaults advance to `v0.13.1+dev`; release builds inject `v0.13.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.23.1`.
+
+- Harden and refine `ad/hostinfo`:
+  - Validate DNS syntax inside `HostDomain` via shared `normalizeDNSName` so
+    malformed names (e.g. double dots or whitespace) return `""`.
+  - Bound total `/etc/resolv.conf` reads to 256 KiB (failing closed and joining
+    any `Close()` error), reduce initial scanner buffer from 64 KiB to 4 KiB,
+    and avoid per-line `strings.Fields` allocations on non-matching directives.
+  - Bound `GetComputerNameExW` buffer resize retries on Windows and require
+    strictly growing buffer sizes on `ERROR_MORE_DATA`.
+
 ## 0.13.0 / SDK 0.23.0 - 2026-12-10
 
 Tags: `v0.13.0` (application) and `ad/v0.23.0` (SDK).

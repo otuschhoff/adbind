@@ -12,6 +12,7 @@ import (
 const (
 	initialComputerNameBufLen = 256
 	maxComputerNameBufLen     = 4096
+	maxComputerNameAttempts   = 4
 )
 
 func platformHostname() (string, error) {
@@ -24,7 +25,7 @@ func platformDomain() (string, error) {
 
 func getComputerNameEx(format uint32) (string, error) {
 	size := uint32(initialComputerNameBufLen)
-	for {
+	for range maxComputerNameAttempts {
 		buf := make([]uint16, size)
 		n := size
 		err := windows.GetComputerNameEx(format, &buf[0], &n)
@@ -34,9 +35,10 @@ func getComputerNameEx(format uint32) (string, error) {
 		if !errors.Is(err, windows.ERROR_MORE_DATA) {
 			return "", fmt.Errorf("GetComputerNameExW(%d): %w", format, err)
 		}
-		if n == 0 || n > maxComputerNameBufLen {
-			return "", fmt.Errorf("GetComputerNameExW(%d): required buffer %d exceeds limit", format, n)
+		if n <= size || n > maxComputerNameBufLen {
+			return "", fmt.Errorf("GetComputerNameExW(%d): required buffer %d out of bounds", format, n)
 		}
 		size = n
 	}
+	return "", fmt.Errorf("GetComputerNameExW(%d): exceeded %d buffer resize attempts", format, maxComputerNameAttempts)
 }

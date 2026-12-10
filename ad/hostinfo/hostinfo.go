@@ -25,21 +25,29 @@ type HostInfo struct {
 	Domain string
 }
 
+const (
+	ignoredSuffixLocaldomain = "localdomain"
+	ignoredSuffixLocalhost   = "localhost"
+)
+
 // HostDomain returns the lowercase DNS domain suffix after the first dot in
 // host (with surrounding whitespace and any trailing dot trimmed). It returns
-// "" when host has no dot, starts with a dot, or its suffix is "localdomain"
-// or "localhost" (case-insensitive).
+// "" when host is not a valid DNS name, has no dot, or its suffix is
+// "localdomain" or "localhost" (case-insensitive).
 func HostDomain(host string) string {
-	trimmed := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	short, suffix, ok := strings.Cut(trimmed, ".")
-	if !ok || short == "" || suffix == "" || isIgnoredHostSuffix(suffix) {
+	normalized, ok := normalizeDNSName(host)
+	if !ok {
+		return ""
+	}
+	short, suffix, hasDot := strings.Cut(normalized, ".")
+	if !hasDot || short == "" || suffix == "" || isIgnoredHostSuffix(suffix) {
 		return ""
 	}
 	return suffix
 }
 
 func isIgnoredHostSuffix(suffix string) bool {
-	return strings.EqualFold(suffix, "localdomain") || strings.EqualFold(suffix, "localhost")
+	return strings.EqualFold(suffix, ignoredSuffixLocaldomain) || strings.EqualFold(suffix, ignoredSuffixLocalhost)
 }
 
 // PlatformHostname returns the current host's raw hostname from the OS
