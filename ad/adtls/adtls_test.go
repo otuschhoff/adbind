@@ -1,9 +1,6 @@
 package adtls_test
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
@@ -13,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
-	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,124 +19,15 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/adtls"
+	"github.com/otuschhoff/adbind/ad/internal/testpki"
 )
 
-type testPKI struct {
-	caCert *x509.Certificate
-	caKey  *ecdsa.PrivateKey
-	caDER  []byte
-	caPEM  []byte
-}
-
-func newTestPKI(t *testing.T, cn string) *testPKI {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate CA key: %v", err)
-	}
-	now := time.Now().UTC()
-	tmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: cn},
-		NotBefore:             now.Add(-72 * time.Hour),
-		NotAfter:              now.Add(72 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatalf("create CA cert: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse CA cert: %v", err)
-	}
-	return &testPKI{
-		caCert: cert,
-		caKey:  key,
-		caDER:  der,
-		caPEM:  pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-	}
-}
-
-func (p *testPKI) issueLeaf(t *testing.T, mutate func(*x509.Certificate)) (*tls.Certificate, []byte, []byte) {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate leaf key: %v", err)
-	}
-	now := time.Now().UTC()
-	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano()),
-		Subject:      pkix.Name{CommonName: "dc01.example.test"},
-		DNSNames:     []string{"dc01.example.test"},
-		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(2 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-	}
-	if mutate != nil {
-		mutate(tmpl)
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, p.caCert, &key.PublicKey, p.caKey)
-	if err != nil {
-		t.Fatalf("create leaf cert: %v", err)
-	}
-	leaf, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse leaf cert: %v", err)
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatalf("marshal leaf key: %v", err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	return &tls.Certificate{
-		Certificate: [][]byte{der},
-		PrivateKey:  key,
-		Leaf:        leaf,
-	}, certPEM, keyPEM
-}
-
-func encodeUPNSAN(t *testing.T, upn string) pkix.Extension {
-	t.Helper()
-	upnBytes, err := asn1.MarshalWithParams(upn, "utf8")
-	if err != nil {
-		t.Fatalf("marshal UPN: %v", err)
-	}
-	type otherName struct {
-		OID   asn1.ObjectIdentifier
-		Value asn1.RawValue `asn1:"explicit,tag:0"`
-	}
-	onBytes, err := asn1.Marshal(otherName{
-		OID:   asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 3},
-		Value: asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: upnBytes},
-	})
-	if err != nil {
-		t.Fatalf("marshal otherName: %v", err)
-	}
-	// Replace outer SEQUENCE tag with implicit [0] constructed GeneralName.
-	var seq asn1.RawValue
-	if _, unmarshalErr := asn1.Unmarshal(onBytes, &seq); unmarshalErr != nil {
-		t.Fatalf("unmarshal otherName: %v", unmarshalErr)
-	}
-	sanBytes, err := asn1.Marshal([]asn1.RawValue{{
-		Class:      asn1.ClassContextSpecific,
-		Tag:        0,
-		IsCompound: true,
-		Bytes:      seq.Bytes,
-	}})
-	if err != nil {
-		t.Fatalf("marshal SAN: %v", err)
-	}
-	return pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: sanBytes}
-}
-
 func TestLoadAndCloneClientCertificate(t *testing.T) {
-	pki := newTestPKI(t, "Test CA")
-	orig, certPEM, keyPEM := pki.issueLeaf(t, nil)
+	pki := testpki.NewCA(t, "Test CA")
+	orig, certPEM, keyPEM := pki.IssueLeaf(t, "dc01.example.test", func(c *x509.Certificate) {
+		c.DNSNames = []string{"dc01.example.test"}
+		c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+	})
 
 	dir := t.TempDir()
 	certFile := filepath.Join(dir, "client.pem")
@@ -170,22 +57,22 @@ func TestLoadAndCloneClientCertificate(t *testing.T) {
 		t.Fatal("CloneClientCertificate did not deep-copy DER bytes")
 	}
 
-	// Typed-nil signer must be rejected.
+	// Typed-nil signer must be rejected with ErrClientCertificateInvalid.
 	var nilRSA *rsa.PrivateKey
 	if _, err := adtls.CloneClientCertificate(&tls.Certificate{
 		Certificate: cloned.Certificate,
 		PrivateKey:  nilRSA,
-	}); err == nil {
-		t.Fatal("expected typed-nil signer to be rejected")
+	}); !errors.Is(err, adtls.ErrClientCertificateInvalid) {
+		t.Fatalf("expected ErrClientCertificateInvalid for typed-nil signer, got %v", err)
 	}
 
 	// Mismatched key must be rejected.
-	other, _, _ := pki.issueLeaf(t, nil)
+	other, _, _ := pki.IssueLeaf(t, "other.example.test", nil)
 	if _, err := adtls.CloneClientCertificate(&tls.Certificate{
 		Certificate: cloned.Certificate,
 		PrivateKey:  other.PrivateKey,
-	}); err == nil {
-		t.Fatal("expected mismatched signer to be rejected")
+	}); !errors.Is(err, adtls.ErrClientCertificateInvalid) {
+		t.Fatalf("expected ErrClientCertificateInvalid for mismatched signer, got %v", err)
 	}
 
 	// World-readable key rejected on Unix.
@@ -201,23 +88,32 @@ func TestLoadAndCloneClientCertificate(t *testing.T) {
 }
 
 func TestValidateClientCertificateAndSANExtraction(t *testing.T) {
-	pki := newTestPKI(t, "Client CA")
+	pki := testpki.NewCA(t, "Client CA")
 	now := time.Now().UTC()
 
-	tlsCert, _, _ := pki.issueLeaf(t, func(c *x509.Certificate) {
+	tlsCert, _, _ := pki.IssueLeaf(t, "alice", func(c *x509.Certificate) {
 		c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	})
 	if err := adtls.ValidateClientCertificate(tlsCert, adtls.ClientCertTLS, now); err != nil {
 		t.Fatalf("expected valid TLS client cert: %v", err)
 	}
-	if err := adtls.ValidateClientCertificate(tlsCert, adtls.ClientCertPKINIT, now); err == nil {
-		t.Fatal("expected TLS-only cert to fail PKINIT validation")
+	if err := adtls.ValidateClientCertificate(tlsCert, adtls.ClientCertPKINIT, now); !errors.Is(err, adtls.ErrClientCertificateInvalid) {
+		t.Fatalf("expected TLS-only cert to fail PKINIT validation with ErrClientCertificateInvalid, got %v", err)
 	}
 
-	pkinitCert, _, _ := pki.issueLeaf(t, func(c *x509.Certificate) {
+	// PKINIT EKU without ClientAuth (and without Smartcard Logon) must fail early.
+	pkinitNoClientAuth, _, _ := pki.IssueLeaf(t, "alice", func(c *x509.Certificate) {
 		c.ExtKeyUsage = nil
 		c.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 2, 3, 4}}
-		c.ExtraExtensions = []pkix.Extension{encodeUPNSAN(t, "alice@EXAMPLE.TEST")}
+	})
+	if err := adtls.ValidateClientCertificate(pkinitNoClientAuth, adtls.ClientCertPKINIT, now); !errors.Is(err, adtls.ErrClientCertificateInvalid) {
+		t.Fatalf("expected PKINIT EKU without ClientAuth to fail validation, got %v", err)
+	}
+
+	pkinitCert, _, _ := pki.IssueLeaf(t, "alice", func(c *x509.Certificate) {
+		c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+		c.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 2, 3, 4}}
+		c.ExtraExtensions = []pkix.Extension{testpki.UPNSANExtension(t, "alice@EXAMPLE.TEST")}
 	})
 	if err := adtls.ValidateClientCertificate(pkinitCert, adtls.ClientCertPKINIT, now); err != nil {
 		t.Fatalf("expected valid PKINIT cert: %v", err)
@@ -231,24 +127,24 @@ func TestValidateClientCertificateAndSANExtraction(t *testing.T) {
 	}
 
 	// Expired cert rejected.
-	if err := adtls.ValidateClientCertificate(tlsCert, adtls.ClientCertTLS, now.Add(48*time.Hour)); err == nil {
-		t.Fatal("expected expired client cert to be rejected")
+	if err := adtls.ValidateClientCertificate(tlsCert, adtls.ClientCertTLS, now.Add(48*time.Hour)); !errors.Is(err, adtls.ErrClientCertificateInvalid) {
+		t.Fatalf("expected expired client cert to be rejected, got %v", err)
 	}
 
 	// Missing KeyUsageDigitalSignature rejected.
-	noSig, _, _ := pki.issueLeaf(t, func(c *x509.Certificate) {
+	noSig, _, _ := pki.IssueLeaf(t, "alice", func(c *x509.Certificate) {
 		c.KeyUsage = x509.KeyUsageKeyEncipherment
 	})
-	if err := adtls.ValidateClientCertificate(noSig, adtls.ClientCertTLS, now); err == nil {
-		t.Fatal("expected cert without KeyUsageDigitalSignature to be rejected")
+	if err := adtls.ValidateClientCertificate(noSig, adtls.ClientCertTLS, now); !errors.Is(err, adtls.ErrClientCertificateInvalid) {
+		t.Fatalf("expected cert without KeyUsageDigitalSignature to be rejected, got %v", err)
 	}
 }
 
 func TestCABundleStrictParsing(t *testing.T) {
-	pki := newTestPKI(t, "Root CA")
+	pki := testpki.NewCA(t, "Root CA")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(path, pki.caPEM, 0o600); err != nil {
+	if err := os.WriteFile(path, pki.PEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	certs, err := adtls.LoadCABundle(path)
@@ -257,7 +153,7 @@ func TestCABundleStrictParsing(t *testing.T) {
 	}
 
 	// Reject trailing garbage.
-	if _, err := adtls.ParseCABundlePEM(append(append([]byte{}, pki.caPEM...), []byte("not-pem")...)); err == nil {
+	if _, err := adtls.ParseCABundlePEM(append(append([]byte{}, pki.PEM...), []byte("not-pem")...)); err == nil {
 		t.Fatal("expected trailing garbage to be rejected")
 	}
 	// Reject non-CERTIFICATE block.
@@ -272,19 +168,18 @@ func TestCABundleStrictParsing(t *testing.T) {
 }
 
 func TestCASelectorAndHandshakePolicies(t *testing.T) {
-	pki := newTestPKI(t, "Server CA")
-	otherPKI := newTestPKI(t, "Other CA")
-	serverCert, _, _ := pki.issueLeaf(t, func(c *x509.Certificate) {
+	pki := testpki.NewCA(t, "Server CA")
+	otherPKI := testpki.NewCA(t, "Other CA")
+	serverCert, _, _ := pki.IssueLeaf(t, "dc01.example.test", func(c *x509.Certificate) {
 		c.DNSNames = []string{"dc01.example.test"}
 		c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 	})
-	clientCert, _, _ := pki.issueLeaf(t, func(c *x509.Certificate) {
-		c.Subject = pkix.Name{CommonName: "alice"}
+	clientCert, _, _ := pki.IssueLeaf(t, "alice", func(c *x509.Certificate) {
 		c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	})
 
-	certSum := sha256.Sum256(pki.caDER)
-	spkiSum := sha256.Sum256(pki.caCert.RawSubjectPublicKeyInfo)
+	certSum := sha256.Sum256(pki.DER)
+	spkiSum := sha256.Sum256(pki.Cert.RawSubjectPublicKeyInfo)
 	allowCertSel, err := adtls.ParseCASelector("cert-sha256:" + strings.ToUpper(hex.EncodeToString(certSum[:])))
 	if err != nil {
 		t.Fatalf("ParseCASelector cert: %v", err)
@@ -329,23 +224,24 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 		return hsErr
 	}
 
-	caPool := x509.NewCertPool()
-	caPool.AddCert(pki.caCert)
 	serverTLS := &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{*serverCert},
-		ClientCAs:    caPool,
+		ClientCAs:    pki.Pool,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 	}
 
 	// 1. Trusted mTLS with Allow SPKI selector records full evidence.
 	trust, err := adtls.PrepareTrust(adtls.ServerTrust{
 		Mode:         adtls.RootsReplace,
-		Certificates: [][]byte{pki.caDER},
+		Certificates: [][]byte{pki.DER},
 		Allow:        []adtls.CASelector{allowSPKISel},
 	})
 	if err != nil {
 		t.Fatalf("PrepareTrust: %v", err)
+	}
+	if !trust.HasCustomPolicy() {
+		t.Fatal("expected HasCustomPolicy=true when Allow selector is set")
 	}
 	cfg, ev, err := adtls.TLSConfig("dc01.example.test", trust, clientCert, adtls.ConfigOptions{})
 	if err != nil {
@@ -365,10 +261,10 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 		t.Fatalf("unexpected client key strength: %d", ev.ClientCertificate().ClassicalKeyStrength)
 	}
 
-	// 2. Deny selector rejects otherwise trusted CA.
+	// 2. Deny selector rejects otherwise trusted CA with ErrCAPolicyRejected.
 	deniedTrust, err := adtls.PrepareTrust(adtls.ServerTrust{
 		Mode:         adtls.RootsReplace,
-		Certificates: [][]byte{pki.caDER},
+		Certificates: [][]byte{pki.DER},
 		Deny:         []adtls.CASelector{allowCertSel},
 	})
 	if err != nil {
@@ -378,12 +274,12 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLSConfig deny: %v", err)
 	}
-	if hsErr := runHandshake(t, serverTLS, denyCfg); hsErr == nil {
-		t.Fatal("expected denied CA selector to fail handshake")
+	if hsErr := runHandshake(t, serverTLS, denyCfg); !errors.Is(hsErr, adtls.ErrCAPolicyRejected) {
+		t.Fatalf("expected ErrCAPolicyRejected for denied CA selector, got %v", hsErr)
 	}
 
 	// 3. ExpiredServerCertificateGrace accepts expired leaf within grace and emits warning.
-	expiredLeaf, _, _ := pki.issueLeaf(t, func(c *x509.Certificate) {
+	expiredLeaf, _, _ := pki.IssueLeaf(t, "dc01.example.test", func(c *x509.Certificate) {
 		c.DNSNames = []string{"dc01.example.test"}
 		c.NotBefore = time.Now().UTC().Add(-48 * time.Hour)
 		c.NotAfter = time.Now().UTC().Add(-2 * time.Hour)
@@ -395,7 +291,7 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	}
 	graceTrust, err := adtls.PrepareTrust(adtls.ServerTrust{
 		Mode:                          adtls.RootsReplace,
-		Certificates:                  [][]byte{pki.caDER},
+		Certificates:                  [][]byte{pki.DER},
 		ExpiredServerCertificateGrace: 6 * time.Hour,
 	})
 	if err != nil {
@@ -418,7 +314,7 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	// 4. InsecureAllowUnverifiableIssuer accepts unknown CA with valid hostname, warns.
 	unverifiedTrust, err := adtls.PrepareTrust(adtls.ServerTrust{
 		Mode:                            adtls.RootsReplace,
-		Certificates:                    [][]byte{otherPKI.caDER},
+		Certificates:                    [][]byte{otherPKI.DER},
 		InsecureAllowUnverifiableIssuer: true,
 	})
 	if err != nil {

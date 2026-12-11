@@ -160,7 +160,12 @@ type Entry struct {
 	Attributes []Attribute
 }
 
-const protectionTLS = "tls"
+const (
+	protectionTLS     = "tls"
+	protectionGSSSeal = "gss_seal"
+	schemeLDAP        = "ldap"
+	schemeLDAPS       = "ldaps"
+)
 
 // New validates options without dialing or acquiring credentials.
 func New(options Options) (*Client, error) {
@@ -198,7 +203,7 @@ func validateProtection(options *Options, endpoint *url.URL) error {
 	if options.Protection == protectionTLS && options.Trust == nil {
 		return errors.New("verified TLS trust snapshot required")
 	}
-	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
+	if options.Protection == protectionGSSSeal && (options.Binder == nil || endpoint.Scheme != schemeLDAP) {
 		return errors.New("gss_seal requires an explicit binder and ldap:// endpoint")
 	}
 	return validateClientCertAndExternal(options, endpoint)
@@ -221,7 +226,7 @@ func validateClientCertAndExternal(options *Options, endpoint *url.URL) error {
 	if !options.ExternalBind {
 		return nil
 	}
-	if options.Protection != protectionTLS || endpoint.Scheme != "ldaps" {
+	if options.Protection != protectionTLS || endpoint.Scheme != schemeLDAPS {
 		return errors.New("SASL EXTERNAL bind requires tls protection over ldaps://")
 	}
 	if options.ClientCertificate == nil {
@@ -551,23 +556,9 @@ func (client *Client) buildDialTLSConfig() (*tls.Config, error) {
 		return nil, fmt.Errorf("build LDAP TLS config: %w", err)
 	}
 	if client.options.ClientCertificate != nil {
-		trust.GetClientCertificate = clientCertificateProvider(client.options.ClientCertificate)
+		trust.GetClientCertificate = adtls.ClientCertificateGetter(client.options.ClientCertificate, nil)
 	}
 	return trust, nil
-}
-
-func clientCertificateProvider(cert *tls.Certificate) func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-	return func(req *tls.CertificateRequestInfo) (*tls.Certificate, error) {
-		if valErr := adtls.ValidateClientCertificate(cert, adtls.ClientCertTLS, time.Time{}); valErr != nil {
-			return nil, fmt.Errorf("LDAP client certificate invalid at handshake: %w", valErr)
-		}
-		if req != nil {
-			if supErr := req.SupportsCertificate(cert); supErr != nil {
-				return nil, fmt.Errorf("LDAP server rejected client certificate: %w", supErr)
-			}
-		}
-		return cert, nil
-	}
 }
 
 //nolint:ireturn // The machine binder requires a factory for an interface owned by the session.

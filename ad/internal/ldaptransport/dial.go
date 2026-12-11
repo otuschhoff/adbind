@@ -80,6 +80,14 @@ func dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, 
 	return dialProxy(ctx, server, trust, dialer, wrap, bind, bind != nil && bind.Proxy, nil)
 }
 
+type dialConfig struct {
+	bind           *SealedBind
+	machine        *MachineBind
+	proxy          bool
+	administrative bool
+	external       bool
+}
+
 // DialProxy opens a verified TLS session with bounded LDAP framing.
 func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
 	return dialProxy(ctx, server, trust, dialer, wrap, nil, true, nil)
@@ -89,16 +97,16 @@ func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 // authentication and completes a SASL EXTERNAL bind before admitting LDAP
 // operations.
 func DialExternal(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
-	return dialBounded(ctx, server, trust, dialer, wrap, nil, true, false, nil, true)
+	return dialBounded(ctx, server, trust, dialer, wrap, dialConfig{proxy: true, external: true})
 }
 
 // DialAdministrative opens a verified TLS session restricted to administrative LDAP frames.
 func DialAdministrative(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
-	return dialBounded(ctx, server, trust, dialer, wrap, nil, true, true, nil, false)
+	return dialBounded(ctx, server, trust, dialer, wrap, dialConfig{proxy: true, administrative: true})
 }
 
 func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy bool, machine *MachineBind) (*ldap.Conn, net.Conn, error) {
-	return dialBounded(ctx, server, trust, dialer, wrap, bind, proxy, false, machine, false)
+	return dialBounded(ctx, server, trust, dialer, wrap, dialConfig{bind: bind, machine: machine, proxy: proxy})
 }
 
 func validateDialTrust(host string, trust *tls.Config) error {
@@ -111,12 +119,12 @@ func validateDialTrust(host string, trust *tls.Config) error {
 	return nil
 }
 
-func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy, administrative bool, machine *MachineBind, external bool) (*ldap.Conn, net.Conn, error) {
+func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, cfg dialConfig) (*ldap.Conn, net.Conn, error) {
 	transferred := false
-	if bind != nil {
+	if cfg.bind != nil {
 		defer func() {
 			if !transferred {
-				_ = bind.Client.DeleteSecContext()
+				_ = cfg.bind.Client.DeleteSecContext()
 			}
 		}()
 	}
@@ -124,7 +132,7 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	if err != nil {
 		return nil, nil, err
 	}
-	verifiedTLS, _, err := dialProtection(endpoint, trust, bind, machine, external)
+	verifiedTLS, _, err := dialProtection(endpoint, trust, cfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -148,10 +156,10 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	layers := dialLayers{
 		conn: wrapSocket(raw, wrap, options), hooks: options.Hooks, address: address, host: endpoint.Hostname(),
 	}
-	if err = layers.protect(ctx, endpoint.Scheme, verifiedTLS, bind, machine, external); err != nil {
+	if err = layers.protect(ctx, endpoint.Scheme, verifiedTLS, cfg); err != nil {
 		return nil, nil, errors.Join(err, layers.conn.Close())
 	}
-	conn := startLDAP(layers.conn, verifiedTLS != nil, proxy || options.ProxyFrames, administrative, options)
+	conn := startLDAP(layers.conn, verifiedTLS != nil, cfg.proxy || options.ProxyFrames, cfg.administrative, options)
 	stop()
 	if err = finishDial(ctx, conn, raw); err != nil {
 		return nil, nil, err
@@ -160,15 +168,15 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	return conn, raw, nil
 }
 
-func dialProtection(endpoint *url.URL, trust *tls.Config, bind *SealedBind, machine *MachineBind, external bool) (*tls.Config, bool, error) {
+func dialProtection(endpoint *url.URL, trust *tls.Config, cfg dialConfig) (*tls.Config, bool, error) {
 	host := endpoint.Hostname()
-	if err := validateBindSPNs(host, bind, machine); err != nil {
+	if err := validateBindSPNs(host, cfg.bind, cfg.machine); err != nil {
 		return nil, false, err
 	}
-	if external {
+	if cfg.external {
 		return dialExternalProtection(endpoint, host, trust)
 	}
-	useTLS := bind == nil && (machine == nil || machine.Protection == protectionTLS)
+	useTLS := cfg.bind == nil && (cfg.machine == nil || cfg.machine.Protection == protectionTLS)
 	if !useTLS {
 		if endpoint.Scheme != schemeLDAP {
 			return nil, false, &ProtectionError{Host: host, Err: errors.New("GSS-only LDAP requires ldap://; select tls for ldaps://")}
@@ -286,7 +294,7 @@ type dialLayers struct {
 	address, host string
 }
 
-func (layers *dialLayers) protect(ctx context.Context, scheme string, trust *tls.Config, bind *SealedBind, machine *MachineBind, external bool) error {
+func (layers *dialLayers) protect(ctx context.Context, scheme string, trust *tls.Config, cfg dialConfig) error {
 	var tlsState *tls.ConnectionState
 	if trust != nil {
 		state, err := layers.secureTLS(ctx, scheme, trust)
@@ -295,7 +303,7 @@ func (layers *dialLayers) protect(ctx context.Context, scheme string, trust *tls
 		}
 		tlsState = &state
 	}
-	if external {
+	if cfg.external {
 		bindCtx, finish := layers.hooks.StartOperation(ctx, "ldap_bind")
 		err := negotiateExternalBind(handshakeObservation(bindCtx, layers.conn, layers.hooks, layers.address))
 		finish(ObserveError(err))
@@ -304,14 +312,14 @@ func (layers *dialLayers) protect(ctx context.Context, scheme string, trust *tls
 		}
 		return nil
 	}
-	if machine != nil {
-		if err := layers.bindMachine(ctx, machine, tlsState); err != nil {
+	if cfg.machine != nil {
+		if err := layers.bindMachine(ctx, cfg.machine, tlsState); err != nil {
 			return err
 		}
 	}
-	if bind != nil {
+	if cfg.bind != nil {
 		bindCtx, finish := layers.hooks.StartOperation(ctx, "ldap_bind")
-		sealed, err := negotiateSealedBind(handshakeObservation(bindCtx, layers.conn, layers.hooks, layers.address), bind.Client, bind.SPN)
+		sealed, err := negotiateSealedBind(handshakeObservation(bindCtx, layers.conn, layers.hooks, layers.address), cfg.bind.Client, cfg.bind.SPN)
 		finish(ObserveError(err))
 		if err != nil {
 			return handshakeFailure(ctx, layers.host, err)

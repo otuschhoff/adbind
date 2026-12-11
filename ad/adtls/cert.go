@@ -5,6 +5,7 @@
 package adtls
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -34,12 +35,17 @@ const (
 	ed25519StrengthBits     = 256
 	sanTagOtherName         = 0
 	otherNameExplicitTag    = 0
+	pemTypeCertificate      = "CERTIFICATE"
 	oidSubjectAltNameString = "2.5.29.17"
 	oidPKINITClientAuth     = "1.3.6.1.5.2.3.4"
 	oidMSSmartcardLogon     = "1.3.6.1.4.1.311.20.2.2"
 	oidMSUserPrincipal      = "1.3.6.1.4.1.311.20.2.3"
 	oidPKINITSAN            = "1.3.6.1.5.2.2"
 )
+
+// ErrClientCertificateInvalid indicates a client certificate failed structural,
+// signer-binding, validity-window, KeyUsage, or EKU validation.
+var ErrClientCertificateInvalid = errors.New("invalid client certificate")
 
 // ClientCertUsage selects the Extended Key Usage (EKU) policy enforced by
 // [ValidateClientCertificate].
@@ -148,18 +154,22 @@ func CloneClientCertificate(cert *tls.Certificate) (*tls.Certificate, error) {
 		return nil, err
 	}
 	chain := make([][]byte, len(cert.Certificate))
+	var leaf *x509.Certificate
 	for i, der := range cert.Certificate {
 		if len(der) == 0 {
-			return nil, fmt.Errorf("client certificate chain entry %d is empty", i)
+			return nil, fmt.Errorf("%w: certificate chain entry %d is empty", ErrClientCertificateInvalid, i)
 		}
-		if _, parseErr := x509.ParseCertificate(der); parseErr != nil {
-			return nil, fmt.Errorf("parse client certificate chain entry %d: %w", i, parseErr)
+		parsed, parseErr := x509.ParseCertificate(der)
+		if parseErr != nil {
+			return nil, fmt.Errorf("%w: parse certificate chain entry %d: %w", ErrClientCertificateInvalid, i, parseErr)
 		}
 		chain[i] = slices.Clone(der)
+		if i == 0 {
+			leaf = parsed
+		}
 	}
-	leaf, err := x509.ParseCertificate(chain[0])
-	if err != nil {
-		return nil, fmt.Errorf("parse client leaf certificate: %w", err)
+	if leaf == nil {
+		return nil, fmt.Errorf("%w: certificate chain is empty", ErrClientCertificateInvalid)
 	}
 	if err := verifySignerMatchesLeaf(signer, leaf); err != nil {
 		return nil, err
@@ -183,14 +193,14 @@ func CloneClientCertificate(cert *tls.Certificate) (*tls.Certificate, error) {
 
 func extractValidSigner(key crypto.PrivateKey) (crypto.Signer, error) {
 	if isNilInterface(key) {
-		return nil, errors.New("client certificate private key is nil")
+		return nil, fmt.Errorf("%w: private key is nil", ErrClientCertificateInvalid)
 	}
 	signer, ok := key.(crypto.Signer)
 	if !ok {
-		return nil, errors.New("client certificate private key does not implement crypto.Signer")
+		return nil, fmt.Errorf("%w: private key does not implement crypto.Signer", ErrClientCertificateInvalid)
 	}
 	if isNilInterface(signer.Public()) {
-		return nil, errors.New("client certificate signer returned nil public key")
+		return nil, fmt.Errorf("%w: signer returned nil public key", ErrClientCertificateInvalid)
 	}
 	return signer, nil
 }
@@ -199,7 +209,7 @@ func verifySignerMatchesLeaf(signer crypto.Signer, leaf *x509.Certificate) error
 	pub := signer.Public()
 	eq, ok := pub.(interface{ Equal(crypto.PublicKey) bool })
 	if !ok || !eq.Equal(leaf.PublicKey) {
-		return errors.New("client certificate private key does not match leaf public key")
+		return fmt.Errorf("%w: private key does not match leaf public key", ErrClientCertificateInvalid)
 	}
 	return nil
 }
@@ -219,24 +229,40 @@ func isNilInterface(v any) bool {
 
 // ValidateClientCertificate validates cert's leaf/signer binding, validity
 // window at now (defaulting to time.Now() when zero), KeyUsageDigitalSignature,
-// and Extended Key Usage according to usage.
+// and Extended Key Usage according to usage without deep-cloning the chain.
 func ValidateClientCertificate(cert *tls.Certificate, usage ClientCertUsage, now time.Time) error {
-	cloned, err := CloneClientCertificate(cert)
+	if cert == nil || len(cert.Certificate) == 0 || len(cert.Certificate[0]) == 0 {
+		return fmt.Errorf("%w: certificate chain is empty", ErrClientCertificateInvalid)
+	}
+	signer, err := extractValidSigner(cert.PrivateKey)
 	if err != nil {
 		return err
 	}
-	leaf := cloned.Leaf
+	leaf := cert.Leaf
+	if leaf == nil {
+		leaf, err = x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			return fmt.Errorf("%w: parse leaf certificate: %w", ErrClientCertificateInvalid, err)
+		}
+	}
+	if err := verifySignerMatchesLeaf(signer, leaf); err != nil {
+		return err
+	}
+	return validateLeafConstraints(leaf, usage, now)
+}
+
+func validateLeafConstraints(leaf *x509.Certificate, usage ClientCertUsage, now time.Time) error {
 	if now.IsZero() {
 		now = time.Now()
 	}
 	if now.Before(leaf.NotBefore) {
-		return fmt.Errorf("client certificate is not valid before %s", leaf.NotBefore.UTC().Format(time.RFC3339))
+		return fmt.Errorf("%w: not valid before %s", ErrClientCertificateInvalid, leaf.NotBefore.UTC().Format(time.RFC3339))
 	}
 	if now.After(leaf.NotAfter) {
-		return fmt.Errorf("client certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
+		return fmt.Errorf("%w: expired at %s", ErrClientCertificateInvalid, leaf.NotAfter.UTC().Format(time.RFC3339))
 	}
 	if leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
-		return errors.New("client certificate lacks KeyUsageDigitalSignature")
+		return fmt.Errorf("%w: lacks KeyUsageDigitalSignature", ErrClientCertificateInvalid)
 	}
 	switch usage {
 	case ClientCertTLS:
@@ -244,7 +270,7 @@ func ValidateClientCertificate(cert *tls.Certificate, usage ClientCertUsage, now
 	case ClientCertPKINIT:
 		return validateClientPKINITEKU(leaf)
 	default:
-		return fmt.Errorf("unsupported client certificate usage %q", usage)
+		return fmt.Errorf("%w: unsupported usage %q", ErrClientCertificateInvalid, usage)
 	}
 }
 
@@ -257,16 +283,49 @@ func validateClientTLSEKU(leaf *x509.Certificate) error {
 			return nil
 		}
 	}
-	return errors.New("client certificate lacks ExtKeyUsageClientAuth")
+	return fmt.Errorf("%w: lacks ExtKeyUsageClientAuth", ErrClientCertificateInvalid)
 }
 
 func validateClientPKINITEKU(leaf *x509.Certificate) error {
+	hasClientAuth := slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) ||
+		slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny)
+	hasPKINIT := false
 	for _, oid := range leaf.UnknownExtKeyUsage {
-		if s := oid.String(); s == oidPKINITClientAuth || s == oidMSSmartcardLogon {
+		switch oid.String() {
+		case oidMSSmartcardLogon:
 			return nil
+		case oidPKINITClientAuth:
+			hasPKINIT = true
 		}
 	}
-	return errors.New("client certificate lacks PKINIT (1.3.6.1.5.2.3.4) or Smartcard Logon (1.3.6.1.4.1.311.20.2.2) EKU")
+	if hasPKINIT && hasClientAuth {
+		return nil
+	}
+	return fmt.Errorf("%w: lacks Smartcard Logon (1.3.6.1.4.1.311.20.2.2) or PKINIT (1.3.6.1.5.2.3.4) + ClientAuth EKU", ErrClientCertificateInvalid)
+}
+
+// ClientCertificateGetter returns a [*tls.Config.GetClientCertificate] callback
+// that validates cert's leaf constraints against now (defaulting to time.Now)
+// and verifies server compatibility via [tls.CertificateRequestInfo.SupportsCertificate].
+// cert must already have been validated and cloned via [CloneClientCertificate].
+func ClientCertificateGetter(cert *tls.Certificate, now func() time.Time) func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	if now == nil {
+		now = time.Now
+	}
+	return func(req *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		if cert == nil || cert.Leaf == nil {
+			return nil, fmt.Errorf("%w: certificate is nil", ErrClientCertificateInvalid)
+		}
+		if err := validateLeafConstraints(cert.Leaf, ClientCertTLS, now()); err != nil {
+			return nil, fmt.Errorf("client certificate invalid at handshake: %w", err)
+		}
+		if req != nil {
+			if err := req.SupportsCertificate(cert); err != nil {
+				return nil, fmt.Errorf("server does not accept client certificate: %w", err)
+			}
+		}
+		return cert, nil
+	}
 }
 
 // LoadCABundle reads path via [fileguard.ReadRegularFile] (bounded to 4 MiB)
@@ -289,16 +348,16 @@ func ParseCABundlePEM(body []byte) ([][]byte, error) {
 	rest := body
 	var certs [][]byte
 	for {
-		trimmed := strings.TrimSpace(string(rest))
-		if trimmed == "" {
+		rest = bytes.TrimSpace(rest)
+		if len(rest) == 0 {
 			break
 		}
 		block, remaining := pem.Decode(rest)
 		if block == nil {
 			return nil, errors.New("malformed or truncated PEM data in certificate bundle")
 		}
-		if block.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("unexpected PEM block type %q (only CERTIFICATE allowed)", block.Type)
+		if block.Type != pemTypeCertificate {
+			return nil, fmt.Errorf("unexpected PEM block type %q (only %s allowed)", block.Type, pemTypeCertificate)
 		}
 		if len(block.Headers) != 0 {
 			return nil, errors.New("unexpected PEM headers in certificate block")
@@ -347,11 +406,6 @@ func ExtractCertificatePrincipals(cert *x509.Certificate) ([]string, error) {
 	return out, nil
 }
 
-type otherNameASN1 struct {
-	TypeID asn1.ObjectIdentifier
-	Value  asn1.RawValue `asn1:"explicit,tag:0"`
-}
-
 type krb5PrincipalNameASN1 struct {
 	Realm         string `asn1:"general,explicit,tag:0"`
 	PrincipalName struct {
@@ -389,31 +443,26 @@ func parseSANOtherNames(extValue []byte) ([]string, error) {
 }
 
 func decodeOtherNamePrincipal(raw []byte) (string, bool, error) {
-	var on otherNameASN1
-	if rest, err := asn1.UnmarshalWithParams(raw, &on, "tag:0"); err != nil || len(rest) != 0 {
-		// Fall back to direct sequence content unmarshal (implicit GeneralName [0]).
-		var typeID asn1.ObjectIdentifier
-		rem, idErr := asn1.Unmarshal(raw, &typeID)
-		if idErr != nil {
-			return "", false, fmt.Errorf("decode SAN otherName OID: %w", idErr)
-		}
-		var val asn1.RawValue
-		rem, valErr := asn1.Unmarshal(rem, &val)
-		if valErr != nil || len(rem) != 0 || val.Class != asn1.ClassContextSpecific || val.Tag != otherNameExplicitTag {
-			return "", false, errors.New("decode SAN otherName value")
-		}
-		on = otherNameASN1{TypeID: typeID, Value: val}
+	var typeID asn1.ObjectIdentifier
+	rem, idErr := asn1.Unmarshal(raw, &typeID)
+	if idErr != nil {
+		return "", false, fmt.Errorf("decode SAN otherName OID: %w", idErr)
 	}
-	switch on.TypeID.String() {
+	var val asn1.RawValue
+	rem, valErr := asn1.Unmarshal(rem, &val)
+	if valErr != nil || len(rem) != 0 || val.Class != asn1.ClassContextSpecific || val.Tag != otherNameExplicitTag {
+		return "", false, errors.New("decode SAN otherName value")
+	}
+	switch typeID.String() {
 	case oidMSUserPrincipal:
 		var upn string
-		if rest, err := asn1.Unmarshal(on.Value.Bytes, &upn); err != nil || len(rest) != 0 || !utf8.ValidString(upn) || upn == "" {
+		if rest, err := asn1.Unmarshal(val.Bytes, &upn); err != nil || len(rest) != 0 || !utf8.ValidString(upn) || upn == "" {
 			return "", false, errors.New("malformed MS UPN SAN value")
 		}
 		return upn, true, nil
 	case oidPKINITSAN:
 		var kp krb5PrincipalNameASN1
-		if rest, err := asn1.Unmarshal(on.Value.Bytes, &kp); err != nil || len(rest) != 0 || kp.Realm == "" || len(kp.PrincipalName.NameString) == 0 {
+		if rest, err := asn1.Unmarshal(val.Bytes, &kp); err != nil || len(rest) != 0 || kp.Realm == "" || len(kp.PrincipalName.NameString) == 0 {
 			return "", false, errors.New("malformed PKINIT SAN value")
 		}
 		return strings.Join(kp.PrincipalName.NameString, "/") + "@" + kp.Realm, true, nil

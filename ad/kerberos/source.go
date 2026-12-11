@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -378,13 +379,26 @@ func loadPKINITSource(snapshot *fileSnapshot, options Options) (string, error) {
 		return "", fmt.Errorf("validate PKINIT client certificate: %w", valErr)
 	}
 	snapshot.pkinitCert = cert
-	snapshot.digest = sha256.Sum256(cert.Certificate[0])
+	snapshot.digest = hashCertificateChain(cert.Certificate)
 
 	principals, err := adtls.ExtractCertificatePrincipals(cert.Leaf)
 	if err != nil {
 		return "", fmt.Errorf("extract PKINIT certificate principals: %w", err)
 	}
 	return selectPKINITPrincipal(principals, options)
+}
+
+func hashCertificateChain(chain [][]byte) [32]byte {
+	hasher := sha256.New()
+	var lenBuf [8]byte
+	for _, der := range chain {
+		binary.BigEndian.PutUint64(lenBuf[:], uint64(len(der)))
+		hasher.Write(lenBuf[:])
+		hasher.Write(der)
+	}
+	var sum [32]byte
+	copy(sum[:], hasher.Sum(nil))
+	return sum
 }
 
 func selectPKINITPrincipal(principals []string, options Options) (string, error) {

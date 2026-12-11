@@ -2,15 +2,13 @@ package kerberos
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
+	"crypto"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
-	"encoding/pem"
-	"math/big"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/ad/internal/testkdc"
+	"github.com/otuschhoff/adbind/ad/internal/testpki"
 	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v9/iana/patype"
 	"github.com/otuschhoff/gokrb5/v9/messages"
@@ -25,169 +24,38 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
-type pkinitTestPKI struct {
-	caCert *x509.Certificate
-	caKey  *ecdsa.PrivateKey
-	caDER  []byte
-}
+const asn1TagASReq = 0x6a
 
-func newPKINITTestPKI(t *testing.T) *pkinitTestPKI {
+func issueTestKDCCert(t *testing.T, ca *testpki.CA, realm string) *pkinit.Identity {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate PKINIT CA key: %v", err)
-	}
-	now := time.Now().UTC()
-	tmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "PKINIT Test CA"},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatalf("create PKINIT CA cert: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse PKINIT CA cert: %v", err)
-	}
-	return &pkinitTestPKI{caCert: cert, caKey: key, caDER: der}
-}
-
-func marshalPKINITSANExt(t *testing.T, realm string, components ...string) pkix.Extension {
-	t.Helper()
-	type principalName struct {
-		NameType   int32    `asn1:"explicit,tag:0"`
-		NameString []string `asn1:"general,explicit,tag:1"`
-	}
-	type krb5Principal struct {
-		Realm string        `asn1:"general,explicit,tag:0"`
-		Name  principalName `asn1:"explicit,tag:1"`
-	}
-	kpBytes, err := asn1.Marshal(krb5Principal{
-		Realm: realm,
-		Name:  principalName{NameType: 2, NameString: components},
+	kdcCert, _, _ := ca.IssueLeaf(t, "dc.example.test", func(c *x509.Certificate) {
+		c.ExtKeyUsage = nil
+		c.UnknownExtKeyUsage = []asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 2, 3, 5}} // id-pkinit-KPKdc
+		c.ExtraExtensions = []pkix.Extension{testpki.PKINITSANExtension(t, realm, "krbtgt", realm)}
 	})
-	if err != nil {
-		t.Fatalf("marshal krb5Principal: %v", err)
+	signer, ok := kdcCert.PrivateKey.(crypto.Signer)
+	if !ok {
+		t.Fatal("test KDC private key is not a crypto.Signer")
 	}
-	return marshalOtherNameSAN(t, asn1.ObjectIdentifier{1, 3, 6, 1, 5, 2, 2}, kpBytes)
-}
-
-func marshalUPNSANExt(t *testing.T, upn string) pkix.Extension {
-	t.Helper()
-	upnBytes, err := asn1.MarshalWithParams(upn, "utf8")
-	if err != nil {
-		t.Fatalf("marshal UPN: %v", err)
-	}
-	return marshalOtherNameSAN(t, asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 3}, upnBytes)
-}
-
-func marshalOtherNameSAN(t *testing.T, oid asn1.ObjectIdentifier, valBytes []byte) pkix.Extension {
-	t.Helper()
-	type otherName struct {
-		OID   asn1.ObjectIdentifier
-		Value asn1.RawValue `asn1:"explicit,tag:0"`
-	}
-	onBytes, err := asn1.Marshal(otherName{
-		OID:   oid,
-		Value: asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: valBytes},
-	})
-	if err != nil {
-		t.Fatalf("marshal otherName: %v", err)
-	}
-	var seq asn1.RawValue
-	if _, unmarshalErr := asn1.Unmarshal(onBytes, &seq); unmarshalErr != nil {
-		t.Fatalf("unmarshal otherName: %v", unmarshalErr)
-	}
-	sanBytes, err := asn1.Marshal([]asn1.RawValue{{
-		Class:      asn1.ClassContextSpecific,
-		Tag:        0,
-		IsCompound: true,
-		Bytes:      seq.Bytes,
-	}})
-	if err != nil {
-		t.Fatalf("marshal SAN: %v", err)
-	}
-	return pkix.Extension{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: sanBytes}
-}
-
-func (p *pkinitTestPKI) issueKDCCert(t *testing.T, realm string) *pkinit.Identity {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate KDC key: %v", err)
-	}
-	now := time.Now().UTC()
-	tmpl := &x509.Certificate{
-		SerialNumber:       big.NewInt(10),
-		Subject:            pkix.Name{CommonName: "dc.example.test"},
-		NotBefore:          now.Add(-time.Hour),
-		NotAfter:           now.Add(12 * time.Hour),
-		KeyUsage:           x509.KeyUsageDigitalSignature,
-		UnknownExtKeyUsage: []asn1.ObjectIdentifier{{1, 3, 6, 1, 5, 2, 3, 5}}, // id-pkinit-KPKdc
-		ExtraExtensions:    []pkix.Extension{marshalPKINITSANExt(t, realm, "krbtgt", realm)},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, p.caCert, &key.PublicKey, p.caKey)
-	if err != nil {
-		t.Fatalf("create KDC cert: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse KDC cert: %v", err)
-	}
-	id, err := pkinit.NewIdentity(cert, nil, key, false)
+	id, err := pkinit.NewIdentity(kdcCert.Leaf, nil, signer, false)
 	if err != nil {
 		t.Fatalf("pkinit.NewIdentity KDC: %v", err)
 	}
 	return id
 }
 
-func (p *pkinitTestPKI) issueClientCert(t *testing.T, upn string, eku asn1.ObjectIdentifier) (*tls.Certificate, []byte, []byte) {
+func issueTestPKINITClientCert(t *testing.T, ca *testpki.CA, upn string, eku asn1.ObjectIdentifier) (*tls.Certificate, []byte, []byte) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate client key: %v", err)
-	}
-	now := time.Now().UTC()
-	tmpl := &x509.Certificate{
-		SerialNumber:       big.NewInt(20),
-		Subject:            pkix.Name{CommonName: upn},
-		NotBefore:          now.Add(-time.Hour),
-		NotAfter:           now.Add(12 * time.Hour),
-		KeyUsage:           x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		UnknownExtKeyUsage: []asn1.ObjectIdentifier{eku},
-		ExtraExtensions:    []pkix.Extension{marshalUPNSANExt(t, upn)},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, p.caCert, &key.PublicKey, p.caKey)
-	if err != nil {
-		t.Fatalf("create client cert: %v", err)
-	}
-	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatalf("parse client cert: %v", err)
-	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		t.Fatalf("marshal client key: %v", err)
-	}
-	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	return &tls.Certificate{
-		Certificate: [][]byte{der},
-		PrivateKey:  key,
-		Leaf:        cert,
-	}, certPEM, keyPEM
+	return ca.IssueLeaf(t, upn, func(c *x509.Certificate) {
+		c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+		c.UnknownExtKeyUsage = []asn1.ObjectIdentifier{eku}
+		c.ExtraExtensions = []pkix.Extension{testpki.UPNSANExtension(t, upn)}
+	})
 }
 
-func newPKINITFixture(t *testing.T, pki *pkinitTestPKI, realm string) *fixture {
+func newPKINITFixture(t *testing.T, ca *testpki.CA, realm string) *fixture {
 	t.Helper()
-	kdcID := pki.issueKDCCert(t, realm)
+	kdcID := issueTestKDCCert(t, ca, realm)
 	preauthMethods, err := asn1.Marshal(types.PADataSequence{
 		{PADataType: patype.PA_PK_AS_REQ},
 	})
@@ -196,7 +64,7 @@ func newPKINITFixture(t *testing.T, pki *pkinitTestPKI, realm string) *fixture {
 	}
 	peer := &fixture{t: t}
 	peer.reply = func(body []byte, clientKey, serviceKey types.EncryptionKey) ([]byte, error) {
-		if body[0] != 0x6a {
+		if body[0] != asn1TagASReq {
 			return testkdc.Reply(body, clientKey, serviceKey, time.Hour)
 		}
 		var req messages.ASReq
@@ -243,17 +111,17 @@ func newPKINITFixture(t *testing.T, pki *pkinitTestPKI, realm string) *fixture {
 }
 
 func TestPKINITAcquisitionFromMemoryAndFiles(t *testing.T) {
-	pki := newPKINITTestPKI(t)
+	pki := testpki.NewCA(t, "PKINIT Test CA")
 	trust, err := adtls.PrepareTrust(adtls.ServerTrust{
 		Mode:         adtls.RootsReplace,
-		Certificates: [][]byte{pki.caDER},
+		Certificates: [][]byte{pki.DER},
 	})
 	if err != nil {
 		t.Fatalf("PrepareTrust: %v", err)
 	}
 
 	// 1. In-memory client cert with AD UPN SAN and id-pkinit-KPClientAuth EKU.
-	clientCert, certPEM, keyPEM := pki.issueClientCert(t, "alice@EXAMPLE.TEST", asn1.ObjectIdentifier{1, 3, 6, 1, 5, 2, 3, 4})
+	clientCert, certPEM, keyPEM := issueTestPKINITClientCert(t, pki, "alice@EXAMPLE.TEST", asn1.ObjectIdentifier{1, 3, 6, 1, 5, 2, 3, 4})
 	peer := newPKINITFixture(t, pki, "EXAMPLE.TEST")
 	owner := sourceOwner(t, Options{
 		Source:            SourcePKINIT,
@@ -309,19 +177,26 @@ func TestPKINITAcquisitionFromMemoryAndFiles(t *testing.T) {
 	if err != nil || fileID.Principal != "alice@EXAMPLE.TEST" || fileID.Source != SourcePKINIT {
 		t.Fatalf("unexpected file PKINIT identity: %+v err=%v", fileID, err)
 	}
+
+	// 3. Full-chain digest changes when intermediate chain changes.
+	d1 := hashCertificateChain([][]byte{clientCert.Certificate[0]})
+	d2 := hashCertificateChain([][]byte{clientCert.Certificate[0], pki.DER})
+	if d1 == d2 {
+		t.Fatal("expected hashCertificateChain to change when intermediate certificate is added")
+	}
 }
 
 func TestPKINITRejectsUntrustedKDCAndInvalidOptions(t *testing.T) {
-	pki := newPKINITTestPKI(t)
-	otherPKI := newPKINITTestPKI(t)
+	pki := testpki.NewCA(t, "PKINIT Test CA")
+	otherPKI := testpki.NewCA(t, "Other CA")
 	untrusted, err := adtls.PrepareTrust(adtls.ServerTrust{
 		Mode:         adtls.RootsReplace,
-		Certificates: [][]byte{otherPKI.caDER},
+		Certificates: [][]byte{otherPKI.DER},
 	})
 	if err != nil {
 		t.Fatalf("PrepareTrust other: %v", err)
 	}
-	clientCert, _, _ := pki.issueClientCert(t, "alice@EXAMPLE.TEST", asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 2})
+	clientCert, _, _ := issueTestPKINITClientCert(t, pki, "alice@EXAMPLE.TEST", asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 2})
 	peer := newPKINITFixture(t, pki, "EXAMPLE.TEST")
 
 	owner := sourceOwner(t, Options{
@@ -333,18 +208,35 @@ func TestPKINITRejectsUntrustedKDCAndInvalidOptions(t *testing.T) {
 			return []string{"dc.example.test:88"}, nil
 		}),
 	})
-	if _, err := owner.Acquire(t.Context()); err == nil {
+	if _, acquireErr := owner.Acquire(t.Context()); acquireErr == nil {
 		t.Fatal("expected PKINIT Acquire to fail when KDC certificate is not trusted by PKINITTrust")
 	}
 
-	// Constructor validation: relative paths, missing KDCProvider, both mem+file.
+	// PKINITTrust with custom CA selectors must be rejected at New rather than silently ignored.
+	caSum := sha256.Sum256(pki.DER)
+	sel, selErr := adtls.ParseCASelector("cert-sha256:" + hex.EncodeToString(caSum[:]))
+	if selErr != nil {
+		t.Fatal(selErr)
+	}
+	customTrust, customErr := adtls.PrepareTrust(adtls.ServerTrust{
+		Mode:         adtls.RootsReplace,
+		Certificates: [][]byte{pki.DER},
+		Allow:        []adtls.CASelector{sel},
+	})
+	if customErr != nil {
+		t.Fatal(customErr)
+	}
+
+	// Constructor validation: relative paths, missing KDCProvider, both mem+file, custom PKINITTrust policy.
+	kdcFn := KDCProviderFunc(func(context.Context, string) ([]string, error) { return nil, nil })
 	for _, bad := range []Options{
 		{Source: SourcePKINIT},
-		{Source: SourcePKINIT, ClientCertFile: "rel.pem", ClientKeyFile: "rel.key", KDCProvider: KDCProviderFunc(func(context.Context, string) ([]string, error) { return nil, nil })},
+		{Source: SourcePKINIT, ClientCertFile: "rel.pem", ClientKeyFile: "rel.key", KDCProvider: kdcFn},
 		{Source: SourcePKINIT, ClientCertificate: clientCert},
-		{Source: SourcePKINIT, ClientCertificate: clientCert, ClientCertFile: "/abs/c.pem", ClientKeyFile: "/abs/k.key", KDCProvider: KDCProviderFunc(func(context.Context, string) ([]string, error) { return nil, nil })},
+		{Source: SourcePKINIT, ClientCertificate: clientCert, ClientCertFile: "/abs/c.pem", ClientKeyFile: "/abs/k.key", KDCProvider: kdcFn},
+		{Source: SourcePKINIT, ClientCertificate: clientCert, PKINITTrust: customTrust, KDCProvider: kdcFn},
 	} {
-		if _, err := New(bad); err == nil {
+		if _, newErr := New(bad); newErr == nil {
 			t.Fatalf("expected invalid PKINIT options %+v to fail New", bad)
 		}
 	}

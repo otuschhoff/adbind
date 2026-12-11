@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/gokrb5/v9/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
 	"github.com/otuschhoff/gokrb5/v9/credentials"
@@ -60,30 +61,23 @@ func AuthenticatePKINIT(
 	config *krbconfig.Config,
 	transport KDCTransport,
 ) (*client.Client, *Control, error) {
-	if cert == nil || len(cert.Certificate) == 0 {
-		return nil, nil, errors.New("PKINIT requires a client certificate")
+	cloned, err := adtls.CloneClientCertificate(cert)
+	if err != nil {
+		return nil, nil, fmt.Errorf("validate PKINIT client certificate: %w", err)
 	}
-	signer, ok := cert.PrivateKey.(crypto.Signer)
-	if !ok || signer == nil {
+	signer, ok := cloned.PrivateKey.(crypto.Signer)
+	if !ok {
 		return nil, nil, errors.New("PKINIT client certificate private key must implement crypto.Signer")
 	}
-	leaf := cert.Leaf
-	if leaf == nil {
-		var err error
-		leaf, err = x509.ParseCertificate(cert.Certificate[0])
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse PKINIT leaf certificate: %w", err)
-		}
-	}
-	chain := make([]*x509.Certificate, 0, len(cert.Certificate)-1)
-	for i, der := range cert.Certificate[1:] {
-		ic, err := x509.ParseCertificate(der)
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse PKINIT intermediate certificate %d: %w", i+1, err)
+	chain := make([]*x509.Certificate, 0, len(cloned.Certificate)-1)
+	for i, der := range cloned.Certificate[1:] {
+		ic, parseErr := x509.ParseCertificate(der)
+		if parseErr != nil {
+			return nil, nil, fmt.Errorf("parse PKINIT intermediate certificate %d: %w", i+1, parseErr)
 		}
 		chain = append(chain, ic)
 	}
-	identity, err := pkinit.NewIdentity(leaf, chain, signer, false)
+	identity, err := pkinit.NewIdentity(cloned.Leaf, chain, signer, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("build PKINIT identity: %w", err)
 	}

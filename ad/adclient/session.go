@@ -8,6 +8,11 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
+const (
+	ldapSchemePrefix  = "ldap://"
+	ldapsSchemePrefix = "ldaps://"
+)
+
 func (client *Client) ldapSessionOptions(
 	endpoint discovery.Endpoint,
 	singleUse *bool,
@@ -18,9 +23,9 @@ func (client *Client) ldapSessionOptions(
 	for index, address := range endpoint.Addresses {
 		addresses[index] = net.JoinHostPort(address.String(), port)
 	}
-	scheme := "ldap://"
+	scheme := ldapSchemePrefix
 	if client.options.ExternalBind {
-		scheme = "ldaps://"
+		scheme = ldapsSchemePrefix
 	}
 	return adldap.Options{
 		Endpoint:          scheme + endpoint.Address(),

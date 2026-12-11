@@ -14,10 +14,20 @@ import (
 	"time"
 )
 
-// ErrFeatureUnavailable indicates a TLS trust policy combination that is not
-// supported on the current platform (for example, ExpiredServerCertificateGrace
-// with native Windows/macOS system roots).
-var ErrFeatureUnavailable = errors.New("TLS trust feature unavailable on this platform")
+var (
+	// ErrFeatureUnavailable indicates a TLS trust policy combination that is not
+	// supported on the current platform (for example, ExpiredServerCertificateGrace
+	// with native Windows/macOS system roots).
+	ErrFeatureUnavailable = errors.New("TLS trust feature unavailable on this platform")
+	// ErrCAPolicyRejected indicates that a verified or presented certificate chain
+	// was rejected by configured Allow or Deny CA selectors.
+	ErrCAPolicyRejected = errors.New("server certificate chain rejected by CA policy")
+)
+
+const (
+	selectorAliasSHA256 = "sha256"
+	expiryGraceBackdate = time.Second
+)
 
 // RootMode selects how [ServerTrust] combines OS system roots and explicit CAs.
 type RootMode string
@@ -80,20 +90,33 @@ func ParseCASelector(raw string) (CASelector, error) {
 	}
 	var kind CASelectorKind
 	switch strings.ToLower(strings.TrimSpace(prefix)) {
-	case "sha256", string(CACertificateSHA256):
+	case selectorAliasSHA256, string(CACertificateSHA256):
 		kind = CACertificateSHA256
 	case string(CASPKISHA256):
 		kind = CASPKISHA256
 	default:
 		return CASelector{}, fmt.Errorf("unsupported CA selector kind %q", prefix)
 	}
-	cleaned := strings.NewReplacer(":", "", " ", "", "\t", "").Replace(strings.TrimSpace(rest))
-	decoded, err := hex.DecodeString(cleaned)
-	if err != nil || len(decoded) != sha256.Size {
+	var hexBuf [sha256.Size * 2]byte
+	n := 0
+	for i := range len(rest) {
+		ch := rest[i]
+		if ch == ':' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			continue
+		}
+		if n >= len(hexBuf) {
+			return CASelector{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", raw)
+		}
+		hexBuf[n] = ch
+		n++
+	}
+	if n != len(hexBuf) {
 		return CASelector{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", raw)
 	}
 	var digest [32]byte
-	copy(digest[:], decoded)
+	if _, err := hex.Decode(digest[:], hexBuf[:]); err != nil {
+		return CASelector{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", raw)
+	}
 	return CASelector{Kind: kind, Digest: digest}, nil
 }
 
@@ -108,11 +131,10 @@ type ServerTrust struct {
 }
 
 // PreparedTrust is an immutable, concurrency-safe compiled [ServerTrust]
-// snapshot caching parsed signing CAs and the active [*x509.CertPool].
+// snapshot caching the active [*x509.CertPool] and verification policy.
 type PreparedTrust struct {
 	mode            RootMode
 	pool            *x509.CertPool
-	certs           []*x509.Certificate
 	allow           []CASelector
 	deny            []CASelector
 	expiryGrace     time.Duration
@@ -158,7 +180,6 @@ func PrepareTrust(trust ServerTrust) (*PreparedTrust, error) {
 	return &PreparedTrust{
 		mode:            mode,
 		pool:            pool,
-		certs:           parsed,
 		allow:           slices.Clone(trust.Allow),
 		deny:            slices.Clone(trust.Deny),
 		expiryGrace:     trust.ExpiredServerCertificateGrace,
@@ -173,6 +194,16 @@ func (p *PreparedTrust) CertPool() *x509.CertPool {
 		return nil
 	}
 	return p.pool.Clone()
+}
+
+// HasCustomPolicy reports whether p configures policy rules beyond root anchor
+// selection (Allow/Deny CA selectors, ExpiredServerCertificateGrace, or
+// InsecureAllowUnverifiableIssuer).
+func (p *PreparedTrust) HasCustomPolicy() bool {
+	if p == nil {
+		return false
+	}
+	return len(p.allow) > 0 || len(p.deny) > 0 || p.expiryGrace > 0 || p.allowUnverified
 }
 
 func validateSelectors(selectors []CASelector, label string) error {
@@ -262,15 +293,16 @@ type ServerVerificationInfo struct {
 }
 
 // HandshakeEvidence records thread-safe TLS handshake verification outcomes
-// and client-certificate presentation status.
+// and client-certificate presentation status for the most recent handshake
+// performed with its paired [*tls.Config]. Callers that need isolated evidence
+// across concurrent connections should call [TLSConfig] per connection.
 type HandshakeEvidence struct {
-	mu          sync.RWMutex
-	server      ServerVerificationInfo
-	peerCert    *CertificateInfo
-	clientReq   bool
-	clientPres  bool
-	clientCert  *CertificateInfo
-	initialized bool
+	mu         sync.RWMutex
+	server     ServerVerificationInfo
+	peerCert   *CertificateInfo
+	clientReq  bool
+	clientPres bool
+	clientCert *CertificateInfo
 }
 
 // ServerVerification returns a copy of the recorded server verification info.
@@ -381,7 +413,6 @@ func TLSConfig(
 			ExpiryGrace:               trust.expiryGrace,
 			IssuerExceptionConfigured: trust.allowUnverified,
 		},
-		initialized: true,
 	}
 
 	useCustomVerify := trust.expiryGrace > 0 || trust.allowUnverified || opts.Now != nil
@@ -391,15 +422,16 @@ func TLSConfig(
 		NextProtos:         slices.Clone(opts.NextProtos),
 		InsecureSkipVerify: useCustomVerify, //nolint:gosec // VerifyConnection performs full x509 verification when custom policy/clock is active.
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			return verifyServerConnection(cs, serverName, trust, nowFn(), opts.Warn, evidence)
+			return verifyServerConnection(cs, serverName, trust, useCustomVerify, nowFn(), opts.Warn, evidence)
 		},
 	}
 	if !useCustomVerify {
-		cfg.RootCAs = trust.CertPool()
+		cfg.RootCAs = trust.pool
 	}
 	if clonedClient != nil {
+		getter := ClientCertificateGetter(clonedClient, nowFn)
 		cfg.GetClientCertificate = func(req *tls.CertificateRequestInfo) (*tls.Certificate, error) {
-			return selectClientCertificate(req, clonedClient, nowFn(), evidence)
+			return selectClientCertificate(req, getter, evidence)
 		}
 	}
 	return cfg, evidence, nil
@@ -407,21 +439,16 @@ func TLSConfig(
 
 func selectClientCertificate(
 	req *tls.CertificateRequestInfo,
-	cert *tls.Certificate,
-	now time.Time,
+	getter func(*tls.CertificateRequestInfo) (*tls.Certificate, error),
 	evidence *HandshakeEvidence,
 ) (*tls.Certificate, error) {
 	evidence.mu.Lock()
 	evidence.clientReq = true
 	evidence.mu.Unlock()
 
-	if err := ValidateClientCertificate(cert, ClientCertTLS, now); err != nil {
-		return nil, fmt.Errorf("client certificate invalid at handshake: %w", err)
-	}
-	if req != nil {
-		if err := req.SupportsCertificate(cert); err != nil {
-			return nil, fmt.Errorf("server does not accept client certificate: %w", err)
-		}
+	cert, err := getter(req)
+	if err != nil {
+		return nil, err
 	}
 
 	evidence.mu.Lock()
@@ -435,19 +462,22 @@ func verifyServerConnection(
 	cs tls.ConnectionState,
 	serverName string,
 	trust *PreparedTrust,
+	useCustomVerify bool,
 	now time.Time,
 	warn func(string),
 	evidence *HandshakeEvidence,
 ) error {
+	// Reset per-handshake client-cert evidence before GetClientCertificate runs.
+	evidence.mu.Lock()
+	evidence.clientReq = false
+	evidence.clientPres = false
+	evidence.clientCert = nil
+	evidence.mu.Unlock()
+
 	if len(cs.PeerCertificates) == 0 {
 		return errors.New("server presented no TLS certificates")
 	}
 	leaf := cs.PeerCertificates[0]
-	intermediates := x509.NewCertPool()
-	for _, ic := range cs.PeerCertificates[1:] {
-		intermediates.AddCert(ic)
-	}
-
 	info := ServerVerificationInfo{
 		RootMode:                  trust.mode,
 		AllowConfigured:           len(trust.allow) > 0,
@@ -456,10 +486,21 @@ func verifyServerConnection(
 		IssuerExceptionConfigured: trust.allowUnverified,
 	}
 
-	chains, err := verifyPeerChains(leaf, serverName, trust, intermediates, now, &info, warn)
-	if err != nil {
-		recordServerEvidence(evidence, leaf, info)
-		return err
+	var chains [][]*x509.Certificate
+	var err error
+	if !useCustomVerify && len(cs.VerifiedChains) > 0 {
+		chains = cs.VerifiedChains
+		info.Trusted = true
+	} else {
+		intermediates := x509.NewCertPool()
+		for _, ic := range cs.PeerCertificates[1:] {
+			intermediates.AddCert(ic)
+		}
+		chains, err = verifyPeerChains(leaf, serverName, trust, intermediates, now, &info, warn)
+		if err != nil {
+			recordServerEvidence(evidence, leaf, info)
+			return err
+		}
 	}
 
 	anchor, policyErr := enforceCAPolicy(chains, cs.PeerCertificates, trust, info.IssuerExceptionUsed)
@@ -487,7 +528,7 @@ func verifyPeerChains(
 ) ([][]*x509.Certificate, error) {
 	verifyOpts := x509.VerifyOptions{
 		DNSName:       serverName,
-		Roots:         trust.CertPool(),
+		Roots:         trust.pool,
 		Intermediates: intermediates,
 		CurrentTime:   now,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -526,8 +567,12 @@ func verifyWithExpiryGrace(
 	if age <= 0 || age > trust.expiryGrace {
 		return nil, false
 	}
+	graceTime := leaf.NotAfter.Add(-expiryGraceBackdate)
+	if graceTime.Before(leaf.NotBefore) {
+		graceTime = leaf.NotBefore
+	}
 	graceOpts := verifyOpts
-	graceOpts.CurrentTime = leaf.NotAfter.Add(-time.Second)
+	graceOpts.CurrentTime = graceTime
 	graceChains, gErr := leaf.Verify(graceOpts)
 	if gErr != nil {
 		return nil, false
@@ -603,17 +648,17 @@ func enforceCAPolicy(
 		}
 	}
 	if len(trust.deny) > 0 {
-		return firstAnchor, errors.New("server certificate chain rejected by CA deny/allow policy")
+		return firstAnchor, fmt.Errorf("%w: matched denied CA or no permitted chain", ErrCAPolicyRejected)
 	}
-	return firstAnchor, errors.New("server certificate chain did not match any allowed CA selector")
+	return firstAnchor, fmt.Errorf("%w: did not match any allowed CA selector", ErrCAPolicyRejected)
 }
 
 func enforceUnverifiedCAPolicy(peerCerts []*x509.Certificate, trust *PreparedTrust) (*x509.Certificate, error) {
 	if chainMatchesAnySelector(peerCerts, trust.deny) {
-		return nil, errors.New("server certificate chain matched denied CA selector")
+		return nil, fmt.Errorf("%w: matched denied CA selector", ErrCAPolicyRejected)
 	}
 	if len(trust.allow) > 0 && !chainMatchesAnySelector(peerCerts, trust.allow) {
-		return nil, errors.New("server certificate chain did not match any allowed CA selector")
+		return nil, fmt.Errorf("%w: did not match any allowed CA selector", ErrCAPolicyRejected)
 	}
 	if len(peerCerts) > 0 {
 		return peerCerts[len(peerCerts)-1], nil
