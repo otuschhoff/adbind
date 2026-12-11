@@ -261,7 +261,7 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	if !ev.ClientCertificateRequested() || !ev.ClientCertificatePresented() || ev.ClientCertificate() == nil {
 		t.Fatalf("expected client certificate evidence to be populated")
 	}
-	if ev.ClientCertificate().ClassicalKeyStrength != 256 {
+	if ev.ClientCertificate().ClassicalKeyStrength != 128 {
 		t.Fatalf("unexpected client key strength: %d", ev.ClientCertificate().ClassicalKeyStrength)
 	}
 

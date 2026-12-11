@@ -293,6 +293,9 @@ type ConfigOptions struct {
 	// Warn optionally receives human-readable warnings when relaxed trust
 	// exceptions (expiry grace or unverifiable issuer) are used.
 	Warn func(string)
+	// OnVerified optionally runs after server verification and CA policy checks
+	// succeed. Returning a non-nil error aborts the TLS handshake.
+	OnVerified func(tls.ConnectionState, ServerVerificationInfo) error
 }
 
 // ServerVerificationInfo records structured details of server TLS verification.
@@ -412,6 +415,7 @@ func TLSConfig(
 	}
 
 	var clonedClient *tls.Certificate
+	var configuredClientInfo *CertificateInfo
 	if clientCert != nil {
 		var err error
 		clonedClient, err = CloneClientCertificate(clientCert)
@@ -421,6 +425,7 @@ func TLSConfig(
 		if err := ValidateClientCertificate(clonedClient, ClientCertTLS, nowFn()); err != nil {
 			return nil, nil, fmt.Errorf("validate client certificate: %w", err)
 		}
+		configuredClientInfo = DescribeCertificate(clonedClient.Leaf)
 	}
 
 	evidence := &HandshakeEvidence{
@@ -431,6 +436,7 @@ func TLSConfig(
 			ExpiryGrace:               trust.expiryGrace,
 			IssuerExceptionConfigured: trust.allowUnverified,
 		},
+		clientCert: configuredClientInfo,
 	}
 
 	useCustomVerify := trust.expiryGrace > 0 || trust.allowUnverified || opts.Now != nil
@@ -440,7 +446,7 @@ func TLSConfig(
 		NextProtos:         slices.Clone(opts.NextProtos),
 		InsecureSkipVerify: useCustomVerify, //nolint:gosec // VerifyConnection performs full x509 verification when custom policy/clock is active.
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			return verifyServerConnection(cs, serverName, trust, useCustomVerify, nowFn(), opts.Warn, evidence)
+			return verifyServerConnection(cs, serverName, trust, useCustomVerify, nowFn(), opts.Warn, opts.OnVerified, configuredClientInfo, evidence)
 		},
 	}
 	if !useCustomVerify {
@@ -543,13 +549,15 @@ func verifyServerConnection(
 	useCustomVerify bool,
 	now time.Time,
 	warn func(string),
+	onVerified func(tls.ConnectionState, ServerVerificationInfo) error,
+	configuredClientInfo *CertificateInfo,
 	evidence *HandshakeEvidence,
 ) error {
-	// Reset per-handshake client-cert evidence before GetClientCertificate runs.
+	// Reset per-handshake client-cert flags while preserving configured client metadata.
 	evidence.mu.Lock()
 	evidence.clientReq = false
 	evidence.clientPres = false
-	evidence.clientCert = nil
+	evidence.clientCert = configuredClientInfo
 	evidence.mu.Unlock()
 
 	info, err := trust.verifyPeer(cs.PeerCertificates, cs.VerifiedChains, serverName, useCustomVerify, now, warn)
@@ -558,7 +566,13 @@ func verifyServerConnection(
 		leaf = cs.PeerCertificates[0]
 	}
 	recordServerEvidence(evidence, leaf, info)
-	return err
+	if err != nil {
+		return err
+	}
+	if onVerified != nil {
+		return onVerified(cs, info)
+	}
+	return nil
 }
 
 func verifyPeerChains(
