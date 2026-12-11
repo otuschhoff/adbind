@@ -6,6 +6,40 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.17.1 / SDK 0.27.1 - 2026-12-11
+
+Tags: `v0.17.1` (application) and `ad/v0.27.1` (SDK).
+
+CLI development defaults advance to `v0.17.1+dev`; release builds inject `v0.17.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.27.1`.
+
+- Hardening, performance, and maintainability improvements across `ad/adtls`,
+  `ad/ldap`, `ad/adclient`, `ad/kerberos`, and `ad/internal`:
+  - `ad/adtls`:
+    - Eliminate $O(N^2)$ string copying in `ParseCABundlePEM` (`bytes.TrimSpace`),
+      duplicate `chain[0]` parsing in `CloneClientCertificate`, deep-cloning inside
+      `ValidateClientCertificate`, per-handshake `CertPool.Clone()`, and double
+      `leaf.Verify` when standard TLS verification already populated
+      `cs.VerifiedChains`.
+    - Export `ErrClientCertificateInvalid`, `ErrCAPolicyRejected`,
+      `ClientCertificateGetter`, and `(*PreparedTrust).HasCustomPolicy`.
+    - Align `ClientCertPKINIT` EKU validation with `gokrb5` (Smartcard Logon or
+      PKINIT + ClientAuth), guard expiry-grace backdate against `NotBefore`,
+      reset per-handshake client-cert evidence in `VerifyConnection`, and remove
+      unused struct fields.
+  - `ad/kerberos`:
+    - Hash the full client certificate chain in `SourcePKINIT` cache digests so
+      intermediate CA rotation invalidates cached credentials.
+    - Reject `PKINITTrust` carrying unsupported custom TLS policy fields
+      (`HasCustomPolicy()`) in `kerberos.New` instead of silently ignoring them.
+    - Route `AuthenticatePKINIT` through `adtls.CloneClientCertificate` for
+      typed-nil signer protection.
+  - `ad/internal/ldaptransport`, `ad/ldap`, `ad/adclient`, `ad/internal/testpki`:
+    - Consolidate `dialBounded`'s parameter list into an unexported `dialConfig`,
+      reuse `adtls.ClientCertificateGetter` in `ad/ldap`, replace inline protocol
+      string literals with constants, and deduplicate test PKI helpers into
+      `ad/internal/testpki`.
+
 ## 0.17.0 / SDK 0.27.0 - 2026-12-11
 
 Tags: `v0.17.0` (application) and `ad/v0.27.0` (SDK).

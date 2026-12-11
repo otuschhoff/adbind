@@ -19,6 +19,8 @@ const (
 	saslStepFirst        = 1
 	saslStepSecond       = 2
 	saslStepThird        = 3
+	saslMechGSSAPI       = "GSSAPI"
+	saslMechExternal     = "EXTERNAL"
 )
 
 // RFC 4120 section 5.5.1 APOptions bit 2 requests mutual authentication.
@@ -75,12 +77,12 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 }
 
 func negotiateExternalBind(conn net.Conn) error {
-	_, err := saslExchangeMechanism(conn, saslStepFirst, "EXTERNAL", nil, false, ldapResultSuccess)
+	_, err := saslExchangeMechanism(conn, saslStepFirst, saslMechExternal, nil, false, ldapResultSuccess)
 	return err
 }
 
 func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, error) {
-	return saslExchangeMechanism(conn, id, "GSSAPI", token, true, expected)
+	return saslExchangeMechanism(conn, id, saslMechGSSAPI, token, true, expected)
 }
 
 func saslExchangeMechanism(conn net.Conn, id byte, mechanism string, token []byte, includeCreds bool, expected byte) ([]byte, error) {

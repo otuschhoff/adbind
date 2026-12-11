@@ -225,6 +225,9 @@ func validatePKINITOptions(options *Options) error {
 	if options.KDCProvider == nil {
 		return errors.New("KDC provider required for PKINIT credentials")
 	}
+	if options.PKINITTrust != nil && options.PKINITTrust.HasCustomPolicy() {
+		return errors.New("PKINITTrust supports root anchors only; CA selectors, expiry grace, and unverifiable-issuer exceptions are unsupported for PKINIT")
+	}
 	hasMem := options.ClientCertificate != nil
 	hasFiles := options.ClientCertFile != "" || options.ClientKeyFile != ""
 	if hasMem == hasFiles {
