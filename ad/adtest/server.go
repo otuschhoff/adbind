@@ -73,6 +73,10 @@ type Options struct {
 	// an LDAP StartTLS extended request (1.3.6.1.4.1.1466.20037), matching
 	// adclient.Client's default Protection="tls" flow.
 	StartTLS bool
+	// ClientCAs optionally configures client CA trust roots for mTLS tests.
+	ClientCAs *x509.CertPool
+	// ClientAuth optionally configures the TLS client authentication policy.
+	ClientAuth tls.ClientAuthType
 	// RootDSE overrides the default RootDSE entry returned for empty-base
 	// ScopeBaseObject searches when SearchHandler is nil.
 	RootDSE *adldap.Entry
@@ -86,9 +90,10 @@ type Options struct {
 
 // BindRequest describes an incoming LDAP bind request.
 type BindRequest struct {
-	DN          string
-	Mechanism   string
-	Credentials []byte
+	DN               string
+	Mechanism        string
+	Credentials      []byte
+	PeerCertificates []*x509.Certificate
 }
 
 // BindReply specifies the LDAP bind response returned to the client.
@@ -151,6 +156,12 @@ func New(t testing.TB, opts Options) *Server {
 		dnsNames = []string{defaultDCHostname}
 	}
 	caPEM, tlsCfg, trust := generateTestTLS(t, dnsNames)
+	if opts.ClientCAs != nil {
+		tlsCfg.ClientCAs = opts.ClientCAs
+	}
+	if opts.ClientAuth != tls.NoClientCert {
+		tlsCfg.ClientAuth = opts.ClientAuth
+	}
 	root := defaultRootDSE(dnsNames[0])
 	if opts.RootDSE != nil {
 		root = cloneEntry(*opts.RootDSE)
@@ -360,7 +371,7 @@ func (s *Server) handleOne(ctx context.Context, conn net.Conn, saslStep *int) (n
 	case ldapTagUnbindRequest:
 		return conn, false
 	case ldapTagBindRequest:
-		return conn, writePackets(conn, s.handleBind(ctx, msgID, op, saslStep))
+		return conn, writePackets(conn, s.handleBind(ctx, conn, msgID, op, saslStep))
 	case ldapTagExtendedRequest:
 		return s.handleExtended(conn, msgID, op)
 	case ldapTagSearchRequest:
@@ -394,9 +405,12 @@ func (s *Server) handleExtended(conn net.Conn, msgID int64, op *ber.Packet) (net
 	return secure, true
 }
 
-func (s *Server) handleBind(ctx context.Context, msgID int64, op *ber.Packet, saslStep *int) [][]byte {
+func (s *Server) handleBind(ctx context.Context, conn net.Conn, msgID int64, op *ber.Packet, saslStep *int) [][]byte {
 	s.bindCount.Add(1)
 	req := decodeBindRequest(op)
+	if tlsConn, ok := conn.(*tls.Conn); ok {
+		req.PeerCertificates = slices.Clone(tlsConn.ConnectionState().PeerCertificates)
+	}
 	var reply BindReply
 	if s.opts.BindHandler != nil {
 		reply = s.opts.BindHandler(ctx, req)

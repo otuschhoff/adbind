@@ -18,13 +18,19 @@ func (client *Client) ldapSessionOptions(
 	for index, address := range endpoint.Addresses {
 		addresses[index] = net.JoinHostPort(address.String(), port)
 	}
+	scheme := "ldap://"
+	if client.options.ExternalBind {
+		scheme = "ldaps://"
+	}
 	return adldap.Options{
-		Endpoint:    "ldap://" + endpoint.Address(),
-		Trust:       client.options.Trust,
-		Protection:  client.options.Protection,
-		Binder:      client.binder,
-		Hooks:       client.options.Hooks.WithComponent("ldap"),
-		ReadProfile: client.ReadProfile(),
+		Endpoint:          scheme + endpoint.Address(),
+		Trust:             client.options.Trust,
+		Protection:        client.options.Protection,
+		Binder:            client.binder,
+		ClientCertificate: client.options.ClientCertificate,
+		ExternalBind:      client.options.ExternalBind,
+		Hooks:             client.options.Hooks.WithComponent("ldap"),
+		ReadProfile:       client.ReadProfile(),
 		Dialer: addressDialer{
 			addresses: addresses,
 			dial:      client.options.DialContext,

@@ -74,7 +74,16 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 	return &sealedConn{Conn: handshakeTransport(conn), client: client, send: send, receive: receive}, nil
 }
 
+func negotiateExternalBind(conn net.Conn) error {
+	_, err := saslExchangeMechanism(conn, saslStepFirst, "EXTERNAL", nil, false, ldapResultSuccess)
+	return err
+}
+
 func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, error) {
+	return saslExchangeMechanism(conn, id, "GSSAPI", token, true, expected)
+}
+
+func saslExchangeMechanism(conn net.Conn, id byte, mechanism string, token []byte, includeCreds bool, expected byte) ([]byte, error) {
 	if len(token) > maxSASLFrame {
 		return nil, errors.New("SASL token exceeds handshake limit")
 	}
@@ -84,10 +93,12 @@ func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, 
 	bind.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, ldapVersion3, "version"))
 	bind.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "name"))
 	sasl := ber.Encode(ber.ClassContext, ber.TypeConstructed, ldapBindAuthSASL, nil, "SASL")
-	sasl.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "GSSAPI", "mechanism"))
-	credentials := ber.Encode(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, nil, "credentials")
-	credentials.Data.Write(token)
-	sasl.AppendChild(credentials)
+	sasl.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, mechanism, "mechanism"))
+	if includeCreds {
+		credentials := ber.Encode(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, nil, "credentials")
+		credentials.Data.Write(token)
+		sasl.AppendChild(credentials)
+	}
 	bind.AppendChild(sasl)
 	request.AppendChild(bind)
 	frame := request.Bytes()

@@ -4,6 +4,8 @@ package kerberos
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/internal/kdc"
@@ -76,7 +79,18 @@ type Options struct {
 	CCacheWriteBack bool
 	// Password requires SourcePassword or an explicit SourceMethods entry.
 	// It is retained for on-demand TGT reacquisition until Close completes.
-	Password          string
+	Password string
+	// ClientCertificate configures an in-memory X.509 client certificate and
+	// signer for SourcePKINIT (mutually exclusive with ClientCertFile/ClientKeyFile).
+	ClientCertificate *tls.Certificate
+	// ClientCertFile and ClientKeyFile configure absolute paths to a PEM client
+	// certificate chain and owner-private key for SourcePKINIT. Files are loaded
+	// on demand during Acquire so New remains I/O-free and supports rotation.
+	ClientCertFile string
+	ClientKeyFile  string
+	// PKINITTrust optionally supplies compiled trust anchors for verifying the
+	// KDC certificate during PKINIT AS exchanges. When nil, system roots apply.
+	PKINITTrust       *adtls.PreparedTrust
 	Principal         string
 	PrincipalSelector PrincipalSelector
 	Realm             string
@@ -152,8 +166,8 @@ func New(options Options) (*Credentials, error) {
 	if err != nil {
 		return nil, err
 	}
-	if keytabErr := validateKeytabOptions(options); keytabErr != nil {
-		return nil, keytabErr
+	if srcErr := validateSourceOptions(&options); srcErr != nil {
+		return nil, srcErr
 	}
 	username, realm, err := normalizeIdentity(options.Principal, options.Realm)
 	if err != nil {
@@ -163,18 +177,32 @@ func New(options Options) (*Credentials, error) {
 		options.Principal = username + "@" + realm
 	}
 	options.Realm = realm
+	if err := validatePasswordAndCCache(&options, methods, username); err != nil {
+		return nil, err
+	}
+	return newOwner(options, username, realm)
+}
+
+func validateSourceOptions(options *Options) error {
+	if keytabErr := validateKeytabOptions(*options); keytabErr != nil {
+		return keytabErr
+	}
+	return validatePKINITOptions(options)
+}
+
+func validatePasswordAndCCache(options *Options, methods []Source, username string) error {
 	if slices.Contains(methods, SourcePassword) && (options.Password == "" || username == "" || options.KDCProvider == nil) {
-		return nil, errors.New("password credentials require a password, explicit principal and KDC provider")
+		return errors.New("password credentials require a password, explicit principal and KDC provider")
 	}
 	if !slices.Contains(methods, SourcePassword) {
 		options.Password = ""
 	}
 	if slices.Contains(methods, SourceCCache) && options.CCache != "" {
 		if _, err := cachePath(options.CCache); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return newOwner(options, username, realm)
+	return nil
 }
 
 func validateKeytabOptions(options Options) error {
@@ -186,6 +214,42 @@ func validateKeytabOptions(options Options) error {
 	}
 	if options.Source == SourceKeytab && options.KDCProvider == nil {
 		return errors.New("KDC provider required for keytab credentials")
+	}
+	return nil
+}
+
+func validatePKINITOptions(options *Options) error {
+	if !slices.Contains(options.SourceMethods, SourcePKINIT) {
+		return nil
+	}
+	if options.KDCProvider == nil {
+		return errors.New("KDC provider required for PKINIT credentials")
+	}
+	hasMem := options.ClientCertificate != nil
+	hasFiles := options.ClientCertFile != "" || options.ClientKeyFile != ""
+	if hasMem == hasFiles {
+		return errors.New("PKINIT requires either ClientCertificate or ClientCertFile and ClientKeyFile")
+	}
+	if hasFiles {
+		return validatePKINITFiles(options.ClientCertFile, options.ClientKeyFile)
+	}
+	cloned, err := adtls.CloneClientCertificate(options.ClientCertificate)
+	if err != nil {
+		return fmt.Errorf("prepare PKINIT client certificate: %w", err)
+	}
+	if valErr := adtls.ValidateClientCertificate(cloned, adtls.ClientCertPKINIT, time.Time{}); valErr != nil {
+		return fmt.Errorf("validate PKINIT client certificate: %w", valErr)
+	}
+	options.ClientCertificate = cloned
+	return nil
+}
+
+func validatePKINITFiles(certFile, keyFile string) error {
+	if certFile == "" || keyFile == "" {
+		return errors.New("PKINIT requires both ClientCertFile and ClientKeyFile")
+	}
+	if !filepath.IsAbs(certFile) || !filepath.IsAbs(keyFile) {
+		return errors.New("PKINIT requires absolute ClientCertFile and ClientKeyFile paths")
 	}
 	return nil
 }
@@ -533,6 +597,17 @@ func (owner *Credentials) sourceClient(
 		value, control, err := credential.AuthenticatePassword(username, identity.Realm, password, config, transport)
 		if err != nil {
 			return value, control, fmt.Errorf("authenticate Kerberos password: %w", err)
+		}
+		return value, control, nil
+	}
+	if source == SourcePKINIT {
+		var anchors *x509.CertPool
+		if owner.options.PKINITTrust != nil {
+			anchors = owner.options.PKINITTrust.CertPool()
+		}
+		value, control, err := credential.AuthenticatePKINIT(username, identity.Realm, snapshot.pkinitCert, anchors, config, transport)
+		if err != nil {
+			return value, control, fmt.Errorf("authenticate Kerberos PKINIT: %w", err)
 		}
 		return value, control, nil
 	}

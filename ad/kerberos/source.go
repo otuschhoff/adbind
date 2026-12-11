@@ -3,6 +3,7 @@ package kerberos
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/internal/keytabfile"
 	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
@@ -29,6 +31,7 @@ const (
 	SourceCCache   Source = "ccache"
 	SourceSSPI     Source = "sspi"
 	SourcePassword Source = "password"
+	SourcePKINIT   Source = "pkinit"
 )
 
 // PrincipalSelector receives detached, nonsecret keytab metadata. It must
@@ -91,19 +94,19 @@ func sourceMethods(options Options) ([]Source, error) {
 	methods := options.SourceMethods
 	if methods == nil {
 		methods = []Source{SourceKeytab, SourceCCache, SourceSSPI}
-		if options.Source == SourcePassword {
-			methods = []Source{SourcePassword}
+		if options.Source == SourcePassword || options.Source == SourcePKINIT {
+			methods = []Source{options.Source}
 		}
 	}
 	seen := make(map[Source]bool)
 	for _, method := range methods {
-		if (method != SourceKeytab && method != SourceCCache && method != SourceSSPI && method != SourcePassword) || seen[method] {
+		if !isConcreteSource(method) || seen[method] {
 			return nil, errors.New("invalid or duplicate credential source method")
 		}
 		seen[method] = true
 	}
 	if options.Source != SourceAuto {
-		if options.Source != SourceKeytab && options.Source != SourceCCache && options.Source != SourceSSPI && options.Source != SourcePassword {
+		if !isConcreteSource(options.Source) {
 			return nil, errors.New("unknown Kerberos credential source")
 		}
 		if !slices.Contains(methods, options.Source) {
@@ -112,6 +115,10 @@ func sourceMethods(options Options) ([]Source, error) {
 		return []Source{options.Source}, nil
 	}
 	return slices.Clone(methods), nil
+}
+
+func isConcreteSource(s Source) bool {
+	return s == SourceKeytab || s == SourceCCache || s == SourceSSPI || s == SourcePassword || s == SourcePKINIT
 }
 
 func principalMethods(methods []PrincipalMethod) ([]PrincipalMethod, error) {
@@ -151,6 +158,11 @@ func sourcePath(source Source, options Options, environment string) (string, err
 	switch source {
 	case SourcePassword:
 		return "", nil
+	case SourcePKINIT:
+		if options.KDCProvider == nil || (options.ClientCertificate == nil && (options.ClientCertFile == "" || options.ClientKeyFile == "")) {
+			return "", fmt.Errorf("%w: PKINIT client certificate or KDC provider not configured", ErrUnavailable)
+		}
+		return options.ClientCertFile, nil
 	case SourceKeytab:
 		if options.Keytab == "" || options.KDCProvider == nil {
 			return "", fmt.Errorf("%w: keytab path or KDC provider not configured", ErrUnavailable)
@@ -284,6 +296,7 @@ func validatePrincipal(source Source, principal, actual string, entries []keytab
 type fileSnapshot struct {
 	keytab     *vendorkeytab.Keytab
 	cache      *credentials.CCache
+	pkinitCert *tls.Certificate
 	digest     [32]byte
 	identity   Identity
 	principals []PrincipalAttempt
@@ -292,6 +305,7 @@ type fileSnapshot struct {
 func (snapshot *fileSnapshot) erase() {
 	keytabfile.Erase(snapshot.keytab)
 	credential.EraseCredentialExport(snapshot.cache)
+	snapshot.pkinitCert = nil
 }
 
 func loadSource(ctx context.Context, source Source, path string, options Options) (_ *fileSnapshot, err error) {
@@ -315,6 +329,11 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 		entries = keytabfile.Metadata(snapshot.keytab)
 	case SourcePassword:
 		actual = options.Principal
+	case SourcePKINIT:
+		actual, err = loadPKINITSource(snapshot, options)
+		if err != nil {
+			return nil, err
+		}
 	case SourceAuto, SourceCCache, SourceSSPI:
 		fallthrough
 	default:
@@ -344,6 +363,57 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 	return snapshot, nil
 }
 
+func loadPKINITSource(snapshot *fileSnapshot, options Options) (string, error) {
+	var cert *tls.Certificate
+	var err error
+	if options.ClientCertificate != nil {
+		cert, err = adtls.CloneClientCertificate(options.ClientCertificate)
+	} else {
+		cert, err = adtls.LoadClientCertificate(options.ClientCertFile, options.ClientKeyFile)
+	}
+	if err != nil {
+		return "", fmt.Errorf("load PKINIT client certificate: %w", err)
+	}
+	if valErr := adtls.ValidateClientCertificate(cert, adtls.ClientCertPKINIT, time.Time{}); valErr != nil {
+		return "", fmt.Errorf("validate PKINIT client certificate: %w", valErr)
+	}
+	snapshot.pkinitCert = cert
+	snapshot.digest = sha256.Sum256(cert.Certificate[0])
+
+	principals, err := adtls.ExtractCertificatePrincipals(cert.Leaf)
+	if err != nil {
+		return "", fmt.Errorf("extract PKINIT certificate principals: %w", err)
+	}
+	return selectPKINITPrincipal(principals, options)
+}
+
+func selectPKINITPrincipal(principals []string, options Options) (string, error) {
+	if len(principals) == 0 {
+		if options.Principal == "" {
+			return "", errors.New("PKINIT certificate contains no UPN or PKINIT SAN principal; provide Principal explicitly")
+		}
+		return options.Principal, nil
+	}
+	if len(principals) == 1 {
+		return principals[0], nil
+	}
+	if options.Principal != "" {
+		wantUser, wantRealm, err := normalizeIdentity(options.Principal, options.Realm)
+		if err != nil {
+			return "", err
+		}
+		want := wantUser + "@" + wantRealm
+		for _, candidate := range principals {
+			candUser, candRealm, candErr := normalizeIdentity(candidate, options.Realm)
+			if candErr == nil && candUser+"@"+candRealm == want {
+				return candidate, nil
+			}
+		}
+		return "", errors.New("explicit principal not found among PKINIT certificate SAN principals")
+	}
+	return "", errors.New("PKINIT certificate contains multiple SAN principals; provide Principal explicitly")
+}
+
 func (snapshot *fileSnapshot) finalize(principal string, options Options) error {
 	username, realm, err := normalizeIdentity(principal, options.Realm)
 	if err != nil {
@@ -371,6 +441,12 @@ func (snapshot *fileSnapshot) finalize(principal string, options Options) error 
 	case SourcePassword:
 		// Each owner has one immutable password and a private cache.
 		snapshot.digest = sha256.Sum256([]byte(string(source) + ":" + snapshot.identity.Principal))
+	case SourcePKINIT:
+		// Bind digest to both the leaf certificate DER and resolved principal.
+		hasher := sha256.New()
+		hasher.Write(snapshot.digest[:])
+		hasher.Write([]byte(":" + snapshot.identity.Principal))
+		copy(snapshot.digest[:], hasher.Sum(nil))
 	case SourceAuto, SourceCCache, SourceSSPI:
 		fallthrough
 	default:
