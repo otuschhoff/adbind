@@ -1,4 +1,4 @@
-GO := env -u GOROOT GOTOOLCHAIN=go1.26.11 go
+GO := env -u GOROOT GOTOOLCHAIN=go1.26.12 go
 PACKAGES := ./pkg/... ./cmd/... ./internal/...
 SDK_GO := env GOWORK=off $(GO) -C ad
 DNS_CONSUMER_GO := env GOWORK=off $(GO) -C integration/library-consumers/ad-dns

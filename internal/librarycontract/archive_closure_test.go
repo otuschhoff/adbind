@@ -17,7 +17,7 @@ func TestArchiveGraphModules(t *testing.T) {
 		"example.test/lib@v1.0.0 example.test/dep@v1.0.0\n" +
 		"example.test/main example.test/lib@v1.0.0\n" +
 		"example.test/dep@v1.1.0 go@1.26.0\n" +
-		"example.test/main toolchain@go1.26.11\n" +
+		"example.test/main toolchain@go1.26.12\n" +
 		"example.test/main " + sdkModule + "@" + candidateSDKVersion + "\n" +
 		appModule + "@" + candidateAppVersion + " example.test/lib@v1.0.0\n")
 	got, err := archiveGraphModules(graph)

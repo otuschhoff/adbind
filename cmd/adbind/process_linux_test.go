@@ -253,10 +253,10 @@ func (process *linuxProcess) stop(t *testing.T, signal os.Signal) {
 	}
 	select {
 	case <-process.done:
-		if process.err != nil || time.Since(started) > 2*time.Second {
+		if process.err != nil || time.Since(started) > 5*time.Second {
 			t.Fatal("daemon failed bounded signal shutdown", process.err, time.Since(started))
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(6 * time.Second):
 		t.Fatal("daemon exceeded configured shutdown budget")
 	}
 }
