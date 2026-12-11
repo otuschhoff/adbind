@@ -6,6 +6,41 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.17.0 / SDK 0.27.0 - 2026-12-11
+
+Tags: `v0.17.0` (application) and `ad/v0.27.0` (SDK).
+
+CLI development defaults advance to `v0.17.0+dev`; release builds inject `v0.17.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.27.0`.
+
+- Add X.509 client-certificate authentication across TLS policy, LDAPS mTLS +
+  SASL `EXTERNAL`, and Kerberos PKINIT (`[MS-PKCA]` / RFC 4556) in
+  `github.com/otuschhoff/adbind/ad`:
+  - `ad/adtls` (new leaf package):
+    - Hardened client-certificate and CA loading: `LoadClientCertificate`,
+      `CloneClientCertificate`, `ValidateClientCertificate` (`ClientCertTLS`,
+      `ClientCertPKINIT`), `ExtractCertificatePrincipals` (AD UPN SAN
+      `1.3.6.1.4.1.311.20.2.3` and PKINIT SAN `1.3.6.1.5.2.2`),
+      `LoadCABundle`, and `ParseCABundlePEM`.
+    - Server trust policy & verification: `RootMode` (`RootsSystem`,
+      `RootsAppend`, `RootsReplace`), `CASelectorKind` (`CACertificateSHA256`,
+      `CASPKISHA256`), `CASelector`, `ParseCASelector`, `ServerTrust`,
+      `ErrFeatureUnavailable`, `PreparedTrust`, `PrepareTrust`, `ConfigOptions`,
+      `ServerVerificationInfo`, `CertificateInfo`, `DescribeCertificate`,
+      `HandshakeEvidence`, and `TLSConfig`.
+  - `ad/ldap` and `ad/adclient`:
+    - Add optional `ClientCertificate *tls.Certificate` and `ExternalBind bool`
+      on `ldap.Options`, `adclient.Options`, and `adclient.ADOptions` for direct
+      LDAPS mTLS + SASL `EXTERNAL` bind without breaking existing GSSAPI /
+      Kerberos paths.
+    - Extend `ad/adtest.Options` with `ClientCAs` / `ClientAuth` and
+      `adtest.BindRequest` with `PeerCertificates`.
+  - `ad/kerberos`:
+    - Add `SourcePKINIT` (`"pkinit"`) and `Options` fields `ClientCertificate`,
+      `ClientCertFile`, `ClientKeyFile`, and `PKINITTrust` implementing RFC 4556
+      / `[MS-PKCA]` AS-REQ/AS-REP TGT acquisition returning a standard
+      `*kerberos.Lease`.
+
 ## 0.16.0 / SDK 0.26.0 - 2026-12-11
 
 Tags: `v0.16.0` (application) and `ad/v0.26.0` (SDK).

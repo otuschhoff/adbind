@@ -17,6 +17,7 @@ import (
 
 	ldapwire "github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
@@ -107,11 +108,19 @@ type Binder interface {
 
 // Options configures a fixed-endpoint client and its operation limits.
 type Options struct {
-	Endpoint                       string
-	Trust                          *Trust
-	Protection                     string
-	Dialer                         Dialer
-	Binder                         Binder
+	Endpoint   string
+	Trust      *Trust
+	Protection string
+	Dialer     Dialer
+	Binder     Binder
+	// ClientCertificate optionally presents an X.509 client certificate during
+	// TLS handshakes (Protection == "tls"). The certificate is cloned and
+	// validated during [New] and again on each handshake.
+	ClientCertificate *tls.Certificate
+	// ExternalBind opts into SASL EXTERNAL bind over direct LDAPS (ldaps://)
+	// authenticated by ClientCertificate. It cannot be combined with Binder or
+	// gss_seal.
+	ExternalBind                   bool
 	PageSize, MaxEntries, MaxBytes int
 	Hooks                          observe.Hooks
 	ReadProfile                    ReadProfile
@@ -162,7 +171,7 @@ func New(options Options) (*Client, error) {
 	if options.Protection == "" {
 		options.Protection = protectionTLS
 	}
-	if err = validateProtection(options, endpoint); err != nil {
+	if err = validateProtection(&options, endpoint); err != nil {
 		return nil, err
 	}
 	if err = normalizeReadOptions(&options); err != nil {
@@ -182,7 +191,7 @@ func New(options Options) (*Client, error) {
 	return client, nil
 }
 
-func validateProtection(options Options, endpoint *url.URL) error {
+func validateProtection(options *Options, endpoint *url.URL) error {
 	if err := transport.ValidatePolicy(transport.Policy{Protection: options.Protection}); err != nil {
 		return fmt.Errorf("validate LDAP protection policy: %w", err)
 	}
@@ -191,6 +200,35 @@ func validateProtection(options Options, endpoint *url.URL) error {
 	}
 	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
 		return errors.New("gss_seal requires an explicit binder and ldap:// endpoint")
+	}
+	return validateClientCertAndExternal(options, endpoint)
+}
+
+func validateClientCertAndExternal(options *Options, endpoint *url.URL) error {
+	if options.ClientCertificate != nil {
+		if options.Protection != protectionTLS {
+			return errors.New("client certificate requires tls protection")
+		}
+		cloned, err := adtls.CloneClientCertificate(options.ClientCertificate)
+		if err != nil {
+			return fmt.Errorf("prepare LDAP client certificate: %w", err)
+		}
+		if valErr := adtls.ValidateClientCertificate(cloned, adtls.ClientCertTLS, time.Time{}); valErr != nil {
+			return fmt.Errorf("validate LDAP client certificate: %w", valErr)
+		}
+		options.ClientCertificate = cloned
+	}
+	if !options.ExternalBind {
+		return nil
+	}
+	if options.Protection != protectionTLS || endpoint.Scheme != "ldaps" {
+		return errors.New("SASL EXTERNAL bind requires tls protection over ldaps://")
+	}
+	if options.ClientCertificate == nil {
+		return errors.New("SASL EXTERNAL bind requires ClientCertificate")
+	}
+	if options.Binder != nil {
+		return errors.New("SASL EXTERNAL bind cannot be combined with Binder")
 	}
 	return nil
 }
@@ -474,13 +512,16 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 }
 
 func (client *Client) dial(ctx context.Context) error {
-	var trust *tls.Config
-	var err error
-	if client.options.Protection == protectionTLS {
-		trust, err = client.options.Trust.TLSConfig(client.host)
+	trust, err := client.buildDialTLSConfig()
+	if err != nil {
+		return err
+	}
+	if client.options.ExternalBind {
+		client.session, client.raw, err = transport.DialExternal(ctx, client.options.Endpoint, trust, client.options.Dialer, nil)
 		if err != nil {
-			return fmt.Errorf("build LDAP TLS config: %w", err)
+			return fmt.Errorf("dial EXTERNAL-bound LDAP endpoint: %w", err)
 		}
+		return nil
 	}
 	if client.options.Binder == nil {
 		client.session, client.raw, err = transport.Dial(ctx, client.options.Endpoint, trust, client.options.Dialer, nil)
@@ -499,6 +540,34 @@ func (client *Client) dial(ctx context.Context) error {
 		return fmt.Errorf("dial authenticated LDAP endpoint: %w", err)
 	}
 	return nil
+}
+
+func (client *Client) buildDialTLSConfig() (*tls.Config, error) {
+	if client.options.Protection != protectionTLS {
+		return nil, nil
+	}
+	trust, err := client.options.Trust.TLSConfig(client.host)
+	if err != nil {
+		return nil, fmt.Errorf("build LDAP TLS config: %w", err)
+	}
+	if client.options.ClientCertificate != nil {
+		trust.GetClientCertificate = clientCertificateProvider(client.options.ClientCertificate)
+	}
+	return trust, nil
+}
+
+func clientCertificateProvider(cert *tls.Certificate) func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+	return func(req *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		if valErr := adtls.ValidateClientCertificate(cert, adtls.ClientCertTLS, time.Time{}); valErr != nil {
+			return nil, fmt.Errorf("LDAP client certificate invalid at handshake: %w", valErr)
+		}
+		if req != nil {
+			if supErr := req.SupportsCertificate(cert); supErr != nil {
+				return nil, fmt.Errorf("LDAP server rejected client certificate: %w", supErr)
+			}
+		}
+		return cert, nil
+	}
 }
 
 //nolint:ireturn // The machine binder requires a factory for an interface owned by the session.

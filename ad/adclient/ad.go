@@ -2,6 +2,7 @@ package adclient
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"strings"
@@ -34,14 +35,16 @@ import (
 // Hooks.Exchange, Hooks.Trace and Hooks.SecurityContext also receive
 // observations from owned leaves.
 type ADOptions struct {
-	DNS         addns.Options
-	Discovery   DiscoveryOptions
-	Credentials kerberos.Options
-	BaseDN      string
-	Trust       *Trust
-	Protection  string
-	DialContext func(context.Context, string, string) (net.Conn, error)
-	Hooks       observe.Hooks
+	DNS               addns.Options
+	Discovery         DiscoveryOptions
+	Credentials       kerberos.Options
+	BaseDN            string
+	Trust             *Trust
+	Protection        string
+	ClientCertificate *tls.Certificate
+	ExternalBind      bool
+	DialContext       func(context.Context, string, string) (net.Conn, error)
+	Hooks             observe.Hooks
 	// DNSSummary opts into names/topology for all owned DNS questions and
 	// probes. Set at most one of DNSSummary, DNSSummaryContext,
 	// DNS.DNS.Summary, or DNS.DNS.SummaryContext. Hooks are borrowed.
@@ -126,23 +129,32 @@ func NewAD(options ADOptions) (*Client, error) {
 	if err != nil {
 		return nil, errors.Join(err, resolver.Close(context.Background()), dns.Close(context.Background()))
 	}
-	credentialOptions := options.Credentials
-	credentialOptions.Hooks = credentialOptions.Hooks.InheritLogger(options.Hooks, "kerberos").WithDiagnostics(options.Hooks)
-	provider, err := kdcdiscovery.New(locator, options.Credentials.Realm, credentialOptions.Hooks)
-	if err != nil {
-		return nil, errors.Join(err, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
-	}
-	credentialOptions.KDCProvider = provider
-	credentials, err := kerberos.New(credentialOptions)
-	if err != nil {
-		return nil, errors.Join(err, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
+	var credentials *kerberos.Credentials
+	if !options.ExternalBind {
+		credentialOptions := options.Credentials
+		credentialOptions.Hooks = credentialOptions.Hooks.InheritLogger(options.Hooks, "kerberos").WithDiagnostics(options.Hooks)
+		provider, providerErr := kdcdiscovery.New(locator, options.Credentials.Realm, credentialOptions.Hooks)
+		if providerErr != nil {
+			return nil, errors.Join(providerErr, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
+		}
+		credentialOptions.KDCProvider = provider
+		var credErr error
+		credentials, credErr = kerberos.New(credentialOptions)
+		if credErr != nil {
+			return nil, errors.Join(credErr, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
+		}
 	}
 	owner, err := New(Options{
 		Locator: locator, Credentials: credentials, Realm: options.Credentials.Realm,
-		BaseDN: options.BaseDN, Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile,
+		BaseDN: options.BaseDN, Trust: options.Trust, Protection: options.Protection,
+		ClientCertificate: options.ClientCertificate, ExternalBind: options.ExternalBind,
+		DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile,
 	})
 	if err != nil {
-		return nil, errors.Join(err, credentials.Close(context.Background()), locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
+		if credentials != nil {
+			err = errors.Join(err, credentials.Close(context.Background()))
+		}
+		return nil, errors.Join(err, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
 	}
 	owner.owned, owner.dns, owner.discoveryDNS = true, dns, resolver
 	return owner, nil

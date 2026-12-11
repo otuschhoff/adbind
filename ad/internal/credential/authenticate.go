@@ -2,6 +2,9 @@
 package credential
 
 import (
+	"crypto"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,8 +15,11 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
 	"github.com/otuschhoff/gokrb5/v9/credentials"
+	"github.com/otuschhoff/gokrb5/v9/iana/nametype"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/pkinit"
+	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
 // ErrAuthentication identifies a KDC authentication rejection.
@@ -41,6 +47,63 @@ func AuthenticatePassword(username, realm, password string, config *krbconfig.Co
 	login, err := client.NewWithPassword(username, realm, password, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Kerberos password client: %w", err)
+	}
+	return authenticate(login, config, recorded)
+}
+
+// AuthenticatePKINIT performs an RFC 4556 / [MS-PKCA] PKINIT AS exchange using
+// cert and retains only the authenticated TGT snapshot.
+func AuthenticatePKINIT(
+	username, realm string,
+	cert *tls.Certificate,
+	anchors *x509.CertPool,
+	config *krbconfig.Config,
+	transport KDCTransport,
+) (*client.Client, *Control, error) {
+	if cert == nil || len(cert.Certificate) == 0 {
+		return nil, nil, errors.New("PKINIT requires a client certificate")
+	}
+	signer, ok := cert.PrivateKey.(crypto.Signer)
+	if !ok || signer == nil {
+		return nil, nil, errors.New("PKINIT client certificate private key must implement crypto.Signer")
+	}
+	leaf := cert.Leaf
+	if leaf == nil {
+		var err error
+		leaf, err = x509.ParseCertificate(cert.Certificate[0])
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse PKINIT leaf certificate: %w", err)
+		}
+	}
+	chain := make([]*x509.Certificate, 0, len(cert.Certificate)-1)
+	for i, der := range cert.Certificate[1:] {
+		ic, err := x509.ParseCertificate(der)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse PKINIT intermediate certificate %d: %w", i+1, err)
+		}
+		chain = append(chain, ic)
+	}
+	identity, err := pkinit.NewIdentity(leaf, chain, signer, false)
+	if err != nil {
+		return nil, nil, fmt.Errorf("build PKINIT identity: %w", err)
+	}
+	recorded := &recordedTransport{KDCTransport: transport}
+	princ := types.NewPrincipalName(nametype.KRB_NT_PRINCIPAL, username)
+	opts := []client.Option{
+		client.DisablePAReqEncPARep(true),
+		client.KKDCPClient(&http.Client{Transport: recorded}),
+		client.PKINITIdentity(identity),
+		client.PKINITKDCCertificatePolicy(pkinit.KDCCertificatePolicy{
+			Roots: anchors,
+			Realm: realm,
+		}),
+	}
+	if anchors != nil {
+		opts = append(opts, client.PKINITAnchors(anchors))
+	}
+	login, err := client.NewFromPrincipalName(princ, realm, config, opts...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create Kerberos PKINIT client: %w", err)
 	}
 	return authenticate(login, config, recorded)
 }

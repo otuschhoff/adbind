@@ -4,6 +4,7 @@ package adclient
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/addns"
+	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	dnsdiscovery "github.com/otuschhoff/adbind/ad/discovery/addns"
@@ -93,6 +95,13 @@ type Options struct {
 	// EnableMutations requires Endpoint and Authentication; it never enables
 	// discovery routing, credential fallback or replay for writes.
 	EnableMutations bool
+	// ClientCertificate optionally presents an X.509 client certificate during
+	// TLS handshakes. When combined with ExternalBind, authenticates LDAP
+	// sessions via LDAPS SASL EXTERNAL bind without Kerberos credentials.
+	ClientCertificate *tls.Certificate
+	// ExternalBind selects direct LDAPS SASL EXTERNAL bind using
+	// ClientCertificate instead of Kerberos Credentials or Authentication.
+	ExternalBind bool
 }
 
 // KeytabOptions creates and owns its locator and credential owner. DNS must
@@ -144,13 +153,16 @@ func New(options Options) (*Client, error) {
 		return nil, err
 	}
 	var binder adldap.Binder
-	if options.Authentication == nil {
+	switch {
+	case options.ExternalBind:
+		// Direct LDAPS SASL EXTERNAL bind uses ClientCertificate without a GSSAPI binder.
+	case options.Authentication == nil:
 		credentialsBinder, err := newCredentialsBinder(&options)
 		if err != nil {
 			return nil, err
 		}
 		binder = credentialsBinder
-	} else {
+	default:
 		brokerBinder, err := normalizeBrokerIdentity(&options)
 		if err != nil {
 			return nil, err
@@ -166,11 +178,39 @@ func New(options Options) (*Client, error) {
 	if options.Protection == "tls" && options.Trust == nil {
 		return nil, errors.New("verified TLS trust snapshot required")
 	}
+	if err := validateClientCertificateOptions(&options); err != nil {
+		return nil, err
+	}
 	if options.Hooks.Component() == "" {
 		options.Hooks = options.Hooks.WithComponent("adclient")
 	}
 	lifecycle, cancel := context.WithCancel(context.Background())
 	return &Client{options: options, binder: binder, changed: make(chan struct{}), lifecycle: lifecycle, cancel: cancel, gate: make(chan struct{}, 1)}, nil
+}
+
+func validateClientCertificateOptions(options *Options) error {
+	if options.ClientCertificate != nil {
+		if options.Protection != "tls" {
+			return errors.New("AD client certificate requires tls protection")
+		}
+		cloned, err := adtls.CloneClientCertificate(options.ClientCertificate)
+		if err != nil {
+			return fmt.Errorf("prepare AD client certificate: %w", err)
+		}
+		if err := adtls.ValidateClientCertificate(cloned, adtls.ClientCertTLS, time.Time{}); err != nil {
+			return fmt.Errorf("validate AD client certificate: %w", err)
+		}
+		options.ClientCertificate = cloned
+	}
+	if options.ExternalBind {
+		if options.Protection != "tls" {
+			return errors.New("AD SASL EXTERNAL bind requires tls protection")
+		}
+		if options.ClientCertificate == nil {
+			return errors.New("AD SASL EXTERNAL bind requires ClientCertificate")
+		}
+	}
+	return nil
 }
 
 func normalizeClientOptions(options *Options) error {
@@ -179,11 +219,8 @@ func normalizeClientOptions(options *Options) error {
 		return fmt.Errorf("validate AD client read profile: %w", err)
 	}
 	options.ReadProfile = profile
-	if options.EnableMutations && (options.Endpoint == nil || options.Authentication == nil) {
-		return errors.New("AD mutations require an explicit endpoint and authentication broker")
-	}
-	if (options.Locator == nil && options.Endpoint == nil) || (options.Credentials == nil) == (options.Authentication == nil) {
-		return errors.New("explicit locator or endpoint and exactly one credential owner or authentication broker required")
+	if err := validateClientAuthAndRouting(options); err != nil {
+		return err
 	}
 	if options.Endpoint != nil {
 		endpoint, endpointErr := normalizeEndpoint(*options.Endpoint, options.Resolver)
@@ -198,6 +235,25 @@ func normalizeClientOptions(options *Options) error {
 		if _, dnErr := ldap.ParseDN(options.BaseDN); dnErr != nil {
 			return fmt.Errorf("invalid directory base: %w", dnErr)
 		}
+	}
+	return nil
+}
+
+func validateClientAuthAndRouting(options *Options) error {
+	if options.EnableMutations && (options.Endpoint == nil || options.Authentication == nil) {
+		return errors.New("AD mutations require an explicit endpoint and authentication broker")
+	}
+	if options.Locator == nil && options.Endpoint == nil {
+		return errors.New("explicit locator or endpoint and exactly one credential owner or authentication broker required")
+	}
+	if options.ExternalBind {
+		if options.Credentials != nil || options.Authentication != nil {
+			return errors.New("SASL EXTERNAL bind cannot be combined with Credentials or Authentication")
+		}
+		return nil
+	}
+	if (options.Credentials == nil) == (options.Authentication == nil) {
+		return errors.New("explicit locator or endpoint and exactly one credential owner or authentication broker required")
 	}
 	return nil
 }
@@ -358,8 +414,18 @@ func (client *Client) Close(ctx context.Context) error {
 	if client.session != nil {
 		result = client.session.Close(ctx)
 	}
+	return errors.Join(result, client.closeOwned(ctx))
+}
+
+func (client *Client) closeOwned(ctx context.Context) error {
+	var result error
 	if client.owned {
-		result = errors.Join(result, client.options.Credentials.Close(ctx), client.options.Locator.Close(ctx))
+		if client.options.Credentials != nil {
+			result = errors.Join(result, client.options.Credentials.Close(ctx))
+		}
+		if client.options.Locator != nil {
+			result = errors.Join(result, client.options.Locator.Close(ctx))
+		}
 	}
 	if client.discoveryDNS != nil {
 		result = errors.Join(result, client.discoveryDNS.Close(ctx))
