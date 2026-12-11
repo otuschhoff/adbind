@@ -47,14 +47,18 @@ func TestLoadAndCloneClientCertificate(t *testing.T) {
 		t.Fatalf("unexpected loaded leaf: %+v", loaded.Leaf)
 	}
 
-	// Mutate original slice and confirm clone is isolated.
+	// Mutate original slice and confirm both DER and Leaf.Raw are isolated.
 	cloned, err := adtls.CloneClientCertificate(orig)
 	if err != nil {
 		t.Fatalf("CloneClientCertificate: %v", err)
 	}
+	origByte := orig.Certificate[0][0]
 	orig.Certificate[0][0] ^= 0xff
-	if cloned.Certificate[0][0] == orig.Certificate[0][0] {
+	if cloned.Certificate[0][0] != origByte {
 		t.Fatal("CloneClientCertificate did not deep-copy DER bytes")
+	}
+	if cloned.Leaf.Raw[0] != origByte {
+		t.Fatal("CloneClientCertificate Leaf.Raw aliases caller DER slice")
 	}
 
 	// Typed-nil signer must be rejected with ErrClientCertificateInvalid.
@@ -327,9 +331,11 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLSConfig unverifiable: %v", err)
 	}
-	plainServerTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{*serverCert}}
+	serverWithChain := *serverCert
+	serverWithChain.Certificate = [][]byte{serverCert.Certificate[0], pki.DER}
+	plainServerTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverWithChain}}
 	if err := runHandshake(t, plainServerTLS, unvCfg); err != nil {
-		t.Fatalf("expected unverifiable issuer exception to succeed: %v", err)
+		t.Fatalf("expected unverifiable issuer exception with supplied chain to succeed: %v", err)
 	}
 	if !unvEv.ServerVerification().IssuerExceptionUsed || warned == "" {
 		t.Fatalf("expected issuer exception evidence and warning, got %+v warned=%q", unvEv.ServerVerification(), warned)
@@ -343,8 +349,8 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 		t.Fatal("expected non-CA certificate to be rejected by PrepareTrust")
 	}
 
-	// Platform check for ErrFeatureUnavailable on Windows/Darwin.
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+	// Platform check for ErrFeatureUnavailable on Windows/Darwin/iOS.
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
 		_, err := adtls.PrepareTrust(adtls.ServerTrust{
 			Mode:                          adtls.RootsSystem,
 			ExpiredServerCertificateGrace: time.Hour,
