@@ -12,7 +12,6 @@ import (
 	"crypto/x509/pkix"
 	"errors"
 	"math/big"
-	"net"
 	"testing"
 	"time"
 
@@ -67,6 +66,8 @@ func TestPublicKeyStrengthNIST(t *testing.T) {
 		{"ECDSA-P384", &p384.PublicKey, "ECDSA-P-384", 192},
 		{"ECDSA-P521", &p521.PublicKey, "ECDSA-P-521", 256},
 		{"Ed25519", edPub, "Ed25519", 128},
+		{"Ed25519-nil", ed25519.PublicKey(nil), "Ed25519-invalid", 0},
+		{"Ed25519-short", ed25519.PublicKey([]byte{1, 2, 3}), "Ed25519-invalid", 0},
 		{"nil", nil, "<nil>", 0},
 	}
 	for _, tc := range cases {
@@ -206,6 +207,19 @@ func TestAssessTLSStrengthChainsAndUnavailable(t *testing.T) {
 		t.Fatalf("unexpected AssessTLSStrength: %+v", got)
 	}
 
+	// PeerCertificates fallback (VerifiedChains empty) MUST still check intermediate signature.
+	weakInterm := *rootCert
+	weakInterm.RawIssuer = []byte("other-root")
+	weakInterm.SignatureAlgorithm = x509.SHA1WithRSA
+	weakChain := adtls.AssessTLSStrength(tls.ConnectionState{
+		CipherSuite:      tls.TLS_AES_256_GCM_SHA384,
+		CurveID:          tls.X25519,
+		PeerCertificates: []*x509.Certificate{leafCert, &weakInterm},
+	})
+	if weakChain.OverallBits != 0 || weakChain.UnavailableReason == "" {
+		t.Fatalf("expected weak intermediate signature without VerifiedChains to yield OverallBits=0, got %+v", weakChain)
+	}
+
 	// Missing peer certificates & unknown cipher yields OverallBits == 0 with UnavailableReason.
 	unavail := adtls.AssessTLSStrength(tls.ConnectionState{CipherSuite: 0xffff})
 	if unavail.OverallBits != 0 || unavail.UnavailableReason == "" {
@@ -241,42 +255,11 @@ func TestOnVerifiedAbortAndPrePopulatedClientCertificateEvidence(t *testing.T) {
 		t.Fatalf("expected pre-populated ClientCertificate evidence, got %+v", ev.ClientCertificate())
 	}
 
-	dialOnce := func(serverTLS, clientTLS *tls.Config) error {
-		ln, listenErr := net.Listen("tcp", "127.0.0.1:0")
-		if listenErr != nil {
-			t.Fatal(listenErr)
-		}
-		defer func() { _ = ln.Close() }()
-		srvErr := make(chan error, 1)
-		go func() {
-			raw, accErr := ln.Accept()
-			if accErr != nil {
-				srvErr <- accErr
-				return
-			}
-			defer func() { _ = raw.Close() }()
-			s := tls.Server(raw, serverTLS.Clone())
-			srvErr <- s.Handshake()
-		}()
-		rawCli, dialErr := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)
-		if dialErr != nil {
-			t.Fatal(dialErr)
-		}
-		defer func() { _ = rawCli.Close() }()
-		cli := tls.Client(rawCli, clientTLS.Clone())
-		hsErr := cli.Handshake()
-		_ = rawCli.Close()
-		if srvHandshakeErr := <-srvErr; srvHandshakeErr != nil && hsErr == nil {
-			hsErr = srvHandshakeErr
-		}
-		return hsErr
-	}
-
 	noClientAuthServer := &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{*serverCert},
 	}
-	if hsErr := dialOnce(noClientAuthServer, cfg); hsErr != nil {
+	if hsErr := runTestTLSHandshake(t, noClientAuthServer, cfg); hsErr != nil {
 		t.Fatalf("handshake failed: %v", hsErr)
 	}
 	if ev.ClientCertificateRequested() || ev.ClientCertificatePresented() {
@@ -301,7 +284,7 @@ func TestOnVerifiedAbortAndPrePopulatedClientCertificateEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hsErr := dialOnce(noClientAuthServer, abortCfg); !errors.Is(hsErr, wantAbort) {
+	if hsErr := runTestTLSHandshake(t, noClientAuthServer, abortCfg); !errors.Is(hsErr, wantAbort) {
 		t.Fatalf("expected handshake to abort with %v, got %v", wantAbort, hsErr)
 	}
 	if !callbackCalled {

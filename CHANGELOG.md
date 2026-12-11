@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.19.1 / SDK 0.29.1 - 2026-12-11
+
+Tags: `v0.19.1` (application) and `ad/v0.29.1` (SDK).
+
+CLI development defaults advance to `v0.19.1+dev`; release builds inject `v0.19.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.29.1`.
+
+- Follow-up security, allocation, and maintainability fixes in `ad/adtls` and `ad/adtest`:
+  - `ad/adtls`:
+    - Check signatures across all non-anchor certificates when `AssessTLSStrength`
+      falls back to `PeerCertificates` (avoiding skipping an intermediate CA's
+      signature algorithm when `VerifiedChains` is empty).
+    - Reject empty/truncated `ed25519.PublicKey` values in `PublicKeyStrength`
+      and fall back to `ECDSA-<bits>` when an ECDSA curve omits `Name`.
+    - Split out allocation-free `publicKeyStrengthBits` for chain evaluation,
+      reuse pre-computed `CertificateInfo` in `selectClientCertificate`, and
+      consolidate `verifyServerConnection`'s parameters into `serverVerifyConfig`.
+  - `ad/adtest`:
+    - Return `LDAPResultProtocolError` `ExtendedResponse` before closing on
+      unsupported `ExtendedRequest` OIDs.
+
 ## 0.19.0 / SDK 0.29.0 - 2026-12-11
 
 Tags: `v0.19.0` (application) and `ad/v0.29.0` (SDK).
