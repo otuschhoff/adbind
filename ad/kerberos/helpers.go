@@ -87,3 +87,21 @@ func ConfigurePKINIT(opts *Options, certFile, keyFile, caFile string) error {
 	}
 	return nil
 }
+
+// SourcePath returns the configured credential file path associated with
+// source (Keytab, CCache, or ClientCertFile for PKINIT), or "" for sources
+// without a file path.
+func (o Options) SourcePath(source Source) string {
+	switch source {
+	case SourceKeytab:
+		return o.Keytab
+	case SourceCCache:
+		return o.CCache
+	case SourcePKINIT:
+		return o.ClientCertFile
+	case SourceAuto, SourceSSPI, SourcePassword:
+		return ""
+	default:
+		return ""
+	}
+}

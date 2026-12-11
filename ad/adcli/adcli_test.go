@@ -307,3 +307,29 @@ func TestSummarizeDNSFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestIsFatalFallbackError(t *testing.T) {
+	t.Parallel()
+
+	if IsFatalFallbackError(t.Context(), errors.New("recoverable auth failure")) {
+		t.Fatal("expected generic error to allow fallback")
+	}
+	for _, fatalErr := range []error{
+		context.Canceled,
+		fmt.Errorf("wrapped: %w", kerberos.ErrClosed),
+		fmt.Errorf("wrapped: %w", kerberos.ErrCapacity),
+	} {
+		if !IsFatalFallbackError(t.Context(), fatalErr) {
+			t.Fatalf("expected %v to stop fallback", fatalErr)
+		}
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if !IsFatalFallbackError(canceled, errors.New("other")) {
+		t.Fatal("expected canceled context to stop fallback")
+	}
+	var nilCtx context.Context
+	if IsFatalFallbackError(nilCtx, errors.New("other")) {
+		t.Fatal("expected nil context with generic error not to stop fallback")
+	}
+}

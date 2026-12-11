@@ -86,3 +86,30 @@ func TestConfigurePKINIT(t *testing.T) {
 		t.Fatal("expected empty certFile to fail")
 	}
 }
+
+func TestOptionsSourcePath(t *testing.T) {
+	t.Parallel()
+
+	opts := kerberos.Options{
+		Keytab:         "/etc/app.keytab",
+		CCache:         "/tmp/krb5cc_1000",
+		ClientCertFile: "/etc/pkinit.pem",
+	}
+	cases := []struct {
+		source kerberos.Source
+		want   string
+	}{
+		{kerberos.SourceKeytab, "/etc/app.keytab"},
+		{kerberos.SourceCCache, "/tmp/krb5cc_1000"},
+		{kerberos.SourcePKINIT, "/etc/pkinit.pem"},
+		{kerberos.SourceAuto, ""},
+		{kerberos.SourceSSPI, ""},
+		{kerberos.SourcePassword, ""},
+		{kerberos.Source("unknown"), ""},
+	}
+	for _, tc := range cases {
+		if got := opts.SourcePath(tc.source); got != tc.want {
+			t.Fatalf("SourcePath(%q) = %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}

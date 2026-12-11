@@ -3,6 +3,7 @@ package keytab
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/otuschhoff/adbind/ad/internal/keytabfile"
@@ -66,4 +67,19 @@ func NormalizePrincipal(raw, realm string) (string, error) {
 // case-insensitively, excluding multi-component service principals.
 func AccountPrincipals(entries []EntryMetadata, realm string) ([]string, error) {
 	return keytabfile.AccountPrincipals(entries, realm) //nolint:wrapcheck // Preserve the original enumeration error.
+}
+
+// InspectAccountPrincipals inspects the private keytab at path and returns its
+// deduplicated single-component account principals for realm along with the
+// total number of keytab entries inspected.
+func InspectAccountPrincipals(path, realm string) ([]string, int, error) {
+	entries, err := Inspect(path)
+	if err != nil {
+		return nil, 0, fmt.Errorf("inspect keytab: %w", err)
+	}
+	principals, err := AccountPrincipals(entries, realm)
+	if err != nil {
+		return nil, len(entries), fmt.Errorf("select keytab account principals: %w", err)
+	}
+	return principals, len(entries), nil
 }

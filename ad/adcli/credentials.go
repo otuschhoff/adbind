@@ -4,6 +4,7 @@
 package adcli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -254,4 +255,15 @@ func boolCount(values ...bool) int {
 		}
 	}
 	return n
+}
+
+// IsFatalFallbackError reports whether credential fallback (across backends or
+// keytab principals) must stop immediately due to context cancellation/deadline
+// or non-recoverable SDK owner state ([kerberos.ErrClosed] or
+// [kerberos.ErrCapacity]).
+func IsFatalFallbackError(ctx context.Context, err error) bool {
+	return (ctx != nil && ctx.Err() != nil) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, kerberos.ErrClosed) ||
+		errors.Is(err, kerberos.ErrCapacity)
 }
