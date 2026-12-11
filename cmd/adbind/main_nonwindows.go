@@ -38,7 +38,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
-var version = "v0.20.2+dev"
+var version = "v0.20.3+dev"
 
 func main() {
 	os.Exit(linuxMain())

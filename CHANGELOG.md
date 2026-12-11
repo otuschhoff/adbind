@@ -6,6 +6,18 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.20.3 / SDK 0.30.3 - 2026-12-11
+
+Tags: `v0.20.3` (application) and `ad/v0.30.3` (SDK).
+
+CLI development defaults advance to `v0.20.3+dev`; release builds inject `v0.20.3`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.30.3`.
+
+- Small CLI credential-selection helpers across `ad/kerberos`, `ad/kerberos/keytab`, and `ad/adcli`:
+  - `ad/kerberos`: add `(Options).SourcePath(Source) string` returning the configured credential file path (`Keytab`, `CCache`, or `ClientCertFile`) for file-backed sources.
+  - `ad/adcli`: add `IsFatalFallbackError(ctx, err) bool` to centralize SDK/context short-circuit checks during credential-backend and principal fallback loops.
+  - `ad/kerberos/keytab`: add `InspectAccountPrincipals(path, realm)` combining private keytab inspection and single-component account principal enumeration.
+
 ## 0.20.2 / SDK 0.30.2 - 2026-12-11
 
 Tags: `v0.20.2` (application) and `ad/v0.30.2` (SDK).
