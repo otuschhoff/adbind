@@ -405,6 +405,8 @@ func (s *Server) handleOne(ctx context.Context, conn net.Conn, saslStep *int) (n
 
 func (s *Server) handleExtended(conn net.Conn, msgID int64, op *ber.Packet, isTLS bool) (net.Conn, bool) {
 	if !s.opts.StartTLS || len(op.Children) == 0 || op.Children[0].Data.String() != startTLSOID {
+		resp := encodeExtendedResponse(msgID, int64(ldapwire.LDAPResultProtocolError), "unsupported extended operation")
+		_ = writePackets(conn, [][]byte{resp})
 		return conn, false
 	}
 	if isTLS {

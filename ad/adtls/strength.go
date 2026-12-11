@@ -60,11 +60,40 @@ func PublicKeyStrength(pub crypto.PublicKey) (string, int) {
 			return "ECDSA-unknown", 0
 		}
 		params := k.Params()
-		return fmt.Sprintf("ECDSA-%s", params.Name), ecdsaClassicalStrength(params.BitSize)
+		name := params.Name
+		if name == "" {
+			name = fmt.Sprintf("%d", params.BitSize)
+		}
+		return fmt.Sprintf("ECDSA-%s", name), ecdsaClassicalStrength(params.BitSize)
 	case ed25519.PublicKey:
+		if len(k) != ed25519.PublicKeySize {
+			return "Ed25519-invalid", 0
+		}
 		return "Ed25519", strengthBits128
 	default:
 		return fmt.Sprintf("%T", pub), 0
+	}
+}
+
+func publicKeyStrengthBits(pub crypto.PublicKey) int {
+	switch k := pub.(type) {
+	case *rsa.PublicKey:
+		if k == nil || k.N == nil {
+			return 0
+		}
+		return rsaClassicalStrength(k.N.BitLen())
+	case *ecdsa.PublicKey:
+		if k == nil || k.Curve == nil {
+			return 0
+		}
+		return ecdsaClassicalStrength(k.Params().BitSize)
+	case ed25519.PublicKey:
+		if len(k) != ed25519.PublicKeySize {
+			return 0
+		}
+		return strengthBits128
+	default:
+		return 0
 	}
 }
 
@@ -260,7 +289,8 @@ func assessChainStrength(state tls.ConnectionState) (int, int, bool, string) {
 	if len(state.PeerCertificates) == 0 {
 		return 0, 0, false, "no peer certificates available"
 	}
-	keyBits, sigBits, hasSig, ok := evaluateSingleChain(state.PeerCertificates)
+	hasAnchor := isSelfSigned(state.PeerCertificates[len(state.PeerCertificates)-1])
+	keyBits, sigBits, hasSig, ok := evaluateSingleChain(state.PeerCertificates, hasAnchor)
 	if !ok {
 		return keyBits, sigBits, hasSig, "certificate chain has unsupported key or signature algorithm"
 	}
@@ -273,7 +303,7 @@ func bestVerifiedChainStrength(chains [][]*x509.Certificate) (int, int, bool, st
 	bestSig := 0
 	bestHasSig := false
 	for _, chain := range chains {
-		keyBits, sigBits, hasSig, ok := evaluateSingleChain(chain)
+		keyBits, sigBits, hasSig, ok := evaluateSingleChain(chain, true)
 		if !ok {
 			continue
 		}
@@ -294,14 +324,14 @@ func bestVerifiedChainStrength(chains [][]*x509.Certificate) (int, int, bool, st
 	return bestKey, bestSig, bestHasSig, ""
 }
 
-func evaluateSingleChain(chain []*x509.Certificate) (int, int, bool, bool) {
+func evaluateSingleChain(chain []*x509.Certificate, hasAnchor bool) (int, int, bool, bool) {
 	minKey, ok := minChainKeyStrength(chain)
 	if !ok {
 		return 0, 0, false, false
 	}
-	nonAnchorCount := len(chain) - 1
-	if len(chain) == 1 && !isSelfSigned(chain[0]) {
-		nonAnchorCount = 1
+	nonAnchorCount := len(chain)
+	if hasAnchor {
+		nonAnchorCount = len(chain) - 1
 	}
 	if nonAnchorCount == 0 {
 		return minKey, 0, false, true
@@ -319,7 +349,7 @@ func minChainKeyStrength(chain []*x509.Certificate) (int, bool) {
 		if cert == nil {
 			return 0, false
 		}
-		_, kb := PublicKeyStrength(cert.PublicKey)
+		kb := publicKeyStrengthBits(cert.PublicKey)
 		if kb == 0 {
 			return 0, false
 		}

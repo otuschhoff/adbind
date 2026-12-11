@@ -196,38 +196,6 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 		t.Fatal("expected invalid selector kind to fail")
 	}
 
-	runHandshake := func(t *testing.T, serverTLS *tls.Config, clientTLS *tls.Config) error {
-		t.Helper()
-		ln, listenErr := net.Listen("tcp", "127.0.0.1:0")
-		if listenErr != nil {
-			t.Fatalf("listen: %v", listenErr)
-		}
-		defer func() { _ = ln.Close() }()
-		srvErr := make(chan error, 1)
-		go func() {
-			raw, accErr := ln.Accept()
-			if accErr != nil {
-				srvErr <- accErr
-				return
-			}
-			defer func() { _ = raw.Close() }()
-			s := tls.Server(raw, serverTLS.Clone())
-			srvErr <- s.Handshake()
-		}()
-		rawCli, dialErr := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)
-		if dialErr != nil {
-			t.Fatalf("dial: %v", dialErr)
-		}
-		defer func() { _ = rawCli.Close() }()
-		cli := tls.Client(rawCli, clientTLS.Clone())
-		hsErr := cli.Handshake()
-		_ = rawCli.Close()
-		if srvHandshakeErr := <-srvErr; srvHandshakeErr != nil && hsErr == nil {
-			hsErr = srvHandshakeErr
-		}
-		return hsErr
-	}
-
 	serverTLS := &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{*serverCert},
@@ -251,7 +219,7 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLSConfig: %v", err)
 	}
-	if hsErr := runHandshake(t, serverTLS, cfg); hsErr != nil {
+	if hsErr := runTestTLSHandshake(t, serverTLS, cfg); hsErr != nil {
 		t.Fatalf("trusted mTLS handshake failed: %v", hsErr)
 	}
 	sv := ev.ServerVerification()
@@ -278,7 +246,7 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLSConfig deny: %v", err)
 	}
-	if hsErr := runHandshake(t, serverTLS, denyCfg); !errors.Is(hsErr, adtls.ErrCAPolicyRejected) {
+	if hsErr := runTestTLSHandshake(t, serverTLS, denyCfg); !errors.Is(hsErr, adtls.ErrCAPolicyRejected) {
 		t.Fatalf("expected ErrCAPolicyRejected for denied CA selector, got %v", hsErr)
 	}
 
@@ -308,7 +276,7 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLSConfig grace: %v", err)
 	}
-	if hsErr := runHandshake(t, expiredServerTLS, graceCfg); hsErr != nil {
+	if hsErr := runTestTLSHandshake(t, expiredServerTLS, graceCfg); hsErr != nil {
 		t.Fatalf("expected expired cert within grace to succeed: %v", hsErr)
 	}
 	if !graceEv.ServerVerification().ExpiryExceptionUsed || graceEv.ServerVerification().ExpiredLeafAge <= 0 || warned == "" {
@@ -334,7 +302,7 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 	serverWithChain := *serverCert
 	serverWithChain.Certificate = [][]byte{serverCert.Certificate[0], pki.DER}
 	plainServerTLS := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverWithChain}}
-	if err := runHandshake(t, plainServerTLS, unvCfg); err != nil {
+	if err := runTestTLSHandshake(t, plainServerTLS, unvCfg); err != nil {
 		t.Fatalf("expected unverifiable issuer exception with supplied chain to succeed: %v", err)
 	}
 	if !unvEv.ServerVerification().IssuerExceptionUsed || warned == "" {
@@ -359,4 +327,36 @@ func TestCASelectorAndHandshakePolicies(t *testing.T) {
 			t.Fatalf("expected ErrFeatureUnavailable on %s, got %v", runtime.GOOS, err)
 		}
 	}
+}
+
+func runTestTLSHandshake(t *testing.T, serverTLS, clientTLS *tls.Config) error {
+	t.Helper()
+	ln, listenErr := net.Listen("tcp", "127.0.0.1:0")
+	if listenErr != nil {
+		t.Fatalf("listen: %v", listenErr)
+	}
+	defer func() { _ = ln.Close() }()
+	srvErr := make(chan error, 1)
+	go func() {
+		raw, accErr := ln.Accept()
+		if accErr != nil {
+			srvErr <- accErr
+			return
+		}
+		defer func() { _ = raw.Close() }()
+		s := tls.Server(raw, serverTLS.Clone())
+		srvErr <- s.Handshake()
+	}()
+	rawCli, dialErr := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)
+	if dialErr != nil {
+		t.Fatalf("dial: %v", dialErr)
+	}
+	defer func() { _ = rawCli.Close() }()
+	cli := tls.Client(rawCli, clientTLS.Clone())
+	hsErr := cli.Handshake()
+	_ = rawCli.Close()
+	if srvHandshakeErr := <-srvErr; srvHandshakeErr != nil && hsErr == nil {
+		hsErr = srvHandshakeErr
+	}
+	return hsErr
 }
