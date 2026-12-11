@@ -2,7 +2,7 @@ module github.com/otuschhoff/adbind/ad
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/go-asn1-ber/asn1-ber v1.5.8

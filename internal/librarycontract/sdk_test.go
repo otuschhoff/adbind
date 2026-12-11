@@ -167,7 +167,7 @@ func TestSDKIndependentModuleAndPlatformGraphs(t *testing.T) {
 	if err := json.Unmarshal(run("linux", exec.CommandContext(ctx, "go", "mod", "edit", "-json")), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Module.Path != sdkModule || manifest.Go != "1.26.0" || manifest.Toolchain != "go1.26.11" || len(manifest.Replace) != 0 {
+	if manifest.Module.Path != sdkModule || manifest.Go != "1.26.0" || manifest.Toolchain != "go1.26.12" || len(manifest.Replace) != 0 {
 		t.Fatal("SDK module identity, toolchain or replacement contract changed", manifest)
 	}
 	for _, dependency := range manifest.Require {

@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: |
             go.sum
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: |
             go.sum
@@ -69,7 +69,7 @@ jobs:
 
       - name: Reachable vulnerability gate
         run: |
-          env -u GOROOT GOTOOLCHAIN=go1.26.11 go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          env -u GOROOT GOTOOLCHAIN=go1.26.12 go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
           make security
 
   windows-offline:
@@ -81,7 +81,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
-      GOTOOLCHAIN: go1.26.11
+      GOTOOLCHAIN: go1.26.12
       GOWORK: off
       RELEASE_VERSION: v0.0.0-ci
     defaults:
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
           cache-dependency-path: |
             go.sum

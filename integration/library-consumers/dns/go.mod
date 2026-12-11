@@ -2,7 +2,7 @@ module example.test/adbind-dns-consumer
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/otuschhoff/adbind/ad v0.0.0

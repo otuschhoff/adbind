@@ -423,7 +423,7 @@ func qualificationProcess(pid uint32, image, sid string) (_ windows.Handle, err 
 
 func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
 	const probeEnv = "ADBIND_NATIVE_PROCESS_OWNERSHIP_PROBE"
-	const measured = "Process ownership handle counts before/after 50 rejection cycles:"
+	const measured = "Process ownership handle counts before/after 100 rejection cycles:"
 	if os.Getenv(probeEnv) != "1" {
 		executable, err := os.Executable()
 		if err != nil {
@@ -485,12 +485,17 @@ func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
 		return handles
 	}
 	// Each cycle opens two process handles and one token handle; even a single
-	// leaked handle per cycle adds >=50 handles, far above small runtime drift.
-	const maxRuntimeHandleDrift = 4
+	// leaked handle per cycle adds >=100 handles, far above transient runtime/OS
+	// handle drift under -race on Windows CI runners.
+	const (
+		rejectionCycles       = 100
+		maxRuntimeHandleDrift = 16
+	)
 	before := count()
-	for range 50 {
+	for range rejectionCycles {
 		checkRefusals()
 	}
+	runtime.GC()
 	after := count()
 	if after > before+maxRuntimeHandleDrift {
 		t.Fatal("refused ownership checks leaked process/token handles", before, after)

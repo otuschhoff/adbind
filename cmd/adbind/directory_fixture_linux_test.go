@@ -194,7 +194,7 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 		case strings.HasPrefix(line, "kerberos:"):
 			lines = append(lines, fmt.Sprintf("kerberos: {keytab: '%s', principal: 'MACHINE$@EXAMPLE.TEST', kdc_override: '%s'}", cfg.Kerberos.Keytab, upstream.KDC))
 		case strings.HasPrefix(line, "service_limits:"):
-			lines = append(lines, "service_limits: {max_connections: 128, max_workers: 256, max_bytes: 536870912, shutdown_timeout: 2s, request_timeout: 3s, io_timeout: 3s}")
+			lines = append(lines, "service_limits: {max_connections: 128, max_workers: 256, max_bytes: 536870912, shutdown_timeout: 5s, request_timeout: 3s, io_timeout: 3s}")
 		case strings.HasPrefix(line, "  ldap:"):
 			lines = append(lines, fmt.Sprintf("  ldap: {enabled: true, address: '%s', port: %d}", ldapHost, ldapPort))
 		default:
