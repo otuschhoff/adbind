@@ -36,6 +36,10 @@ const (
 	sanTagOtherName         = 0
 	otherNameExplicitTag    = 0
 	pemTypeCertificate      = "CERTIFICATE"
+	pemBeginCertificate     = "-----BEGIN CERTIFICATE-----"
+	pemEndCertificate       = "-----END CERTIFICATE-----"
+	pemBeginMarker          = "-----BEGIN"
+	pemEndMarker            = "-----END"
 	oidSubjectAltNameString = "2.5.29.17"
 	oidPKINITClientAuth     = "1.3.6.1.5.2.3.4"
 	oidMSSmartcardLogon     = "1.3.6.1.4.1.311.20.2.2"
@@ -159,11 +163,12 @@ func CloneClientCertificate(cert *tls.Certificate) (*tls.Certificate, error) {
 		if len(der) == 0 {
 			return nil, fmt.Errorf("%w: certificate chain entry %d is empty", ErrClientCertificateInvalid, i)
 		}
-		parsed, parseErr := x509.ParseCertificate(der)
+		copied := slices.Clone(der)
+		parsed, parseErr := x509.ParseCertificate(copied)
 		if parseErr != nil {
 			return nil, fmt.Errorf("%w: parse certificate chain entry %d: %w", ErrClientCertificateInvalid, i, parseErr)
 		}
-		chain[i] = slices.Clone(der)
+		chain[i] = copied
 		if i == 0 {
 			leaf = parsed
 		}
@@ -341,9 +346,11 @@ func LoadCABundle(path string) ([][]byte, error) {
 	return ParseCABundlePEM(body)
 }
 
-// ParseCABundlePEM strictly decodes PEM-encoded X.509 certificates, rejecting
-// empty bundles, non-CERTIFICATE PEM blocks, trailing non-whitespace data,
-// malformed DER certificates, and bundles exceeding 512 certificates.
+// ParseCABundlePEM strictly decodes PEM-encoded X.509 certificates using
+// per-block framing. It rejects empty bundles, non-CERTIFICATE PEM blocks,
+// PEM headers, non-whitespace data before/between/after blocks, nested or
+// mismatched BEGIN/END markers, malformed DER certificates, and bundles
+// exceeding 512 certificates.
 func ParseCABundlePEM(body []byte) ([][]byte, error) {
 	rest := body
 	var certs [][]byte
@@ -352,29 +359,88 @@ func ParseCABundlePEM(body []byte) ([][]byte, error) {
 		if len(rest) == 0 {
 			break
 		}
-		block, remaining := pem.Decode(rest)
-		if block == nil {
-			return nil, errors.New("malformed or truncated PEM data in certificate bundle")
-		}
-		if block.Type != pemTypeCertificate {
-			return nil, fmt.Errorf("unexpected PEM block type %q (only %s allowed)", block.Type, pemTypeCertificate)
-		}
-		if len(block.Headers) != 0 {
-			return nil, errors.New("unexpected PEM headers in certificate block")
-		}
 		if len(certs) >= maxCABundleCerts {
 			return nil, fmt.Errorf("certificate bundle exceeds %d certificates", maxCABundleCerts)
 		}
-		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return nil, fmt.Errorf("parse X.509 certificate %d: %w", len(certs)+1, err)
+		framed, remaining, frameErr := nextFramedCertPEM(rest)
+		if frameErr != nil {
+			return nil, frameErr
 		}
-		certs = append(certs, slices.Clone(block.Bytes))
+		der, decodeErr := decodeFramedCertPEM(framed, len(certs)+1)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		certs = append(certs, der)
 		rest = remaining
 	}
 	if len(certs) == 0 {
 		return nil, errors.New("certificate bundle contains no certificates")
 	}
 	return certs, nil
+}
+
+func decodeFramedCertPEM(framed []byte, index int) ([]byte, error) {
+	block, trailing := pem.Decode(framed)
+	if block == nil || len(bytes.TrimSpace(trailing)) != 0 {
+		return nil, errors.New("malformed or truncated PEM certificate block")
+	}
+	if block.Type != pemTypeCertificate {
+		return nil, fmt.Errorf("unexpected PEM block type %q (only %s allowed)", block.Type, pemTypeCertificate)
+	}
+	if len(block.Headers) != 0 {
+		return nil, errors.New("unexpected PEM headers in certificate block")
+	}
+	copied := slices.Clone(block.Bytes)
+	if _, err := x509.ParseCertificate(copied); err != nil {
+		return nil, fmt.Errorf("parse X.509 certificate %d: %w", index, err)
+	}
+	return copied, nil
+}
+
+func nextFramedCertPEM(rest []byte) ([]byte, []byte, error) {
+	if !bytes.HasPrefix(rest, []byte(pemBeginCertificate)) {
+		return nil, nil, errors.New("unexpected or malformed PEM data (expected BEGIN CERTIFICATE)")
+	}
+	beginTail := rest[len(pemBeginCertificate):]
+	beginNL := bytes.IndexByte(beginTail, '\n')
+	if beginNL < 0 || !isHorizontalSpace(beginTail[:beginNL]) {
+		return nil, nil, errors.New("malformed BEGIN CERTIFICATE header line")
+	}
+	bodyStart := len(pemBeginCertificate) + beginNL + 1
+	endOffset := bytes.Index(rest[bodyStart:], []byte(pemEndCertificate))
+	if endOffset < 0 {
+		return nil, nil, errors.New("truncated PEM certificate block (missing END CERTIFICATE)")
+	}
+	body := rest[bodyStart : bodyStart+endOffset]
+	if endOffset > 0 && body[endOffset-1] != '\n' {
+		return nil, nil, errors.New("malformed END CERTIFICATE footer line")
+	}
+	if bytes.Contains(body, []byte(pemBeginMarker)) || bytes.Contains(body, []byte(pemEndMarker)) {
+		return nil, nil, errors.New("nested or mismatched PEM marker inside certificate block")
+	}
+	afterEnd := bodyStart + endOffset + len(pemEndCertificate)
+	endTail := rest[afterEnd:]
+	endNL := bytes.IndexByte(endTail, '\n')
+	if endNL < 0 {
+		if !isHorizontalSpace(endTail) {
+			return nil, nil, errors.New("unexpected trailing characters after END CERTIFICATE")
+		}
+		return rest, nil, nil
+	}
+	if !isHorizontalSpace(endTail[:endNL]) {
+		return nil, nil, errors.New("unexpected trailing characters after END CERTIFICATE")
+	}
+	blockEnd := afterEnd + endNL + 1
+	return rest[:blockEnd], rest[blockEnd:], nil
+}
+
+func isHorizontalSpace(b []byte) bool {
+	for _, ch := range b {
+		if ch != ' ' && ch != '\t' && ch != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // ExtractCertificatePrincipals extracts Active Directory UPN

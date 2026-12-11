@@ -1,6 +1,7 @@
 package adtls
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -17,16 +18,15 @@ import (
 var (
 	// ErrFeatureUnavailable indicates a TLS trust policy combination that is not
 	// supported on the current platform (for example, ExpiredServerCertificateGrace
-	// with native Windows/macOS system roots).
+	// with native Windows/macOS/iOS system roots).
 	ErrFeatureUnavailable = errors.New("TLS trust feature unavailable on this platform")
 	// ErrCAPolicyRejected indicates that a verified or presented certificate chain
-	// was rejected by configured Allow or Deny CA selectors.
+	// was rejected by configured Allow or Deny CA selectors or CA validity checks.
 	ErrCAPolicyRejected = errors.New("server certificate chain rejected by CA policy")
 )
 
 const (
 	selectorAliasSHA256 = "sha256"
-	expiryGraceBackdate = time.Second
 )
 
 // RootMode selects how [ServerTrust] combines OS system roots and explicit CAs.
@@ -142,33 +142,18 @@ type PreparedTrust struct {
 }
 
 // PrepareTrust validates trust, enforces signing-CA constraints on all
-// configured Certificates (IsCA && BasicConstraintsValid && KeyUsageCertSign),
-// and builds an immutable, concurrency-safe [*PreparedTrust].
+// configured Certificates (IsCA && BasicConstraintsValid && (KeyUsage == 0 ||
+// KeyUsageCertSign)), and builds an immutable, concurrency-safe [*PreparedTrust].
+// An empty Mode defaults to [RootsSystem], which rejects non-empty Certificates
+// (use [RootsAppend] or [RootsReplace] to supply custom CAs).
 func PrepareTrust(trust ServerTrust) (*PreparedTrust, error) {
 	mode := trust.Mode
 	if mode == "" {
 		mode = RootsSystem
 	}
-	if mode != RootsSystem && mode != RootsAppend && mode != RootsReplace {
-		return nil, fmt.Errorf("unsupported root mode %q", mode)
-	}
-	if trust.ExpiredServerCertificateGrace < 0 {
-		return nil, errors.New("ExpiredServerCertificateGrace must be non-negative")
-	}
-	if trust.ExpiredServerCertificateGrace > 0 && mode != RootsReplace &&
-		(runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
-		return nil, fmt.Errorf("%w: ExpiredServerCertificateGrace requires RootsReplace on %s", ErrFeatureUnavailable, runtime.GOOS)
-	}
-	if (mode == RootsAppend || mode == RootsReplace) && len(trust.Certificates) == 0 {
-		return nil, fmt.Errorf("root mode %q requires at least one CA certificate", mode)
-	}
-	if err := validateSelectors(trust.Allow, "allow"); err != nil {
+	if err := validateTrustOptions(mode, trust); err != nil {
 		return nil, err
 	}
-	if err := validateSelectors(trust.Deny, "deny"); err != nil {
-		return nil, err
-	}
-
 	parsed, err := parseSigningCAs(trust.Certificates)
 	if err != nil {
 		return nil, err
@@ -185,6 +170,37 @@ func PrepareTrust(trust ServerTrust) (*PreparedTrust, error) {
 		expiryGrace:     trust.ExpiredServerCertificateGrace,
 		allowUnverified: trust.InsecureAllowUnverifiableIssuer,
 	}, nil
+}
+
+func validateTrustOptions(mode RootMode, trust ServerTrust) error {
+	if mode != RootsSystem && mode != RootsAppend && mode != RootsReplace {
+		return fmt.Errorf("unsupported root mode %q", mode)
+	}
+	if trust.ExpiredServerCertificateGrace < 0 {
+		return errors.New("ExpiredServerCertificateGrace must be non-negative")
+	}
+	if trust.ExpiredServerCertificateGrace > 0 && mode != RootsReplace && isNativeSystemVerifierOS() {
+		return fmt.Errorf("%w: ExpiredServerCertificateGrace requires RootsReplace on %s", ErrFeatureUnavailable, runtime.GOOS)
+	}
+	if mode == RootsSystem && len(trust.Certificates) > 0 {
+		return errors.New("root mode \"system\" does not accept custom CA certificates; use RootsAppend or RootsReplace")
+	}
+	if (mode == RootsAppend || mode == RootsReplace) && len(trust.Certificates) == 0 {
+		return fmt.Errorf("root mode %q requires at least one CA certificate", mode)
+	}
+	if err := validateSelectors(trust.Allow, "allow"); err != nil {
+		return err
+	}
+	return validateSelectors(trust.Deny, "deny")
+}
+
+func isNativeSystemVerifierOS() bool {
+	return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "ios"
+}
+
+func isSigningCA(cert *x509.Certificate) bool {
+	return cert != nil && cert.BasicConstraintsValid && cert.IsCA &&
+		(cert.KeyUsage == 0 || cert.KeyUsage&x509.KeyUsageCertSign != 0)
 }
 
 // CertPool returns a cloned [*x509.CertPool] suitable for callers (such as
@@ -221,11 +237,12 @@ func parseSigningCAs(rawCerts [][]byte) ([]*x509.Certificate, error) {
 	}
 	parsed := make([]*x509.Certificate, 0, len(rawCerts))
 	for i, der := range rawCerts {
-		cert, err := x509.ParseCertificate(der)
+		copied := slices.Clone(der)
+		cert, err := x509.ParseCertificate(copied)
 		if err != nil {
 			return nil, fmt.Errorf("parse CA certificate %d: %w", i+1, err)
 		}
-		if !cert.BasicConstraintsValid || !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
+		if !isSigningCA(cert) {
 			return nil, fmt.Errorf("CA certificate %d (%s) is not a valid signing CA", i+1, cert.Subject.String())
 		}
 		parsed = append(parsed, cert)
@@ -238,7 +255,7 @@ func buildRootPool(mode RootMode, parsed []*x509.Certificate) (*x509.CertPool, e
 	case RootsSystem:
 		pool, err := x509.SystemCertPool()
 		if err != nil {
-			if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			if isNativeSystemVerifierOS() {
 				return nil, nil // Nil RootCAs delegates to OS verifier.
 			}
 			return nil, fmt.Errorf("load system root pool: %w", err)
@@ -458,6 +475,66 @@ func selectClientCertificate(
 	return cert, nil
 }
 
+// VerifyPeer verifies a server certificate chain against p for serverName at
+// now (defaulting to time.Now() when zero), returning structured verification
+// evidence without requiring a live TLS socket.
+func (p *PreparedTrust) VerifyPeer(peer []*x509.Certificate, serverName string, now time.Time) (ServerVerificationInfo, error) {
+	if p == nil {
+		return ServerVerificationInfo{}, errors.New("VerifyPeer requires a non-nil PreparedTrust")
+	}
+	serverName = strings.TrimSpace(serverName)
+	if serverName == "" {
+		return ServerVerificationInfo{}, errors.New("VerifyPeer requires a non-empty serverName")
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return p.verifyPeer(peer, nil, serverName, true, now, nil)
+}
+
+func (p *PreparedTrust) verifyPeer(
+	peerCerts []*x509.Certificate,
+	verifiedChains [][]*x509.Certificate,
+	serverName string,
+	useCustomVerify bool,
+	now time.Time,
+	warn func(string),
+) (ServerVerificationInfo, error) {
+	info := ServerVerificationInfo{
+		RootMode:                  p.mode,
+		AllowConfigured:           len(p.allow) > 0,
+		DenyConfigured:            len(p.deny) > 0,
+		ExpiryGrace:               p.expiryGrace,
+		IssuerExceptionConfigured: p.allowUnverified,
+	}
+	if len(peerCerts) == 0 || peerCerts[0] == nil {
+		return info, errors.New("server presented no TLS certificates")
+	}
+
+	var chains [][]*x509.Certificate
+	var err error
+	if !useCustomVerify && len(verifiedChains) > 0 {
+		chains = verifiedChains
+		info.Trusted = true
+	} else {
+		chains, err = verifyPeerChains(peerCerts, serverName, p, now, &info, warn)
+		if err != nil {
+			return info, err
+		}
+	}
+
+	anchor, policyErr := enforceCAPolicy(chains, p, now)
+	if anchor != nil {
+		sum := sha256.Sum256(anchor.Raw)
+		info.AnchorSHA256 = hex.EncodeToString(sum[:])
+	}
+	if policyErr != nil {
+		return info, policyErr
+	}
+	info.PolicyPassed = true
+	return info, nil
+}
+
 func verifyServerConnection(
 	cs tls.ConnectionState,
 	serverName string,
@@ -474,58 +551,25 @@ func verifyServerConnection(
 	evidence.clientCert = nil
 	evidence.mu.Unlock()
 
-	if len(cs.PeerCertificates) == 0 {
-		return errors.New("server presented no TLS certificates")
+	info, err := trust.verifyPeer(cs.PeerCertificates, cs.VerifiedChains, serverName, useCustomVerify, now, warn)
+	var leaf *x509.Certificate
+	if len(cs.PeerCertificates) > 0 {
+		leaf = cs.PeerCertificates[0]
 	}
-	leaf := cs.PeerCertificates[0]
-	info := ServerVerificationInfo{
-		RootMode:                  trust.mode,
-		AllowConfigured:           len(trust.allow) > 0,
-		DenyConfigured:            len(trust.deny) > 0,
-		ExpiryGrace:               trust.expiryGrace,
-		IssuerExceptionConfigured: trust.allowUnverified,
-	}
-
-	var chains [][]*x509.Certificate
-	var err error
-	if !useCustomVerify && len(cs.VerifiedChains) > 0 {
-		chains = cs.VerifiedChains
-		info.Trusted = true
-	} else {
-		intermediates := x509.NewCertPool()
-		for _, ic := range cs.PeerCertificates[1:] {
-			intermediates.AddCert(ic)
-		}
-		chains, err = verifyPeerChains(leaf, serverName, trust, intermediates, now, &info, warn)
-		if err != nil {
-			recordServerEvidence(evidence, leaf, info)
-			return err
-		}
-	}
-
-	anchor, policyErr := enforceCAPolicy(chains, cs.PeerCertificates, trust, info.IssuerExceptionUsed)
-	if anchor != nil {
-		sum := sha256.Sum256(anchor.Raw)
-		info.AnchorSHA256 = hex.EncodeToString(sum[:])
-	}
-	if policyErr != nil {
-		recordServerEvidence(evidence, leaf, info)
-		return policyErr
-	}
-	info.PolicyPassed = true
 	recordServerEvidence(evidence, leaf, info)
-	return nil
+	return err
 }
 
 func verifyPeerChains(
-	leaf *x509.Certificate,
+	peerCerts []*x509.Certificate,
 	serverName string,
 	trust *PreparedTrust,
-	intermediates *x509.CertPool,
 	now time.Time,
 	info *ServerVerificationInfo,
 	warn func(string),
 ) ([][]*x509.Certificate, error) {
+	leaf := peerCerts[0]
+	intermediates := newIntermediatePool(peerCerts[1:])
 	verifyOpts := x509.VerifyOptions{
 		DNSName:       serverName,
 		Roots:         trust.pool,
@@ -542,12 +586,19 @@ func verifyPeerChains(
 		return graceChains, nil
 	}
 	if trust.allowUnverified && isUnknownAuthorityError(err) {
-		if unvErr := verifyWithUnverifiableIssuer(leaf, serverName, trust, err, now, info, warn); unvErr != nil {
-			return nil, unvErr
-		}
-		return nil, nil
+		return verifyWithUnverifiableIssuer(peerCerts, serverName, trust, err, now, info, warn)
 	}
 	return nil, fmt.Errorf("verify server certificate for %q: %w", serverName, err)
+}
+
+func newIntermediatePool(certs []*x509.Certificate) *x509.CertPool {
+	pool := x509.NewCertPool()
+	for _, ic := range certs {
+		if ic != nil {
+			pool.AddCert(ic)
+		}
+	}
+	return pool
 }
 
 func verifyWithExpiryGrace(
@@ -560,23 +611,25 @@ func verifyWithExpiryGrace(
 	info *ServerVerificationInfo,
 	warn func(string),
 ) ([][]*x509.Certificate, bool) {
-	if trust.expiryGrace <= 0 || !isExpiredLeafError(verifyErr, leaf, now) {
+	if trust.expiryGrace <= 0 || leaf.IsCA || !isExpiredLeafError(verifyErr, leaf, now) {
+		return nil, false
+	}
+	if now.Before(leaf.NotBefore) {
 		return nil, false
 	}
 	age := now.Sub(leaf.NotAfter)
 	if age <= 0 || age > trust.expiryGrace {
 		return nil, false
 	}
-	graceTime := leaf.NotAfter.Add(-expiryGraceBackdate)
-	if graceTime.Before(leaf.NotBefore) {
-		graceTime = leaf.NotBefore
-	}
-	graceOpts := verifyOpts
-	graceOpts.CurrentTime = graceTime
-	graceChains, gErr := leaf.Verify(graceOpts)
+	// Shallow-copy the leaf with extended NotAfter while keeping VerifyOptions.CurrentTime
+	// at now so intermediate and root CAs remain strictly validated at now.
+	leafCopy := *leaf
+	leafCopy.NotAfter = now.Add(time.Nanosecond)
+	graceChains, gErr := leafCopy.Verify(verifyOpts)
 	if gErr != nil {
 		return nil, false
 	}
+	restoreOriginalLeaf(graceChains, leaf)
 	info.Trusted = true
 	info.ExpiryExceptionUsed = true
 	info.ExpiredLeafAge = age
@@ -585,31 +638,102 @@ func verifyWithExpiryGrace(
 }
 
 func verifyWithUnverifiableIssuer(
-	leaf *x509.Certificate,
+	peerCerts []*x509.Certificate,
 	serverName string,
 	trust *PreparedTrust,
 	verifyErr error,
 	now time.Time,
 	info *ServerVerificationInfo,
 	warn func(string),
-) error {
-	if hostErr := leaf.VerifyHostname(serverName); hostErr != nil {
-		return fmt.Errorf("verify server hostname %q: %w", serverName, hostErr)
+) ([][]*x509.Certificate, error) {
+	leaf := peerCerts[0]
+	checkedLeaf, usedGrace, expiredAge, prepErr := prepareLeafForSuppliedVerify(leaf, trust, verifyErr, now)
+	if prepErr != nil {
+		return nil, prepErr
 	}
-	if now.Before(leaf.NotBefore) {
-		return fmt.Errorf("verify server certificate validity: %w", verifyErr)
+	chains := verifySuppliedChains(peerCerts, checkedLeaf, serverName, now)
+	if len(chains) == 0 {
+		return nil, fmt.Errorf("verify server certificate for %q with supplied chain: %w", serverName, verifyErr)
 	}
-	if now.After(leaf.NotAfter) {
-		age := now.Sub(leaf.NotAfter)
-		if trust.expiryGrace <= 0 || age > trust.expiryGrace {
-			return fmt.Errorf("verify server certificate validity: %w", verifyErr)
-		}
+	restoreOriginalLeaf(chains, leaf)
+	if usedGrace {
 		info.ExpiryExceptionUsed = true
-		info.ExpiredLeafAge = age
+		info.ExpiredLeafAge = expiredAge
+		emitWarning(warn, fmt.Sprintf("accepted expired server certificate for %s within grace window (%s expired)", serverName, expiredAge.Round(time.Second)))
 	}
 	info.IssuerExceptionUsed = true
 	emitWarning(warn, fmt.Sprintf("accepted server certificate for %s with unverifiable issuer (InsecureAllowUnverifiableIssuer)", serverName))
-	return nil
+	return chains, nil
+}
+
+func prepareLeafForSuppliedVerify(
+	leaf *x509.Certificate,
+	trust *PreparedTrust,
+	verifyErr error,
+	now time.Time,
+) (*x509.Certificate, bool, time.Duration, error) {
+	if now.Before(leaf.NotBefore) {
+		return nil, false, 0, fmt.Errorf("verify server certificate validity: %w", verifyErr)
+	}
+	if !now.After(leaf.NotAfter) {
+		return leaf, false, 0, nil
+	}
+	age := now.Sub(leaf.NotAfter)
+	if leaf.IsCA || trust.expiryGrace <= 0 || age > trust.expiryGrace {
+		return nil, false, 0, fmt.Errorf("verify server certificate validity: %w", verifyErr)
+	}
+	leafCopy := *leaf
+	leafCopy.NotAfter = now.Add(time.Nanosecond)
+	return &leafCopy, true, age, nil
+}
+
+func verifySuppliedChains(
+	peerCerts []*x509.Certificate,
+	checkedLeaf *x509.Certificate,
+	serverName string,
+	now time.Time,
+) [][]*x509.Certificate {
+	leaf := peerCerts[0]
+	var all [][]*x509.Certificate
+	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) &&
+		leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
+		rootPool := x509.NewCertPool()
+		rootPool.AddCert(checkedLeaf)
+		if chains, err := checkedLeaf.Verify(x509.VerifyOptions{
+			DNSName:     serverName,
+			Roots:       rootPool,
+			CurrentTime: now,
+			KeyUsages:   []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}); err == nil {
+			all = append(all, chains...)
+		}
+	}
+	intermediates := newIntermediatePool(peerCerts[1:])
+	for _, cand := range peerCerts[1:] {
+		if !isSigningCA(cand) || now.Before(cand.NotBefore) || now.After(cand.NotAfter) {
+			continue
+		}
+		rootPool := x509.NewCertPool()
+		rootPool.AddCert(cand)
+		if chains, err := checkedLeaf.Verify(x509.VerifyOptions{
+			DNSName:       serverName,
+			Roots:         rootPool,
+			Intermediates: intermediates,
+			CurrentTime:   now,
+			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}); err == nil {
+			all = append(all, chains...)
+		}
+	}
+	return all
+}
+
+func restoreOriginalLeaf(chains [][]*x509.Certificate, leaf *x509.Certificate) {
+	for _, chain := range chains {
+		if len(chain) > 0 {
+			chain[0] = leaf
+		}
+	}
 }
 
 func isExpiredLeafError(err error, leaf *x509.Certificate, now time.Time) bool {
@@ -624,13 +748,9 @@ func isUnknownAuthorityError(err error) bool {
 
 func enforceCAPolicy(
 	chains [][]*x509.Certificate,
-	peerCerts []*x509.Certificate,
 	trust *PreparedTrust,
-	issuerExceptionUsed bool,
+	now time.Time,
 ) (*x509.Certificate, error) {
-	if issuerExceptionUsed {
-		return enforceUnverifiedCAPolicy(peerCerts, trust)
-	}
 	var firstAnchor *x509.Certificate
 	for _, chain := range chains {
 		if len(chain) == 0 {
@@ -640,42 +760,35 @@ func enforceCAPolicy(
 		if firstAnchor == nil {
 			firstAnchor = anchor
 		}
-		if chainMatchesAnySelector(chain, trust.deny) {
+		if !chainCAsValidAndPermitted(chain, trust.deny, now) {
 			continue
 		}
-		if len(trust.allow) == 0 || chainMatchesAnySelector(chain, trust.allow) {
+		if len(trust.allow) == 0 || matchesAnySelector(anchor, trust.allow) {
 			return anchor, nil
 		}
 	}
 	if len(trust.deny) > 0 {
-		return firstAnchor, fmt.Errorf("%w: matched denied CA or no permitted chain", ErrCAPolicyRejected)
+		return firstAnchor, fmt.Errorf("%w: matched denied CA or invalid CA in chain", ErrCAPolicyRejected)
 	}
-	return firstAnchor, fmt.Errorf("%w: did not match any allowed CA selector", ErrCAPolicyRejected)
+	if len(trust.allow) > 0 {
+		return firstAnchor, fmt.Errorf("%w: anchor did not match any allowed CA selector", ErrCAPolicyRejected)
+	}
+	return firstAnchor, fmt.Errorf("%w: no valid CA chain available", ErrCAPolicyRejected)
 }
 
-func enforceUnverifiedCAPolicy(peerCerts []*x509.Certificate, trust *PreparedTrust) (*x509.Certificate, error) {
-	if chainMatchesAnySelector(peerCerts, trust.deny) {
-		return nil, fmt.Errorf("%w: matched denied CA selector", ErrCAPolicyRejected)
+func chainCAsValidAndPermitted(chain []*x509.Certificate, deny []CASelector, now time.Time) bool {
+	if len(chain) == 1 {
+		return !matchesAnySelector(chain[0], deny)
 	}
-	if len(trust.allow) > 0 && !chainMatchesAnySelector(peerCerts, trust.allow) {
-		return nil, fmt.Errorf("%w: did not match any allowed CA selector", ErrCAPolicyRejected)
-	}
-	if len(peerCerts) > 0 {
-		return peerCerts[len(peerCerts)-1], nil
-	}
-	return nil, nil
-}
-
-func chainMatchesAnySelector(chain []*x509.Certificate, selectors []CASelector) bool {
-	if len(selectors) == 0 {
-		return false
-	}
-	for _, cert := range chain {
-		if matchesAnySelector(cert, selectors) {
-			return true
+	for _, ca := range chain[1:] {
+		if ca == nil || now.Before(ca.NotBefore) || now.After(ca.NotAfter) {
+			return false
+		}
+		if matchesAnySelector(ca, deny) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func matchesAnySelector(cert *x509.Certificate, selectors []CASelector) bool {

@@ -6,6 +6,40 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.18.0 / SDK 0.28.0 - 2026-12-11
+
+Tags: `v0.18.0` (application) and `ad/v0.28.0` (SDK).
+
+CLI development defaults advance to `v0.18.0+dev`; release builds inject `v0.18.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.28.0`.
+
+- Harden `ad/adtls` PEM bundle framing, client-cert isolation, and server trust-policy verification:
+  - `ParseCABundlePEM`: enforce strict per-block `-----BEGIN CERTIFICATE-----` /
+    `-----END CERTIFICATE-----` framing so malformed blocks, non-whitespace junk,
+    mismatched/nested markers, or PEM headers before, between, or after valid
+    certificates are always rejected.
+  - `CloneClientCertificate`: clone DER bytes before `x509.ParseCertificate` so
+    `cloned.Leaf.Raw` never aliases caller-owned input slices.
+  - `PrepareTrust`: fail closed when `Mode == RootsSystem` (including default)
+    is given non-empty `Certificates`; accept RFC 5280 signing CAs with omitted
+    `KeyUsage == 0`; include `ios` alongside `windows`/`darwin` for
+    `ErrFeatureUnavailable` expiry-grace checks; clone input CA DER slices before
+    parsing.
+  - Leaf-only `ExpiredServerCertificateGrace`: keep `VerifyOptions.CurrentTime`
+    at `now`, reject `leaf.IsCA` under grace, and extend only a shallow copy of
+    the leaf's `NotAfter` so intermediate and root CAs remain strictly validated
+    at `now`.
+  - Cryptographic supplied-path verification for
+    `InsecureAllowUnverifiableIssuer`: verify self-signed leaves or peer-supplied
+    signing-CA chains cryptographically and enforce CA allow/deny policy on the
+    verified chains.
+  - Anchor-scoped `Allow` & CA validity/`Deny` enforcement: `Allow` selectors
+    must match the verified chain's trust anchor; `Deny` selectors and
+    `[NotBefore, NotAfter]` validity at `now` apply to every CA in the chain
+    (or the self-signed leaf when `len(chain) == 1`).
+  - Export `(*PreparedTrust).VerifyPeer(peer []*x509.Certificate, serverName string, now time.Time) (ServerVerificationInfo, error)`
+    for direct trust-policy verification without a live TLS socket.
+
 ## 0.17.1 / SDK 0.27.1 - 2026-12-11
 
 Tags: `v0.17.1` (application) and `ad/v0.27.1` (SDK).

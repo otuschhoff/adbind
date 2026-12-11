@@ -2,7 +2,7 @@
 
 A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
-Current release: **v0.17.1**; AD SDK: **ad/v0.27.1**.
+Current release: **v0.18.0**; AD SDK: **ad/v0.28.0**.
 See [CHANGELOG.md](CHANGELOG.md) for release notes, SDK migration guidance and
 qualification boundaries.
 
