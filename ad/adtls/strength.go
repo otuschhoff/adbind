@@ -1,6 +1,7 @@
 package adtls
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -152,7 +153,10 @@ func SignatureStrength(alg x509.SignatureAlgorithm) int {
 }
 
 // CipherStrength returns the NIST SP 800-57 Part 1 Rev. 5 classical symmetric
-// strength (in bits) for a TLS cipher suite ID. Weak/unknown suites return 0.
+// cipher strength (in bits) for a TLS cipher suite ID. It evaluates symmetric
+// encryption strength only (independent of TLS 1.2 CBC/SHA-1 MAC deprecation);
+// callers enforcing modern TLS baselines should restrict cipher suites separately.
+// Weak or unknown suites return 0.
 func CipherStrength(suite uint16) int {
 	switch suite {
 	case tls.TLS_AES_256_GCM_SHA384,
@@ -289,12 +293,27 @@ func assessChainStrength(state tls.ConnectionState) (int, int, bool, string) {
 	if len(state.PeerCertificates) == 0 {
 		return 0, 0, false, "no peer certificates available"
 	}
-	hasAnchor := isSelfSigned(state.PeerCertificates[len(state.PeerCertificates)-1])
+	hasAnchor := peerChainHasVerifiedAnchor(state.PeerCertificates)
 	keyBits, sigBits, hasSig, ok := evaluateSingleChain(state.PeerCertificates, hasAnchor)
 	if !ok {
 		return keyBits, sigBits, hasSig, "certificate chain has unsupported key or signature algorithm"
 	}
 	return keyBits, sigBits, hasSig, ""
+}
+
+func peerChainHasVerifiedAnchor(peer []*x509.Certificate) bool {
+	if len(peer) == 0 {
+		return false
+	}
+	last := peer[len(peer)-1]
+	if !isSelfSigned(last) {
+		return false
+	}
+	if len(peer) == 1 {
+		return true
+	}
+	prev := peer[len(peer)-2]
+	return prev != nil && bytes.Equal(prev.RawIssuer, last.RawSubject) && prev.CheckSignatureFrom(last) == nil
 }
 
 func bestVerifiedChainStrength(chains [][]*x509.Certificate) (int, int, bool, string) {

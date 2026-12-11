@@ -6,6 +6,19 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.19.2 / SDK 0.29.2 - 2026-12-11
+
+Tags: `v0.19.2` (application) and `ad/v0.29.2` (SDK).
+
+CLI development defaults advance to `v0.19.2+dev`; release builds inject `v0.19.2`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.29.2`.
+
+- Tighten `ad/adtls` `AssessTLSStrength` fallback anchor check:
+  - Only treat a trailing self-signed certificate in `PeerCertificates` (when
+    `VerifiedChains` is empty) as an anchor if it cryptographically signed the
+    preceding certificate (`peerChainHasVerifiedAnchor`), and clarify
+    `CipherStrength` godoc on symmetric-only NIST SP 800-57 scoring.
+
 ## 0.19.1 / SDK 0.29.1 - 2026-12-11
 
 Tags: `v0.19.1` (application) and `ad/v0.29.1` (SDK).

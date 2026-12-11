@@ -220,6 +220,20 @@ func TestAssessTLSStrengthChainsAndUnavailable(t *testing.T) {
 		t.Fatalf("expected weak intermediate signature without VerifiedChains to yield OverallBits=0, got %+v", weakChain)
 	}
 
+	// Unrelated trailing self-signed cert in PeerCertificates MUST NOT be treated as a chain anchor
+	// to skip its own weak signature check.
+	unrelated := testpki.NewCA(t, "Unrelated Weak Self-Signed")
+	weakUnrelated := *unrelated.Cert
+	weakUnrelated.SignatureAlgorithm = x509.SHA1WithRSA
+	unrelatedChain := adtls.AssessTLSStrength(tls.ConnectionState{
+		CipherSuite:      tls.TLS_AES_256_GCM_SHA384,
+		CurveID:          tls.X25519,
+		PeerCertificates: []*x509.Certificate{leafCert, &weakUnrelated},
+	})
+	if unrelatedChain.OverallBits != 0 || unrelatedChain.UnavailableReason == "" {
+		t.Fatalf("expected unrelated trailing cert not to be treated as verified anchor, got %+v", unrelatedChain)
+	}
+
 	// Missing peer certificates & unknown cipher yields OverallBits == 0 with UnavailableReason.
 	unavail := adtls.AssessTLSStrength(tls.ConnectionState{CipherSuite: 0xffff})
 	if unavail.OverallBits != 0 || unavail.UnavailableReason == "" {

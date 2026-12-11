@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.12. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.29.1**, tagged **ad/v0.29.1**. Consumers can pin:
+Release: **v0.29.2**, tagged **ad/v0.29.2**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.29.1
+require github.com/otuschhoff/adbind/ad v0.29.2
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
