@@ -342,8 +342,9 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			body := "package fixture\n"
 			module := "module example.test/qualityfixture\n\ngo 1.26.0\n"
 			if test.name == "tidy" {
+				pflagVersion := requiredRootModuleVersion(t, "github.com/spf13/pflag")
 				body += "\nimport _ \"github.com/spf13/pflag\"\n"
-				module += "\nrequire github.com/spf13/pflag v1.0.6 // indirect\n"
+				module += "\nrequire github.com/spf13/pflag " + pflagVersion + " // indirect\n"
 				sum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
 				if err != nil {
 					t.Fatal(err)
@@ -354,7 +355,8 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			write("pkg/fixture/fixture.go", body, 0o600)
 			sdkModule, sdkBody := "module example.test/sdkfixture\n\ngo 1.26.0\n", "package sdkfixture\n"
 			if test.name == "sdk-tidy" {
-				sdkModule += "\nrequire github.com/spf13/pflag v1.0.6 // indirect\n"
+				pflagVersion := requiredRootModuleVersion(t, "github.com/spf13/pflag")
+				sdkModule += "\nrequire github.com/spf13/pflag " + pflagVersion + " // indirect\n"
 				sdkBody += "\nimport _ \"github.com/spf13/pflag\"\n"
 				sum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
 				if err != nil {
@@ -488,4 +490,23 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			}
 		})
 	}
+}
+
+func requiredRootModuleVersion(t *testing.T, modulePath string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatalf("read root go.mod: %v", err)
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == modulePath {
+			return fields[1]
+		}
+		if len(fields) >= 3 && fields[0] == "require" && fields[1] == modulePath {
+			return fields[2]
+		}
+	}
+	t.Fatalf("module %s not found in root go.mod", modulePath)
+	return ""
 }
