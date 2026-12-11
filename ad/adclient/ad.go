@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"strings"
 	"time"
 
@@ -183,7 +182,7 @@ func (client *Client) LookupHost(ctx context.Context, host string) ([]netip.Addr
 	if err != nil {
 		return nil, fmt.Errorf("lookup host %q: %w", host, err)
 	}
-	return slices.Clone(res.Addresses), nil
+	return res.Addresses, nil
 }
 
 // LookupCanonicalMailbox resolves the canonical mailbox (or mail-less computer

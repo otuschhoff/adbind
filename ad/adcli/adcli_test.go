@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/testpki"
 	"github.com/otuschhoff/adbind/ad/kerberos"
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 func TestCredentialConfigValidate(t *testing.T) {
@@ -96,6 +97,25 @@ func TestCredentialConfigBuildAndFallbackAttempts(t *testing.T) {
 		t.Fatalf("unexpected pkinit opts: %+v", pkOpts)
 	}
 
+	// Principal with lowercase realm is canonicalized; mismatched realm is rejected.
+	normOpts, err := (CredentialConfig{
+		Source:    "keytab",
+		Keytab:    "svc.keytab",
+		Principal: "svc@example.test",
+		Realm:     "EXAMPLE.TEST",
+	}).Build()
+	if err != nil || normOpts.Principal != "svc@EXAMPLE.TEST" {
+		t.Fatalf("expected canonicalized principal svc@EXAMPLE.TEST, got (%+v, %v)", normOpts, err)
+	}
+	if _, mismatchErr := (CredentialConfig{
+		Source:    "keytab",
+		Keytab:    "svc.keytab",
+		Principal: "svc@OTHER.TEST",
+		Realm:     "EXAMPLE.TEST",
+	}).Build(); mismatchErr == nil {
+		t.Fatal("expected mismatched principal realm to fail Build")
+	}
+
 	// Windows auto default without flags selects SSPI.
 	winOpts, err := (CredentialConfig{Realm: "example.test"}).buildForGOOS("windows")
 	if err != nil || winOpts.Source != kerberos.SourceSSPI {
@@ -147,6 +167,7 @@ func TestClientConfigBuild(t *testing.T) {
 		DNSProbeZone: "probe.example.test",
 		LDAPCA:       caPath,
 		Logger:       slog.Default(),
+		Hooks:        (observe.Hooks{}).WithComponent("caller-cli"),
 		DNSDiagnostic: func(addns.DiagnosticResult) {
 			// Verify diagnostics hook wiring.
 		},
@@ -158,8 +179,18 @@ func TestClientConfigBuild(t *testing.T) {
 		opts.DNS.QualificationPolicy != addns.QualificationOptimistic ||
 		len(opts.DNS.Bootstrap) != 2 ||
 		len(opts.DNS.BootstrapMethods) != 1 || opts.DNS.BootstrapMethods[0] != addns.BootstrapExplicit ||
-		!opts.DNS.Diagnostics.Enabled || opts.Trust == nil || opts.Hooks.Logger == nil {
+		!opts.DNS.Diagnostics.Enabled || opts.Trust == nil || opts.Hooks.Logger == nil ||
+		opts.Discovery.Hooks.Component() != "discovery" {
 		t.Fatalf("unexpected built ADOptions: %+v", opts)
+	}
+
+	// DNSDiagnostic without DNSProbeZone must fail closed.
+	if _, err := (ClientConfig{
+		Domain: "example.test",
+		DNSDiagnostic: func(addns.DiagnosticResult) {
+		},
+	}).Build(kerberos.Options{}); err == nil {
+		t.Fatal("expected DNSDiagnostic without DNSProbeZone to fail ClientConfig.Build")
 	}
 
 	if _, err := (ClientConfig{Domain: "127.0.0.1"}).Build(kerberos.Options{}); err == nil {

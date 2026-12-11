@@ -15,6 +15,11 @@ import (
 // ErrInvalidMail indicates malformed or unsupported mailbox data.
 var ErrInvalidMail = fmt.Errorf("%w: not a single supported bare mailbox", ErrMalformed)
 
+const (
+	attrProxyAddresses  = "proxyAddresses"
+	objectClassComputer = "computer"
+)
+
 // CanonicalMailbox holds the canonical SMTP address resolved for a directory
 // account, or IsComputer == true when the principal is a mail-less computer
 // account.
@@ -35,7 +40,7 @@ func LookupCanonicalMailbox(ctx context.Context, finder UniqueFinder, principal,
 	if err != nil {
 		return CanonicalMailbox{}, fmt.Errorf("build principal selector: %w", err)
 	}
-	entry, err := finder.FindUnique(ctx, selector, []string{"mail", "proxyAddresses", schema.AttrObjectClass})
+	entry, err := finder.FindUnique(ctx, selector, []string{attrMail, attrProxyAddresses, schema.AttrObjectClass})
 	if err != nil {
 		return CanonicalMailbox{}, fmt.Errorf("lookup principal mailbox: %w", err)
 	}
@@ -44,7 +49,7 @@ func LookupCanonicalMailbox(ctx context.Context, finder UniqueFinder, principal,
 		return CanonicalMailbox{Address: address}, nil
 	}
 	if errors.Is(err, ErrMissingAttribute) {
-		isComputer, classErr := HasObjectClass(entry, "computer")
+		isComputer, classErr := HasObjectClass(entry, objectClassComputer)
 		if classErr != nil {
 			return CanonicalMailbox{}, errors.Join(err, classErr)
 		}
@@ -62,7 +67,7 @@ func LookupCanonicalMailbox(ctx context.Context, finder UniqueFinder, principal,
 // fail explicitly. A different valid mail value does not override a primary.
 // Output preserves stored spelling; this does not authorize delivery/relaying.
 func CanonicalMail(entry *adldap.Entry) (string, error) {
-	proxies, err := attributeValues(entry, "proxyAddresses")
+	proxies, err := attributeValues(entry, attrProxyAddresses)
 	if err != nil {
 		return "", err
 	}
@@ -70,7 +75,7 @@ func CanonicalMail(entry *adldap.Entry) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fallback, err := SingleValue(entry, "mail")
+	fallback, err := SingleValue(entry, attrMail)
 	if err == nil {
 		if invalid := bareMailbox(fallback); invalid != nil {
 			return "", invalid
