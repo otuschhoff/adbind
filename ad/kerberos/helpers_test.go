@@ -1,6 +1,7 @@
 package kerberos_test
 
 import (
+	"crypto/tls"
 	"errors"
 	"os"
 	"path/filepath"
@@ -56,12 +57,18 @@ func TestConfigurePKINIT(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var opts kerberos.Options
+	opts := kerberos.Options{ClientCertificate: &tls.Certificate{}}
 	if err := kerberos.ConfigurePKINIT(&opts, "client.pem", "client.key", caPath); err != nil {
 		t.Fatalf("ConfigurePKINIT: %v", err)
 	}
-	if !filepath.IsAbs(opts.ClientCertFile) || !filepath.IsAbs(opts.ClientKeyFile) || opts.PKINITTrust == nil {
+	if !filepath.IsAbs(opts.ClientCertFile) || !filepath.IsAbs(opts.ClientKeyFile) || opts.PKINITTrust == nil || opts.ClientCertificate != nil {
 		t.Fatalf("unexpected configured PKINIT options: %+v", opts)
+	}
+
+	// NUL bytes in paths are rejected without modifying opts.
+	var nulOpts kerberos.Options
+	if err := kerberos.ConfigurePKINIT(&nulOpts, "client\x00.pem", "client.key", ""); err == nil {
+		t.Fatal("expected NUL byte in certFile to fail ConfigurePKINIT")
 	}
 
 	// Validation errors leave opts unmodified.

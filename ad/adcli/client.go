@@ -1,6 +1,7 @@
 package adcli
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
+
+const protectionTLS = "tls"
 
 // ClientConfig holds plain CLI-supplied Active Directory DNS, discovery,
 // LDAP TLS trust, and observability settings used to build [adclient.ADOptions].
@@ -38,8 +41,12 @@ func (c ClientConfig) Build(credentials kerberos.Options) (adclient.ADOptions, e
 	if err != nil {
 		return adclient.ADOptions{}, fmt.Errorf("parse bootstrap DNS servers: %w", err)
 	}
+	probeZone := strings.TrimSpace(c.DNSProbeZone)
+	if c.DNSDiagnostic != nil && probeZone == "" {
+		return adclient.ADOptions{}, errors.New("DNSDiagnostic requires a non-empty DNSProbeZone")
+	}
 	trust, err := adclient.NewTrust(adclient.TrustPolicy{
-		Protection: "tls",
+		Protection: protectionTLS,
 		CAFile:     strings.TrimSpace(c.LDAPCA),
 	})
 	if err != nil {
@@ -55,7 +62,7 @@ func (c ClientConfig) Build(credentials kerberos.Options) (adclient.ADOptions, e
 		Domain:              domain,
 		Bootstrap:           bootstrap,
 		QualificationPolicy: addns.QualificationOptimistic,
-		RecursionProbeZone:  strings.TrimSpace(c.DNSProbeZone),
+		RecursionProbeZone:  probeZone,
 	}
 	if len(bootstrap) > 0 {
 		dnsOpts.BootstrapMethods = []addns.BootstrapMethod{addns.BootstrapExplicit}
@@ -73,7 +80,7 @@ func (c ClientConfig) Build(credentials kerberos.Options) (adclient.ADOptions, e
 	discOpts := discovery.Options{
 		Domain:    domain,
 		Inventory: c.Inventory,
-		Hooks:     hooks.InheritLogger(hooks, "discovery").WithDiagnostics(hooks),
+		Hooks:     (observe.Hooks{}).InheritLogger(hooks, "discovery").WithDiagnostics(hooks),
 	}
 
 	return adclient.ADOptions{
@@ -81,7 +88,7 @@ func (c ClientConfig) Build(credentials kerberos.Options) (adclient.ADOptions, e
 		Discovery:   discOpts,
 		Credentials: credOpts,
 		Trust:       trust,
-		Protection:  "tls",
+		Protection:  protectionTLS,
 		Hooks:       hooks,
 		DNSSummary:  c.DNSSummary,
 	}, nil

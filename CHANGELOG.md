@@ -6,6 +6,31 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.20.1 / SDK 0.30.1 - 2026-12-11
+
+Tags: `v0.20.1` (application) and `ad/v0.30.1` (SDK).
+
+CLI development defaults advance to `v0.20.1+dev`; release builds inject `v0.20.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.30.1`.
+
+- Follow-up validation, allocation, and hygiene fixes across `ad/adcli`,
+  `ad/kerberos`, `ad/adtls`, `ad/adclient`, and `ad/directory`:
+  - `ad/adcli`:
+    - Canonicalize and validate `CredentialConfig.Principal` against `Realm`
+      via `keytab.NormalizePrincipal` in `CredentialConfig.Build`.
+    - Start `Discovery.Hooks` from zero `observe.Hooks{}` in `ClientConfig.Build`
+      so caller component tags do not suppress `"discovery"` tagging.
+    - Fail closed in `ClientConfig.Build` when `DNSDiagnostic != nil` without
+      `DNSProbeZone`.
+  - `ad/kerberos`:
+    - Reject NUL bytes in `ConfigurePKINIT` paths and clear any previously set
+      `opts.ClientCertificate` on success.
+  - `ad/adtls`, `ad/adclient`, `ad/directory`:
+    - Eliminate per-selector string concatenation allocations in
+      `ParseCASelectorLists` via shared `parseSHA256Digest`.
+    - Remove redundant `slices.Clone` in `adclient.(*Client).LookupHost` and
+      extract attribute/objectClass constants in `ad/directory/mail.go`.
+
 ## 0.20.0 / SDK 0.30.0 - 2026-12-11
 
 Tags: `v0.20.0` (application) and `ad/v0.30.0` (SDK).

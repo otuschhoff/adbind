@@ -11,14 +11,16 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/ad/kerberos"
+	"github.com/otuschhoff/adbind/ad/kerberos/keytab"
 )
 
 const (
-	sourceAuto   = "auto"
-	sourceKeytab = "keytab"
-	sourcePKINIT = "pkinit"
-	sourceCCache = "ccache"
-	sourceSSPI   = "sspi"
+	sourceAuto          = "auto"
+	sourceKeytab        = "keytab"
+	sourcePKINIT        = "pkinit"
+	sourceCCache        = "ccache"
+	sourceSSPI          = "sspi"
+	maxFallbackAttempts = 4
 )
 
 // CredentialConfig holds plain CLI-supplied Kerberos credential settings.
@@ -110,7 +112,10 @@ func (c CredentialConfig) buildForGOOS(goos string) (kerberos.Options, error) {
 	}
 	selected := c.selectBackend(src, goos)
 	realm := strings.ToUpper(strings.TrimSpace(c.Realm))
-	principal := qualifyPrincipal(c.Principal, realm)
+	principal, err := qualifyPrincipal(c.Principal, realm)
+	if err != nil {
+		return kerberos.Options{}, fmt.Errorf("normalize principal: %w", err)
+	}
 
 	opts := kerberos.Options{
 		Realm:     realm,
@@ -148,7 +153,8 @@ func (c CredentialConfig) buildForGOOS(goos string) (kerberos.Options, error) {
 // [CredentialConfig] attempts with unrelated backend fields cleared on each
 // entry. In "auto" mode, the order is keytab (if configured), pkinit (if
 // configured), ccache, and sspi (on Windows). When Source selects a specific
-// backend, only that isolated backend is returned.
+// backend, only that isolated backend is returned. Callers should call
+// [CredentialConfig.Validate] first; an invalid Source returns nil.
 func (c CredentialConfig) FallbackAttempts() []CredentialConfig {
 	return c.fallbackAttemptsForGOOS(runtime.GOOS)
 }
@@ -165,7 +171,7 @@ func (c CredentialConfig) fallbackAttemptsForGOOS(goos string) []CredentialConfi
 	if src != sourceAuto {
 		return []CredentialConfig{c.isolatedAttempt(base, src)}
 	}
-	attempts := make([]CredentialConfig, 0, 4)
+	attempts := make([]CredentialConfig, 0, maxFallbackAttempts)
 	if strings.TrimSpace(c.Keytab) != "" {
 		attempts = append(attempts, c.isolatedAttempt(base, sourceKeytab))
 	}
@@ -228,12 +234,16 @@ func normalizedSource(raw string) (string, error) {
 	}
 }
 
-func qualifyPrincipal(raw, upperRealm string) string {
+func qualifyPrincipal(raw, upperRealm string) (string, error) {
 	p := strings.TrimSpace(raw)
-	if p == "" || upperRealm == "" || strings.Contains(p, "@") {
-		return p
+	if p == "" || upperRealm == "" {
+		return p, nil
 	}
-	return p + "@" + upperRealm
+	normalized, err := keytab.NormalizePrincipal(p, upperRealm)
+	if err != nil {
+		return "", fmt.Errorf("validate principal %q for realm %q: %w", p, upperRealm, err)
+	}
+	return normalized, nil
 }
 
 func boolCount(values ...bool) int {

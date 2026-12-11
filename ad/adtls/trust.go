@@ -98,27 +98,35 @@ func ParseCASelector(raw string) (CASelector, error) {
 	default:
 		return CASelector{}, fmt.Errorf("unsupported CA selector kind %q", prefix)
 	}
+	digest, err := parseSHA256Digest(rest, raw)
+	if err != nil {
+		return CASelector{}, err
+	}
+	return CASelector{Kind: kind, Digest: digest}, nil
+}
+
+func parseSHA256Digest(hexInput, display string) ([32]byte, error) {
 	var hexBuf [sha256.Size * 2]byte
 	n := 0
-	for i := range len(rest) {
-		ch := rest[i]
+	for i := range len(hexInput) {
+		ch := hexInput[i]
 		if ch == ':' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
 			continue
 		}
 		if n >= len(hexBuf) {
-			return CASelector{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", raw)
+			return [32]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
 		}
 		hexBuf[n] = ch
 		n++
 	}
 	if n != len(hexBuf) {
-		return CASelector{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", raw)
+		return [32]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
 	}
 	var digest [32]byte
 	if _, err := hex.Decode(digest[:], hexBuf[:]); err != nil {
-		return CASelector{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", raw)
+		return [32]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
 	}
-	return CASelector{Kind: kind, Digest: digest}, nil
+	return digest, nil
 }
 
 // ParseCASelectorLists parses four lists of bare hex SHA-256 digests
@@ -143,18 +151,18 @@ func parseBareSelectorLists(certDigests, spkiDigests []string) ([]CASelector, er
 	}
 	out := make([]CASelector, 0, total)
 	for _, raw := range certDigests {
-		sel, err := ParseCASelector(string(CACertificateSHA256) + ":" + raw)
+		digest, err := parseSHA256Digest(raw, raw)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, sel)
+		out = append(out, CASelector{Kind: CACertificateSHA256, Digest: digest})
 	}
 	for _, raw := range spkiDigests {
-		sel, err := ParseCASelector(string(CASPKISHA256) + ":" + raw)
+		digest, err := parseSHA256Digest(raw, raw)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, sel)
+		out = append(out, CASelector{Kind: CASPKISHA256, Digest: digest})
 	}
 	return out, nil
 }

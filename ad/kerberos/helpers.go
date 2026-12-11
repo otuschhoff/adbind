@@ -54,6 +54,9 @@ func ConfigurePKINIT(opts *Options, certFile, keyFile, caFile string) error {
 	if certFile == "" || keyFile == "" {
 		return errors.New("PKINIT requires both certificate and private key paths")
 	}
+	if strings.ContainsRune(certFile, 0) || strings.ContainsRune(keyFile, 0) || strings.ContainsRune(caFile, 0) {
+		return errors.New("PKINIT file paths must not contain NUL bytes")
+	}
 	absCert, err := filepath.Abs(certFile)
 	if err != nil {
 		return fmt.Errorf("resolve PKINIT certificate path: %w", err)
@@ -76,6 +79,7 @@ func ConfigurePKINIT(opts *Options, certFile, keyFile, caFile string) error {
 			return fmt.Errorf("prepare PKINIT CA trust: %w", err)
 		}
 	}
+	opts.ClientCertificate = nil
 	opts.ClientCertFile = absCert
 	opts.ClientKeyFile = absKey
 	if caFile != "" {
