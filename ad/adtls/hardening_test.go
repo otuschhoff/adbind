@@ -19,6 +19,16 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/testpki"
 )
 
+func nextTestSerial(t *testing.T) *big.Int {
+	t.Helper()
+	limit := new(big.Int).Lsh(big.NewInt(1), 120)
+	serial, err := rand.Int(rand.Reader, limit)
+	if err != nil {
+		t.Fatalf("generate test serial: %v", err)
+	}
+	return serial.Add(serial, big.NewInt(1))
+}
+
 func makeCAWithOptions(
 	t *testing.T,
 	cn string,
@@ -33,7 +43,7 @@ func makeCAWithOptions(
 	}
 	now := time.Now().UTC()
 	tmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		SerialNumber:          nextTestSerial(t),
 		Subject:               pkix.Name{CommonName: cn},
 		NotBefore:             now.Add(-72 * time.Hour),
 		NotAfter:              now.Add(72 * time.Hour),
@@ -76,7 +86,7 @@ func issueServerLeaf(
 	}
 	now := time.Now().UTC()
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		SerialNumber: nextTestSerial(t),
 		Subject:      pkix.Name{CommonName: testServerDNSName},
 		DNSNames:     []string{testServerDNSName},
 		NotBefore:    now.Add(-2 * time.Hour),
@@ -140,6 +150,7 @@ func TestParseCABundlePEMStrictFraming(t *testing.T) {
 		{"wrong-end", []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END PRIVATE KEY-----\n")},
 		{"extra-end", []byte("-----END CERTIFICATE-----\n")},
 		{"end-trailing-junk", []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----junk\n")},
+		{"embedded-cr-header", []byte("-----BEGIN CERTIFICATE-----\r \nAAAA\n-----END CERTIFICATE-----\n")},
 		{"pem-header", headerBlock},
 		{"non-cert-block", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte{1, 2, 3}})},
 	}
@@ -310,6 +321,49 @@ func TestUnverifiableIssuerCryptographicSuppliedChain(t *testing.T) {
 	leafFromExpiredCA := issueServerLeaf(t, expiredSuppCA, expiredSuppKey, nil)
 	if _, verifyErr := trust.VerifyPeer([]*x509.Certificate{leafFromExpiredCA, expiredSuppCA}, testServerDNSName, now); verifyErr == nil {
 		t.Fatal("expected expired supplied CA to be rejected under InsecureAllowUnverifiableIssuer")
+	}
+
+	// 6. Denied supplied root MUST NOT be bypassed by promoting supplied intermediate.
+	suppRoot, suppRootKey, _ := makeCAWithOptions(t, "Denied Supplied Root", nil, nil, nil)
+	suppInterm, suppIntermKey, _ := makeCAWithOptions(t, "Supplied Intermediate", suppRoot, suppRootKey, nil)
+	suppIntermLeaf := issueServerLeaf(t, suppInterm, suppIntermKey, nil)
+	denySuppRootTrust, denyErr := adtls.PrepareTrust(adtls.ServerTrust{
+		Mode:                            adtls.RootsReplace,
+		Certificates:                    [][]byte{unrelatedRoot.DER},
+		Deny:                            []adtls.CASelector{selectorForCert(t, suppRoot)},
+		InsecureAllowUnverifiableIssuer: true,
+	})
+	if denyErr != nil {
+		t.Fatalf("PrepareTrust denySuppRoot: %v", denyErr)
+	}
+	if _, verifyErr := denySuppRootTrust.VerifyPeer(
+		[]*x509.Certificate{suppIntermLeaf, suppInterm, suppRoot},
+		testServerDNSName,
+		now,
+	); !errors.Is(verifyErr, adtls.ErrCAPolicyRejected) {
+		t.Fatalf("expected ErrCAPolicyRejected when supplied root is denied, got %v", verifyErr)
+	}
+
+	// 7. Expired leaf within grace + unknown supplied CA MUST succeed when both exceptions are enabled.
+	bothTrust, bothErr := adtls.PrepareTrust(adtls.ServerTrust{
+		Mode:                            adtls.RootsReplace,
+		Certificates:                    [][]byte{unrelatedRoot.DER},
+		ExpiredServerCertificateGrace:   6 * time.Hour,
+		InsecureAllowUnverifiableIssuer: true,
+	})
+	if bothErr != nil {
+		t.Fatalf("PrepareTrust both exceptions: %v", bothErr)
+	}
+	expiredSuppLeaf := issueServerLeaf(t, suppCA, suppKey, func(c *x509.Certificate) {
+		c.NotBefore = now.Add(-24 * time.Hour)
+		c.NotAfter = now.Add(-30 * time.Minute)
+	})
+	bothInfo, bothVerifyErr := bothTrust.VerifyPeer([]*x509.Certificate{expiredSuppLeaf, suppCA}, testServerDNSName, now)
+	if bothVerifyErr != nil {
+		t.Fatalf("expected expired leaf within grace + supplied CA to succeed: %v", bothVerifyErr)
+	}
+	if !bothInfo.IssuerExceptionUsed || !bothInfo.ExpiryExceptionUsed || !bothInfo.PolicyPassed || bothInfo.ExpiredLeafAge <= 0 {
+		t.Fatalf("expected both exception flags set, got %+v", bothInfo)
 	}
 }
 

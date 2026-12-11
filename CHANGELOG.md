@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.18.1 / SDK 0.28.1 - 2026-12-11
+
+Tags: `v0.18.1` (application) and `ad/v0.28.1` (SDK).
+
+CLI development defaults advance to `v0.18.1+dev`; release builds inject `v0.18.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.28.1`.
+
+- Follow-up security and allocation fixes in `ad/adtls`:
+  - Restrict `InsecureAllowUnverifiableIssuer` supplied-path candidate anchors
+    to top-level supplied CAs (excluding intermediates signed by another
+    supplied CA) so a `Deny` selector on a supplied root cannot be bypassed via
+    a truncated `[leaf, intermediate]` chain.
+  - Propagate `x509.UnknownAuthorityError` from `verifyWithExpiryGrace` into
+    `verifyWithUnverifiableIssuer` so expired leaves within grace under an
+    unknown supplied CA work when both `ExpiredServerCertificateGrace` and
+    `InsecureAllowUnverifiableIssuer` are enabled.
+  - Tighten `ParseCABundlePEM` line-ending whitespace handling (rejecting
+    embedded `\r` before trailing spaces), remove redundant `slices.Clone` on
+    `pem.Decode` output, avoid empty intermediate `x509.CertPool` allocations,
+    and deduplicate `extendLeafForGrace` / `isSelfSigned` helpers.
+
 ## 0.18.0 / SDK 0.28.0 - 2026-12-11
 
 Tags: `v0.18.0` (application) and `ad/v0.28.0` (SDK).
