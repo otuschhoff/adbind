@@ -2,12 +2,19 @@ package adclient_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"net/netip"
+	"path/filepath"
 	"testing"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/adtest"
 	"github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/dns"
+	"github.com/otuschhoff/adbind/ad/kerberos"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 )
@@ -98,5 +105,73 @@ func TestADClientLookupCanonicalMailboxOrdinaryAndRaced(t *testing.T) {
 	// LookupHost on non-NewAD client returns explicit error.
 	if _, err := client.LookupHost(t.Context(), "dc01.example.test"); err == nil {
 		t.Fatal("expected LookupHost to fail on non-NewAD client")
+	}
+
+	// DiagnoseDNS ignores non-DNS errors even on non-NewAD clients.
+	if err := client.DiagnoseDNS(t.Context(), errors.New("unrelated failure")); err != nil {
+		t.Fatalf("DiagnoseDNS(unrelated) = %v, want nil", err)
+	}
+	if err := client.DiagnoseDNS(t.Context(), &addns.ResolutionError{}); err == nil {
+		t.Fatal("expected DiagnoseDNS(ResolutionError) to fail on non-NewAD client")
+	}
+	var nilClient *adclient.Client
+	if err := nilClient.DiagnoseDNS(t.Context(), &addns.ResolutionError{}); err == nil {
+		t.Fatal("expected DiagnoseDNS(ResolutionError) to fail on nil client")
+	}
+}
+
+func TestADClientDiagnoseDNS(t *testing.T) {
+	t.Parallel()
+
+	var diagCalls int
+	owner, err := adclient.NewAD(adclient.ADOptions{
+		DNS: addns.Options{
+			Domain:             "example.test",
+			RecursionProbeZone: "external.test",
+			Bootstrap:          []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")},
+			BootstrapMethods:   []addns.BootstrapMethod{addns.BootstrapExplicit},
+			Diagnostics: addns.DiagnosticOptions{
+				Enabled: true,
+				Observe: func(addns.DiagnosticResult) {
+					diagCalls++
+				},
+			},
+			DNS: dns.Options{
+				DialContext: func(context.Context, string, string) (net.Conn, error) {
+					return nil, errors.New("simulated unreachable DNS")
+				},
+			},
+		},
+		Credentials: kerberos.Options{
+			Keytab:    filepath.Join(t.TempDir(), "missing.keytab"),
+			Principal: "mailer@EXAMPLE.TEST",
+			Realm:     "EXAMPLE.TEST",
+		},
+		Protection: "gss_seal",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = owner.Close(t.Context()) }()
+
+	// Non-DNS error is a no-op.
+	if err := owner.DiagnoseDNS(t.Context(), errors.New("unrelated")); err != nil {
+		t.Fatalf("DiagnoseDNS(unrelated) = %v, want nil", err)
+	}
+	if diagCalls != 0 {
+		t.Fatalf("expected 0 Diagnose calls for non-DNS error, got %d", diagCalls)
+	}
+
+	// Wrapped *addns.ResolutionError delegates to owned addns.Client.Diagnose.
+	wrapped := fmt.Errorf("lookup failed: %w", &addns.ResolutionError{})
+	var nilCtx context.Context
+	if err := owner.DiagnoseDNS(nilCtx, wrapped); err == nil {
+		t.Fatal("expected DiagnoseDNS with nil context to fail")
+	}
+	if err := owner.DiagnoseDNS(t.Context(), wrapped); err != nil {
+		t.Fatalf("DiagnoseDNS(wrapped) = %v", err)
+	}
+	if diagCalls != 1 {
+		t.Fatalf("expected 1 Diagnose call, got %d", diagCalls)
 	}
 }

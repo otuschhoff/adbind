@@ -165,7 +165,7 @@ func NewAD(options ADOptions) (*Client, error) {
 // DNS returns a borrowed reference owned by NewAD. Do not close it separately.
 // Legacy constructors retain their existing DNS policy and return an error.
 func (client *Client) DNS() (*addns.Client, error) {
-	if client.dns == nil {
+	if client == nil || client.dns == nil {
 		return nil, errors.New("AD-aware DNS requires NewAD")
 	}
 	return client.dns, nil
@@ -183,6 +183,24 @@ func (client *Client) LookupHost(ctx context.Context, host string) ([]netip.Addr
 		return nil, fmt.Errorf("lookup host %q: %w", host, err)
 	}
 	return res.Addresses, nil
+}
+
+// DiagnoseDNS runs AD DNS failure diagnostics when err unwraps to
+// [*addns.ResolutionError]. Non-DNS errors return nil without accessing DNS.
+func (client *Client) DiagnoseDNS(ctx context.Context, err error) error {
+	var receipt *addns.ResolutionError
+	if !errors.As(err, &receipt) {
+		return nil
+	}
+	if ctx == nil {
+		return errors.New("DNS failure diagnostics require a non-nil context")
+	}
+	dnsClient, dnsErr := client.DNS()
+	if dnsErr != nil {
+		return dnsErr
+	}
+	dnsClient.Diagnose(ctx, err)
+	return nil
 }
 
 // LookupCanonicalMailbox resolves the canonical mailbox (or mail-less computer

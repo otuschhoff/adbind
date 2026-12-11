@@ -32,10 +32,15 @@ func TestParseCASelectorLists(t *testing.T) {
 		t.Fatalf("unexpected deny selectors: %+v", deny)
 	}
 
-	if _, _, err := adtls.ParseCASelectorLists([]string{"not-hex"}, nil, nil, nil); err == nil {
+	if _, _, badErr := adtls.ParseCASelectorLists([]string{"not-hex"}, nil, nil, nil); badErr == nil {
 		t.Fatal("expected invalid digest to fail")
 	}
-	if _, _, err := adtls.ParseCASelectorLists(nil, nil, nil, []string{"deadbeef"}); err == nil {
+	if _, _, shortErr := adtls.ParseCASelectorLists(nil, nil, nil, []string{"deadbeef"}); shortErr == nil {
 		t.Fatal("expected short digest to fail")
+	}
+
+	aliasSel, err := adtls.ParseCASelector("certificate-sha256:" + hexA)
+	if err != nil || aliasSel.Kind != adtls.CACertificateSHA256 || aliasSel.Digest != sumA {
+		t.Fatalf("ParseCASelector(certificate-sha256) = (%+v, %v)", aliasSel, err)
 	}
 }

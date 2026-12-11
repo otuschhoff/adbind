@@ -63,15 +63,15 @@ const (
 
 // CertificateInfo is a detached, nonsecret summary of an X.509 certificate.
 type CertificateInfo struct {
-	Subject              string
-	Issuer               string
-	SHA256               string
-	NotBefore            time.Time
-	NotAfter             time.Time
-	PublicKeyAlgorithm   string
-	SignatureAlgorithm   string
-	PublicKey            string
-	ClassicalKeyStrength int
+	Subject              string    `json:"subject"`
+	Issuer               string    `json:"issuer"`
+	SHA256               string    `json:"sha256"`
+	NotBefore            time.Time `json:"not_before"`
+	NotAfter             time.Time `json:"not_after"`
+	PublicKeyAlgorithm   string    `json:"public_key_algorithm"`
+	SignatureAlgorithm   string    `json:"signature_algorithm"`
+	PublicKey            string    `json:"public_key"`
+	ClassicalKeyStrength int       `json:"classical_key_strength_bits"`
 }
 
 // DescribeCertificate builds a detached [CertificateInfo] snapshot for cert
