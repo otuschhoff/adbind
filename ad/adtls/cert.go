@@ -390,11 +390,10 @@ func decodeFramedCertPEM(framed []byte, index int) ([]byte, error) {
 	if len(block.Headers) != 0 {
 		return nil, errors.New("unexpected PEM headers in certificate block")
 	}
-	copied := slices.Clone(block.Bytes)
-	if _, err := x509.ParseCertificate(copied); err != nil {
+	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
 		return nil, fmt.Errorf("parse X.509 certificate %d: %w", index, err)
 	}
-	return copied, nil
+	return block.Bytes, nil
 }
 
 func nextFramedCertPEM(rest []byte) ([]byte, []byte, error) {
@@ -403,7 +402,7 @@ func nextFramedCertPEM(rest []byte) ([]byte, []byte, error) {
 	}
 	beginTail := rest[len(pemBeginCertificate):]
 	beginNL := bytes.IndexByte(beginTail, '\n')
-	if beginNL < 0 || !isHorizontalSpace(beginTail[:beginNL]) {
+	if beginNL < 0 || !isLineEndingSpace(beginTail[:beginNL]) {
 		return nil, nil, errors.New("malformed BEGIN CERTIFICATE header line")
 	}
 	bodyStart := len(pemBeginCertificate) + beginNL + 1
@@ -422,21 +421,24 @@ func nextFramedCertPEM(rest []byte) ([]byte, []byte, error) {
 	endTail := rest[afterEnd:]
 	endNL := bytes.IndexByte(endTail, '\n')
 	if endNL < 0 {
-		if !isHorizontalSpace(endTail) {
+		if !isLineEndingSpace(endTail) {
 			return nil, nil, errors.New("unexpected trailing characters after END CERTIFICATE")
 		}
 		return rest, nil, nil
 	}
-	if !isHorizontalSpace(endTail[:endNL]) {
+	if !isLineEndingSpace(endTail[:endNL]) {
 		return nil, nil, errors.New("unexpected trailing characters after END CERTIFICATE")
 	}
 	blockEnd := afterEnd + endNL + 1
 	return rest[:blockEnd], rest[blockEnd:], nil
 }
 
-func isHorizontalSpace(b []byte) bool {
+func isLineEndingSpace(b []byte) bool {
+	if len(b) > 0 && b[len(b)-1] == '\r' {
+		b = b[:len(b)-1]
+	}
 	for _, ch := range b {
-		if ch != ' ' && ch != '\t' && ch != '\r' {
+		if ch != ' ' && ch != '\t' {
 			return false
 		}
 	}

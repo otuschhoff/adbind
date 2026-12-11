@@ -27,6 +27,7 @@ var (
 
 const (
 	selectorAliasSHA256 = "sha256"
+	leafGraceMargin     = time.Nanosecond
 )
 
 // RootMode selects how [ServerTrust] combines OS system roots and explicit CAs.
@@ -569,11 +570,10 @@ func verifyPeerChains(
 	warn func(string),
 ) ([][]*x509.Certificate, error) {
 	leaf := peerCerts[0]
-	intermediates := newIntermediatePool(peerCerts[1:])
 	verifyOpts := x509.VerifyOptions{
 		DNSName:       serverName,
 		Roots:         trust.pool,
-		Intermediates: intermediates,
+		Intermediates: newIntermediatePool(peerCerts[1:], nil),
 		CurrentTime:   now,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -582,23 +582,51 @@ func verifyPeerChains(
 		info.Trusted = true
 		return chains, nil
 	}
-	if graceChains, ok := verifyWithExpiryGrace(leaf, serverName, trust, verifyOpts, err, now, info, warn); ok {
+	graceChains, triedGrace, graceErr := verifyWithExpiryGrace(leaf, serverName, trust, verifyOpts, err, now, info, warn)
+	if triedGrace && graceErr == nil {
 		return graceChains, nil
 	}
-	if trust.allowUnverified && isUnknownAuthorityError(err) {
-		return verifyWithUnverifiableIssuer(peerCerts, serverName, trust, err, now, info, warn)
+	unverifiedCause := err
+	if triedGrace && isUnknownAuthorityError(graceErr) {
+		unverifiedCause = graceErr
+	}
+	if trust.allowUnverified && isUnknownAuthorityError(unverifiedCause) {
+		return verifyWithUnverifiableIssuer(peerCerts, serverName, trust, unverifiedCause, now, info, warn)
 	}
 	return nil, fmt.Errorf("verify server certificate for %q: %w", serverName, err)
 }
 
-func newIntermediatePool(certs []*x509.Certificate) *x509.CertPool {
-	pool := x509.NewCertPool()
+func newIntermediatePool(certs []*x509.Certificate, exclude *x509.Certificate) *x509.CertPool {
+	var pool *x509.CertPool
 	for _, ic := range certs {
-		if ic != nil {
-			pool.AddCert(ic)
+		if ic == nil || ic == exclude {
+			continue
 		}
+		if pool == nil {
+			pool = x509.NewCertPool()
+		}
+		pool.AddCert(ic)
 	}
 	return pool
+}
+
+func extendLeafForGrace(leaf *x509.Certificate, grace time.Duration, now time.Time) (*x509.Certificate, time.Duration, bool) {
+	if grace <= 0 || leaf.IsCA || now.Before(leaf.NotBefore) {
+		return nil, 0, false
+	}
+	age := now.Sub(leaf.NotAfter)
+	if age <= 0 || age > grace {
+		return nil, 0, false
+	}
+	// Shallow-copy the leaf with extended NotAfter while keeping VerifyOptions.CurrentTime
+	// at now so intermediate and root CAs remain strictly validated at now.
+	leafCopy := *leaf
+	leafCopy.NotAfter = now.Add(leafGraceMargin)
+	return &leafCopy, age, true
+}
+
+func expiryGraceWarning(serverName string, age time.Duration) string {
+	return fmt.Sprintf("accepted expired server certificate for %s within grace window (%s expired)", serverName, age.Round(time.Second))
 }
 
 func verifyWithExpiryGrace(
@@ -610,31 +638,24 @@ func verifyWithExpiryGrace(
 	now time.Time,
 	info *ServerVerificationInfo,
 	warn func(string),
-) ([][]*x509.Certificate, bool) {
-	if trust.expiryGrace <= 0 || leaf.IsCA || !isExpiredLeafError(verifyErr, leaf, now) {
-		return nil, false
+) ([][]*x509.Certificate, bool, error) {
+	if !isExpiredLeafError(verifyErr, leaf, now) {
+		return nil, false, nil
 	}
-	if now.Before(leaf.NotBefore) {
-		return nil, false
+	leafCopy, age, ok := extendLeafForGrace(leaf, trust.expiryGrace, now)
+	if !ok {
+		return nil, false, nil
 	}
-	age := now.Sub(leaf.NotAfter)
-	if age <= 0 || age > trust.expiryGrace {
-		return nil, false
-	}
-	// Shallow-copy the leaf with extended NotAfter while keeping VerifyOptions.CurrentTime
-	// at now so intermediate and root CAs remain strictly validated at now.
-	leafCopy := *leaf
-	leafCopy.NotAfter = now.Add(time.Nanosecond)
 	graceChains, gErr := leafCopy.Verify(verifyOpts)
 	if gErr != nil {
-		return nil, false
+		return nil, true, fmt.Errorf("verify server certificate within expiry grace: %w", gErr)
 	}
 	restoreOriginalLeaf(graceChains, leaf)
 	info.Trusted = true
 	info.ExpiryExceptionUsed = true
 	info.ExpiredLeafAge = age
-	emitWarning(warn, fmt.Sprintf("accepted expired server certificate for %s within grace window (%s expired)", serverName, age.Round(time.Second)))
-	return graceChains, true
+	emitWarning(warn, expiryGraceWarning(serverName, age))
+	return graceChains, true, nil
 }
 
 func verifyWithUnverifiableIssuer(
@@ -659,7 +680,7 @@ func verifyWithUnverifiableIssuer(
 	if usedGrace {
 		info.ExpiryExceptionUsed = true
 		info.ExpiredLeafAge = expiredAge
-		emitWarning(warn, fmt.Sprintf("accepted expired server certificate for %s within grace window (%s expired)", serverName, expiredAge.Round(time.Second)))
+		emitWarning(warn, expiryGraceWarning(serverName, expiredAge))
 	}
 	info.IssuerExceptionUsed = true
 	emitWarning(warn, fmt.Sprintf("accepted server certificate for %s with unverifiable issuer (InsecureAllowUnverifiableIssuer)", serverName))
@@ -678,13 +699,36 @@ func prepareLeafForSuppliedVerify(
 	if !now.After(leaf.NotAfter) {
 		return leaf, false, 0, nil
 	}
-	age := now.Sub(leaf.NotAfter)
-	if leaf.IsCA || trust.expiryGrace <= 0 || age > trust.expiryGrace {
+	leafCopy, age, ok := extendLeafForGrace(leaf, trust.expiryGrace, now)
+	if !ok {
 		return nil, false, 0, fmt.Errorf("verify server certificate validity: %w", verifyErr)
 	}
-	leafCopy := *leaf
-	leafCopy.NotAfter = now.Add(time.Nanosecond)
-	return &leafCopy, true, age, nil
+	return leafCopy, true, age, nil
+}
+
+func isSelfSigned(cert *x509.Certificate) bool {
+	return cert != nil &&
+		bytes.Equal(cert.RawIssuer, cert.RawSubject) &&
+		cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
+}
+
+func isTopLevelSuppliedCA(cand *x509.Certificate, supplied []*x509.Certificate, now time.Time) bool {
+	if !isSigningCA(cand) || now.Before(cand.NotBefore) || now.After(cand.NotAfter) {
+		return false
+	}
+	if isSelfSigned(cand) {
+		return true
+	}
+	// If another valid supplied CA signs cand, cand is an intermediate, not a top-level anchor.
+	for _, other := range supplied {
+		if other == nil || other == cand || !isSigningCA(other) {
+			continue
+		}
+		if bytes.Equal(cand.RawIssuer, other.RawSubject) && cand.CheckSignatureFrom(other) == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func verifySuppliedChains(
@@ -695,8 +739,7 @@ func verifySuppliedChains(
 ) [][]*x509.Certificate {
 	leaf := peerCerts[0]
 	var all [][]*x509.Certificate
-	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) &&
-		leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
+	if isSelfSigned(leaf) {
 		rootPool := x509.NewCertPool()
 		rootPool.AddCert(checkedLeaf)
 		if chains, err := checkedLeaf.Verify(x509.VerifyOptions{
@@ -708,9 +751,9 @@ func verifySuppliedChains(
 			all = append(all, chains...)
 		}
 	}
-	intermediates := newIntermediatePool(peerCerts[1:])
-	for _, cand := range peerCerts[1:] {
-		if !isSigningCA(cand) || now.Before(cand.NotBefore) || now.After(cand.NotAfter) {
+	supplied := peerCerts[1:]
+	for _, cand := range supplied {
+		if !isTopLevelSuppliedCA(cand, supplied, now) {
 			continue
 		}
 		rootPool := x509.NewCertPool()
@@ -718,7 +761,7 @@ func verifySuppliedChains(
 		if chains, err := checkedLeaf.Verify(x509.VerifyOptions{
 			DNSName:       serverName,
 			Roots:         rootPool,
-			Intermediates: intermediates,
+			Intermediates: newIntermediatePool(supplied, cand),
 			CurrentTime:   now,
 			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		}); err == nil {
