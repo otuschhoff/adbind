@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 current-source qualification is pinned to Go 1.26.12. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.29.2**, tagged **ad/v0.29.2**. Consumers can pin:
+Release: **v0.30.0**, tagged **ad/v0.30.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.29.2
+require github.com/otuschhoff/adbind/ad v0.30.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -22,6 +22,7 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | Package | Contract |
 |---|---|
 | [adclient](adclient) | Combined AD application client: shared AD DNS, discovery, credentials, protected reads and explicitly enabled pinned broker mutations |
+| [adcli](adcli) | Opt-in, flag-library-agnostic CLI glue for Kerberos credential selection/fallback (`CredentialConfig`), `adclient.ADOptions` wiring (`ClientConfig`), and actionable DNS failure summaries (`SummarizeDNSFailure`) |
 | [addns](addns) | AD-aware DNS client: qualified AD servers and cache-free all-name queries; no LDAP/Kerberos |
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
 | [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust, bounded reads and opt-in mutations; no Kerberos/discovery dependency |

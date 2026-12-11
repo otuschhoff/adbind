@@ -209,7 +209,9 @@ func displayRealm(req PasswordRequest, targetRealm string) string {
 	return targetRealm
 }
 
-func normalizeOSUsername(raw string) string {
+// NormalizeUsername trims whitespace and strips any leading DOMAIN\ or host/
+// prefix and trailing @realm suffix from an OS or user-supplied username.
+func NormalizeUsername(raw string) string {
 	s := strings.TrimSpace(raw)
 	if idx := strings.LastIndexAny(s, `\/`); idx >= 0 {
 		s = s[idx+1:]
@@ -218,6 +220,10 @@ func normalizeOSUsername(raw string) string {
 		s = s[:idx]
 	}
 	return strings.TrimSpace(s)
+}
+
+func normalizeOSUsername(raw string) string {
+	return NormalizeUsername(raw)
 }
 
 func resolveDefaultUsername(req PasswordRequest) string {

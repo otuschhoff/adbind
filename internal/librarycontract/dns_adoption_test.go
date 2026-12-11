@@ -84,6 +84,9 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 							continue
 						}
 						if pkg.ImportPath == sdkModule+"/dns" {
+							if declaration == "func NormalizeHostname(s string) (string, error)" {
+								continue
+							}
 							normalizedDeclaration, normalizationErr := historicalDNSDeclaration(declaration)
 							if normalizationErr != nil {
 								t.Fatal(normalizationErr)

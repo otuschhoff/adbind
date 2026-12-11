@@ -1,7 +1,12 @@
 // Package keytab inspects private keytabs without exposing their key material.
 package keytab
 
-import "github.com/otuschhoff/adbind/ad/internal/keytabfile"
+import (
+	"errors"
+	"strings"
+
+	"github.com/otuschhoff/adbind/ad/internal/keytabfile"
+)
 
 type (
 	// EntryMetadata describes a keytab entry without exposing key material.
@@ -33,6 +38,27 @@ func Matches(realm string, components []string, otherRealm string, otherComponen
 // ParsePrincipal accepts a fully qualified, unescaped principal in the given realm.
 func ParsePrincipal(explicit, realm string) ([]string, error) {
 	return keytabfile.ParsePrincipal(explicit, realm) //nolint:wrapcheck // Preserve the original validation error.
+}
+
+// NormalizePrincipal qualifies raw with @UPPER(realm) when raw has no '@',
+// validates it via [ParsePrincipal], and returns the canonical
+// "<comp1>/<comp2>@<REALM>" form.
+func NormalizePrincipal(raw, realm string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	realm = strings.TrimSpace(realm)
+	if raw == "" || realm == "" {
+		return "", errors.New("principal and realm are required")
+	}
+	upperRealm := strings.ToUpper(realm)
+	candidate := raw
+	if !strings.Contains(raw, "@") {
+		candidate = raw + "@" + upperRealm
+	}
+	components, err := ParsePrincipal(candidate, upperRealm)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(components, "/") + "@" + upperRealm, nil
 }
 
 // AccountPrincipals returns deduplicated, order-preserving single-component

@@ -121,6 +121,44 @@ func ParseCASelector(raw string) (CASelector, error) {
 	return CASelector{Kind: kind, Digest: digest}, nil
 }
 
+// ParseCASelectorLists parses four lists of bare hex SHA-256 digests
+// (optional colons and whitespace allowed) into validated allow and deny
+// [CASelector] slices.
+func ParseCASelectorLists(allowCert, denyCert, allowSPKI, denySPKI []string) ([]CASelector, []CASelector, error) {
+	allow, err := parseBareSelectorLists(allowCert, allowSPKI)
+	if err != nil {
+		return nil, nil, err
+	}
+	deny, err := parseBareSelectorLists(denyCert, denySPKI)
+	if err != nil {
+		return nil, nil, err
+	}
+	return allow, deny, nil
+}
+
+func parseBareSelectorLists(certDigests, spkiDigests []string) ([]CASelector, error) {
+	total := len(certDigests) + len(spkiDigests)
+	if total == 0 {
+		return nil, nil
+	}
+	out := make([]CASelector, 0, total)
+	for _, raw := range certDigests {
+		sel, err := ParseCASelector(string(CACertificateSHA256) + ":" + raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sel)
+	}
+	for _, raw := range spkiDigests {
+		sel, err := ParseCASelector(string(CASPKISHA256) + ":" + raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sel)
+	}
+	return out, nil
+}
+
 // ServerTrust configures server TLS certificate verification policy.
 type ServerTrust struct {
 	Mode                            RootMode

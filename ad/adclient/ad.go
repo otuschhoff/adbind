@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -167,6 +170,61 @@ func (client *Client) DNS() (*addns.Client, error) {
 		return nil, errors.New("AD-aware DNS requires NewAD")
 	}
 	return client.dns, nil
+}
+
+// LookupHost resolves host through the AD-aware DNS client owned by NewAD and
+// returns a caller-owned slice of resolved IP addresses.
+func (client *Client) LookupHost(ctx context.Context, host string) ([]netip.Addr, error) {
+	dnsClient, err := client.DNS()
+	if err != nil {
+		return nil, err
+	}
+	res, err := dnsClient.LookupHost(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("lookup host %q: %w", host, err)
+	}
+	return slices.Clone(res.Addresses), nil
+}
+
+// LookupCanonicalMailbox resolves the canonical mailbox (or mail-less computer
+// account flag) for principal in realm using SearchOptions{SingleNamingContext: true}.
+// When raceCandidates == 0, it runs an ordinary lookup via WithSearchOptions.
+// When raceCandidates > 0, it runs via WithSingleUseRace with MaxCandidates =
+// raceCandidates and MaxConcurrentOperations = 1, zeroing the returned value on
+// any lookup or race-close error.
+func (client *Client) LookupCanonicalMailbox(
+	ctx context.Context,
+	principal, realm string,
+	raceCandidates int,
+) (directory.CanonicalMailbox, error) {
+	if raceCandidates < 0 {
+		return directory.CanonicalMailbox{}, fmt.Errorf("invalid raceCandidates %d: must be non-negative", raceCandidates)
+	}
+	searchOpts := SearchOptions{SingleNamingContext: true}
+	if raceCandidates == 0 {
+		mailbox, err := directory.LookupCanonicalMailbox(ctx, client.WithSearchOptions(searchOpts), principal, realm)
+		if err != nil {
+			return directory.CanonicalMailbox{}, fmt.Errorf("lookup canonical mailbox: %w", err)
+		}
+		return mailbox, nil
+	}
+	var mailbox directory.CanonicalMailbox
+	err := client.WithSingleUseRace(ctx, RaceOptions{
+		Mode:                    RaceSingleUse,
+		MaxCandidates:           raceCandidates,
+		MaxConcurrentOperations: 1,
+	}, func(work context.Context, racer *RaceClient) error {
+		found, lookupErr := directory.LookupCanonicalMailbox(work, racer.WithSearchOptions(searchOpts), principal, realm)
+		if lookupErr != nil {
+			return fmt.Errorf("raced mailbox lookup: %w", lookupErr)
+		}
+		mailbox = found
+		return nil
+	})
+	if err != nil {
+		return directory.CanonicalMailbox{}, fmt.Errorf("lookup canonical mailbox: %w", err)
+	}
+	return mailbox, nil
 }
 
 // Credentials returns a borrowed reference shared with the LDAP binder.
