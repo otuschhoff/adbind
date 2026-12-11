@@ -26,8 +26,9 @@ var (
 )
 
 const (
-	selectorAliasSHA256 = "sha256"
-	leafGraceMargin     = time.Nanosecond
+	selectorAliasSHA256            = "sha256"
+	selectorAliasCertificateSHA256 = "certificate-sha256"
+	leafGraceMargin                = time.Nanosecond
 )
 
 // RootMode selects how [ServerTrust] combines OS system roots and explicit CAs.
@@ -56,7 +57,7 @@ const (
 // CASelector identifies a CA certificate or SPKI by SHA-256 digest.
 type CASelector struct {
 	Kind   CASelectorKind
-	Digest [32]byte
+	Digest [sha256.Size]byte
 }
 
 // String formats s as "<kind>:<lowercase hex>".
@@ -80,9 +81,9 @@ func (s CASelector) Matches(cert *x509.Certificate) bool {
 }
 
 // ParseCASelector parses a CA selector string of the form
-// "cert-sha256:<64 hex>", "sha256:<64 hex>" (alias for cert-sha256), or
-// "spki-sha256:<64 hex>". Colons and whitespace inside the hex digest are
-// ignored.
+// "cert-sha256:<64 hex>", "certificate-sha256:<64 hex>" or "sha256:<64 hex>"
+// (aliases for cert-sha256), or "spki-sha256:<64 hex>". Colons and whitespace
+// inside the hex digest are ignored.
 func ParseCASelector(raw string) (CASelector, error) {
 	trimmed := strings.TrimSpace(raw)
 	prefix, rest, ok := strings.Cut(trimmed, ":")
@@ -91,7 +92,7 @@ func ParseCASelector(raw string) (CASelector, error) {
 	}
 	var kind CASelectorKind
 	switch strings.ToLower(strings.TrimSpace(prefix)) {
-	case selectorAliasSHA256, string(CACertificateSHA256):
+	case selectorAliasSHA256, selectorAliasCertificateSHA256, string(CACertificateSHA256):
 		kind = CACertificateSHA256
 	case string(CASPKISHA256):
 		kind = CASPKISHA256
@@ -105,7 +106,7 @@ func ParseCASelector(raw string) (CASelector, error) {
 	return CASelector{Kind: kind, Digest: digest}, nil
 }
 
-func parseSHA256Digest(hexInput, display string) ([32]byte, error) {
+func parseSHA256Digest(hexInput, display string) ([sha256.Size]byte, error) {
 	var hexBuf [sha256.Size * 2]byte
 	n := 0
 	for i := range len(hexInput) {
@@ -114,17 +115,17 @@ func parseSHA256Digest(hexInput, display string) ([32]byte, error) {
 			continue
 		}
 		if n >= len(hexBuf) {
-			return [32]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
+			return [sha256.Size]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
 		}
 		hexBuf[n] = ch
 		n++
 	}
 	if n != len(hexBuf) {
-		return [32]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
+		return [sha256.Size]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
 	}
-	var digest [32]byte
+	var digest [sha256.Size]byte
 	if _, err := hex.Decode(digest[:], hexBuf[:]); err != nil {
-		return [32]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
+		return [sha256.Size]byte{}, fmt.Errorf("invalid SHA-256 digest in CA selector %q", display)
 	}
 	return digest, nil
 }
@@ -182,6 +183,7 @@ type ServerTrust struct {
 type PreparedTrust struct {
 	mode            RootMode
 	pool            *x509.CertPool
+	certDigests     [][sha256.Size]byte
 	allow           []CASelector
 	deny            []CASelector
 	expiryGrace     time.Duration
@@ -209,9 +211,17 @@ func PrepareTrust(trust ServerTrust) (*PreparedTrust, error) {
 	if err != nil {
 		return nil, err
 	}
+	var certDigests [][sha256.Size]byte
+	if len(parsed) > 0 {
+		certDigests = make([][sha256.Size]byte, len(parsed))
+		for i, c := range parsed {
+			certDigests[i] = sha256.Sum256(c.Raw)
+		}
+	}
 	return &PreparedTrust{
 		mode:            mode,
 		pool:            pool,
+		certDigests:     certDigests,
 		allow:           slices.Clone(trust.Allow),
 		deny:            slices.Clone(trust.Deny),
 		expiryGrace:     trust.ExpiredServerCertificateGrace,
@@ -267,6 +277,33 @@ func (p *PreparedTrust) HasCustomPolicy() bool {
 		return false
 	}
 	return len(p.allow) > 0 || len(p.deny) > 0 || p.expiryGrace > 0 || p.allowUnverified
+}
+
+// Matches reports whether p was compiled from an equivalent [ServerTrust]
+// policy (normalizing an empty Mode to [RootsSystem]). Callers can use this to
+// reuse a cached [*PreparedTrust] across repeated handshakes.
+func (p *PreparedTrust) Matches(trust ServerTrust) bool {
+	if p == nil {
+		return false
+	}
+	mode := trust.Mode
+	if mode == "" {
+		mode = RootsSystem
+	}
+	if p.mode != mode ||
+		p.expiryGrace != trust.ExpiredServerCertificateGrace ||
+		p.allowUnverified != trust.InsecureAllowUnverifiableIssuer ||
+		len(p.certDigests) != len(trust.Certificates) ||
+		!slices.Equal(p.allow, trust.Allow) ||
+		!slices.Equal(p.deny, trust.Deny) {
+		return false
+	}
+	for i, der := range trust.Certificates {
+		if sha256.Sum256(der) != p.certDigests[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func validateSelectors(selectors []CASelector, label string) error {
@@ -346,17 +383,17 @@ type ConfigOptions struct {
 
 // ServerVerificationInfo records structured details of server TLS verification.
 type ServerVerificationInfo struct {
-	RootMode                  RootMode
-	AnchorSHA256              string
-	Trusted                   bool
-	PolicyPassed              bool
-	AllowConfigured           bool
-	DenyConfigured            bool
-	ExpiryGrace               time.Duration
-	ExpiredLeafAge            time.Duration
-	IssuerExceptionConfigured bool
-	ExpiryExceptionUsed       bool
-	IssuerExceptionUsed       bool
+	RootMode                  RootMode      `json:"root_mode"`
+	AnchorSHA256              string        `json:"anchor_sha256"`
+	Trusted                   bool          `json:"trusted_issuer"`
+	PolicyPassed              bool          `json:"policy_passed"`
+	AllowConfigured           bool          `json:"ca_allow_configured"`
+	DenyConfigured            bool          `json:"ca_deny_configured"`
+	ExpiryGrace               time.Duration `json:"expiry_grace_nanoseconds"`
+	ExpiredLeafAge            time.Duration `json:"expired_leaf_age_nanoseconds"`
+	IssuerExceptionConfigured bool          `json:"issuer_exception_configured"`
+	ExpiryExceptionUsed       bool          `json:"expiry_exception_used"`
+	IssuerExceptionUsed       bool          `json:"issuer_exception_used"`
 }
 
 // HandshakeEvidence records thread-safe TLS handshake verification outcomes

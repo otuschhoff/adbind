@@ -1,17 +1,22 @@
 package adcli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
 
+	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/testpki"
@@ -195,6 +200,74 @@ func TestClientConfigBuild(t *testing.T) {
 
 	if _, err := (ClientConfig{Domain: "127.0.0.1"}).Build(kerberos.Options{}); err == nil {
 		t.Fatal("expected IP literal Domain to fail ClientConfig.Build")
+	}
+}
+
+func TestClientConfigBuildNoDuplicateDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	type traceKey struct {
+		id    observe.ScopeID
+		phase observe.TracePhase
+	}
+	var mu sync.Mutex
+	seen := make(map[traceKey]int)
+	var observeEvents atomic.Int64
+	opts, err := (ClientConfig{
+		Domain:     "example.test",
+		DNSServers: []string{"192.0.2.53:53"},
+		Hooks: observe.Hooks{
+			Observe: func(context.Context, observe.Event) {
+				observeEvents.Add(1)
+			},
+			Exchange: func(context.Context, observe.ExchangeEvent) {},
+			Trace: func(_ context.Context, ev observe.TraceEvent) {
+				mu.Lock()
+				seen[traceKey{id: ev.Scope.ID, phase: ev.Phase}]++
+				mu.Unlock()
+			},
+		},
+	}).Build(kerberos.Options{
+		Source:    kerberos.SourceKeytab,
+		Keytab:    filepath.Join(t.TempDir(), "missing.keytab"),
+		Principal: "svc@EXAMPLE.TEST",
+		Realm:     "EXAMPLE.TEST",
+	})
+	if err != nil {
+		t.Fatalf("ClientConfig.Build: %v", err)
+	}
+	// Leaf hooks must not pre-wrap Exchange/Trace because adclient.NewAD forwards
+	// them from ADOptions.Hooks.
+	if opts.Discovery.Hooks.Exchange != nil || opts.Discovery.Hooks.Trace != nil ||
+		opts.Credentials.Hooks.Exchange != nil || opts.Credentials.Hooks.Trace != nil {
+		t.Fatal("leaf hooks pre-wrapped Exchange/Trace before adclient.NewAD")
+	}
+	if opts.Discovery.Hooks.Observe == nil || opts.Credentials.Hooks.Observe == nil {
+		t.Fatal("expected leaf hooks to inherit Observe")
+	}
+
+	opts.DNS.DNS.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("unreachable")
+	}
+	owner, err := adclient.NewAD(opts)
+	if err != nil {
+		t.Fatalf("NewAD: %v", err)
+	}
+	defer func() { _ = owner.Close(t.Context()) }()
+
+	_, _ = owner.Refresh(t.Context())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) == 0 {
+		t.Fatal("expected at least one trace event")
+	}
+	for key, count := range seen {
+		if count != 1 {
+			t.Fatalf("duplicate trace event for %+v: count=%d", key, count)
+		}
+	}
+	if observeEvents.Load() == 0 {
+		t.Fatal("expected leaf Observe callback to receive events")
 	}
 }
 

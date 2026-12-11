@@ -6,6 +6,34 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.20.2 / SDK 0.30.2 - 2026-12-11
+
+Tags: `v0.20.2` (application) and `ad/v0.30.2` (SDK).
+
+CLI development defaults advance to `v0.20.2+dev`; release builds inject `v0.20.2`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.30.2`.
+
+- Ergonomics, JSON metadata, and hook-forwarding refinements across `ad/adcli`,
+  `ad/adclient`, and `ad/adtls`:
+  - `ad/adcli`:
+    - Add `PasswordPromptConfig`, `PromptPasswordCredentials(ctx, cfg)`, and
+      exported `OpLocalUserLookup`/`OpCredentialPrompt` operation constants for
+      interactive Kerberos password prompting with principal normalization,
+      `CurrentUser` default lookup, panic-safe password zeroing, terminal
+      lifecycle cleanup, and `observe.Hooks` completion events.
+    - Refine `ClientConfig.Build` leaf hook inheritance to forward `Observe` and
+      `Logger` without duplicating `Exchange`/`Trace`/`SecurityContext`
+      diagnostics already forwarded by `adclient.NewAD`.
+  - `ad/adclient`:
+    - Export `(*Client).DiagnoseDNS(ctx, err)` to delegate `*addns.ResolutionError`
+      diagnostics to the owned `addns.Client` while returning `nil` on non-DNS
+      errors, and make `(*Client).DNS()` nil-receiver safe.
+  - `ad/adtls`:
+    - Add `(*PreparedTrust).Matches(ServerTrust) bool` for safe cached trust
+      reuse, accept `certificate-sha256:` as a `ParseCASelector` alias for
+      `cert-sha256:`, and add explicit `json` struct tags to `CertificateInfo`
+      and `ServerVerificationInfo`.
+
 ## 0.20.1 / SDK 0.30.1 - 2026-12-11
 
 Tags: `v0.20.1` (application) and `ad/v0.30.1` (SDK).

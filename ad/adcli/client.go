@@ -74,13 +74,19 @@ func (c ClientConfig) Build(credentials kerberos.Options) (adclient.ADOptions, e
 		}
 	}
 
+	// adclient.NewAD forwards Exchange, Trace, and SecurityContext from
+	// top-level ADOptions.Hooks to owned leaves. Keep leaf hooks limited to
+	// Observe and Logger inheritance so diagnostics are never duplicated.
 	credOpts := credentials
-	credOpts.Hooks = credOpts.Hooks.InheritLogger(hooks, "kerberos").WithDiagnostics(hooks)
+	if credOpts.Hooks.Observe == nil {
+		credOpts.Hooks.Observe = hooks.Observe
+	}
+	credOpts.Hooks = credOpts.Hooks.InheritLogger(hooks, "kerberos")
 
 	discOpts := discovery.Options{
 		Domain:    domain,
 		Inventory: c.Inventory,
-		Hooks:     (observe.Hooks{}).InheritLogger(hooks, "discovery").WithDiagnostics(hooks),
+		Hooks:     (observe.Hooks{Observe: hooks.Observe}).InheritLogger(hooks, "discovery"),
 	}
 
 	return adclient.ADOptions{
