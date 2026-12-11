@@ -1,6 +1,7 @@
 package directory
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -8,10 +9,51 @@ import (
 	"unicode/utf8"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
 
 // ErrInvalidMail indicates malformed or unsupported mailbox data.
 var ErrInvalidMail = fmt.Errorf("%w: not a single supported bare mailbox", ErrMalformed)
+
+// CanonicalMailbox holds the canonical SMTP address resolved for a directory
+// account, or IsComputer == true when the principal is a mail-less computer
+// account.
+type CanonicalMailbox struct {
+	Address    string
+	IsComputer bool
+}
+
+// LookupCanonicalMailbox resolves principal in realm via finder (requesting
+// mail, proxyAddresses, and objectClass) and returns its canonical mailbox.
+// When the entry has no mailbox (ErrMissingAttribute) and carries objectClass
+// "computer", it returns CanonicalMailbox{IsComputer: true}, nil.
+func LookupCanonicalMailbox(ctx context.Context, finder UniqueFinder, principal, realm string) (CanonicalMailbox, error) {
+	if finder == nil {
+		return CanonicalMailbox{}, errors.New("directory finder is required")
+	}
+	selector, err := UserByPrincipal(principal, realm)
+	if err != nil {
+		return CanonicalMailbox{}, fmt.Errorf("build principal selector: %w", err)
+	}
+	entry, err := finder.FindUnique(ctx, selector, []string{"mail", "proxyAddresses", schema.AttrObjectClass})
+	if err != nil {
+		return CanonicalMailbox{}, fmt.Errorf("lookup principal mailbox: %w", err)
+	}
+	address, err := CanonicalMail(entry)
+	if err == nil {
+		return CanonicalMailbox{Address: address}, nil
+	}
+	if errors.Is(err, ErrMissingAttribute) {
+		isComputer, classErr := HasObjectClass(entry, "computer")
+		if classErr != nil {
+			return CanonicalMailbox{}, errors.Join(err, classErr)
+		}
+		if isComputer {
+			return CanonicalMailbox{IsComputer: true}, nil
+		}
+	}
+	return CanonicalMailbox{}, err
+}
 
 // CanonicalMail selects exactly one uppercase SMTP: proxy address, falling
 // back to one mail value only when there is no primary. Lowercase smtp: aliases

@@ -6,6 +6,40 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.20.0 / SDK 0.30.0 - 2026-12-11
+
+Tags: `v0.20.0` (application) and `ad/v0.30.0` (SDK).
+
+CLI development defaults advance to `v0.20.0+dev`; release builds inject `v0.20.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.30.0`.
+
+- Add Tier 1 reusable helpers across existing `ad/` packages and introduce the
+  opt-in `ad/adcli` leaf package for flag-library-agnostic AD CLI setup:
+  - `ad/dns`:
+    - Export `NormalizeHostname(s string) (string, error)` (reusing
+      `ad/internal/dnsname`; rejects empty strings, IP literals, >253 chars,
+      invalid labels, and whitespace).
+  - `ad/directory`:
+    - Export `CanonicalMailbox` and `LookupCanonicalMailbox(ctx, finder, principal, realm)`
+      distinguishing mail-less computer accounts (`IsComputer: true`) from
+      missing mailboxes (`ErrMissingAttribute`).
+  - `ad/adclient`:
+    - Export `(*Client).LookupHost(ctx, host)` and
+      `(*Client).LookupCanonicalMailbox(ctx, principal, realm, raceCandidates)`
+      supporting both ordinary and single-use raced lookups under
+      `SearchOptions{SingleNamingContext: true}`.
+  - `ad/kerberos`, `ad/kerberos/keytab`, `ad/kerberos/prompt`:
+    - Export `kerberos.ResolveFileCCacheFlag(flag)` and
+      `kerberos.ConfigurePKINIT(opts, certFile, keyFile, caFile)`.
+    - Export `keytab.NormalizePrincipal(raw, realm)`.
+    - Export `prompt.NormalizeUsername(raw)`.
+  - `ad/adtls`:
+    - Export `ParseCASelectorLists(allowCert, denyCert, allowSPKI, denySPKI)`.
+  - `ad/adcli` (new opt-in leaf package):
+    - Export `CredentialConfig` (`Validate`, `Build`, `FallbackAttempts`),
+      `ClientConfig` (`Build`), `DNSFailureSummary`, and
+      `SummarizeDNSFailure(err, domain, realm)`.
+
 ## 0.19.2 / SDK 0.29.2 - 2026-12-11
 
 Tags: `v0.19.2` (application) and `ad/v0.29.2` (SDK).
