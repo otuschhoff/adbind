@@ -13,7 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-var version = "v0.18.1+dev"
+var version = "v0.19.0+dev"
 
 func main() {
 	os.Exit(dnsMain())

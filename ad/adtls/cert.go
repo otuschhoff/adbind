@@ -7,9 +7,6 @@ package adtls
 import (
 	"bytes"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,7 +29,6 @@ const (
 	maxKeyFileBytes         = 256 << 10
 	maxCABundleBytes        = 4 << 20
 	maxCABundleCerts        = 512
-	ed25519StrengthBits     = 256
 	sanTagOtherName         = 0
 	otherNameExplicitTag    = 0
 	pemTypeCertificate      = "CERTIFICATE"
@@ -78,13 +74,14 @@ type CertificateInfo struct {
 	ClassicalKeyStrength int
 }
 
-// DescribeCertificate builds a detached [CertificateInfo] snapshot for cert.
+// DescribeCertificate builds a detached [CertificateInfo] snapshot for cert
+// with ClassicalKeyStrength computed per NIST SP 800-57 Part 1 Rev. 5 Table 2.
 func DescribeCertificate(cert *x509.Certificate) *CertificateInfo {
 	if cert == nil {
 		return nil
 	}
 	sum := sha256.Sum256(cert.Raw)
-	pubDesc, bits := describePublicKey(cert.PublicKey)
+	pubDesc, bits := PublicKeyStrength(cert.PublicKey)
 	return &CertificateInfo{
 		Subject:              cert.Subject.String(),
 		Issuer:               cert.Issuer.String(),
@@ -95,21 +92,6 @@ func DescribeCertificate(cert *x509.Certificate) *CertificateInfo {
 		SignatureAlgorithm:   cert.SignatureAlgorithm.String(),
 		PublicKey:            pubDesc,
 		ClassicalKeyStrength: bits,
-	}
-}
-
-func describePublicKey(pub crypto.PublicKey) (string, int) {
-	switch k := pub.(type) {
-	case *rsa.PublicKey:
-		bits := k.N.BitLen()
-		return fmt.Sprintf("RSA-%d", bits), bits
-	case *ecdsa.PublicKey:
-		bits := k.Curve.Params().BitSize
-		return fmt.Sprintf("ECDSA-%s", k.Curve.Params().Name), bits
-	case ed25519.PublicKey:
-		return "Ed25519", ed25519StrengthBits
-	default:
-		return fmt.Sprintf("%T", pub), 0
 	}
 }
 

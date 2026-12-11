@@ -6,6 +6,37 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.19.0 / SDK 0.29.0 - 2026-12-11
+
+Tags: `v0.19.0` (application) and `ad/v0.29.0` (SDK).
+
+CLI development defaults advance to `v0.19.0+dev`; release builds inject `v0.19.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.29.0`.
+
+- Harden `ad/adtest` StartTLS and add NIST SP 800-57 TLS strength assessment +
+  handshake callbacks in `ad/adtls`:
+  - `ad/adtest`:
+    - Enforce mutual exclusion between `Options.Plaintext` and
+      `Options.StartTLS`.
+    - Reject pre-StartTLS bind/search requests with
+      `LDAPResultConfidentialityRequired` and duplicate StartTLS extended
+      requests on upgraded connections with `LDAPResultOperationsError`.
+  - `ad/adtls`:
+    - Compute `CertificateInfo.ClassicalKeyStrength` using NIST SP 800-57
+      Part 1 Rev. 5 Table 2 classical strength tiers (`80`, `112`, `128`,
+      `192`, `256`) and export `PublicKeyStrength`, `SignatureStrength`,
+      `CipherStrength`, `KeyExchangeStrength` (including hybrid ML-KEM
+      classical components and TLS 1.2 RSA key transport),
+      `TLSStrengthAssessment`, and `AssessTLSStrength`.
+    - Add `ConfigOptions.OnVerified func(tls.ConnectionState, ServerVerificationInfo) error`
+      so callers can inspect verified handshakes and abort on fatal output/policy
+      errors.
+    - Populate `HandshakeEvidence.ClientCertificate()` immediately at
+      `TLSConfig` construction time (and preserve it when the server does not
+      send a `CertificateRequest`).
+- Upgrade active Go toolchain pins to Go `1.26.12` (addressing `govulncheck`
+  stdlib advisories `GO-2026-7049` and `GO-2026-7039`).
+
 ## 0.18.1 / SDK 0.28.1 - 2026-12-11
 
 Tags: `v0.18.1` (application) and `ad/v0.28.1` (SDK).

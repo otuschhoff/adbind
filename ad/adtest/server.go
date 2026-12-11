@@ -151,6 +151,9 @@ type Server struct {
 // leaf certificate, registering cleanup via t.Cleanup.
 func New(t testing.TB, opts Options) *Server {
 	t.Helper()
+	if opts.Plaintext && opts.StartTLS {
+		t.Fatal("adtest.New: Plaintext and StartTLS are mutually exclusive")
+	}
 	dnsNames := slices.Clone(opts.DNSNames)
 	if len(dnsNames) == 0 {
 		dnsNames = []string{defaultDCHostname}
@@ -367,14 +370,29 @@ func (s *Server) handleOne(ctx context.Context, conn net.Conn, saslStep *int) (n
 		return conn, false
 	}
 	op := packet.Children[1]
+	_, isTLS := conn.(*tls.Conn)
 	switch uint64(op.Tag) {
 	case ldapTagUnbindRequest:
 		return conn, false
 	case ldapTagBindRequest:
+		if s.opts.StartTLS && !isTLS {
+			reply := BindReply{
+				ResultCode:        uint16(ldapwire.LDAPResultConfidentialityRequired),
+				DiagnosticMessage: "StartTLS required before bind",
+			}
+			_ = writePackets(conn, [][]byte{encodeBindResponse(msgID, reply)})
+			return conn, false
+		}
 		return conn, writePackets(conn, s.handleBind(ctx, conn, msgID, op, saslStep))
 	case ldapTagExtendedRequest:
-		return s.handleExtended(conn, msgID, op)
+		return s.handleExtended(conn, msgID, op, isTLS)
 	case ldapTagSearchRequest:
+		if s.opts.StartTLS && !isTLS {
+			_ = writePackets(conn, [][]byte{
+				encodeSearchDone(msgID, uint16(ldapwire.LDAPResultConfidentialityRequired), "StartTLS required before search", nil),
+			})
+			return conn, false
+		}
 		var controlsPacket *ber.Packet
 		if len(packet.Children) == maxMessageChildren && packet.Children[2].Tag == ldapTagControls {
 			controlsPacket = packet.Children[2]
@@ -385,15 +403,16 @@ func (s *Server) handleOne(ctx context.Context, conn net.Conn, saslStep *int) (n
 	}
 }
 
-func (s *Server) handleExtended(conn net.Conn, msgID int64, op *ber.Packet) (net.Conn, bool) {
+func (s *Server) handleExtended(conn net.Conn, msgID int64, op *ber.Packet, isTLS bool) (net.Conn, bool) {
 	if !s.opts.StartTLS || len(op.Children) == 0 || op.Children[0].Data.String() != startTLSOID {
 		return conn, false
 	}
-	resp := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldapTagExtendedResponse, nil, "extendedResp")
-	resp.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, 0, "resultCode"))
-	resp.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matchedDN"))
-	resp.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnosticMessage"))
-	if !writePackets(conn, [][]byte{encodeEnvelope(msgID, resp, nil)}) {
+	if isTLS {
+		resp := encodeExtendedResponse(msgID, int64(ldapwire.LDAPResultOperationsError), "TLS already established")
+		_ = writePackets(conn, [][]byte{resp})
+		return conn, false
+	}
+	if !writePackets(conn, [][]byte{encodeExtendedResponse(msgID, 0, "")}) {
 		return conn, false
 	}
 	secure := tls.Server(conn, s.tlsConfig.Clone())
@@ -403,6 +422,14 @@ func (s *Server) handleExtended(conn net.Conn, msgID int64, op *ber.Packet) (net
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return secure, true
+}
+
+func encodeExtendedResponse(msgID, resultCode int64, diag string) []byte {
+	resp := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldapTagExtendedResponse, nil, "extendedResp")
+	resp.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, resultCode, "resultCode"))
+	resp.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matchedDN"))
+	resp.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, diag, "diagnosticMessage"))
+	return encodeEnvelope(msgID, resp, nil)
 }
 
 func (s *Server) handleBind(ctx context.Context, conn net.Conn, msgID int64, op *ber.Packet, saslStep *int) [][]byte {
