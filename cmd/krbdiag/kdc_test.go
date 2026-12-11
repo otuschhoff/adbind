@@ -253,10 +253,17 @@ func TestDiagnosticKDCAuthenticatedTicketExchange(t *testing.T) {
 				}
 				result <- err
 			}()
+			var peerErr error
+			peerDone := false
 			select {
 			case <-tgs:
-			case err := <-peer:
-				t.Fatalf("did not get authenticated TGS request: %v", err)
+			case peerErr = <-peer:
+				peerDone = true
+				select {
+				case <-tgs:
+				default:
+					t.Fatalf("did not get authenticated TGS request: %v", peerErr)
+				}
 			case <-time.After(3 * time.Second):
 				t.Fatal("TGS request did not reach fixture")
 			}
@@ -274,8 +281,11 @@ func TestDiagnosticKDCAuthenticatedTicketExchange(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("service ticket call did not return promptly")
 			}
-			if err := <-peer; err != nil {
-				t.Fatal(err)
+			if !peerDone {
+				peerErr = <-peer
+			}
+			if peerErr != nil {
+				t.Fatal(peerErr)
 			}
 			if name == "success" {
 				if _, _, err := cl.serviceTicket(ctx, "ldap/dc.home.test"); err != nil {

@@ -22,7 +22,12 @@ func TestConfiguredBoundedLoggingOwnerAndSinkBounds(t *testing.T) {
 	}
 	logger, err := settings.NewLogger(nil, logging.Options{
 		Debug: true, DisableConsole: true,
-		Structured: &logging.DispatcherOptions{Generation: 11, Instance: "qualification"},
+		ShutdownTimeout: 10 * time.Second,
+		Structured: &logging.DispatcherOptions{
+			Generation:   11,
+			Instance:     "qualification",
+			WriteTimeout: 10 * time.Second,
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
