@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -174,7 +175,10 @@ func TestOversizedAndMalformedFramesNeverReachBackend(t *testing.T) {
 		conn := rawDial(t, address)
 		writeWire(t, conn, invalid)
 		var output [256]byte
-		if _, readErr := conn.Read(output[:]); readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, net.ErrClosed) {
+		if _, readErr := conn.Read(output[:]); readErr != nil &&
+			!errors.Is(readErr, io.EOF) &&
+			!errors.Is(readErr, net.ErrClosed) &&
+			!errors.Is(readErr, syscall.ECONNRESET) {
 			t.Fatalf("malformed frame response: %v", readErr)
 		}
 		if closeErr := conn.Close(); closeErr != nil {

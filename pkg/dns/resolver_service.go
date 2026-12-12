@@ -160,22 +160,12 @@ func startResolverServiceWithHandler(appLogger *logging.Logger, addr string, lim
 		service.query = service.handleDNSQueryContext
 	}
 
-	// TCP's ephemeral allocator excludes ports that UDP may select despite TCP reservations.
-	var tcpErr error
-	service.tcpLn, tcpErr = net.Listen("tcp", addr)
-	if tcpErr != nil {
+	tcpLn, udpConn, bindErr := bindResolverListeners(addr)
+	if bindErr != nil {
 		service.work.Stop()
-		return nil, fmt.Errorf("failed to bind DNS TCP on %s: %w", addr, tcpErr)
+		return nil, bindErr
 	}
-	udpAddr, udpErr := net.ResolveUDPAddr("udp", service.tcpLn.Addr().String())
-	if udpErr == nil {
-		service.udpConn, udpErr = net.ListenUDP("udp", udpAddr)
-	}
-	if udpErr != nil {
-		udpErr = errors.Join(udpErr, service.tcpLn.Close())
-		service.work.Stop()
-		return nil, fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, udpErr)
-	}
+	service.tcpLn, service.udpConn = tcpLn, udpConn
 
 	service.running.Store(true)
 
@@ -196,6 +186,33 @@ func startResolverServiceWithHandler(appLogger *logging.Logger, addr string, lim
 	}
 
 	return service, nil
+}
+
+func bindResolverListeners(addr string) (net.Listener, *net.UDPConn, error) {
+	const maxEphemeralBindAttempts = 8
+	attempts := 1
+	if _, port, err := net.SplitHostPort(addr); err == nil && port == "0" {
+		attempts = maxEphemeralBindAttempts
+	}
+	var lastErr error
+	for range attempts {
+		// TCP's ephemeral allocator excludes ports that UDP may select despite TCP reservations;
+		// on Windows, WinNAT/Hyper-V can also exclude individual UDP ports on port 0.
+		tcpLn, tcpErr := net.Listen("tcp", addr)
+		if tcpErr != nil {
+			return nil, nil, fmt.Errorf("failed to bind DNS TCP on %s: %w", addr, tcpErr)
+		}
+		udpAddr, udpErr := net.ResolveUDPAddr("udp", tcpLn.Addr().String())
+		var udpConn *net.UDPConn
+		if udpErr == nil {
+			udpConn, udpErr = net.ListenUDP("udp", udpAddr)
+		}
+		if udpErr == nil {
+			return tcpLn, udpConn, nil
+		}
+		lastErr = fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, errors.Join(udpErr, tcpLn.Close()))
+	}
+	return nil, nil, lastErr
 }
 
 // Close stops all resolver service listeners.
