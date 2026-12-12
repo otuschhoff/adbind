@@ -92,7 +92,13 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 				}
 			case "attribute-expiry":
 				revision := d.identityStore().Revision()
-				time.Sleep(time.Until(expiry))
+				for !time.Now().After(expiry) {
+					wait := time.Until(expiry)
+					if wait < 25*time.Millisecond {
+						wait = 25 * time.Millisecond
+					}
+					time.Sleep(wait)
+				}
 				if revision != d.identityStore().Revision() {
 					t.Fatal("expiry control unexpectedly changed store revision")
 				}
