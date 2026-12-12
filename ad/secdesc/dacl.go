@@ -288,7 +288,7 @@ type ACEFilter struct {
 // RemoveACEsByIndex removes explicit ACEs at the given 1-based indexes from aces.
 // It returns [ErrIndexOutOfRange] if any index is outside [1, len(aces)], or
 // [ErrInheritedACE] if a targeted ACE has [ACEFlagInherited] set.
-func RemoveACEsByIndex(aces []ACE, indexes []int) (kept []ACE, removed []RemovedACE, err error) {
+func RemoveACEsByIndex(aces []ACE, indexes []int) ([]ACE, []RemovedACE, error) {
 	idxSet := make(map[int]struct{}, len(indexes))
 	for _, idx := range indexes {
 		if idx < 1 || idx > len(aces) {
@@ -296,7 +296,8 @@ func RemoveACEsByIndex(aces []ACE, indexes []int) (kept []ACE, removed []Removed
 		}
 		idxSet[idx] = struct{}{}
 	}
-	kept = make([]ACE, 0, len(aces))
+	kept := make([]ACE, 0, len(aces))
+	var removed []RemovedACE
 	for i, ace := range aces {
 		idx := i + 1
 		if _, targeted := idxSet[idx]; !targeted {
@@ -313,8 +314,9 @@ func RemoveACEsByIndex(aces []ACE, indexes []int) (kept []ACE, removed []Removed
 
 // RemoveACEsMatching removes all explicit (non-inherited) ACEs matching filter.
 // Inherited ACEs are always preserved.
-func RemoveACEsMatching(aces []ACE, filter ACEFilter) (kept []ACE, removed []RemovedACE) {
-	kept = make([]ACE, 0, len(aces))
+func RemoveACEsMatching(aces []ACE, filter ACEFilter) ([]ACE, []RemovedACE) {
+	kept := make([]ACE, 0, len(aces))
+	var removed []RemovedACE
 	for i, ace := range aces {
 		if ace.Flags&ACEFlagInherited != 0 || !matchesACEFilter(ace, filter) {
 			kept = append(kept, cloneACE(ace))
