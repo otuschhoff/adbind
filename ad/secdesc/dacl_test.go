@@ -151,3 +151,60 @@ func TestACEHelpers(t *testing.T) {
 		t.Fatalf("InsertACECanonical(deny) = (%+v, %v)", aces3, inserted)
 	}
 }
+
+func TestBuildDACLAndRemoveACEs(t *testing.T) {
+	t.Parallel()
+
+	sid1, _ := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
+	sid2, _ := secdesc.ParseSID("S-1-5-18")
+	memberObj, ok := secdesc.LookupSchemaGUID("member")
+	if !ok {
+		t.Fatal("expected member schema GUID")
+	}
+	resetPwd, ok := secdesc.LookupSchemaGUID("reset-password")
+	if !ok || resetPwd.String() != "00299570-246d-11d0-a768-00aa006e0529" {
+		t.Fatalf("LookupSchemaGUID(reset-password) = (%s, %v)", resetPwd, ok)
+	}
+
+	stdACE := secdesc.NewACE(false, secdesc.RightGenericRead, sid1, nil, nil)
+	objACE := secdesc.NewACE(true, secdesc.RightWriteProperty, sid1, &memberObj, nil)
+	inhACE := secdesc.NewACE(false, secdesc.RightGenericAll, sid2, nil, nil)
+	inhACE.Flags |= secdesc.ACEFlagInherited
+
+	sdStd := secdesc.BuildDACL(secdesc.ControlSACLPresent, []secdesc.ACE{stdACE})
+	if sdStd.Revision != 1 || sdStd.DACL.Revision != 2 || sdStd.Control&secdesc.ControlSACLPresent != 0 || sdStd.Control&secdesc.ControlDACLPresent == 0 {
+		t.Fatalf("BuildDACL(std) = %+v", sdStd)
+	}
+	sdObj := secdesc.BuildDACL(0, []secdesc.ACE{objACE, stdACE, inhACE})
+	if sdObj.DACL.Revision != 4 || len(sdObj.DACL.ACEs) != 3 {
+		t.Fatalf("BuildDACL(obj) = %+v", sdObj)
+	}
+
+	// RemoveACEsByIndex rejects out-of-range and inherited ACEs.
+	if _, _, err := secdesc.RemoveACEsByIndex(sdObj.DACL.ACEs, []int{4}); !errors.Is(err, secdesc.ErrIndexOutOfRange) {
+		t.Fatalf("out-of-range err = %v, want ErrIndexOutOfRange", err)
+	}
+	if _, _, err := secdesc.RemoveACEsByIndex(sdObj.DACL.ACEs, []int{3}); !errors.Is(err, secdesc.ErrInheritedACE) {
+		t.Fatalf("inherited err = %v, want ErrInheritedACE", err)
+	}
+	kept, removed, err := secdesc.RemoveACEsByIndex(sdObj.DACL.ACEs, []int{2})
+	if err != nil || len(kept) != 2 || len(removed) != 1 || removed[0].Index != 2 {
+		t.Fatalf("RemoveACEsByIndex(2) = (kept=%d, removed=%+v, err=%v)", len(kept), removed, err)
+	}
+
+	// RemoveACEsMatching filters explicit ACEs and preserves inherited ACEs.
+	denyTrue := true
+	keptM, removedM := secdesc.RemoveACEsMatching(sdObj.DACL.ACEs, secdesc.ACEFilter{
+		SID:        &sid1,
+		Deny:       &denyTrue,
+		AccessMask: secdesc.RightWriteProperty,
+		ObjectType: &memberObj,
+	})
+	if len(keptM) != 2 || len(removedM) != 1 || removedM[0].Index != 1 {
+		t.Fatalf("RemoveACEsMatching = (kept=%d, removed=%+v)", len(keptM), removedM)
+	}
+	keptInh, removedInh := secdesc.RemoveACEsMatching(sdObj.DACL.ACEs, secdesc.ACEFilter{SID: &sid2})
+	if len(keptInh) != 3 || len(removedInh) != 0 {
+		t.Fatalf("RemoveACEsMatching must preserve inherited ACEs: kept=%d removed=%d", len(keptInh), len(removedInh))
+	}
+}

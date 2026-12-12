@@ -113,11 +113,15 @@ func WellKnownSchemaGUIDName(guid string) (string, bool) {
 }
 
 // LookupSchemaGUID resolves either a well-known AD schema/extended-right/property-set
-// name (case-insensitive) or a canonical GUID string into a [GUID].
+// name (case-insensitive, including "reset-password" as an alias for
+// "User-Force-Change-Password") or a canonical GUID string into a [GUID].
 func LookupSchemaGUID(nameOrGUID string) (GUID, bool) {
 	trimmed := strings.TrimSpace(nameOrGUID)
 	if trimmed == "" {
 		return GUID{}, false
+	}
+	if strings.EqualFold(trimmed, "reset-password") {
+		trimmed = "User-Force-Change-Password"
 	}
 	for _, entry := range wellKnownSchemaGUIDs() {
 		if strings.EqualFold(entry.name, trimmed) {

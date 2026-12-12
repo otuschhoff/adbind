@@ -7,6 +7,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/ad/secdesc"
 )
 
@@ -135,4 +136,91 @@ func writeSecurityDescriptor(
 		return fmt.Errorf("write %s on %q: %w", label, dn, err)
 	}
 	return nil
+}
+
+// ResolveTrusteeSID resolves a trustee specification — either a raw SID string
+// ("S-1-..."), a well-known SID display name ("Everyone", "SYSTEM", etc.), or
+// a domain security principal resolved via [ResolvePrincipal] — into its parsed
+// [secdesc.SID] and display label.
+func ResolveTrusteeSID(
+	ctx context.Context,
+	q Querier,
+	domainBase, trustee string,
+) (secdesc.SID, string, error) {
+	trimmed := strings.TrimSpace(trustee)
+	if trimmed == "" {
+		return secdesc.SID{}, "", fmt.Errorf("resolve trustee sid: %w: trustee is empty", ErrMalformed)
+	}
+	if strings.HasPrefix(strings.ToUpper(trimmed), "S-1-") {
+		sid, err := secdesc.ParseSID(trimmed)
+		if err != nil {
+			return secdesc.SID{}, "", fmt.Errorf("parse trustee sid %q: %w", trimmed, err)
+		}
+		label, ok := secdesc.WellKnownSIDName(sid.String())
+		if !ok {
+			label = sid.String()
+		}
+		return sid, label, nil
+	}
+	if sid, name, ok := secdesc.LookupWellKnownSID(trimmed); ok {
+		return sid, name, nil
+	}
+	entry, err := ResolvePrincipal(ctx, q, domainBase, trimmed, []string{schema.AttrObjectSID, schema.AttrSAMAccountName, schema.AttrCN})
+	if err != nil {
+		return secdesc.SID{}, "", err
+	}
+	sid, ok := entry.SID()
+	if !ok {
+		return secdesc.SID{}, "", fmt.Errorf("resolve trustee %q: %w: missing %s", trustee, ErrMissingAttribute, schema.AttrObjectSID)
+	}
+	label := entry.Text(schema.AttrSAMAccountName)
+	if label == "" {
+		label = entry.Text(schema.AttrCN)
+	}
+	if label == "" {
+		label = sid.String()
+	}
+	return sid, label, nil
+}
+
+// ResolveACESIDNames collects all unique non-well-known SIDs present in aces
+// and resolves them under domainBase via [ResolveSIDsQuery], returning a map of
+// canonical SID string to sAMAccountName (falling back to cn).
+func ResolveACESIDNames(
+	ctx context.Context,
+	q Querier,
+	domainBase string,
+	aces []secdesc.ACE,
+) (map[string]string, error) {
+	seen := make(map[string]struct{}, len(aces))
+	var lookup []secdesc.SID
+	for _, ace := range aces {
+		sidStr := ace.SID.String()
+		if sidStr == "" {
+			continue
+		}
+		if _, dup := seen[sidStr]; dup {
+			continue
+		}
+		if _, known := secdesc.WellKnownSIDName(sidStr); known {
+			continue
+		}
+		seen[sidStr] = struct{}{}
+		lookup = append(lookup, ace.SID)
+	}
+	out := make(map[string]string, len(lookup))
+	if len(lookup) == 0 {
+		return out, nil
+	}
+	entries, err := ResolveSIDsQuery(ctx, q, domainBase, lookup, []string{schema.AttrObjectSID, schema.AttrSAMAccountName, schema.AttrCN})
+	for sid, row := range entries {
+		name := row.Text(schema.AttrSAMAccountName)
+		if name == "" {
+			name = row.Text(schema.AttrCN)
+		}
+		if sid != "" && name != "" {
+			out[sid] = name
+		}
+	}
+	return out, err
 }
