@@ -190,3 +190,50 @@ func TestMoveObjectRenameGroupAndUserMutations(t *testing.T) {
 		t.Fatalf("Enable with zero CurrentUAC err = %v, want ErrMalformed", zeroUACErr)
 	}
 }
+
+func TestResolveTrusteeSIDAndACESIDNames(t *testing.T) {
+	t.Parallel()
+
+	domainSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
+	domainSIDWire, err := secdesc.EncodeSID(domainSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	everyoneSID, _ := secdesc.ParseSID("S-1-1-0")
+
+	q := funcQuerier(func(_ context.Context, _ adldap.SearchRequest) ([]adldap.Entry, error) {
+		return []adldap.Entry{{
+			DN: "CN=adm_ops,OU=Groups,DC=example,DC=test",
+			Attributes: []adldap.Attribute{
+				{Name: "objectSid", Values: [][]byte{domainSIDWire}},
+				{Name: "sAMAccountName", Values: [][]byte{[]byte("adm_ops")}},
+			},
+		}}, nil
+	})
+
+	// Raw well-known SID string.
+	sid, label, err := directory.ResolveTrusteeSID(t.Context(), q, "DC=example,DC=test", "S-1-1-0")
+	if err != nil || sid.String() != "S-1-1-0" || label != "Everyone" {
+		t.Fatalf("ResolveTrusteeSID(S-1-1-0) = (%s, %q, %v)", sid, label, err)
+	}
+	// Well-known display name.
+	sid, label, err = directory.ResolveTrusteeSID(t.Context(), q, "DC=example,DC=test", "SYSTEM")
+	if err != nil || sid.String() != "S-1-5-18" || label != "SYSTEM" {
+		t.Fatalf("ResolveTrusteeSID(SYSTEM) = (%s, %q, %v)", sid, label, err)
+	}
+	// Domain principal via ResolvePrincipal.
+	sid, label, err = directory.ResolveTrusteeSID(t.Context(), q, "DC=example,DC=test", "adm_ops")
+	if err != nil || sid.String() != domainSID.String() || label != "adm_ops" {
+		t.Fatalf("ResolveTrusteeSID(adm_ops) = (%s, %q, %v)", sid, label, err)
+	}
+
+	// ResolveACESIDNames skips well-known SIDs and resolves domain SIDs.
+	names, err := directory.ResolveACESIDNames(t.Context(), q, "DC=example,DC=test", []secdesc.ACE{
+		secdesc.NewACE(false, secdesc.RightGenericRead, everyoneSID, nil, nil),
+		secdesc.NewACE(false, secdesc.RightWriteProperty, domainSID, nil, nil),
+		secdesc.NewACE(true, secdesc.RightDelete, domainSID, nil, nil),
+	})
+	if err != nil || len(names) != 1 || names[domainSID.String()] != "adm_ops" {
+		t.Fatalf("ResolveACESIDNames = (%v, %v)", names, err)
+	}
+}

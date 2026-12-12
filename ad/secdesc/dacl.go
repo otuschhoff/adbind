@@ -3,8 +3,17 @@ package secdesc
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
+)
+
+var (
+	// ErrInheritedACE is returned when a caller explicitly targets an inherited
+	// ACE for direct removal on an object.
+	ErrInheritedACE = errors.New("inherited ACE cannot be removed directly")
+	// ErrIndexOutOfRange is returned when a 1-based ACE index is outside [1, len(aces)].
+	ErrIndexOutOfRange = errors.New("ACE index out of range")
 )
 
 // Active Directory and Windows standard/generic access mask rights
@@ -239,6 +248,97 @@ func InsertACECanonical(aces []ACE, added ACE) ([]ACE, bool) {
 	out[len(aces)] = cloneACE(added)
 	sortCanonicalDACLInPlace(out)
 	return out, true
+}
+
+// BuildDACL constructs a self-relative DACL-only [SecurityDescriptor] from
+// control and aces, clearing [ControlSACLPresent], setting
+// [ControlSelfRelative]|[ControlDACLPresent], and choosing ACL revision 4 when
+// any ACE carries object fields (or 2 otherwise). Input ACEs are cloned.
+func BuildDACL(control uint16, aces []ACE) SecurityDescriptor {
+	rev := uint8(aclRevisionStd)
+	cloned := make([]ACE, len(aces))
+	for i, ace := range aces {
+		if ace.HasObjectFields {
+			rev = aclRevisionDS
+		}
+		cloned[i] = cloneACE(ace)
+	}
+	return SecurityDescriptor{
+		Revision: sdRevision,
+		Control:  (control &^ ControlSACLPresent) | ControlSelfRelative | ControlDACLPresent,
+		DACL:     &ACL{Revision: rev, ACEs: cloned},
+	}
+}
+
+// RemovedACE records an ACE removed from a DACL along with its original 1-based index.
+type RemovedACE struct {
+	Index int
+	ACE   ACE
+}
+
+// ACEFilter selects explicit (non-inherited) ACEs to remove in [RemoveACEsMatching].
+// Zero/nil fields act as wildcards.
+type ACEFilter struct {
+	SID        *SID
+	Deny       *bool
+	AccessMask uint32
+	ObjectType *GUID
+}
+
+// RemoveACEsByIndex removes explicit ACEs at the given 1-based indexes from aces.
+// It returns [ErrIndexOutOfRange] if any index is outside [1, len(aces)], or
+// [ErrInheritedACE] if a targeted ACE has [ACEFlagInherited] set.
+func RemoveACEsByIndex(aces []ACE, indexes []int) (kept []ACE, removed []RemovedACE, err error) {
+	idxSet := make(map[int]struct{}, len(indexes))
+	for _, idx := range indexes {
+		if idx < 1 || idx > len(aces) {
+			return nil, nil, fmt.Errorf("%w: %d (valid 1-%d)", ErrIndexOutOfRange, idx, len(aces))
+		}
+		idxSet[idx] = struct{}{}
+	}
+	kept = make([]ACE, 0, len(aces))
+	for i, ace := range aces {
+		idx := i + 1
+		if _, targeted := idxSet[idx]; !targeted {
+			kept = append(kept, cloneACE(ace))
+			continue
+		}
+		if ace.Flags&ACEFlagInherited != 0 {
+			return nil, nil, fmt.Errorf("%w: ACE #%d", ErrInheritedACE, idx)
+		}
+		removed = append(removed, RemovedACE{Index: idx, ACE: cloneACE(ace)})
+	}
+	return kept, removed, nil
+}
+
+// RemoveACEsMatching removes all explicit (non-inherited) ACEs matching filter.
+// Inherited ACEs are always preserved.
+func RemoveACEsMatching(aces []ACE, filter ACEFilter) (kept []ACE, removed []RemovedACE) {
+	kept = make([]ACE, 0, len(aces))
+	for i, ace := range aces {
+		if ace.Flags&ACEFlagInherited != 0 || !matchesACEFilter(ace, filter) {
+			kept = append(kept, cloneACE(ace))
+			continue
+		}
+		removed = append(removed, RemovedACE{Index: i + 1, ACE: cloneACE(ace)})
+	}
+	return kept, removed
+}
+
+func matchesACEFilter(ace ACE, filter ACEFilter) bool {
+	if filter.SID != nil && !sidEqual(ace.SID, *filter.SID) {
+		return false
+	}
+	if filter.Deny != nil && IsDenyACEType(ace.Type) != *filter.Deny {
+		return false
+	}
+	if filter.AccessMask != 0 && ace.AccessMask != filter.AccessMask {
+		return false
+	}
+	if filter.ObjectType != nil && (ace.ObjectType == nil || *ace.ObjectType != *filter.ObjectType) {
+		return false
+	}
+	return true
 }
 
 func isAllowACEType(aceType uint8) bool {
