@@ -99,10 +99,11 @@ func IsNormalUser(entry *adldap.Entry) bool {
 		!HasExactObjectClass(entry, "group")
 }
 
-// IsPreservedAlignmentObject reports whether a non-user direct group member
+// IsPreservedDesiredStateObject reports whether a non-user direct group member
 // (nested group, computer, foreignSecurityPrincipal, or contact) is a known
-// Active Directory object type that should be preserved during user alignment.
-func IsPreservedAlignmentObject(entry *adldap.Entry, sidBytes []byte, sid, accountType string, local bool) bool {
+// Active Directory object type that should be preserved during desired-state
+// user membership convergence.
+func IsPreservedDesiredStateObject(entry *adldap.Entry, sidBytes []byte, sid, accountType string, local bool) bool {
 	if entry == nil {
 		return false
 	}
