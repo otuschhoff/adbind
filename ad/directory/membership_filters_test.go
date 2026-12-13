@@ -190,4 +190,56 @@ func TestPOSIXFiltersAndPlanMemberChanges(t *testing.T) {
 	if err != nil || !complete || len(rows) != 1 {
 		t.Fatalf("EffectiveGroupUsersQuery = (len=%d, complete=%v, err=%v)", len(rows), complete, err)
 	}
+
+	domainSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300")
+	aliceSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
+	aliceSIDWire, _ := secdesc.EncodeSID(aliceSID)
+	pgSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-513")
+	pgSIDWire, _ := secdesc.EncodeSID(pgSID)
+	aliceGUID := secdesc.GUID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	pgGUID := secdesc.GUID{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1}
+	targetGUID := secdesc.GUID{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}
+
+	pgQ := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		if req.Scope == adldap.ScopeBaseObject {
+			return []adldap.Entry{{
+				DN: req.BaseDN,
+				Attributes: []adldap.Attribute{
+					{Name: schema.AttrObjectGUID, Values: [][]byte{aliceGUID.Bytes()}},
+					{Name: schema.AttrObjectSID, Values: [][]byte{aliceSIDWire}},
+					{Name: "primaryGroupID", Values: [][]byte{[]byte("513")}},
+				},
+			}}, nil
+		}
+		return []adldap.Entry{{
+			DN: "CN=Domain Users,DC=example,DC=test",
+			Attributes: []adldap.Attribute{
+				{Name: schema.AttrObjectGUID, Values: [][]byte{pgGUID.Bytes()}},
+				{Name: schema.AttrObjectSID, Values: [][]byte{pgSIDWire}},
+			},
+		}}, nil
+	})
+	pgInfo, err := directory.ResolveUserPrimaryGroup(
+		t.Context(), pgQ, "DC=example,DC=test", domainSID, "CN=Alice,DC=example,DC=test", aliceGUID,
+	)
+	if err != nil || pgInfo.GUID != pgGUID || !strings.EqualFold(pgInfo.DN, "CN=Domain Users,DC=example,DC=test") {
+		t.Fatalf("ResolveUserPrimaryGroup = (%+v, %v)", pgInfo, err)
+	}
+
+	memberQ := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		if !strings.Contains(req.Filter, "member:1.2.840.113556.1.4.1941:=CN=Alice") ||
+			!strings.Contains(req.Filter, "member:1.2.840.113556.1.4.1941:=cn=Domain Users") && !strings.Contains(req.Filter, "member:1.2.840.113556.1.4.1941:=CN=Domain Users") {
+			t.Fatalf("unexpected IsEffectiveMemberOf filter: %s", req.Filter)
+		}
+		return []adldap.Entry{{
+			DN:         req.BaseDN,
+			Attributes: []adldap.Attribute{{Name: schema.AttrObjectGUID, Values: [][]byte{targetGUID.Bytes()}}},
+		}}, nil
+	})
+	isMember, err := directory.IsEffectiveMemberOf(
+		t.Context(), memberQ, "CN=Ops,DC=example,DC=test", targetGUID, "CN=Alice,DC=example,DC=test", &pgInfo,
+	)
+	if err != nil || !isMember {
+		t.Fatalf("IsEffectiveMemberOf = (%v, %v), want (true, nil)", isMember, err)
+	}
 }
