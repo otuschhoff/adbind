@@ -47,6 +47,180 @@ func ResolvePrimaryGroupSID(objectSID secdesc.SID, primaryGroupID uint32) (secde
 	}, nil
 }
 
+// PrimaryGroupInfo identifies a user's resolved primary group in Active Directory.
+type PrimaryGroupInfo struct {
+	DN   string
+	GUID secdesc.GUID
+	SID  secdesc.SID
+}
+
+// ResolveUserPrimaryGroup reads objectGUID, objectSid, and primaryGroupID from
+// userDN, synthesizes the primary group SID via [ResolvePrimaryGroupSID], and
+// resolves and verifies the primary group object under domainBase.
+//
+// When expectedUserGUID is non-zero, userDN's objectGUID must match it.
+// When expectedDomainSID.Revision != 0, userDN's objectSid must belong to that
+// domain.
+func ResolveUserPrimaryGroup(
+	ctx context.Context,
+	q Querier,
+	domainBase string,
+	expectedDomainSID secdesc.SID,
+	userDN string,
+	expectedUserGUID secdesc.GUID,
+) (PrimaryGroupInfo, error) {
+	if ctx == nil || isNilInterface(q) {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: context and querier required", ErrMalformed)
+	}
+	domainDN, err := adldap.ParseDN(strings.TrimSpace(domainBase))
+	if err != nil {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group domain base: %w", ErrMalformed)
+	}
+	if err := validateDirectoryDN(userDN); err != nil {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group user dn: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return PrimaryGroupInfo{}, fmt.Errorf("start resolve user primary group: %w", err)
+	}
+
+	userRows, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       userDN,
+		Scope:        adldap.ScopeBaseObject,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    uniqueSearchSizeLimit,
+		Filter:       FilterUsers(),
+		Attributes:   []string{schema.AttrObjectGUID, schema.AttrObjectSID, attrPrimaryGroupID},
+	})
+	if err != nil {
+		return PrimaryGroupInfo{}, fmt.Errorf("query user primary group attributes: %w", err)
+	}
+	if len(userRows) == 0 {
+		return PrimaryGroupInfo{}, ErrNotFound
+	}
+	if len(userRows) != 1 || !equalCanonicalDN(userDN, userRows[0].DN) {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: unexpected user entry", ErrMalformed)
+	}
+	userGUID, guidOK := userRows[0].GUID()
+	userSID, sidOK := userRows[0].SID()
+	rid, ridErr := strconv.ParseUint(strings.TrimSpace(userRows[0].Text(attrPrimaryGroupID)), decimalBase, uint32BitSize)
+	if !guidOK || !sidOK || ridErr != nil || rid == 0 {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: incomplete user identity or primaryGroupID", ErrMissingAttribute)
+	}
+	if expectedUserGUID != (secdesc.GUID{}) && userGUID != expectedUserGUID {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: user objectGUID mismatch", ErrMalformed)
+	}
+	if expectedDomainSID.Revision != 0 && !sidInDomain(userSID, expectedDomainSID) {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: user SID outside domain", ErrMalformed)
+	}
+
+	primarySID, err := ResolvePrimaryGroupSID(userSID, uint32(rid))
+	if err != nil {
+		return PrimaryGroupInfo{}, err
+	}
+	sidFilter, err := FilterObjectSID(primarySID)
+	if err != nil {
+		return PrimaryGroupInfo{}, err
+	}
+	groupRows, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       domainDN.String(),
+		Scope:        adldap.ScopeWholeSubtree,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    uniqueSearchSizeLimit,
+		Filter:       FilterAnd(FilterGroups(), sidFilter),
+		Attributes:   []string{schema.AttrObjectGUID, schema.AttrObjectSID},
+	})
+	if err != nil {
+		return PrimaryGroupInfo{}, fmt.Errorf("search user primary group: %w", err)
+	}
+	if len(groupRows) == 0 {
+		return PrimaryGroupInfo{}, ErrNotFound
+	}
+	if len(groupRows) != 1 {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: expected 1 group, got %d", ErrMalformed, len(groupRows))
+	}
+	groupDN, dnErr := adldap.ParseDN(groupRows[0].DN)
+	groupGUID, gOK := groupRows[0].GUID()
+	gotSID, sOK := groupRows[0].SID()
+	if dnErr != nil || !groupDN.InSameDomain(domainDN) || !gOK || !sOK || gotSID.String() != primarySID.String() {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: primary group identity mismatch", ErrMalformed)
+	}
+	return PrimaryGroupInfo{DN: groupDN.String(), GUID: groupGUID, SID: gotSID}, nil
+}
+
+// IsEffectiveMemberOf checks whether memberDN (directly, transitively, or via
+// optional primaryGroup) is a member of groupDN using a single ScopeBaseObject
+// LDAP_MATCHING_RULE_IN_CHAIN query verified against groupGUID.
+func IsEffectiveMemberOf(
+	ctx context.Context,
+	q Querier,
+	groupDN string,
+	groupGUID secdesc.GUID,
+	memberDN string,
+	primaryGroup *PrimaryGroupInfo,
+) (bool, error) {
+	if ctx == nil || isNilInterface(q) {
+		return false, fmt.Errorf("effective member check: %w: context and querier required", ErrMalformed)
+	}
+	if err := validateDirectoryDN(groupDN); err != nil {
+		return false, fmt.Errorf("effective member check group dn: %w", err)
+	}
+	if err := validateDirectoryDN(memberDN); err != nil {
+		return false, fmt.Errorf("effective member check member dn: %w", err)
+	}
+	if groupGUID == (secdesc.GUID{}) {
+		return false, fmt.Errorf("effective member check: %w: groupGUID required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("start effective member check: %w", err)
+	}
+
+	linkClause := FilterInChain(schema.AttrMember, memberDN)
+	if primaryGroup != nil && primaryGroup.DN != "" && primaryGroup.GUID != (secdesc.GUID{}) {
+		linkClause = FilterOr(
+			linkClause,
+			FilterInChain(schema.AttrMember, primaryGroup.DN),
+			FilterObjectGUID(primaryGroup.GUID),
+		)
+	}
+	filter := FilterAnd(FilterGroups(), FilterObjectGUID(groupGUID), linkClause)
+	rows, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       groupDN,
+		Scope:        adldap.ScopeBaseObject,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    uniqueSearchSizeLimit,
+		Filter:       filter,
+		Attributes:   []string{schema.AttrObjectGUID},
+	})
+	if err != nil {
+		return false, fmt.Errorf("effective member check on %q: %w", groupDN, err)
+	}
+	if len(rows) == 0 {
+		return false, nil
+	}
+	if len(rows) != 1 || !equalCanonicalDN(groupDN, rows[0].DN) {
+		return false, fmt.Errorf("effective member check on %q: %w: unexpected entry", groupDN, ErrMalformed)
+	}
+	gotGUID, ok := rows[0].GUID()
+	if !ok || gotGUID != groupGUID {
+		return false, fmt.Errorf("effective member check on %q: %w: objectGUID mismatch", groupDN, ErrMalformed)
+	}
+	return true, nil
+}
+
+func sidInDomain(objectSID, domainSID secdesc.SID) bool {
+	if objectSID.Revision != domainSID.Revision || objectSID.IdentifierAuthority != domainSID.IdentifierAuthority {
+		return false
+	}
+	return len(objectSID.SubAuthorities) == len(domainSID.SubAuthorities)+1 &&
+		slices.Equal(objectSID.SubAuthorities[:len(domainSID.SubAuthorities)], domainSID.SubAuthorities)
+}
+
+func equalCanonicalDN(a, b string) bool {
+	ka, errA := canonicalDNKey(a)
+	kb, errB := canonicalDNKey(b)
+	return errA == nil && errB == nil && ka == kb
+}
+
 // ResolveSIDs resolves a slice of SIDs under domainBase in bounded batches of
 // 32 via (objectSid=\xx...) filters, returning caller-owned entries keyed by
 // canonical SID string.
