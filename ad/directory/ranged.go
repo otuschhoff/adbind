@@ -48,6 +48,54 @@ type rangedChunk struct {
 	values   [][]byte
 }
 
+// RangedChunk represents one decoded page of an AD ranged (or unranged)
+// multivalued attribute returned by [ExtractRangedChunk].
+type RangedChunk struct {
+	Present  bool
+	Ranged   bool
+	Low      int
+	High     int
+	Complete bool
+	Values   [][]byte
+}
+
+// ExtractRangedChunk extracts and validates a single page of attrName from
+// entry, handling Active Directory's empty unqualified placeholder alongside
+// attrName;range=low-high / attrName;range=low-* options. When expectedStart > 0,
+// the attribute must be ranged and start at expectedStart.
+func ExtractRangedChunk(entry *adldap.Entry, attrName string, expectedStart int) (RangedChunk, error) {
+	if entry == nil || attrName == "" || len(attrName) > maxRangedAttrNameLen || strings.ContainsAny(attrName, ";\x00\r\n ()") || expectedStart < 0 {
+		return RangedChunk{}, fmt.Errorf("extract ranged chunk: %w", ErrMalformed)
+	}
+	chunk, err := extractRangedChunk(entry, attrName)
+	if err != nil {
+		return RangedChunk{}, err
+	}
+	if !chunk.present {
+		if expectedStart == 0 {
+			return RangedChunk{Complete: true}, nil
+		}
+		return RangedChunk{}, fmt.Errorf("%w: missing continuation range for %s at offset %d", ErrIncompleteAttribute, attrName, expectedStart)
+	}
+	if expectedStart > 0 && (!chunk.ranged || chunk.low != expectedStart) {
+		return RangedChunk{}, fmt.Errorf("%w: unexpected continuation range for %s at offset %d", ErrIncompleteAttribute, attrName, expectedStart)
+	}
+	if expectedStart == 0 && chunk.ranged && chunk.low != 0 {
+		return RangedChunk{}, fmt.Errorf("%w: initial ranged %s starts at %d", ErrIncompleteAttribute, attrName, chunk.low)
+	}
+	if chunk.ranged && !chunk.complete && chunk.high != chunk.low+len(chunk.values)-1 {
+		return RangedChunk{}, fmt.Errorf("%w: range %d-%d length mismatch (%d values) for %s", ErrIncompleteAttribute, chunk.low, chunk.high, len(chunk.values), attrName)
+	}
+	return RangedChunk{
+		Present:  chunk.present,
+		Ranged:   chunk.ranged,
+		Low:      chunk.low,
+		High:     chunk.high,
+		Complete: chunk.complete,
+		Values:   chunk.values,
+	}, nil
+}
+
 // ReadRangedValues reads all string values of a multivalued attribute (such as
 // member or memberOf) starting from an already-fetched entry. If AD returned
 // the attribute via ranged retrieval (attr;range=0-N), ReadRangedValues

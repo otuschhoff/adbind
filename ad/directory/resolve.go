@@ -12,7 +12,71 @@ import (
 const (
 	resolveDNBatchSize    = 32
 	attrDistinguishedName = "distinguishedName"
+	filterKerberosAccount = "(|(objectClass=user)(objectClass=msDS-ManagedServiceAccount)(objectClass=msDS-GroupManagedServiceAccount))"
 )
+
+// ResolveKerberosAccount resolves a realm-qualified Kerberos principal
+// ("name@REALM") to its unique Active Directory account object (user, MSA, or
+// gMSA) under domainBase, verifying that realm matches expectedRealm and that
+// the returned entry carries a valid objectGUID, objectSid, and matching
+// sAMAccountName or userPrincipalName within domainBase.
+func ResolveKerberosAccount(
+	ctx context.Context,
+	q Querier,
+	domainBase, principal, expectedRealm string,
+) (*adldap.Entry, error) {
+	if ctx == nil || isNilInterface(q) {
+		return nil, fmt.Errorf("resolve kerberos account: %w: context and querier required", ErrMalformed)
+	}
+	domainDN, err := adldap.ParseDN(strings.TrimSpace(domainBase))
+	if err != nil {
+		return nil, fmt.Errorf("resolve kerberos account base: %w", ErrMalformed)
+	}
+	name, realm, ok := strings.Cut(strings.TrimSpace(principal), "@")
+	if !ok || name == "" || strings.ContainsAny(name, "/\\") ||
+		(expectedRealm != "" && !strings.EqualFold(realm, strings.TrimSpace(expectedRealm))) {
+		return nil, fmt.Errorf("resolve kerberos account %q: %w", principal, ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("start resolve kerberos account: %w", err)
+	}
+
+	filter := FilterAnd(
+		filterKerberosAccount,
+		FilterOr(
+			FilterEquals(attrUPN, principal),
+			FilterEquals(schema.AttrSAMAccountName, name),
+		),
+	)
+	rows, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       domainDN.String(),
+		Scope:        adldap.ScopeWholeSubtree,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    2,
+		Filter:       filter,
+		Attributes:   []string{schema.AttrSAMAccountName, attrUPN, schema.AttrObjectSID, schema.AttrObjectGUID},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query kerberos account %q: %w", principal, err)
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	if len(rows) > 1 {
+		return nil, fmt.Errorf("kerberos account %q: %w", principal, ErrAmbiguous)
+	}
+	row := ownedEntry(rows[0])
+	dn, dnErr := adldap.ParseDN(row.DN)
+	_, guidOK := row.GUID()
+	_, sidOK := row.SID()
+	sam := row.Text(schema.AttrSAMAccountName)
+	upn := row.Text(attrUPN)
+	if dnErr != nil || !domainDN.EqualOrAncestorOf(dn) || !guidOK || !sidOK || sam == "" ||
+		(!strings.EqualFold(sam, name) && !strings.EqualFold(upn, principal)) {
+		return nil, fmt.Errorf("resolve kerberos account %q: %w: incomplete or mismatched identity", principal, ErrMalformed)
+	}
+	return row, nil
+}
 
 // PartitionDNsByDomain parses rawDNs and partitions them relative to domainDN:
 //   - local: unique canonical DNs within domainDN (via (*adldap.DN).InSameDomain)
