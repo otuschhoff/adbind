@@ -48,6 +48,13 @@ func TestEntryTypedAccessors(t *testing.T) {
 	if got := entry.Text("SAMACCOUNTNAME"); got != "alice" {
 		t.Fatalf("Text = %q, want alice", got)
 	}
+	if got := entry.AccountOrCN(); got != "alice" {
+		t.Fatalf("AccountOrCN(sam) = %q, want alice", got)
+	}
+	cnOnly := &adldap.Entry{Attributes: []adldap.Attribute{{Name: "cn", Values: [][]byte{[]byte("Alice")}}}}
+	if got := cnOnly.AccountOrCN(); got != "Alice" {
+		t.Fatalf("AccountOrCN(cn) = %q, want Alice", got)
+	}
 	if got := entry.Text("badUTF8"); got != "" {
 		t.Fatalf("Text(badUTF8) = %q, want empty", got)
 	}

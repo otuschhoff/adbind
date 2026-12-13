@@ -126,6 +126,18 @@ func TestDNOUPathLeafValueAndSplitAttributeOption(t *testing.T) {
 		t.Fatal("nil DN helpers should return empty string")
 	}
 
+	domBase, base, err := ldap.ResolveSearchBase("example.test", "")
+	if err != nil || !domBase.EqualFold(base) || !domBase.EqualFold(mustParseDN(t, "DC=example,DC=test")) {
+		t.Fatalf("ResolveSearchBase(default) = (%v, %v, %v)", domBase, base, err)
+	}
+	domBase, base, err = ldap.ResolveSearchBase("example.test", "OU=Users,DC=example,DC=test")
+	if err != nil || !base.EqualFold(mustParseDN(t, "OU=Users,DC=example,DC=test")) {
+		t.Fatalf("ResolveSearchBase(sub) = (%v, %v, %v)", domBase, base, err)
+	}
+	if _, _, err := ldap.ResolveSearchBase("example.test", "OU=Users,DC=other,DC=test"); err == nil {
+		t.Fatal("ResolveSearchBase accepted outside base DN")
+	}
+
 	for _, tc := range []struct {
 		in        string
 		base      string
