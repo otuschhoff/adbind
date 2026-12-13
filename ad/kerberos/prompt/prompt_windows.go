@@ -29,9 +29,16 @@ type windowsTerminal struct {
 }
 
 var (
-	_ Terminal        = (*windowsTerminal)(nil)
-	_ contextTerminal = (*windowsTerminal)(nil)
+	_ Terminal          = (*windowsTerminal)(nil)
+	_ contextTerminal   = (*windowsTerminal)(nil)
+	_ flushableTerminal = (*windowsTerminal)(nil)
 )
+
+func (t *windowsTerminal) requireCanonical() error { return nil }
+
+func (t *windowsTerminal) flushInput() error {
+	return windows.FlushConsoleInputBuffer(windows.Handle(t.in.Fd()))
+}
 
 func openPlatformTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific controlling terminal behind Terminal interface.
 	in, err := os.OpenFile(consoleInputPath, os.O_RDWR, 0)

@@ -30,9 +30,22 @@ type unixTerminal struct {
 }
 
 var (
-	_ Terminal        = (*unixTerminal)(nil)
-	_ contextTerminal = (*unixTerminal)(nil)
+	_ Terminal          = (*unixTerminal)(nil)
+	_ contextTerminal   = (*unixTerminal)(nil)
+	_ flushableTerminal = (*unixTerminal)(nil)
 )
+
+func (t *unixTerminal) requireCanonical() error {
+	state, err := unix.IoctlGetTermios(t.fd, termiosGetReq)
+	if err != nil || state.Lflag&unix.ICANON == 0 {
+		return ErrNoTerminal
+	}
+	return nil
+}
+
+func (t *unixTerminal) flushInput() error {
+	return flushUnixInput(t.fd)
+}
 
 func openUnixTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific controlling terminal behind Terminal interface.
 	fd, err := unix.Open(controllingTTYPath, unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
