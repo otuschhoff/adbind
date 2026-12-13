@@ -1,8 +1,10 @@
 package syntax
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"math/big"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -12,7 +14,66 @@ const (
 	unicodePwdQuoteCount = 2
 	maxUnicodePwdBytes   = 2048
 	bmpMaxRune           = 0xFFFF
+	// MinGeneratedPasswordLength is the minimum length accepted by [GeneratePassword].
+	MinGeneratedPasswordLength = 12
+	// MaxGeneratedPasswordLength is the maximum length accepted by [GeneratePassword].
+	MaxGeneratedPasswordLength = 128
 )
+
+// GeneratePassword generates a cryptographically random password of length in
+// [MinGeneratedPasswordLength, MaxGeneratedPasswordLength] containing at least
+// one uppercase letter, lowercase letter, digit, and symbol suitable for Active
+// Directory complexity policies.
+//
+// Callers should zero the returned byte slice with clear(pw[:cap(pw)]) after use.
+func GeneratePassword(length int) ([]byte, error) {
+	if length < MinGeneratedPasswordLength || length > MaxGeneratedPasswordLength {
+		return nil, fmt.Errorf("%w: password length must be between %d and %d", ErrMalformed, MinGeneratedPasswordLength, MaxGeneratedPasswordLength)
+	}
+	const (
+		upper   = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+		lower   = "abcdefghijkmnopqrstuvwxyz"
+		digits  = "23456789"
+		symbols = "!@#$%^&*()-_=+[]{}.,:?"
+		all     = upper + lower + digits + symbols
+	)
+	classes := [...]string{upper, lower, digits, symbols}
+	pw := make([]byte, length)
+	for i, set := range classes {
+		c, err := randomAlphabetByte(set)
+		if err != nil {
+			clear(pw)
+			return nil, err
+		}
+		pw[i] = c
+	}
+	for i := len(classes); i < length; i++ {
+		c, err := randomAlphabetByte(all)
+		if err != nil {
+			clear(pw)
+			return nil, err
+		}
+		pw[i] = c
+	}
+	for i := len(pw) - 1; i > 0; i-- {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		if err != nil {
+			clear(pw)
+			return nil, fmt.Errorf("generate random password: %w", err)
+		}
+		j := int(n.Int64())
+		pw[i], pw[j] = pw[j], pw[i]
+	}
+	return pw, nil
+}
+
+func randomAlphabetByte(alphabet string) (byte, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+	if err != nil {
+		return 0, fmt.Errorf("generate random password: %w", err)
+	}
+	return alphabet[n.Int64()], nil
+}
 
 // EncodeUnicodePwd validates password as non-empty UTF-8 (without NUL bytes)
 // and encodes "<password>" as UTF-16LE bytes suitable for LDAPS or GSS-sealed

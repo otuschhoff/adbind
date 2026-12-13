@@ -79,6 +79,55 @@ type DomainController struct {
 	IsWritable             bool
 }
 
+// FormatPasswordPolicy returns a concise operator-readable summary of the
+// domain's password and account-lockout policy (e.g.
+// "minLen=12, history=24, maxAge=90d, lockout=5/30m").
+func (m DomainMetadata) FormatPasswordPolicy() string {
+	var parts []string
+	if m.MinPwdLength > 0 {
+		parts = append(parts, "minLen="+strconv.Itoa(m.MinPwdLength))
+	}
+	if m.PwdHistoryLength > 0 {
+		parts = append(parts, "history="+strconv.Itoa(m.PwdHistoryLength))
+	}
+	if v := formatPolicyDuration(m.MaxPwdAge, m.MaxPwdAgeNever); v != "" {
+		parts = append(parts, "maxAge="+v)
+	}
+	lock := "lockout=" + strconv.Itoa(m.LockoutThreshold)
+	if m.LockoutThreshold > 0 {
+		if dur := formatPolicyDuration(m.LockoutDuration, m.LockoutDurationNever); dur != "" {
+			lock += "/" + dur
+		}
+	}
+	parts = append(parts, lock)
+	return strings.Join(parts, ", ")
+}
+
+func formatPolicyDuration(dur time.Duration, never bool) string {
+	const (
+		secondsPerDay    = 86400
+		secondsPerHour   = 3600
+		secondsPerMinute = 60
+	)
+	if never {
+		return "never"
+	}
+	if dur <= 0 {
+		return ""
+	}
+	secs := int64(dur.Seconds())
+	switch {
+	case secs >= secondsPerDay && secs%secondsPerDay == 0:
+		return fmt.Sprintf("%dd", secs/secondsPerDay)
+	case secs >= secondsPerHour && secs%secondsPerHour == 0:
+		return fmt.Sprintf("%dh", secs/secondsPerHour)
+	case secs >= secondsPerMinute:
+		return fmt.Sprintf("%dm", secs/secondsPerMinute)
+	default:
+		return fmt.Sprintf("%ds", secs)
+	}
+}
+
 // FunctionalLevelName maps an AD msDS-Behavior-Version string ("0".."10") to
 // its Windows Server functional level label.
 func FunctionalLevelName(raw string) string {
