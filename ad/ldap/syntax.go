@@ -3,6 +3,7 @@ package ldap
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -78,6 +79,37 @@ func (dn *DN) Parent() (*DN, bool) {
 		parentRDNs[i] = &ldapwire.RelativeDN{Attributes: attrs}
 	}
 	return &DN{parsed: ldapwire.DN{RDNs: parentRDNs}}, true
+}
+
+// LeafValue returns the first attribute value of the leaf RDN, or "" when dn
+// is nil or empty.
+func (dn *DN) LeafValue() string {
+	if dn == nil || len(dn.parsed.RDNs) == 0 || len(dn.parsed.RDNs[0].Attributes) == 0 {
+		return ""
+	}
+	return dn.parsed.RDNs[0].Attributes[0].Value
+}
+
+// OUPath returns the parent container/OU path of dn in root-to-leaf order
+// separated by " / " (excluding the leaf RDN and any DC= domain components),
+// e.g. "CN=Alice,OU=Engineering,OU=Users,DC=example,DC=com" -> "Users / Engineering".
+// Returns "" when dn is nil or has no non-DC parent containers.
+func (dn *DN) OUPath() string {
+	if dn == nil || len(dn.parsed.RDNs) <= 1 {
+		return ""
+	}
+	parts := make([]string, 0, len(dn.parsed.RDNs)-1)
+	for _, rdn := range dn.parsed.RDNs[1:] {
+		if len(rdn.Attributes) == 0 || strings.EqualFold(rdn.Attributes[0].Type, "dc") {
+			continue
+		}
+		parts = append(parts, rdn.Attributes[0].Value)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, " / ")
 }
 
 // DomainBaseDNString converts a non-empty DNS domain name (such as

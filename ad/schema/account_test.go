@@ -32,3 +32,18 @@ func TestAccountAttributeWireNames(t *testing.T) {
 		})
 	}
 }
+
+func TestIsLinkAttribute(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"member", "MEMBER", "memberOf", "managedBy", "msExchCoManagedObjectsBL", "manager", "directReports"} {
+		if !schema.IsLinkAttribute(name) {
+			t.Errorf("IsLinkAttribute(%q) = false, want true", name)
+		}
+	}
+	for _, name := range []string{"", "cn", "sAMAccountName", "description"} {
+		if schema.IsLinkAttribute(name) {
+			t.Errorf("IsLinkAttribute(%q) = true, want false", name)
+		}
+	}
+}

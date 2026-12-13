@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
 
 const (
@@ -64,6 +65,29 @@ func ResolveDNs(
 		}
 	}
 	return result, nil
+}
+
+// ResolveDNAccounts resolves a slice of distinguished names under domainBase
+// via [ResolveDNs] and returns a map keyed by canonical lowercase RFC 4514 DN
+// to sAMAccountName (falling back to cn when sAMAccountName is absent).
+func ResolveDNAccounts(
+	ctx context.Context,
+	q Querier,
+	domainBase string,
+	dns []string,
+) (map[string]string, error) {
+	entries, err := ResolveDNs(ctx, q, domainBase, dns, []string{schema.AttrSAMAccountName, schema.AttrCN})
+	out := make(map[string]string, len(entries))
+	for key, row := range entries {
+		name := row.Text(schema.AttrSAMAccountName)
+		if name == "" {
+			name = row.Text(schema.AttrCN)
+		}
+		if name != "" {
+			out[key] = name
+		}
+	}
+	return out, err
 }
 
 func filterAndDedupDistinguishedNames(rawList []string, domainDN *adldap.DN) ([]string, error) {

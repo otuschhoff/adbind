@@ -236,4 +236,30 @@ func TestResolveTrusteeSIDAndACESIDNames(t *testing.T) {
 	if err != nil || len(names) != 1 || names[domainSID.String()] != "adm_ops" {
 		t.Fatalf("ResolveACESIDNames = (%v, %v)", names, err)
 	}
+
+	// ResolveDNAccounts resolves sAMAccountName and falls back to cn.
+	dnQ := funcQuerier(func(_ context.Context, _ adldap.SearchRequest) ([]adldap.Entry, error) {
+		return []adldap.Entry{
+			{
+				DN: "CN=Alice,OU=Users,DC=example,DC=test",
+				Attributes: []adldap.Attribute{
+					{Name: "sAMAccountName", Values: [][]byte{[]byte("alice")}},
+					{Name: "cn", Values: [][]byte{[]byte("Alice")}},
+				},
+			},
+			{
+				DN: "CN=Legacy Contact,OU=Contacts,DC=example,DC=test",
+				Attributes: []adldap.Attribute{
+					{Name: "cn", Values: [][]byte{[]byte("Legacy Contact")}},
+				},
+			},
+		}, nil
+	})
+	accts, err := directory.ResolveDNAccounts(t.Context(), dnQ, "DC=example,DC=test", []string{
+		"CN=Alice,OU=Users,DC=example,DC=test",
+		"CN=Legacy Contact,OU=Contacts,DC=example,DC=test",
+	})
+	if err != nil || accts["cn=alice,ou=users,dc=example,dc=test"] != "alice" || accts["cn=legacy contact,ou=contacts,dc=example,dc=test"] != "Legacy Contact" {
+		t.Fatalf("ResolveDNAccounts = (%v, %v)", accts, err)
+	}
 }

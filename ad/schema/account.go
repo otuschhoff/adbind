@@ -1,5 +1,7 @@
 package schema
 
+import "strings"
+
 const (
 	// AttrObjectClass names the directory object class attribute.
 	AttrObjectClass = "objectClass"
@@ -20,3 +22,14 @@ const (
 	// AttrGIDNumber names the RFC 2307 POSIX group identifier attribute.
 	AttrGIDNumber = "gidNumber"
 )
+
+// IsLinkAttribute reports whether name is a well-known Active Directory
+// DN-valued forward or back-link attribute (case-insensitive).
+func IsLinkAttribute(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "member", "memberof", "managedby", "msexchcomanagedobjectsbl", "manager", "directreports":
+		return true
+	default:
+		return false
+	}
+}
