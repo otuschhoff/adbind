@@ -54,6 +54,7 @@ type MatchOptions struct {
 	Attributes     []string
 	ExtraFilter    string
 	MaxResults     int
+	PreviewLimit   int
 	PreferExactSAM bool
 }
 
@@ -100,10 +101,14 @@ func MatchPrincipals(
 		rows = narrowExactSAM(rows, term)
 	}
 	if opts.MaxResults > 0 && len(rows) > opts.MaxResults {
+		previewLimit := opts.MaxResults
+		if opts.PreviewLimit > 0 {
+			previewLimit = opts.PreviewLimit
+		}
 		return nil, &TooManyMatchesError{
 			Matched:  len(rows),
 			Limit:    opts.MaxResults,
-			Previews: buildMatchPreviews(rows, opts.MaxResults),
+			Previews: buildMatchPreviews(rows, previewLimit),
 		}
 	}
 	return rows, nil
@@ -275,10 +280,8 @@ func buildMatchPreviews(rows []*adldap.Entry, limit int) []string {
 	n := min(len(rows), limit)
 	previews := make([]string, 0, n)
 	for _, entry := range rows[:n] {
-		if sam := entry.Text(schema.AttrSAMAccountName); sam != "" {
-			previews = append(previews, sam)
-		} else if cn := entry.Text(schema.AttrCN); cn != "" {
-			previews = append(previews, cn)
+		if label := entry.AccountOrCN(); label != "" {
+			previews = append(previews, label)
 		} else {
 			previews = append(previews, entry.DN)
 		}

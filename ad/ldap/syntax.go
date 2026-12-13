@@ -157,6 +157,29 @@ func ParseDomainBaseDN(dnsDomain string) (*DN, error) {
 	return ParseDN(raw)
 }
 
+// ResolveSearchBase parses dnsDomain into its domain base DN and validates an
+// optional configuredBaseDN within that domain. When configuredBaseDN is empty,
+// base equals domainBase. Returns an error if dnsDomain is invalid or
+// configuredBaseDN fails to parse or lies outside domainBase.
+func ResolveSearchBase(dnsDomain, configuredBaseDN string) (domainBase, base *DN, err error) {
+	domainBase, err = ParseDomainBaseDN(dnsDomain)
+	if err != nil {
+		return nil, nil, err
+	}
+	trimmed := strings.TrimSpace(configuredBaseDN)
+	if trimmed == "" {
+		return domainBase, domainBase, nil
+	}
+	base, err = ParseDN(trimmed)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !domainBase.EqualOrAncestorOf(base) {
+		return nil, nil, fmt.Errorf("search base %q is outside domain %q", trimmed, domainBase.String())
+	}
+	return domainBase, base, nil
+}
+
 // ParentDN parses dn and returns its parent DN string, or ("", nil) when dn
 // has at most one RDN.
 func ParentDN(dn string) (string, error) {

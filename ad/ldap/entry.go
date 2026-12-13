@@ -28,6 +28,15 @@ func (e *Entry) Text(attr string) string {
 	return string(raw)
 }
 
+// AccountOrCN returns the entry's sAMAccountName attribute when present,
+// falling back to cn, or "" when neither is available.
+func (e *Entry) AccountOrCN() string {
+	if acct := e.Text("sAMAccountName"); acct != "" {
+		return acct
+	}
+	return e.Text("cn")
+}
+
 // Texts returns all valid UTF-8 string values for attr (matched
 // case-insensitively), skipping invalid UTF-8 values. Returns nil if e is nil
 // or attr has no valid UTF-8 values.
