@@ -355,3 +355,199 @@ func filterACLEntries(aces []secdesc.ACE, sidNames map[string]string, opts ListA
 	}
 	return entries
 }
+
+// ACLAction selects a DACL mutation operation in [PlanACLChange].
+type ACLAction string
+
+// Supported DACL mutation actions.
+const (
+	ACLActionAdd    ACLAction = "add"
+	ACLActionRemove ACLAction = "remove"
+)
+
+// ACLChangeSpec describes a planned explicit DACL add or remove operation.
+type ACLChangeSpec struct {
+	Action              ACLAction
+	Trustee             string
+	ACEType             string // "allow" (default) or "deny"
+	Rights              string // comma-separated right names and/or 0x hex values
+	ObjectType          string // schema/extended-right name or GUID
+	InheritedObjectGUID string // schema/class name or GUID
+	Indexes             []int  // 1-based ACE indexes for remove
+}
+
+// ACLChangePlan is the read-only pre-flight result of [PlanACLChange], suitable
+// for dry-run previews and confirmation prompts before calling [ApplyACLChange].
+type ACLChangePlan struct {
+	DN        string
+	UpdatedSD secdesc.SecurityDescriptor
+	Affected  []ACLEntry
+	Changed   bool
+}
+
+// PlanACLChange reads dn's DACL via [ReadSecurityDescriptorQuery], validates
+// spec, resolves trustee/ACE SIDs under domainBase, computes the canonical
+// updated DACL without performing any write, and returns an [ACLChangePlan].
+func PlanACLChange(
+	ctx context.Context,
+	q Querier,
+	domainBase, dn string,
+	spec ACLChangeSpec,
+) (ACLChangePlan, error) {
+	if spec.Action != ACLActionAdd && spec.Action != ACLActionRemove {
+		return ACLChangePlan{}, fmt.Errorf("plan acl change: %w: unsupported action %q", ErrMalformed, spec.Action)
+	}
+	sd, err := ReadSecurityDescriptorQuery(ctx, q, dn, sdFlagsDACL)
+	if err != nil {
+		return ACLChangePlan{}, err
+	}
+	if sd.DACL == nil {
+		return ACLChangePlan{}, fmt.Errorf("read dacl on %q: %w: missing DACL", dn, ErrMissingAttribute)
+	}
+	var updated []secdesc.ACE
+	var affected []ACLEntry
+	var changed bool
+	switch spec.Action {
+	case ACLActionAdd:
+		updated, affected, changed, err = planACLAdd(ctx, q, domainBase, sd.DACL.ACEs, spec)
+	case ACLActionRemove:
+		updated, affected, changed, err = planACLRemove(ctx, q, domainBase, sd.DACL.ACEs, spec)
+	}
+	if err != nil {
+		return ACLChangePlan{}, err
+	}
+	return ACLChangePlan{
+		DN:        dn,
+		UpdatedSD: secdesc.BuildDACL(sd.Control, updated),
+		Affected:  affected,
+		Changed:   changed,
+	}, nil
+}
+
+// ApplyACLChange writes plan.UpdatedSD to plan.DN via [WriteDACL] when
+// plan.Changed is true. When plan.Changed is false it is a no-op returning nil.
+func ApplyACLChange(ctx context.Context, mutator Mutator, plan ACLChangePlan) error {
+	if !plan.Changed {
+		return nil
+	}
+	return WriteDACL(ctx, mutator, plan.DN, plan.UpdatedSD)
+}
+
+func planACLAdd(
+	ctx context.Context,
+	q Querier,
+	domainBase string,
+	aces []secdesc.ACE,
+	spec ACLChangeSpec,
+) ([]secdesc.ACE, []ACLEntry, bool, error) {
+	sid, label, err := ResolveTrusteeSID(ctx, q, domainBase, spec.Trustee)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	mask, err := parseACLNonZeroRights(spec.Rights)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	objGUID, err := parseACLObjectGUID(spec.ObjectType)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	inhGUID, err := parseACLObjectGUID(spec.InheritedObjectGUID)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	deny := strings.EqualFold(strings.TrimSpace(spec.ACEType), "deny")
+	ace := secdesc.NewACE(deny, mask, sid, objGUID, inhGUID)
+	updated, added := secdesc.InsertACECanonical(aces, ace)
+	entry := DecodeACLEntry(0, ace, map[string]string{sid.String(): label})
+	return updated, []ACLEntry{entry}, added, nil
+}
+
+func planACLRemove(
+	ctx context.Context,
+	q Querier,
+	domainBase string,
+	aces []secdesc.ACE,
+	spec ACLChangeSpec,
+) ([]secdesc.ACE, []ACLEntry, bool, error) {
+	var sidNames map[string]string
+	if strings.TrimSpace(domainBase) != "" {
+		sidNames, _ = ResolveACESIDNames(ctx, q, domainBase, aces)
+	}
+	var kept []secdesc.ACE
+	var removedACEs []secdesc.RemovedACE
+	var err error
+	if len(spec.Indexes) > 0 {
+		kept, removedACEs, err = secdesc.RemoveACEsByIndex(aces, spec.Indexes)
+		if err != nil {
+			return nil, nil, false, err
+		}
+	} else {
+		filter, filterErr := buildACLRemoveFilter(ctx, q, domainBase, spec)
+		if filterErr != nil {
+			return nil, nil, false, filterErr
+		}
+		kept, removedACEs = secdesc.RemoveACEsMatching(aces, filter)
+	}
+	removed := make([]ACLEntry, len(removedACEs))
+	for i, r := range removedACEs {
+		removed[i] = DecodeACLEntry(r.Index, r.ACE, sidNames)
+	}
+	return kept, removed, len(removed) > 0, nil
+}
+
+func buildACLRemoveFilter(
+	ctx context.Context,
+	q Querier,
+	domainBase string,
+	spec ACLChangeSpec,
+) (secdesc.ACEFilter, error) {
+	sid, _, err := ResolveTrusteeSID(ctx, q, domainBase, spec.Trustee)
+	if err != nil {
+		return secdesc.ACEFilter{}, err
+	}
+	filter := secdesc.ACEFilter{SID: &sid}
+	if trimmedType := strings.TrimSpace(spec.ACEType); trimmedType != "" {
+		deny := strings.EqualFold(trimmedType, "deny")
+		filter.Deny = &deny
+	}
+	if strings.TrimSpace(spec.Rights) != "" {
+		mask, maskErr := parseACLNonZeroRights(spec.Rights)
+		if maskErr != nil {
+			return secdesc.ACEFilter{}, maskErr
+		}
+		filter.AccessMask = mask
+	}
+	objGUID, err := parseACLObjectGUID(spec.ObjectType)
+	if err != nil {
+		return secdesc.ACEFilter{}, err
+	}
+	filter.ObjectType = objGUID
+	return filter, nil
+}
+
+func parseACLNonZeroRights(spec string) (uint32, error) {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return 0, fmt.Errorf("%w: rights cannot be empty", ErrMalformed)
+	}
+	mask, err := secdesc.ParseAccessMask(trimmed)
+	if err != nil {
+		return 0, err
+	}
+	if mask == 0 {
+		return 0, fmt.Errorf("%w: rights must specify at least one non-zero right", ErrMalformed)
+	}
+	return mask, nil
+}
+
+func parseACLObjectGUID(spec string) (*secdesc.GUID, error) {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if g, ok := secdesc.LookupSchemaGUID(trimmed); ok {
+		return &g, nil
+	}
+	return nil, fmt.Errorf("%w: unknown object GUID or name %q", ErrMalformed, spec)
+}

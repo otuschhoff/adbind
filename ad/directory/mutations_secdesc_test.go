@@ -318,4 +318,55 @@ func TestListACL(t *testing.T) {
 	if err != nil || len(explicit) != 1 || explicit[0].Trustee != "adm_ops" {
 		t.Fatalf("ListACL(filtered) = (%+v, %v)", explicit, err)
 	}
+
+	// PlanACLChange: add new deny ACE -> Changed=true and ApplyACLChange writes DACL.
+	addPlan, err := directory.PlanACLChange(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ACLChangeSpec{
+		Action:  directory.ACLActionAdd,
+		Trustee: "adm_ops",
+		ACEType: "deny",
+		Rights:  "Delete",
+	})
+	if err != nil || !addPlan.Changed || len(addPlan.Affected) != 1 || addPlan.UpdatedSD.DACL == nil || len(addPlan.UpdatedSD.DACL.ACEs) != 3 {
+		t.Fatalf("PlanACLChange(add) = (%+v, %v)", addPlan, err)
+	}
+	mut := &recordingMutator{}
+	if err := directory.ApplyACLChange(t.Context(), mut, addPlan); err != nil {
+		t.Fatalf("ApplyACLChange: %v", err)
+	}
+	if len(mut.requests) != 1 {
+		t.Fatalf("expected 1 WriteDACL mutation, got %d", len(mut.requests))
+	}
+
+	// PlanACLChange: adding duplicate explicit ACE is a no-op; ApplyACLChange does not write.
+	dupPlan, err := directory.PlanACLChange(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ACLChangeSpec{
+		Action:     directory.ACLActionAdd,
+		Trustee:    "adm_ops",
+		ACEType:    "allow",
+		Rights:     "WriteProperty",
+		ObjectType: "member",
+	})
+	if err != nil || dupPlan.Changed {
+		t.Fatalf("PlanACLChange(dup) = (changed=%v, err=%v), want false", dupPlan.Changed, err)
+	}
+	if err := directory.ApplyACLChange(t.Context(), mut, dupPlan); err != nil || len(mut.requests) != 1 {
+		t.Fatalf("ApplyACLChange(no-op) wrote unexpectedly: err=%v count=%d", err, len(mut.requests))
+	}
+
+	// PlanACLChange: remove inherited ACE by index fails with secdesc.ErrInheritedACE.
+	if _, err := directory.PlanACLChange(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ACLChangeSpec{
+		Action:  directory.ACLActionRemove,
+		Indexes: []int{2},
+	}); !errors.Is(err, secdesc.ErrInheritedACE) {
+		t.Fatalf("PlanACLChange(remove inherited) err = %v, want ErrInheritedACE", err)
+	}
+
+	// PlanACLChange: remove by trustee filter removes explicit ACE and preserves inherited.
+	rmPlan, err := directory.PlanACLChange(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ACLChangeSpec{
+		Action:     directory.ACLActionRemove,
+		Trustee:    "adm_ops",
+		ObjectType: "member",
+	})
+	if err != nil || !rmPlan.Changed || len(rmPlan.Affected) != 1 || len(rmPlan.UpdatedSD.DACL.ACEs) != 1 {
+		t.Fatalf("PlanACLChange(remove filter) = (%+v, %v)", rmPlan, err)
+	}
 }
