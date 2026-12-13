@@ -31,7 +31,7 @@ type fakeFloodTarget struct {
 	observe func(context.Context, multidc.Replica) (multidc.Observation, error)
 }
 
-func (f fakeFloodTarget) Prepare(ctx context.Context, r multidc.Replica) (multidc.PreparedWrite, error) {
+func (f fakeFloodTarget) Prepare(ctx context.Context, r multidc.Replica) (multidc.PreparedWrite, error) { //nolint:ireturn // Implements multidc.FloodTarget test double.
 	return f.prepare(ctx, r)
 }
 
@@ -48,8 +48,8 @@ func TestKeyedLocksSerializesSameHost(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := locks.Acquire(ctx, "dc1.example.test"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("second acquire err = %v, want DeadlineExceeded", err)
+	if _, acquireErr := locks.Acquire(ctx, "dc1.example.test"); !errors.Is(acquireErr, context.DeadlineExceeded) {
+		t.Fatalf("second acquire err = %v, want DeadlineExceeded", acquireErr)
 	}
 	unlock()
 	unlock2, err := locks.Acquire(t.Context(), "dc1.example.test")

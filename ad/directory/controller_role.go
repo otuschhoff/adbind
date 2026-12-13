@@ -42,8 +42,8 @@ func VerifyControllerRole(
 	if wantHost == "" {
 		return ControllerRoleInfo{}, fmt.Errorf("verify controller role: %w: expectedHost required", ErrMalformed)
 	}
-	if err := ctx.Err(); err != nil {
-		return ControllerRoleInfo{}, fmt.Errorf("start verify controller role: %w", err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ControllerRoleInfo{}, fmt.Errorf("start verify controller role: %w", ctxErr)
 	}
 
 	rootRows, err := q.Query(ctx, adldap.SearchRequest{

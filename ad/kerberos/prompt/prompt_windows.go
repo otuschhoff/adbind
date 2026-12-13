@@ -37,7 +37,10 @@ var (
 func (t *windowsTerminal) requireCanonical() error { return nil }
 
 func (t *windowsTerminal) flushInput() error {
-	return windows.FlushConsoleInputBuffer(windows.Handle(t.in.Fd()))
+	if err := windows.FlushConsoleInputBuffer(windows.Handle(t.in.Fd())); err != nil {
+		return fmt.Errorf("flush windows console input: %w", err)
+	}
+	return nil
 }
 
 func openPlatformTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific controlling terminal behind Terminal interface.

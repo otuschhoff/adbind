@@ -2,6 +2,7 @@ package multidc
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +39,7 @@ func (k *KeyedLocks) Acquire(ctx context.Context, key string) (func(), error) {
 		return func() {}, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("acquire lock %q: %w", key, err)
 	}
 	entry := k.ref(key)
 	select {
@@ -52,7 +53,7 @@ func (k *KeyedLocks) Acquire(ctx context.Context, key string) (func(), error) {
 		}, nil
 	case <-ctx.Done():
 		k.unref(key, entry)
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("acquire lock %q: %w", key, ctx.Err())
 	}
 }
 

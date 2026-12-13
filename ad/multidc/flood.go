@@ -3,6 +3,7 @@ package multidc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -62,7 +63,16 @@ func Flood(
 	replicas []Replica,
 	target FloodTarget,
 	opts FloodOptions,
-) (results []FloodReplicaResult, resultErr error) {
+) ([]FloodReplicaResult, error) {
+	opts = normalizeFloodOptions(opts)
+	results := initFloodResults(replicas)
+	pins, prepErrs := prepareFloodPins(ctx, results, target, opts)
+
+	err := executeFlood(ctx, results, pins, prepErrs, target, opts)
+	return results, errors.Join(err, closePrepared(ctx, pins, opts.Workers, opts.Cleanup))
+}
+
+func normalizeFloodOptions(opts FloodOptions) FloodOptions {
 	if opts.PerDC <= 0 {
 		opts.PerDC = defaultPerDC
 	}
@@ -75,8 +85,11 @@ func Flood(
 	if opts.Workers <= 0 {
 		opts.Workers = 1
 	}
+	return opts
+}
 
-	results = make([]FloodReplicaResult, len(replicas))
+func initFloodResults(replicas []Replica) []FloodReplicaResult {
+	results := make([]FloodReplicaResult, len(replicas))
 	for i, r := range replicas {
 		outcome := WriteNotSent
 		if r.Role == RoleRODC {
@@ -88,10 +101,18 @@ func Flood(
 			Verification: Observation{Status: VerifyUnverified},
 		}
 	}
+	return results
+}
 
-	pins := make([]PreparedWrite, len(replicas))
-	prepErrs := make([]error, len(replicas))
-	FanOut(ctx, len(replicas), opts.Workers, func(i int) {
+func prepareFloodPins(
+	ctx context.Context,
+	results []FloodReplicaResult,
+	target FloodTarget,
+	opts FloodOptions,
+) ([]PreparedWrite, []error) {
+	pins := make([]PreparedWrite, len(results))
+	prepErrs := make([]error, len(results))
+	FanOut(ctx, len(results), opts.Workers, func(i int) {
 		if results[i].Replica.Role != RoleWritable {
 			return
 		}
@@ -114,61 +135,81 @@ func Flood(
 			results[i].Write.Issue = "writable target did not complete pre-dispatch checks"
 		}
 	})
+	return pins, prepErrs
+}
 
-	defer func() {
-		resultErr = errors.Join(resultErr, closePrepared(ctx, pins, opts.Workers, opts.Cleanup))
-	}()
-
+func executeFlood(
+	ctx context.Context,
+	results []FloodReplicaResult,
+	pins []PreparedWrite,
+	prepErrs []error,
+	target FloodTarget,
+	opts FloodOptions,
+) error {
 	if opts.ValidatePrep != nil {
 		if err := opts.ValidatePrep(ctx, prepErrs); err != nil {
-			return results, err
+			return err
 		}
 	} else if err := ctx.Err(); err != nil {
-		return results, err
+		return fmt.Errorf("validate flood preparation: %w", err)
 	}
 
 	if opts.BeforeDispatch != nil {
 		if err := opts.BeforeDispatch(ctx, results); err != nil {
-			return results, err
+			return err
 		}
 	}
 
 	if ctx.Err() == nil {
-		FanOut(ctx, len(pins), opts.Workers, func(i int) {
-			if prepErrs[i] != nil || pins[i] == nil {
-				return
-			}
-			attempt, stop := context.WithTimeout(ctx, opts.PerDC)
-			defer stop()
-			unlock, err := opts.Gates.Acquire(attempt, CanonicalHost(results[i].Replica.Host))
-			if err != nil {
-				results[i].Write.Issue = "dispatch deadline expired before the target was available"
-				return
-			}
-			defer unlock()
-			if attempt.Err() != nil {
-				return
-			}
-			write, err := pins[i].Dispatch(attempt)
-			switch write.Outcome {
-			case WriteApplied, WriteRejected, WriteUnknown, WriteNotSent:
-			case WriteNoop, WriteNotApplicable:
-				write = WriteResult{Outcome: WriteUnknown}
-			default:
-				write = WriteResult{Outcome: WriteUnknown}
-			}
-			if err != nil && write.Issue == "" {
-				write.Issue = "dispatch reported an error; see the independent write outcome"
-			}
-			results[i].Write = write
-		})
+		dispatchFloodPins(ctx, results, pins, prepErrs, opts)
 	}
 
 	verifyFlood(ctx, target, results, opts)
 	if !FloodVerified(results) {
-		return results, ErrUnverified
+		return ErrUnverified
 	}
-	return results, nil
+	return nil
+}
+
+func dispatchFloodPins(
+	ctx context.Context,
+	results []FloodReplicaResult,
+	pins []PreparedWrite,
+	prepErrs []error,
+	opts FloodOptions,
+) {
+	FanOut(ctx, len(pins), opts.Workers, func(i int) {
+		if prepErrs[i] != nil || pins[i] == nil {
+			return
+		}
+		attempt, stop := context.WithTimeout(ctx, opts.PerDC)
+		defer stop()
+		unlock, err := opts.Gates.Acquire(attempt, CanonicalHost(results[i].Replica.Host))
+		if err != nil {
+			results[i].Write.Issue = "dispatch deadline expired before the target was available"
+			return
+		}
+		defer unlock()
+		if attempt.Err() != nil {
+			return
+		}
+		write, err := pins[i].Dispatch(attempt)
+		results[i].Write = normalizeDispatchResult(write, err)
+	})
+}
+
+func normalizeDispatchResult(write WriteResult, err error) WriteResult {
+	switch write.Outcome {
+	case WriteApplied, WriteRejected, WriteUnknown, WriteNotSent:
+	case WriteNoop, WriteNotApplicable:
+		write = WriteResult{Outcome: WriteUnknown}
+	default:
+		write = WriteResult{Outcome: WriteUnknown}
+	}
+	if err != nil && write.Issue == "" {
+		write.Issue = "dispatch reported an error; see the independent write outcome"
+	}
+	return write
 }
 
 // FloodVerified reports whether every replica has a known-good write outcome

@@ -2,7 +2,11 @@
 
 package prompt
 
-import "golang.org/x/sys/unix"
+import (
+	"fmt"
+
+	"golang.org/x/sys/unix"
+)
 
 const (
 	termiosGetReq uint = unix.TCGETS
@@ -14,5 +18,8 @@ func openPlatformTerminal() (Terminal, error) { //nolint:ireturn // Platform-spe
 }
 
 func flushUnixInput(fd int) error {
-	return unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIFLUSH)
+	if err := unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIFLUSH); err != nil {
+		return fmt.Errorf("flush unix terminal input: %w", err)
+	}
+	return nil
 }
