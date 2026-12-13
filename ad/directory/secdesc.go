@@ -224,3 +224,122 @@ func ResolveACESIDNames(
 	}
 	return out, err
 }
+
+// ListACLOptions controls which security descriptor entries [ListACL] reads
+// and returns.
+type ListACLOptions struct {
+	// SACL reads the System ACL (SDFlags=8, requires SeSecurityPrivilege)
+	// instead of the Discretionary ACL (SDFlags=4).
+	SACL bool
+	// ExplicitOnly excludes inherited ACEs (those with ACEFlagInherited set).
+	ExplicitOnly bool
+	// TrusteeFilter, when non-empty, retains only entries whose resolved
+	// Trustee name or TrusteeSID contains TrusteeFilter (case-insensitive).
+	TrusteeFilter string
+}
+
+// ACLEntry is a human-readable, decoded representation of one [secdesc.ACE].
+type ACLEntry struct {
+	Index               int
+	Type                string
+	Trustee             string
+	TrusteeSID          string
+	Rights              []string
+	AccessMask          uint32
+	ObjectType          string
+	ObjectTypeGUID      string
+	InheritedObjectGUID string
+	Flags               []string
+	Inherited           bool
+}
+
+// DecodeACLEntry converts a raw [secdesc.ACE] and optional resolved SID-to-name
+// map into a structured [ACLEntry] using canonical well-known SID and schema
+// GUID names.
+func DecodeACLEntry(index int, ace secdesc.ACE, sidNames map[string]string) ACLEntry {
+	sidStr := ace.SID.String()
+	trustee := sidNames[sidStr]
+	if trustee == "" {
+		if known, ok := secdesc.WellKnownSIDName(sidStr); ok {
+			trustee = known
+		}
+	}
+	if trustee == "" {
+		trustee = sidStr
+	}
+	var objGUID, inhGUID string
+	if ace.ObjectType != nil {
+		objGUID = ace.ObjectType.String()
+	}
+	if ace.InheritedObjectType != nil {
+		inhGUID = ace.InheritedObjectType.String()
+	}
+	objName := objGUID
+	if known, ok := secdesc.WellKnownSchemaGUIDName(objGUID); ok {
+		objName = known
+	}
+	return ACLEntry{
+		Index:               index,
+		Type:                secdesc.ACETypeName(ace.Type),
+		Trustee:             trustee,
+		TrusteeSID:          sidStr,
+		Rights:              secdesc.FormatAccessMask(ace.AccessMask),
+		AccessMask:          ace.AccessMask,
+		ObjectType:          objName,
+		ObjectTypeGUID:      objGUID,
+		InheritedObjectGUID: inhGUID,
+		Flags:               secdesc.FormatACEFlags(ace.Flags),
+		Inherited:           ace.Flags&secdesc.ACEFlagInherited != 0,
+	}
+}
+
+// ListACL reads the DACL (or SACL when opts.SACL is true) of dn via
+// [ReadSecurityDescriptorQuery], performs best-effort SID name resolution
+// under domainBase via [ResolveACESIDNames], decodes each ACE via
+// [DecodeACLEntry], and applies opts.ExplicitOnly and opts.TrusteeFilter.
+func ListACL(
+	ctx context.Context,
+	q Querier,
+	domainBase, dn string,
+	opts ListACLOptions,
+) ([]ACLEntry, error) {
+	sdFlags := sdFlagsDACL
+	if opts.SACL {
+		sdFlags = sdFlagsSACL
+	}
+	sd, err := ReadSecurityDescriptorQuery(ctx, q, dn, sdFlags)
+	if err != nil {
+		return nil, err
+	}
+	var aces []secdesc.ACE
+	if opts.SACL {
+		if sd.SACL == nil {
+			return []ACLEntry{}, nil
+		}
+		aces = sd.SACL.ACEs
+	} else {
+		if sd.DACL == nil {
+			return nil, fmt.Errorf("read dacl on %q: %w: missing DACL", dn, ErrMissingAttribute)
+		}
+		aces = sd.DACL.ACEs
+	}
+	var sidNames map[string]string
+	if strings.TrimSpace(domainBase) != "" {
+		sidNames, _ = ResolveACESIDNames(ctx, q, domainBase, aces)
+	}
+	filter := strings.ToLower(strings.TrimSpace(opts.TrusteeFilter))
+	entries := make([]ACLEntry, 0, len(aces))
+	for i, ace := range aces {
+		if opts.ExplicitOnly && ace.Flags&secdesc.ACEFlagInherited != 0 {
+			continue
+		}
+		entry := DecodeACLEntry(i+1, ace, sidNames)
+		if filter != "" &&
+			!strings.Contains(strings.ToLower(entry.Trustee), filter) &&
+			!strings.Contains(strings.ToLower(entry.TrusteeSID), filter) {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
+}
