@@ -136,3 +136,40 @@ func TestEffectiveMembershipAndTokenGroups(t *testing.T) {
 		t.Fatalf("ReadTokenGroups = (%v, %v)", tgs, err)
 	}
 }
+
+func TestPOSIXFiltersAndPlanMemberChanges(t *testing.T) {
+	t.Parallel()
+
+	if got := directory.FilterPOSIXUsers(); got != "(&(uidNumber=*)(gidNumber=*))" {
+		t.Fatalf("FilterPOSIXUsers = %q", got)
+	}
+	if got := directory.FilterPOSIXGroups(); got != "(gidNumber=*)" {
+		t.Fatalf("FilterPOSIXGroups = %q", got)
+	}
+
+	plan, err := directory.PlanMemberChanges(
+		[]string{"CN=Alice,DC=example,DC=test", "CN=Bob,DC=example,DC=test"},
+		[]string{"cn=alice,dc=example,dc=test", "CN=Charlie,DC=example,DC=test"},
+		[]string{"CN=Bob,DC=example,DC=test", "CN=Ghost,DC=example,DC=test"},
+	)
+	if err != nil {
+		t.Fatalf("PlanMemberChanges: %v", err)
+	}
+	if len(plan.Added) != 1 || plan.Added[0] != "CN=Charlie,DC=example,DC=test" {
+		t.Fatalf("Added = %v", plan.Added)
+	}
+	if len(plan.Removed) != 1 || plan.Removed[0] != "CN=Bob,DC=example,DC=test" {
+		t.Fatalf("Removed = %v", plan.Removed)
+	}
+	if len(plan.Unchanged) != 2 || len(plan.Changes) != 2 {
+		t.Fatalf("Unchanged=%v Changes=%+v", plan.Unchanged, plan.Changes)
+	}
+
+	if _, err := directory.PlanMemberChanges(
+		nil,
+		[]string{"CN=Alice,DC=example,DC=test"},
+		[]string{"cn=alice,dc=example,dc=test"},
+	); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("conflict err = %v, want ErrMalformed", err)
+	}
+}

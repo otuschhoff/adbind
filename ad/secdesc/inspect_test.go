@@ -115,3 +115,33 @@ func TestInspectDACLRights(t *testing.T) {
 		t.Fatalf("NULL DACL = (allow=%v, deny=%v, uncertain=%v), want (true, false, false)", allow, deny, uncertain)
 	}
 }
+
+func TestInspectMemberWriteRights(t *testing.T) {
+	t.Parallel()
+
+	if got := secdesc.SchemaGUIDMember.String(); got != "bf9679c0-0de6-11d0-a285-00aa003049e2" {
+		t.Fatalf("SchemaGUIDMember = %q", got)
+	}
+	if got := secdesc.SchemaGUIDMembershipSet.String(); got != "bc0ac240-79a9-11d0-9020-00c04fc2d4cf" {
+		t.Fatalf("SchemaGUIDMembershipSet = %q", got)
+	}
+
+	trustee, err := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := secdesc.InspectMemberWriteRights(nil, trustee.String()); !errors.Is(err, secdesc.ErrMalformed) {
+		t.Fatalf("empty blob err = %v, want ErrMalformed", err)
+	}
+
+	memberGUID := secdesc.SchemaGUIDMember
+	ace := secdesc.NewACE(false, secdesc.RightWriteProperty, trustee, &memberGUID, nil)
+	raw, err := secdesc.Encode(secdesc.BuildDACL(secdesc.ControlSelfRelative|secdesc.ControlDACLPresent, []secdesc.ACE{ace}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow, deny, uncertain, err := secdesc.InspectMemberWriteRights(raw, trustee.String())
+	if err != nil || !allow || deny || uncertain {
+		t.Fatalf("InspectMemberWriteRights = (allow=%v, deny=%v, uncertain=%v, err=%v)", allow, deny, uncertain, err)
+	}
+}

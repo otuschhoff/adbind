@@ -165,3 +165,42 @@ func TestListDomainControllers(t *testing.T) {
 		t.Fatalf("expected RODC01 second, got %+v", dcs[1])
 	}
 }
+
+func TestReadDomainSID(t *testing.T) {
+	t.Parallel()
+
+	wantSID, err := secdesc.ParseSID("S-1-5-21-100-200-300")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wireSID, err := secdesc.EncodeSID(wantSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		if req.Scope != adldap.ScopeBaseObject || req.Filter != "(objectClass=domainDNS)" {
+			t.Fatalf("unexpected request: %+v", req)
+		}
+		return []adldap.Entry{{
+			DN:         req.BaseDN,
+			Attributes: []adldap.Attribute{{Name: schema.AttrObjectSID, Values: [][]byte{wireSID}}},
+		}}, nil
+	})
+	got, err := directory.ReadDomainSID(t.Context(), q, "DC=example,DC=test")
+	if err != nil || got.String() != wantSID.String() {
+		t.Fatalf("ReadDomainSID = (%v, %v), want %v", got, err, wantSID)
+	}
+
+	// Non-domain SID (e.g. builtin Everyone) must be rejected.
+	everyone, _ := secdesc.ParseSID("S-1-1-0")
+	everyoneWire, _ := secdesc.EncodeSID(everyone)
+	badQ := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		return []adldap.Entry{{
+			DN:         req.BaseDN,
+			Attributes: []adldap.Attribute{{Name: schema.AttrObjectSID, Values: [][]byte{everyoneWire}}},
+		}}, nil
+	})
+	if _, err := directory.ReadDomainSID(t.Context(), badQ, "DC=example,DC=test"); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("bad domain SID err = %v, want ErrMalformed", err)
+	}
+}

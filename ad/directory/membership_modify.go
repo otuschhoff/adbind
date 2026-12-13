@@ -11,6 +11,79 @@ import (
 
 const maxMemberModifyChanges = 2
 
+// MemberChangePlan describes the idempotent diff between a group's current
+// direct member DNs and a requested set of additions and removals.
+type MemberChangePlan struct {
+	Added     []string
+	Removed   []string
+	Unchanged []string
+	Changes   []adldap.MutationChange
+}
+
+// PlanMemberChanges computes an idempotent LDAP Modify plan for a group's
+// direct "member" attribute given currentDNs, addDNs, and removeDNs.
+// All DNs are validated and compared by canonical RFC 4514 lowercase form;
+// overlapping add/remove DNs return [ErrMalformed].
+func PlanMemberChanges(currentDNs, addDNs, removeDNs []string) (MemberChangePlan, error) {
+	current := make(map[string]struct{}, len(currentDNs))
+	for _, raw := range currentDNs {
+		key, err := canonicalDNKey(strings.TrimSpace(raw))
+		if err != nil {
+			return MemberChangePlan{}, fmt.Errorf("plan member changes current dn: %w", err)
+		}
+		current[key] = struct{}{}
+	}
+	adds, addKeys, err := normalizeMemberList("add", addDNs)
+	if err != nil {
+		return MemberChangePlan{}, err
+	}
+	removes, removeKeys, err := normalizeMemberList("remove", removeDNs)
+	if err != nil {
+		return MemberChangePlan{}, err
+	}
+	for key := range addKeys {
+		if _, conflict := removeKeys[key]; conflict {
+			return MemberChangePlan{}, fmt.Errorf("plan member changes: %w: member DN appears in both add and remove lists", ErrMalformed)
+		}
+	}
+
+	var plan MemberChangePlan
+	var addValues, removeValues [][]byte
+	for _, raw := range adds {
+		dn := string(raw)
+		key, _ := canonicalDNKey(dn)
+		if _, exists := current[key]; exists {
+			plan.Unchanged = append(plan.Unchanged, dn)
+			continue
+		}
+		plan.Added = append(plan.Added, dn)
+		addValues = append(addValues, raw)
+	}
+	for _, raw := range removes {
+		dn := string(raw)
+		key, _ := canonicalDNKey(dn)
+		if _, exists := current[key]; !exists {
+			plan.Unchanged = append(plan.Unchanged, dn)
+			continue
+		}
+		plan.Removed = append(plan.Removed, dn)
+		removeValues = append(removeValues, raw)
+	}
+	if len(addValues) > 0 {
+		plan.Changes = append(plan.Changes, adldap.MutationChange{
+			Operation: adldap.MutationAddValues,
+			Attribute: adldap.Attribute{Name: schema.AttrMember, Values: addValues},
+		})
+	}
+	if len(removeValues) > 0 {
+		plan.Changes = append(plan.Changes, adldap.MutationChange{
+			Operation: adldap.MutationDeleteValues,
+			Attribute: adldap.Attribute{Name: schema.AttrMember, Values: removeValues},
+		})
+	}
+	return plan, nil
+}
+
 // ModifyGroupMembers applies an atomic LDAP Modify on groupDN's member
 // attribute using [adldap.MutationAddValues] and/or
 // [adldap.MutationDeleteValues] (never replacing the entire member list).

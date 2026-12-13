@@ -59,6 +59,18 @@ func FilterDisabledAccounts() string {
 	return FilterBitAnd(schema.AttrUserAccountControl, syntax.UACAccountDisable)
 }
 
+// FilterPOSIXUsers returns an LDAP filter matching objects that carry both
+// RFC 2307 uidNumber and gidNumber attributes.
+func FilterPOSIXUsers() string {
+	return "(&(" + schema.AttrUIDNumber + "=*)(" + schema.AttrGIDNumber + "=*))"
+}
+
+// FilterPOSIXGroups returns an LDAP filter matching objects that carry an
+// RFC 2307 gidNumber attribute.
+func FilterPOSIXGroups() string {
+	return "(" + schema.AttrGIDNumber + "=*)"
+}
+
 // FilterGroupScope returns an LDAP filter matching groups of the requested
 // scope, or "" if scope is unrecognized.
 func FilterGroupScope(scope GroupScope) string {
