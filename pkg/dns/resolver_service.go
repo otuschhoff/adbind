@@ -189,30 +189,59 @@ func startResolverServiceWithHandler(appLogger *logging.Logger, addr string, lim
 }
 
 func bindResolverListeners(addr string) (net.Listener, *net.UDPConn, error) {
-	const maxEphemeralBindAttempts = 8
-	attempts := 1
-	if _, port, err := net.SplitHostPort(addr); err == nil && port == "0" {
-		attempts = maxEphemeralBindAttempts
+	_, port, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil || port != "0" {
+		return bindResolverTCPFirst(addr)
 	}
+	// On Windows, WinNAT/Hyper-V can reserve contiguous 100-port UDP exclusion
+	// blocks while TCP allocates sequentially inside them. Try TCP-first once,
+	// then fall back to UDP-first ephemeral allocation so the OS UDP allocator
+	// skips UDP-excluded ranges.
+	if tcpLn, udpConn, err := bindResolverTCPFirst(addr); err == nil {
+		return tcpLn, udpConn, nil
+	}
+	const maxUDPFirstAttempts = 8
 	var lastErr error
-	for range attempts {
-		// TCP's ephemeral allocator excludes ports that UDP may select despite TCP reservations;
-		// on Windows, WinNAT/Hyper-V can also exclude individual UDP ports on port 0.
-		tcpLn, tcpErr := net.Listen("tcp", addr)
-		if tcpErr != nil {
-			return nil, nil, fmt.Errorf("failed to bind DNS TCP on %s: %w", addr, tcpErr)
-		}
-		udpAddr, udpErr := net.ResolveUDPAddr("udp", tcpLn.Addr().String())
-		var udpConn *net.UDPConn
-		if udpErr == nil {
-			udpConn, udpErr = net.ListenUDP("udp", udpAddr)
-		}
-		if udpErr == nil {
+	for range maxUDPFirstAttempts {
+		tcpLn, udpConn, err := bindResolverUDPFirst(addr)
+		if err == nil {
 			return tcpLn, udpConn, nil
 		}
-		lastErr = fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, errors.Join(udpErr, tcpLn.Close()))
+		lastErr = err
 	}
 	return nil, nil, lastErr
+}
+
+func bindResolverTCPFirst(addr string) (net.Listener, *net.UDPConn, error) {
+	tcpLn, tcpErr := net.Listen("tcp", addr)
+	if tcpErr != nil {
+		return nil, nil, fmt.Errorf("failed to bind DNS TCP on %s: %w", addr, tcpErr)
+	}
+	udpAddr, udpErr := net.ResolveUDPAddr("udp", tcpLn.Addr().String())
+	var udpConn *net.UDPConn
+	if udpErr == nil {
+		udpConn, udpErr = net.ListenUDP("udp", udpAddr)
+	}
+	if udpErr != nil {
+		return nil, nil, fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, errors.Join(udpErr, tcpLn.Close()))
+	}
+	return tcpLn, udpConn, nil
+}
+
+func bindResolverUDPFirst(addr string) (net.Listener, *net.UDPConn, error) {
+	udpAddr, udpErr := net.ResolveUDPAddr("udp", addr)
+	if udpErr != nil {
+		return nil, nil, fmt.Errorf("failed to resolve DNS UDP on %s: %w", addr, udpErr)
+	}
+	udpConn, udpErr := net.ListenUDP("udp", udpAddr)
+	if udpErr != nil {
+		return nil, nil, fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, udpErr)
+	}
+	tcpLn, tcpErr := net.Listen("tcp", udpConn.LocalAddr().String())
+	if tcpErr != nil {
+		return nil, nil, fmt.Errorf("failed to bind DNS TCP on %s: %w", addr, errors.Join(tcpErr, udpConn.Close()))
+	}
+	return tcpLn, udpConn, nil
 }
 
 // Close stops all resolver service listeners.

@@ -161,8 +161,8 @@ func ParseDomainBaseDN(dnsDomain string) (*DN, error) {
 // optional configuredBaseDN within that domain. When configuredBaseDN is empty,
 // base equals domainBase. Returns an error if dnsDomain is invalid or
 // configuredBaseDN fails to parse or lies outside domainBase.
-func ResolveSearchBase(dnsDomain, configuredBaseDN string) (domainBase, base *DN, err error) {
-	domainBase, err = ParseDomainBaseDN(dnsDomain)
+func ResolveSearchBase(dnsDomain, configuredBaseDN string) (*DN, *DN, error) {
+	domainBase, err := ParseDomainBaseDN(dnsDomain)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -170,7 +170,7 @@ func ResolveSearchBase(dnsDomain, configuredBaseDN string) (domainBase, base *DN
 	if trimmed == "" {
 		return domainBase, domainBase, nil
 	}
-	base, err = ParseDN(trimmed)
+	base, err := ParseDN(trimmed)
 	if err != nil {
 		return nil, nil, err
 	}
