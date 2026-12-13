@@ -321,6 +321,9 @@ func ListACL(
 	var sidNames map[string]string
 	if strings.TrimSpace(domainBase) != "" {
 		sidNames, _ = ResolveACESIDNames(ctx, q, domainBase, aces)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("resolve ACL SID names: %w", ctxErr)
+		}
 	}
 	return filterACLEntries(aces, sidNames, opts), nil
 }
@@ -473,6 +476,9 @@ func planACLRemove(
 	var sidNames map[string]string
 	if strings.TrimSpace(domainBase) != "" {
 		sidNames, _ = ResolveACESIDNames(ctx, q, domainBase, aces)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, false, fmt.Errorf("resolve ACL SID names: %w", ctxErr)
+		}
 	}
 	var kept []secdesc.ACE
 	var removedACEs []secdesc.RemovedACE

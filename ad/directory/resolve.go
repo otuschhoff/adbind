@@ -32,8 +32,9 @@ func ResolveKerberosAccount(
 	if err != nil {
 		return nil, fmt.Errorf("resolve kerberos account base: %w", ErrMalformed)
 	}
-	name, realm, ok := strings.Cut(strings.TrimSpace(principal), "@")
-	if !ok || name == "" || strings.ContainsAny(name, "/\\") ||
+	principal = strings.TrimSpace(principal)
+	name, realm, ok := strings.Cut(principal, "@")
+	if !ok || name == "" || realm == "" || strings.ContainsAny(name, "/\\") || strings.ContainsAny(realm, "@/\\") ||
 		(expectedRealm != "" && !strings.EqualFold(realm, strings.TrimSpace(expectedRealm))) {
 		return nil, fmt.Errorf("resolve kerberos account %q: %w", principal, ErrMalformed)
 	}
@@ -52,7 +53,7 @@ func ResolveKerberosAccount(
 		BaseDN:       domainDN.String(),
 		Scope:        adldap.ScopeWholeSubtree,
 		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    2,
+		SizeLimit:    uniqueSearchSizeLimit,
 		Filter:       filter,
 		Attributes:   []string{schema.AttrSAMAccountName, attrUPN, schema.AttrObjectSID, schema.AttrObjectGUID},
 	})
@@ -123,7 +124,7 @@ func ResolveDNs(
 	dns []string,
 	attrs []string,
 ) (map[string]*adldap.Entry, error) {
-	if ctx == nil || q == nil {
+	if ctx == nil || isNilInterface(q) {
 		return nil, fmt.Errorf("resolve dns: %w: context and querier required", ErrMalformed)
 	}
 	domainBase = strings.TrimSpace(domainBase)

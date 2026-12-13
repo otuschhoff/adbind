@@ -317,9 +317,23 @@ func InspectMemberWriteRights(raw []byte, trusteeSID string) (bool, bool, bool, 
 		return false, false, false, fmt.Errorf("%w: security descriptor has no DACL", ErrMalformed)
 	}
 	allow, deny, uncertain := InspectDACLRights(
-		sd, trusteeSID, RightWriteProperty, SchemaGUIDMember, SchemaGUIDMembershipSet,
+		sd, trusteeSID, RightWriteProperty, memberSchemaGUID(), membershipSetSchemaGUID(),
 	)
 	return allow, deny, uncertain, nil
+}
+
+func memberSchemaGUID() GUID {
+	return GUID{
+		0xc0, 0x79, 0x96, 0xbf, 0xe6, 0x0d, 0xd0, 0x11,
+		0xa2, 0x85, 0x00, 0xaa, 0x00, 0x30, 0x49, 0xe2,
+	}
+}
+
+func membershipSetSchemaGUID() GUID {
+	return GUID{
+		0x40, 0xc2, 0x0a, 0xbc, 0xa9, 0x79, 0xd0, 0x11,
+		0x90, 0x20, 0x00, 0xc0, 0x4f, 0xc2, 0xd4, 0xcf,
+	}
 }
 
 // InspectDACLRights evaluates sd.DACL for trusteeSID and rightMask (optionally

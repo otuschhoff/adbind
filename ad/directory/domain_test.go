@@ -243,6 +243,11 @@ func TestReadDomainSID(t *testing.T) {
 	if err != nil || grp.Text(schema.AttrSAMAccountName) != "hpc_users" {
 		t.Fatalf("FindGroupByGID = (%+v, %v)", grp, err)
 	}
+	for _, badGID := range []string{"", "abc", "-1", "999999999999"} {
+		if _, badErr := directory.FindGroupByGID(t.Context(), gidQ, "DC=example,DC=test", badGID, nil); !errors.Is(badErr, directory.ErrMalformed) {
+			t.Fatalf("FindGroupByGID(%q) err = %v, want ErrMalformed", badGID, badErr)
+		}
+	}
 
 	userSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
 	userSIDWire, _ := secdesc.EncodeSID(userSID)
@@ -261,11 +266,13 @@ func TestReadDomainSID(t *testing.T) {
 			},
 		}}, nil
 	})
-	acct, err := directory.ResolveKerberosAccount(t.Context(), acctQ, "DC=example,DC=test", "alice@EXAMPLE.TEST", "EXAMPLE.TEST")
+	acct, err := directory.ResolveKerberosAccount(t.Context(), acctQ, "DC=example,DC=test", "  alice@EXAMPLE.TEST  ", "EXAMPLE.TEST")
 	if err != nil || acct.Text(schema.AttrSAMAccountName) != "alice" {
 		t.Fatalf("ResolveKerberosAccount = (%+v, %v)", acct, err)
 	}
-	if _, err := directory.ResolveKerberosAccount(t.Context(), acctQ, "DC=example,DC=test", "alice@OTHER.TEST", "EXAMPLE.TEST"); !errors.Is(err, directory.ErrMalformed) {
-		t.Fatalf("wrong realm err = %v, want ErrMalformed", err)
+	for _, badPrincipal := range []string{"alice@OTHER.TEST", "alice@", "alice@a@EXAMPLE.TEST"} {
+		if _, badErr := directory.ResolveKerberosAccount(t.Context(), acctQ, "DC=example,DC=test", badPrincipal, "EXAMPLE.TEST"); !errors.Is(badErr, directory.ErrMalformed) {
+			t.Fatalf("ResolveKerberosAccount(%q) err = %v, want ErrMalformed", badPrincipal, badErr)
+		}
 	}
 }

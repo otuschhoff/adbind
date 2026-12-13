@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
-	"math/big"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -14,6 +13,8 @@ const (
 	unicodePwdQuoteCount = 2
 	maxUnicodePwdBytes   = 2048
 	bmpMaxRune           = 0xFFFF
+	passwordEntropyBytes = 256
+	byteModulus          = 256
 	// MinGeneratedPasswordLength is the minimum length accepted by [GeneratePassword].
 	MinGeneratedPasswordLength = 12
 	// MaxGeneratedPasswordLength is the maximum length accepted by [GeneratePassword].
@@ -38,41 +39,60 @@ func GeneratePassword(length int) ([]byte, error) {
 		all     = upper + lower + digits + symbols
 	)
 	classes := [...]string{upper, lower, digits, symbols}
+	var pool byteEntropyPool
+	defer clear(pool.buf[:])
+
 	pw := make([]byte, length)
 	for i, set := range classes {
-		c, err := randomAlphabetByte(set)
+		idx, err := pool.intn(len(set))
 		if err != nil {
 			clear(pw)
 			return nil, err
 		}
-		pw[i] = c
+		pw[i] = set[idx]
 	}
 	for i := len(classes); i < length; i++ {
-		c, err := randomAlphabetByte(all)
+		idx, err := pool.intn(len(all))
 		if err != nil {
 			clear(pw)
 			return nil, err
 		}
-		pw[i] = c
+		pw[i] = all[idx]
 	}
 	for i := len(pw) - 1; i > 0; i-- {
-		n, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
+		j, err := pool.intn(i + 1)
 		if err != nil {
 			clear(pw)
-			return nil, fmt.Errorf("generate random password: %w", err)
+			return nil, err
 		}
-		j := int(n.Int64())
 		pw[i], pw[j] = pw[j], pw[i]
 	}
 	return pw, nil
 }
 
-func randomAlphabetByte(alphabet string) (byte, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
-	if err != nil {
-		return 0, fmt.Errorf("generate random password: %w", err)
+type byteEntropyPool struct {
+	buf [passwordEntropyBytes]byte
+	pos int
+	end int
+}
+
+// intn returns an unbiased uniform random integer in [0, bound) for 0 < bound <= 256.
+func (p *byteEntropyPool) intn(bound int) (int, error) {
+	limit := byteModulus - (byteModulus % bound)
+	for {
+		if p.pos >= p.end {
+			if _, err := rand.Read(p.buf[:]); err != nil {
+				return 0, fmt.Errorf("generate random password: %w", err)
+			}
+			p.pos = 0
+			p.end = len(p.buf)
+		}
+		v := int(p.buf[p.pos])
+		p.pos++
+		if v < limit {
+			return v % bound, nil
+		}
 	}
-	return alphabet[n.Int64()], nil
 }
 
 // EncodeUnicodePwd validates password as non-empty UTF-8 (without NUL bytes)

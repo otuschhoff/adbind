@@ -35,11 +35,11 @@ func PlanMemberChanges(currentDNs, addDNs, removeDNs []string) (MemberChangePlan
 		}
 		current[key] = struct{}{}
 	}
-	adds, addKeys, err := normalizeMemberList("add", addDNs)
+	adds, addKeys, err := normalizeMemberEntries("add", addDNs)
 	if err != nil {
 		return MemberChangePlan{}, err
 	}
-	removes, removeKeys, err := normalizeMemberList("remove", removeDNs)
+	removes, removeKeys, err := normalizeMemberEntries("remove", removeDNs)
 	if err != nil {
 		return MemberChangePlan{}, err
 	}
@@ -51,28 +51,31 @@ func PlanMemberChanges(currentDNs, addDNs, removeDNs []string) (MemberChangePlan
 	return buildMemberChangePlan(current, adds, removes), nil
 }
 
-func buildMemberChangePlan(current map[string]struct{}, adds, removes [][]byte) MemberChangePlan {
+type normalizedMemberDN struct {
+	raw []byte
+	key string
+}
+
+func buildMemberChangePlan(current map[string]struct{}, adds, removes []normalizedMemberDN) MemberChangePlan {
 	var plan MemberChangePlan
 	var addValues, removeValues [][]byte
-	for _, raw := range adds {
-		dn := string(raw)
-		key, _ := canonicalDNKey(dn)
-		if _, exists := current[key]; exists {
+	for _, entry := range adds {
+		dn := string(entry.raw)
+		if _, exists := current[entry.key]; exists {
 			plan.Unchanged = append(plan.Unchanged, dn)
 			continue
 		}
 		plan.Added = append(plan.Added, dn)
-		addValues = append(addValues, raw)
+		addValues = append(addValues, entry.raw)
 	}
-	for _, raw := range removes {
-		dn := string(raw)
-		key, _ := canonicalDNKey(dn)
-		if _, exists := current[key]; !exists {
+	for _, entry := range removes {
+		dn := string(entry.raw)
+		if _, exists := current[entry.key]; !exists {
 			plan.Unchanged = append(plan.Unchanged, dn)
 			continue
 		}
 		plan.Removed = append(plan.Removed, dn)
-		removeValues = append(removeValues, raw)
+		removeValues = append(removeValues, entry.raw)
 	}
 	if len(addValues) > 0 {
 		plan.Changes = append(plan.Changes, adldap.MutationChange{
@@ -155,11 +158,11 @@ func ModifyGroupMembers(
 	return res, nil
 }
 
-func normalizeMemberList(kind string, raw []string) ([][]byte, map[string]struct{}, error) {
+func normalizeMemberEntries(kind string, raw []string) ([]normalizedMemberDN, map[string]struct{}, error) {
 	if len(raw) == 0 {
 		return nil, nil, nil
 	}
-	values := make([][]byte, 0, len(raw))
+	entries := make([]normalizedMemberDN, 0, len(raw))
 	seen := make(map[string]struct{}, len(raw))
 	for _, dn := range raw {
 		trimmed := strings.TrimSpace(dn)
@@ -174,7 +177,19 @@ func normalizeMemberList(kind string, raw []string) ([][]byte, map[string]struct
 			continue
 		}
 		seen[key] = struct{}{}
-		values = append(values, []byte(trimmed))
+		entries = append(entries, normalizedMemberDN{raw: []byte(trimmed), key: key})
+	}
+	return entries, seen, nil
+}
+
+func normalizeMemberList(kind string, raw []string) ([][]byte, map[string]struct{}, error) {
+	entries, seen, err := normalizeMemberEntries(kind, raw)
+	if err != nil || len(entries) == 0 {
+		return nil, seen, err
+	}
+	values := make([][]byte, len(entries))
+	for i, e := range entries {
+		values[i] = e.raw
 	}
 	return values, seen, nil
 }

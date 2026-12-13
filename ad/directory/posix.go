@@ -69,9 +69,11 @@ func FindGroupByGID(
 		return nil, fmt.Errorf("find group by gid base dn: %w", err)
 	}
 	gidNumber = strings.TrimSpace(gidNumber)
-	if gidNumber == "" || strings.ContainsAny(gidNumber, "\x00\r\n") || !utf8.ValidString(gidNumber) {
+	gid, convErr := strconv.Atoi(gidNumber)
+	if convErr != nil || gid < 0 || gid > math.MaxInt32 {
 		return nil, fmt.Errorf("find group by gid: %w: invalid gidNumber %q", ErrMalformed, gidNumber)
 	}
+	gidCanonical := strconv.Itoa(gid)
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start find group by gid: %w", err)
 	}
@@ -79,8 +81,8 @@ func FindGroupByGID(
 		BaseDN:       baseDN,
 		Scope:        adldap.ScopeWholeSubtree,
 		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    2,
-		Filter:       FilterAnd(FilterGroups(), FilterEquals(schema.AttrGIDNumber, gidNumber)),
+		SizeLimit:    uniqueSearchSizeLimit,
+		Filter:       FilterAnd(FilterGroups(), FilterEquals(schema.AttrGIDNumber, gidCanonical)),
 		Attributes:   attrs,
 	})
 	if err != nil {
@@ -96,7 +98,7 @@ func FindGroupByGID(
 }
 
 func listUsedPOSIXNumbers(ctx context.Context, q Querier, baseDN, attr string) (map[int]string, error) {
-	if ctx == nil || q == nil {
+	if ctx == nil || isNilInterface(q) {
 		return nil, fmt.Errorf("list %s: %w: context and querier required", attr, ErrMalformed)
 	}
 	if err := validateDirectoryDN(baseDN); err != nil {
@@ -175,7 +177,7 @@ func SetUserPOSIXAttributes(
 	userDN string,
 	attrs POSIXUserAttributes,
 ) error {
-	if ctx == nil || mutator == nil {
+	if ctx == nil || isNilInterface(mutator) {
 		return fmt.Errorf("set user posix attributes: %w: context and mutator required", ErrMalformed)
 	}
 	if err := validateDirectoryDN(userDN); err != nil {
@@ -212,7 +214,7 @@ func SetGroupGIDNumber(
 	groupDN string,
 	gidNumber *int,
 ) error {
-	if ctx == nil || mutator == nil {
+	if ctx == nil || isNilInterface(mutator) {
 		return fmt.Errorf("set group gidNumber: %w: context and mutator required", ErrMalformed)
 	}
 	if err := validateDirectoryDN(groupDN); err != nil {

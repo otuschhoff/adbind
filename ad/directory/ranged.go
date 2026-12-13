@@ -140,7 +140,7 @@ func ReadRangedValues(
 	if err != nil {
 		return nil, err
 	}
-	return fetchRangedContinuations(ctx, searcher, entry.DN, expectedGUID, attrName, chunk.high+1, maxPages, maxValues, values)
+	return fetchRangedLoop(ctx, searcher, entry.DN, expectedGUID, attrName, chunk.high+1, maxPages, maxValues, values, appendRangedStrings)
 }
 
 // ReadRangedBytes reads all raw binary values of a multivalued attribute (such
@@ -178,7 +178,7 @@ func ReadRangedBytes(
 	if err != nil {
 		return nil, err
 	}
-	return fetchRangedByteContinuations(ctx, searcher, entry.DN, expectedGUID, attrName, chunk.high+1, maxPages, maxValues, values)
+	return fetchRangedLoop(ctx, searcher, entry.DN, expectedGUID, attrName, chunk.high+1, maxPages, maxValues, values, appendRangedBytes)
 }
 
 // ReadRangedBytesQuery is the [Querier] variant of [ReadRangedBytes].
@@ -189,7 +189,7 @@ func ReadRangedBytesQuery(
 	attrName string,
 	opts RangedOptions,
 ) ([][]byte, error) {
-	if q == nil {
+	if isNilInterface(q) {
 		return nil, fmt.Errorf("ranged read inputs required: %w", ErrMalformed)
 	}
 	return ReadRangedBytes(ctx, querierSearcher{querier: q}, entry, attrName, opts)
@@ -202,7 +202,7 @@ func validateRangedInputs(
 	attrName string,
 	opts RangedOptions,
 ) (int, int, error) {
-	if ctx == nil || searcher == nil || entry == nil {
+	if ctx == nil || isNilInterface(searcher) || entry == nil {
 		return 0, 0, fmt.Errorf("ranged read inputs required: %w", ErrMalformed)
 	}
 	if err := validateDirectoryDN(entry.DN); err != nil {
@@ -228,15 +228,16 @@ func validateRangedInputs(
 	return maxPages, maxValues, nil
 }
 
-func fetchRangedContinuations(
+func fetchRangedLoop[T any](
 	ctx context.Context,
 	searcher Searcher,
 	dn string,
 	expectedGUID []byte,
 	attrName string,
 	nextStart, maxPages, maxValues int,
-	values []string,
-) ([]string, error) {
+	values []T,
+	appendFn func([]T, [][]byte, int) ([]T, error),
+) ([]T, error) {
 	for page := 1; ; page++ {
 		if page > maxPages {
 			return nil, fmt.Errorf("%w: %s exceeded %d continuation pages", ErrRangedLimitExceeded, attrName, maxPages)
@@ -248,41 +249,7 @@ func fetchRangedContinuations(
 		if err != nil {
 			return nil, err
 		}
-		values, err = appendRangedStrings(values, chunk.values, maxValues)
-		if err != nil {
-			return nil, err
-		}
-		if chunk.complete {
-			return values, nil
-		}
-		if chunk.high < nextStart {
-			return nil, fmt.Errorf("%w: non-advancing range %d-%d for %s", ErrIncompleteAttribute, chunk.low, chunk.high, attrName)
-		}
-		nextStart = chunk.high + 1
-	}
-}
-
-func fetchRangedByteContinuations(
-	ctx context.Context,
-	searcher Searcher,
-	dn string,
-	expectedGUID []byte,
-	attrName string,
-	nextStart, maxPages, maxValues int,
-	values [][]byte,
-) ([][]byte, error) {
-	for page := 1; ; page++ {
-		if page > maxPages {
-			return nil, fmt.Errorf("%w: %s exceeded %d continuation pages", ErrRangedLimitExceeded, attrName, maxPages)
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("ranged read %s page %d: %w", attrName, page, err)
-		}
-		chunk, err := fetchOneRangedPage(ctx, searcher, dn, expectedGUID, attrName, nextStart, page)
-		if err != nil {
-			return nil, err
-		}
-		values, err = appendRangedBytes(values, chunk.values, maxValues)
+		values, err = appendFn(values, chunk.values, maxValues)
 		if err != nil {
 			return nil, err
 		}
