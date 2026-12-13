@@ -154,12 +154,12 @@ func (e *Entry) SID() (secdesc.SID, bool) {
 // "member;range=0-1499" into its base attribute name ("member"), option
 // ("range=0-1499"), and whether the option indicates a truncated AD range
 // (a "range=" option that does not end with "-*").
-func SplitAttributeOption(name string) (base, opt string, truncatedRange bool) {
+func SplitAttributeOption(name string) (string, string, bool) {
 	base, opt, hasOpt := strings.Cut(name, ";")
 	if !hasOpt {
 		return name, "", false
 	}
-	truncatedRange = strings.HasPrefix(strings.ToLower(opt), "range=") && !strings.HasSuffix(opt, "-*")
+	truncatedRange := strings.HasPrefix(strings.ToLower(opt), "range=") && !strings.HasSuffix(opt, "-*")
 	return base, opt, truncatedRange
 }
 

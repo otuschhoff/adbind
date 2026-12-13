@@ -311,22 +311,34 @@ func ListACL(
 	if err != nil {
 		return nil, err
 	}
-	var aces []secdesc.ACE
-	if opts.SACL {
-		if sd.SACL == nil {
-			return []ACLEntry{}, nil
-		}
-		aces = sd.SACL.ACEs
-	} else {
-		if sd.DACL == nil {
-			return nil, fmt.Errorf("read dacl on %q: %w: missing DACL", dn, ErrMissingAttribute)
-		}
-		aces = sd.DACL.ACEs
+	aces, ok, err := extractACLACEs(&sd, dn, opts.SACL)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return []ACLEntry{}, nil
 	}
 	var sidNames map[string]string
 	if strings.TrimSpace(domainBase) != "" {
 		sidNames, _ = ResolveACESIDNames(ctx, q, domainBase, aces)
 	}
+	return filterACLEntries(aces, sidNames, opts), nil
+}
+
+func extractACLACEs(sd *secdesc.SecurityDescriptor, dn string, sacl bool) ([]secdesc.ACE, bool, error) {
+	if sacl {
+		if sd.SACL == nil {
+			return nil, false, nil
+		}
+		return sd.SACL.ACEs, true, nil
+	}
+	if sd.DACL == nil {
+		return nil, false, fmt.Errorf("read dacl on %q: %w: missing DACL", dn, ErrMissingAttribute)
+	}
+	return sd.DACL.ACEs, true, nil
+}
+
+func filterACLEntries(aces []secdesc.ACE, sidNames map[string]string, opts ListACLOptions) []ACLEntry {
 	filter := strings.ToLower(strings.TrimSpace(opts.TrusteeFilter))
 	entries := make([]ACLEntry, 0, len(aces))
 	for i, ace := range aces {
@@ -341,5 +353,5 @@ func ListACL(
 		}
 		entries = append(entries, entry)
 	}
-	return entries, nil
+	return entries
 }
