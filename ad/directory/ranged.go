@@ -14,6 +14,7 @@ import (
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/adbind/ad/secdesc"
 )
 
 const (
@@ -193,6 +194,55 @@ func ReadRangedBytesQuery(
 		return nil, fmt.Errorf("ranged read inputs required: %w", ErrMalformed)
 	}
 	return ReadRangedBytes(ctx, querierSearcher{querier: q}, entry, attrName, opts)
+}
+
+// ReadRangedDNsQuery reads all ranged DN values of attrName starting from
+// entry (optionally injecting fallbackGUID when entry omits objectGUID),
+// validates each value as a non-empty unique LDAP DN, and returns them sorted
+// in canonical form.
+func ReadRangedDNsQuery(
+	ctx context.Context,
+	q Querier,
+	entry *adldap.Entry,
+	fallbackGUID, attrName string,
+	opts RangedOptions,
+) ([]string, error) {
+	if entry == nil {
+		return nil, fmt.Errorf("ranged dn read inputs required: %w", ErrMalformed)
+	}
+	target := *entry
+	if _, ok := target.GUID(); !ok && fallbackGUID != "" {
+		if parsed, err := secdesc.ParseGUID(fallbackGUID); err == nil {
+			attrs := make([]adldap.Attribute, len(target.Attributes), len(target.Attributes)+1)
+			copy(attrs, target.Attributes)
+			attrs = append(attrs, adldap.Attribute{Name: schema.AttrObjectGUID, Values: [][]byte{parsed.Bytes()}})
+			target.Attributes = attrs
+		}
+	}
+	raw, err := ReadRangedValuesQuery(ctx, q, &target, attrName, opts)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	links := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, v := range raw {
+		link, parseErr := adldap.ParseDN(v)
+		if parseErr != nil || len(link.RDNs()) == 0 {
+			return nil, fmt.Errorf("ranged dn %q: %w", v, ErrMalformed)
+		}
+		canon := link.String()
+		key := strings.ToLower(canon)
+		if seen[key] {
+			return nil, fmt.Errorf("duplicate ranged dn %q: %w", canon, ErrMalformed)
+		}
+		seen[key] = true
+		links = append(links, canon)
+	}
+	slices.Sort(links)
+	return links, nil
 }
 
 func validateRangedInputs(

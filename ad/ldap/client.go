@@ -42,6 +42,12 @@ var (
 	ErrUnsupportedResponseControl = transport.ErrUnsupportedResponseControl
 )
 
+// Standard LDAP and LDAPS TCP port numbers.
+const (
+	DefaultPort      = 389
+	DefaultLDAPSPort = 636
+)
+
 const (
 	defaultPageSize   = 256
 	defaultMaxEntries = 1000

@@ -64,6 +64,14 @@ func (dn *DN) RDNs() []RelativeDN {
 	return result
 }
 
+// EqualDN reports whether left and right both parse as valid LDAP DNs and
+// match case-insensitively.
+func EqualDN(left, right string) bool {
+	a, errA := ParseDN(left)
+	b, errB := ParseDN(right)
+	return errA == nil && errB == nil && a.EqualFold(b)
+}
+
 // Parent returns a detached parent DN with the leaf RDN removed, or (nil, false)
 // when dn is nil or has at most one RDN.
 func (dn *DN) Parent() (*DN, bool) {
