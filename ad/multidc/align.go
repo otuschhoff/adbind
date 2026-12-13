@@ -70,6 +70,20 @@ func CheckDrift(approved, fresh []Action) ([]Action, error) {
 	return retained, nil
 }
 
+// VersionedMemberOptions customizes [ReadVersionedMembersWithOptions].
+type VersionedMemberOptions struct {
+	// Filter overrides the default group filter (e.g. to pin objectGUID).
+	Filter string
+	// Attributes overrides the non-member attributes requested on each page
+	// (uSNChanged and the current member/member;range=... attribute are always
+	// included).
+	Attributes []string
+	// RequireNonEmpty rejects an empty member page (including empty groups).
+	RequireNonEmpty bool
+	// VerifyRow validates each returned page entry before extracting values.
+	VerifyRow func(entry *adldap.Entry) error
+}
+
 // ReadVersionedMembers reads the complete ranged member DN list of groupDN
 // while asserting that uSNChanged stays identical across every page (and
 // matches expectedUSN when non-empty). It returns the canonical sorted member
@@ -82,9 +96,34 @@ func ReadVersionedMembers(
 	expectedUSN string,
 	verifyRow func(entry *adldap.Entry) error,
 ) ([]string, string, error) {
+	return ReadVersionedMembersWithOptions(ctx, q, groupDN, maxLinks, expectedUSN, VersionedMemberOptions{
+		VerifyRow: verifyRow,
+	})
+}
+
+// ReadVersionedMembersWithOptions reads the complete ranged member DN list of
+// groupDN with custom filter, attribute projection, and per-page verification
+// while asserting that uSNChanged stays identical across every page.
+func ReadVersionedMembersWithOptions(
+	ctx context.Context,
+	q directory.Querier,
+	groupDN string,
+	maxLinks int,
+	expectedUSN string,
+	opts VersionedMemberOptions,
+) ([]string, string, error) {
 	if maxLinks <= 0 {
 		return nil, "", ErrLinkLimit
 	}
+	filter := opts.Filter
+	if filter == "" {
+		filter = directory.FilterGroups()
+	}
+	baseAttrs := opts.Attributes
+	if len(baseAttrs) == 0 {
+		baseAttrs = []string{schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrSAMAccountName, "groupType", attrUSNChanged}
+	}
+
 	links := []string{}
 	seen := make(map[string]struct{})
 	version := expectedUSN
@@ -92,7 +131,7 @@ func ReadVersionedMembers(
 	expectedStart := 0
 
 	for range maxRangePages {
-		entry, usn, err := readVersionedMemberPage(ctx, q, groupDN, requestAttr, version, verifyRow)
+		entry, usn, err := readVersionedMemberPage(ctx, q, groupDN, filter, baseAttrs, requestAttr, version, opts.VerifyRow)
 		if err != nil {
 			return nil, "", err
 		}
@@ -101,6 +140,9 @@ func ReadVersionedMembers(
 		chunk, err := directory.ExtractRangedChunk(entry, schema.AttrMember, expectedStart)
 		if err != nil {
 			return nil, "", fmt.Errorf("extract ranged member chunk: %w", err)
+		}
+		if opts.RequireNonEmpty && len(chunk.Values) == 0 {
+			return nil, "", directory.ErrMalformed
 		}
 		links, err = appendVersionedMemberLinks(links, seen, chunk.Values, maxLinks)
 		if err != nil {
@@ -119,16 +161,21 @@ func ReadVersionedMembers(
 func readVersionedMemberPage(
 	ctx context.Context,
 	q directory.Querier,
-	groupDN, requestAttr, expectedVersion string,
+	groupDN, filter string,
+	baseAttrs []string,
+	requestAttr, expectedVersion string,
 	verifyRow func(entry *adldap.Entry) error,
 ) (*adldap.Entry, string, error) {
+	attrs := make([]string, 0, len(baseAttrs)+1)
+	attrs = append(attrs, baseAttrs...)
+	attrs = append(attrs, requestAttr)
 	rows, err := q.Query(ctx, adldap.SearchRequest{
 		BaseDN:       groupDN,
 		Scope:        adldap.ScopeBaseObject,
 		DerefAliases: adldap.NeverDerefAliases,
 		SizeLimit:    2,
-		Filter:       directory.FilterGroups(),
-		Attributes:   []string{schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrSAMAccountName, "groupType", attrUSNChanged, requestAttr},
+		Filter:       filter,
+		Attributes:   attrs,
 	})
 	if err != nil || len(rows) != 1 {
 		return nil, "", directory.ErrMalformed
