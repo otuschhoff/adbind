@@ -210,3 +210,33 @@ func TestEncodeUnicodePwd(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratePassword(t *testing.T) {
+	t.Parallel()
+
+	pw, err := syntax.GeneratePassword(20)
+	if err != nil || len(pw) != 20 {
+		t.Fatalf("GeneratePassword(20) = (%d bytes, %v)", len(pw), err)
+	}
+	var hasUpper, hasLower, hasDigit, hasSymbol bool
+	for _, b := range pw {
+		switch {
+		case b >= 'A' && b <= 'Z':
+			hasUpper = true
+		case b >= 'a' && b <= 'z':
+			hasLower = true
+		case b >= '0' && b <= '9':
+			hasDigit = true
+		default:
+			hasSymbol = true
+		}
+	}
+	if !hasUpper || !hasLower || !hasDigit || !hasSymbol {
+		t.Fatalf("generated password missing character class: %q", string(pw))
+	}
+	for _, badLen := range []int{0, 11, 129} {
+		if _, err := syntax.GeneratePassword(badLen); !errors.Is(err, syntax.ErrMalformed) {
+			t.Fatalf("GeneratePassword(%d) err = %v, want ErrMalformed", badLen, err)
+		}
+	}
+}

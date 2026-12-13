@@ -14,6 +14,34 @@ const (
 	attrDistinguishedName = "distinguishedName"
 )
 
+// PartitionDNsByDomain parses rawDNs and partitions them relative to domainDN:
+//   - local: unique canonical DNs within domainDN (via (*adldap.DN).InSameDomain)
+//   - foreign: raw DNs that parsed cleanly but belong to another domain/partition
+//   - invalid: raw strings that failed RFC 4514 DN parsing
+//
+//nolint:revive // DNs is the plural of DN (Distinguished Name), not DNS.
+func PartitionDNsByDomain(domainDN *adldap.DN, rawDNs []string) (local, foreign, invalid []string) {
+	seen := make(map[string]struct{}, len(rawDNs))
+	for _, raw := range rawDNs {
+		dn, err := adldap.ParseDN(raw)
+		if err != nil {
+			invalid = append(invalid, raw)
+			continue
+		}
+		if domainDN == nil || !dn.InSameDomain(domainDN) {
+			foreign = append(foreign, raw)
+			continue
+		}
+		canonical := dn.String()
+		key := strings.ToLower(canonical)
+		if _, dup := seen[key]; !dup {
+			seen[key] = struct{}{}
+			local = append(local, canonical)
+		}
+	}
+	return local, foreign, invalid
+}
+
 // ResolveDNs resolves a slice of distinguished names under domainBase in
 // bounded batches of 32 via (|(distinguishedName=...)) filters, returning
 // caller-owned entries keyed by canonical lowercase RFC 4514 DN.

@@ -203,4 +203,43 @@ func TestReadDomainSID(t *testing.T) {
 	if _, err := directory.ReadDomainSID(t.Context(), badQ, "DC=example,DC=test"); !errors.Is(err, directory.ErrMalformed) {
 		t.Fatalf("bad domain SID err = %v, want ErrMalformed", err)
 	}
+
+	meta := directory.DomainMetadata{
+		MinPwdLength:     12,
+		PwdHistoryLength: 24,
+		MaxPwdAge:        90 * 24 * time.Hour,
+		LockoutThreshold: 5,
+		LockoutDuration:  30 * time.Minute,
+	}
+	if got := meta.FormatPasswordPolicy(); got != "minLen=12, history=24, maxAge=90d, lockout=5/30m" {
+		t.Fatalf("FormatPasswordPolicy = %q", got)
+	}
+
+	baseDN, err := adldap.ParseDN("DC=example,DC=test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, foreign, invalid := directory.PartitionDNsByDomain(baseDN, []string{
+		"CN=Alice,OU=Users,DC=example,DC=test",
+		"cn=alice,ou=users,dc=example,dc=test",
+		"CN=Foreign,DC=other,DC=test",
+		"not a dn",
+	})
+	if len(local) != 1 || len(foreign) != 1 || len(invalid) != 1 {
+		t.Fatalf("PartitionDNsByDomain = (local=%v, foreign=%v, invalid=%v)", local, foreign, invalid)
+	}
+
+	gidQ := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		if req.Filter != "(&(objectClass=group)(gidNumber=22100))" {
+			t.Fatalf("unexpected FindGroupByGID filter: %q", req.Filter)
+		}
+		return []adldap.Entry{{
+			DN:         "CN=hpc_users,OU=Groups,DC=example,DC=test",
+			Attributes: []adldap.Attribute{{Name: schema.AttrSAMAccountName, Values: [][]byte{[]byte("hpc_users")}}},
+		}}, nil
+	})
+	grp, err := directory.FindGroupByGID(t.Context(), gidQ, "DC=example,DC=test", "22100", []string{schema.AttrSAMAccountName})
+	if err != nil || grp.Text(schema.AttrSAMAccountName) != "hpc_users" {
+		t.Fatalf("FindGroupByGID = (%+v, %v)", grp, err)
+	}
 }

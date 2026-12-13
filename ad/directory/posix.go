@@ -53,6 +53,48 @@ func ListUsedGIDNumbers(ctx context.Context, q Querier, baseDN string) (map[int]
 	return listUsedPOSIXNumbers(ctx, q, baseDN, schema.AttrGIDNumber)
 }
 
+// FindGroupByGID looks up the unique Active Directory group with the given
+// RFC 2307 gidNumber under baseDN. Returns [ErrNotFound] when no group matches
+// or [ErrAmbiguous] when multiple groups share the gidNumber.
+func FindGroupByGID(
+	ctx context.Context,
+	q Querier,
+	baseDN, gidNumber string,
+	attrs []string,
+) (*adldap.Entry, error) {
+	if ctx == nil || isNilInterface(q) {
+		return nil, fmt.Errorf("find group by gid: %w: context and querier required", ErrMalformed)
+	}
+	if err := validateDirectoryDN(baseDN); err != nil {
+		return nil, fmt.Errorf("find group by gid base dn: %w", err)
+	}
+	gidNumber = strings.TrimSpace(gidNumber)
+	if gidNumber == "" || strings.ContainsAny(gidNumber, "\x00\r\n") || !utf8.ValidString(gidNumber) {
+		return nil, fmt.Errorf("find group by gid: %w: invalid gidNumber %q", ErrMalformed, gidNumber)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("start find group by gid: %w", err)
+	}
+	rows, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       baseDN,
+		Scope:        adldap.ScopeWholeSubtree,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    2,
+		Filter:       FilterAnd(FilterGroups(), FilterEquals(schema.AttrGIDNumber, gidNumber)),
+		Attributes:   attrs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("query group gidNumber %q: %w", gidNumber, err)
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	if len(rows) > 1 {
+		return nil, fmt.Errorf("gidNumber %q: %w", gidNumber, ErrAmbiguous)
+	}
+	return ownedEntry(rows[0]), nil
+}
+
 func listUsedPOSIXNumbers(ctx context.Context, q Querier, baseDN, attr string) (map[int]string, error) {
 	if ctx == nil || q == nil {
 		return nil, fmt.Errorf("list %s: %w: context and querier required", attr, ErrMalformed)
