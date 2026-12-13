@@ -150,6 +150,19 @@ func (e *Entry) SID() (secdesc.SID, bool) {
 	return sid, true
 }
 
+// SplitAttributeOption splits an LDAP attribute description such as
+// "member;range=0-1499" into its base attribute name ("member"), option
+// ("range=0-1499"), and whether the option indicates a truncated AD range
+// (a "range=" option that does not end with "-*").
+func SplitAttributeOption(name string) (base, opt string, truncatedRange bool) {
+	base, opt, hasOpt := strings.Cut(name, ";")
+	if !hasOpt {
+		return name, "", false
+	}
+	truncatedRange = strings.HasPrefix(strings.ToLower(opt), "range=") && !strings.HasSuffix(opt, "-*")
+	return base, opt, truncatedRange
+}
+
 func splitAttrOption(name string) (string, bool) {
 	base, _, hasOpt := strings.Cut(name, ";")
 	return base, hasOpt

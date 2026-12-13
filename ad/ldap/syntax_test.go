@@ -106,3 +106,42 @@ func TestDomainBaseDNHelpers(t *testing.T) {
 		}
 	}
 }
+
+func TestDNOUPathLeafValueAndSplitAttributeOption(t *testing.T) {
+	t.Parallel()
+
+	dn := mustParseDN(t, `CN=Alice\, Jr.,OU=Engineering,OU=Users,DC=example,DC=test`)
+	if got := dn.LeafValue(); got != "Alice, Jr." {
+		t.Fatalf("LeafValue() = %q, want %q", got, "Alice, Jr.")
+	}
+	if got := dn.OUPath(); got != "Users / Engineering" {
+		t.Fatalf("OUPath() = %q, want %q", got, "Users / Engineering")
+	}
+	rootOnly := mustParseDN(t, "DC=example,DC=test")
+	if got := rootOnly.OUPath(); got != "" {
+		t.Fatalf("rootOnly.OUPath() = %q, want empty", got)
+	}
+	var nilDN *ldap.DN
+	if nilDN.LeafValue() != "" || nilDN.OUPath() != "" {
+		t.Fatal("nil DN helpers should return empty string")
+	}
+
+	for _, tc := range []struct {
+		in        string
+		base      string
+		opt       string
+		truncated bool
+	}{
+		{"member", "member", "", false},
+		{"member;range=0-1499", "member", "range=0-1499", true},
+		{"member;RANGE=1500-2999", "member", "RANGE=1500-2999", true},
+		{"member;range=1500-*", "member", "range=1500-*", false},
+		{"userCertificate;binary", "userCertificate", "binary", false},
+	} {
+		base, opt, trunc := ldap.SplitAttributeOption(tc.in)
+		if base != tc.base || opt != tc.opt || trunc != tc.truncated {
+			t.Errorf("SplitAttributeOption(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.in, base, opt, trunc, tc.base, tc.opt, tc.truncated)
+		}
+	}
+}
