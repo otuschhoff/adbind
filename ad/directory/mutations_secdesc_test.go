@@ -263,3 +263,59 @@ func TestResolveTrusteeSIDAndACESIDNames(t *testing.T) {
 		t.Fatalf("ResolveDNAccounts = (%v, %v)", accts, err)
 	}
 }
+
+func TestListACL(t *testing.T) {
+	t.Parallel()
+
+	domainSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
+	domainSIDWire, err := secdesc.EncodeSID(domainSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemSID, _ := secdesc.ParseSID("S-1-5-18")
+	memberGUID, _ := secdesc.LookupSchemaGUID("member")
+
+	explicitACE := secdesc.NewACE(false, secdesc.RightWriteProperty, domainSID, &memberGUID, nil)
+	inheritedACE := secdesc.NewACE(false, secdesc.RightGenericAll, systemSID, nil, nil)
+	inheritedACE.Flags |= secdesc.ACEFlagInherited
+
+	sdWire, err := secdesc.Encode(secdesc.BuildDACL(0, []secdesc.ACE{explicitACE, inheritedACE}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	q := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		if req.Scope == adldap.ScopeBaseObject {
+			return []adldap.Entry{{
+				DN:         req.BaseDN,
+				Attributes: []adldap.Attribute{{Name: "nTSecurityDescriptor", Values: [][]byte{sdWire}}},
+			}}, nil
+		}
+		return []adldap.Entry{{
+			DN: "CN=adm_ops,OU=Groups,DC=example,DC=test",
+			Attributes: []adldap.Attribute{
+				{Name: "objectSid", Values: [][]byte{domainSIDWire}},
+				{Name: "sAMAccountName", Values: [][]byte{[]byte("adm_ops")}},
+			},
+		}}, nil
+	})
+
+	all, err := directory.ListACL(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ListACLOptions{})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("ListACL(all) = (%+v, %v)", all, err)
+	}
+	if all[0].Index != 1 || all[0].Trustee != "adm_ops" || all[0].ObjectType != "member" || all[0].Inherited {
+		t.Fatalf("unexpected explicit entry: %+v", all[0])
+	}
+	if all[1].Index != 2 || all[1].Trustee != "SYSTEM" || !all[1].Inherited {
+		t.Fatalf("unexpected inherited entry: %+v", all[1])
+	}
+
+	explicit, err := directory.ListACL(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ListACLOptions{
+		ExplicitOnly:  true,
+		TrusteeFilter: "ops",
+	})
+	if err != nil || len(explicit) != 1 || explicit[0].Trustee != "adm_ops" {
+		t.Fatalf("ListACL(filtered) = (%+v, %v)", explicit, err)
+	}
+}
