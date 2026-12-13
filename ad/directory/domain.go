@@ -109,6 +109,50 @@ func FunctionalLevelName(raw string) string {
 	}
 }
 
+// ReadDomainSID queries domainBase for the domainDNS object's binary objectSid
+// and validates that it is a standard S-1-5-21-... domain SID.
+func ReadDomainSID(ctx context.Context, q Querier, domainBase string) (secdesc.SID, error) {
+	if ctx == nil || q == nil {
+		return secdesc.SID{}, fmt.Errorf("read domain sid: %w: context and querier required", ErrMalformed)
+	}
+	if err := validateDirectoryDN(domainBase); err != nil {
+		return secdesc.SID{}, fmt.Errorf("read domain sid base: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return secdesc.SID{}, fmt.Errorf("start read domain sid: %w", err)
+	}
+	entries, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       domainBase,
+		Scope:        adldap.ScopeBaseObject,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    uniqueSearchSizeLimit,
+		Filter:       "(objectClass=domainDNS)",
+		Attributes:   []string{schema.AttrObjectSID},
+	})
+	if err != nil {
+		return secdesc.SID{}, fmt.Errorf("query domain sid on %q: %w", domainBase, err)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return secdesc.SID{}, fmt.Errorf("finish domain sid query on %q: %w", domainBase, ctxErr)
+	}
+	if len(entries) == 0 {
+		return secdesc.SID{}, ErrNotFound
+	}
+	if len(entries) != 1 {
+		return secdesc.SID{}, fmt.Errorf("read domain sid on %q: %w: expected 1 entry, got %d", domainBase, ErrMalformed, len(entries))
+	}
+	sid, ok := entries[0].SID()
+	if !ok {
+		return secdesc.SID{}, fmt.Errorf("read domain sid on %q: %w", domainBase, ErrMissingAttribute)
+	}
+	const domainSIDSubAuthCount = 4
+	const ntNonUniqueSubAuth = 21
+	if sid.Revision != 1 || len(sid.SubAuthorities) != domainSIDSubAuthCount || sid.SubAuthorities[0] != ntNonUniqueSubAuth {
+		return secdesc.SID{}, fmt.Errorf("read domain sid on %q: %w: unexpected SID %q", domainBase, ErrMalformed, sid.String())
+	}
+	return sid, nil
+}
+
 // ReadDomainMetadata reads domain-level identity (objectSid, objectGUID,
 // msDS-Behavior-Version) and password/lockout policy attributes from
 // rootDSE.DefaultNamingContext, plus the domain NetBIOS name from
