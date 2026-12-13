@@ -12,3 +12,7 @@ const (
 func openPlatformTerminal() (Terminal, error) { //nolint:ireturn // Platform-specific controlling terminal behind Terminal interface.
 	return openUnixTerminal()
 }
+
+func flushUnixInput(fd int) error {
+	return unix.IoctlSetInt(fd, unix.TIOCFLUSH, 1) // FREAD = 1
+}
