@@ -2,13 +2,19 @@ package directory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 )
+
+// ErrAccountExists is returned by [PlanRename] when the requested new
+// sAMAccountName is already in use by another object in the domain.
+var ErrAccountExists = errors.New("account name already exists in directory")
 
 const (
 	filterContainers = "(|(objectClass=organizationalUnit)(objectClass=container)(objectClass=builtinDomain))"
@@ -232,5 +238,109 @@ func PlanMove(
 		NewDN:          leafRDN + "," + targetParentDN,
 		TargetParentDN: targetParentDN,
 		SameParent:     false,
+	}, nil
+}
+
+// RenamePlan is the read-only pre-flight result of [PlanRename], suitable for
+// dry-run previews and confirmation prompts before invoking [RenameGroup].
+type RenamePlan struct {
+	OldDN      string
+	NewDN      string
+	OldAccount string
+	NewAccount string
+	Same       bool
+}
+
+// IsSAMAccountNameAvailable reports whether account is unused by any object
+// under domainBase.
+func IsSAMAccountNameAvailable(
+	ctx context.Context,
+	q Querier,
+	domainBase, account string,
+) (bool, error) {
+	if ctx == nil || isNilInterface(q) {
+		return false, fmt.Errorf("check account availability: %w: context and querier required", ErrMalformed)
+	}
+	domainBase = strings.TrimSpace(domainBase)
+	if err := validateDirectoryDN(domainBase); err != nil {
+		return false, fmt.Errorf("check account availability base: %w", err)
+	}
+	account = strings.TrimSpace(account)
+	if account == "" {
+		return false, fmt.Errorf("check account availability: %w: account name required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("start check account availability: %w", err)
+	}
+	rows, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       domainBase,
+		Scope:        adldap.ScopeWholeSubtree,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    1,
+		Filter:       FilterEquals(schema.AttrSAMAccountName, account),
+		Attributes:   []string{schema.AttrSAMAccountName},
+	})
+	if err != nil {
+		return false, fmt.Errorf("check account availability %q: %w", account, err)
+	}
+	return len(rows) == 0, nil
+}
+
+// PlanRename computes the destination DN for renaming objectDN to CN=newCN
+// within its current parent container, detects no-ops against currentSAM, and
+// checks sAMAccountName uniqueness across domainBase via
+// [IsSAMAccountNameAvailable] when newSAM differs (case-insensitively) from
+// currentSAM. Returns [ErrAccountExists] on collision.
+func PlanRename(
+	ctx context.Context,
+	q Querier,
+	domainBase, objectDN, currentSAM, newCN, newSAM string,
+) (RenamePlan, error) {
+	if ctx == nil || isNilInterface(q) {
+		return RenamePlan{}, fmt.Errorf("plan rename: %w: context and querier required", ErrMalformed)
+	}
+	objectDN = strings.TrimSpace(objectDN)
+	newCN = strings.TrimSpace(newCN)
+	newSAM = strings.TrimSpace(newSAM)
+	if newCN == "" {
+		return RenamePlan{}, fmt.Errorf("plan rename: %w: new CN required", ErrMalformed)
+	}
+	if newSAM == "" {
+		newSAM = newCN
+	}
+	parsedObj, err := adldap.ParseDN(objectDN)
+	if err != nil {
+		return RenamePlan{}, fmt.Errorf("plan rename object dn: %w", ErrMalformed)
+	}
+	parent, ok := parsedObj.Parent()
+	if !ok {
+		return RenamePlan{}, fmt.Errorf("plan rename: %w: object DN must have a parent container", ErrMalformed)
+	}
+	oldDN := adldap.FormatRDNs(parsedObj.RDNs())
+	newDN := "CN=" + adldap.EscapeDNValue(newCN) + "," + adldap.FormatRDNs(parent.RDNs())
+	if currentSAM == newSAM && strings.EqualFold(oldDN, newDN) {
+		return RenamePlan{
+			OldDN:      oldDN,
+			NewDN:      oldDN,
+			OldAccount: currentSAM,
+			NewAccount: newSAM,
+			Same:       true,
+		}, nil
+	}
+	if !strings.EqualFold(currentSAM, newSAM) {
+		avail, availErr := IsSAMAccountNameAvailable(ctx, q, domainBase, newSAM)
+		if availErr != nil {
+			return RenamePlan{}, availErr
+		}
+		if !avail {
+			return RenamePlan{}, fmt.Errorf("%w: %q", ErrAccountExists, newSAM)
+		}
+	}
+	return RenamePlan{
+		OldDN:      oldDN,
+		NewDN:      newDN,
+		OldAccount: currentSAM,
+		NewAccount: newSAM,
+		Same:       false,
 	}, nil
 }

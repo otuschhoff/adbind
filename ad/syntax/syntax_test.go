@@ -53,6 +53,27 @@ func TestFileTimeParseAndFormat(t *testing.T) {
 			t.Fatalf("ParseFileTime(%q) err = %v, want ErrMalformed", bad, err)
 		}
 	}
+
+	// TimeToFileTime and ParseExpirySpec.
+	if gotTicks := syntax.TimeToFileTime(want); gotTicks != 133801632000000000 {
+		t.Fatalf("TimeToFileTime = %d, want 133801632000000000", gotTicks)
+	}
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	ticks, _, neverExp, err := syntax.ParseExpirySpec("never", now)
+	if err != nil || !neverExp || ticks != 9223372036854775807 {
+		t.Fatalf("ParseExpirySpec(never) = (%d, %v, %v)", ticks, neverExp, err)
+	}
+	_, expAt, neverExp, err := syntax.ParseExpirySpec("30d", now)
+	if err != nil || neverExp || !expAt.Equal(now.Add(30*24*time.Hour)) {
+		t.Fatalf("ParseExpirySpec(30d) = (%v, %v, %v)", expAt, neverExp, err)
+	}
+	_, expAt, neverExp, err = syntax.ParseExpirySpec("2026-12-31", now)
+	if err != nil || neverExp || !expAt.Equal(time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)) {
+		t.Fatalf("ParseExpirySpec(date) = (%v, %v, %v)", expAt, neverExp, err)
+	}
+	if _, _, _, err := syntax.ParseExpirySpec("", now); !errors.Is(err, syntax.ErrMalformed) {
+		t.Fatalf("ParseExpirySpec(empty) err = %v, want ErrMalformed", err)
+	}
 }
 
 func TestParseGeneralizedTime(t *testing.T) {
