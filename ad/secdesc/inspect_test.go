@@ -130,8 +130,8 @@ func TestInspectMemberWriteRights(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := secdesc.InspectMemberWriteRights(nil, trustee.String()); !errors.Is(err, secdesc.ErrMalformed) {
-		t.Fatalf("empty blob err = %v, want ErrMalformed", err)
+	if _, _, _, inspectErr := secdesc.InspectMemberWriteRights(nil, trustee.String()); !errors.Is(inspectErr, secdesc.ErrMalformed) {
+		t.Fatalf("empty blob err = %v, want ErrMalformed", inspectErr)
 	}
 
 	memberGUID := secdesc.SchemaGUIDMember

@@ -86,7 +86,7 @@ func TimeToFileTime(t time.Time) int64 {
 //   - relative duration (e.g. "30d", "+2w", "6mo", "1y", "12h") -> now + dur
 //   - absolute date/timestamp ("YYYY-MM-DD" as 23:59:59 UTC, "YYYY-MM-DD HH:MM[:SS]",
 //     "YYYY-MM-DDTHH:MM[:SS]", or RFC3339).
-func ParseExpirySpec(spec string, now time.Time) (ticks int64, expiresAt time.Time, never bool, err error) {
+func ParseExpirySpec(spec string, now time.Time) (int64, time.Time, bool, error) {
 	trimmed := strings.TrimSpace(spec)
 	if trimmed == "" {
 		return 0, time.Time{}, false, fmt.Errorf("%w: expiry value cannot be blank", ErrMalformed)
@@ -140,34 +140,41 @@ func parseExpiryRelativeDuration(s string) (time.Duration, bool) {
 	}
 	var total time.Duration
 	for len(s) > 0 {
-		i := 0
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i++
-		}
-		if i == 0 || i == len(s) {
-			return 0, false
-		}
-		n, err := strconv.ParseInt(s[:i], decimalBase, int64BitSize)
-		if err != nil {
-			return 0, false
-		}
-		s = s[i:]
-		j := 0
-		for j < len(s) && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
-			j++
-		}
-		if j == 0 {
-			return 0, false
-		}
-		unit := strings.ToLower(s[:j])
-		s = s[j:]
-		step, ok := expiryUnitDuration(unit)
+		part, rest, ok := nextExpiryDurationPart(s)
 		if !ok {
 			return 0, false
 		}
-		total += time.Duration(n) * step
+		total += part
+		s = rest
 	}
 	return total, true
+}
+
+func nextExpiryDurationPart(s string) (time.Duration, string, bool) {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 || i == len(s) {
+		return 0, "", false
+	}
+	n, err := strconv.ParseInt(s[:i], decimalBase, int64BitSize)
+	if err != nil {
+		return 0, "", false
+	}
+	s = s[i:]
+	j := 0
+	for j < len(s) && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
+		j++
+	}
+	if j == 0 {
+		return 0, "", false
+	}
+	step, ok := expiryUnitDuration(strings.ToLower(s[:j]))
+	if !ok {
+		return 0, "", false
+	}
+	return time.Duration(n) * step, s[j:], true
 }
 
 func expiryUnitDuration(unit string) (time.Duration, bool) {

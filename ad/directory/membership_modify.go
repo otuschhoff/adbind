@@ -24,6 +24,8 @@ type MemberChangePlan struct {
 // direct "member" attribute given currentDNs, addDNs, and removeDNs.
 // All DNs are validated and compared by canonical RFC 4514 lowercase form;
 // overlapping add/remove DNs return [ErrMalformed].
+//
+//nolint:revive // DNs is the plural of DN (Distinguished Name), not DNS.
 func PlanMemberChanges(currentDNs, addDNs, removeDNs []string) (MemberChangePlan, error) {
 	current := make(map[string]struct{}, len(currentDNs))
 	for _, raw := range currentDNs {
@@ -46,7 +48,10 @@ func PlanMemberChanges(currentDNs, addDNs, removeDNs []string) (MemberChangePlan
 			return MemberChangePlan{}, fmt.Errorf("plan member changes: %w: member DN appears in both add and remove lists", ErrMalformed)
 		}
 	}
+	return buildMemberChangePlan(current, adds, removes), nil
+}
 
+func buildMemberChangePlan(current map[string]struct{}, adds, removes [][]byte) MemberChangePlan {
 	var plan MemberChangePlan
 	var addValues, removeValues [][]byte
 	for _, raw := range adds {
@@ -81,7 +86,7 @@ func PlanMemberChanges(currentDNs, addDNs, removeDNs []string) (MemberChangePlan
 			Attribute: adldap.Attribute{Name: schema.AttrMember, Values: removeValues},
 		})
 	}
-	return plan, nil
+	return plan
 }
 
 // ModifyGroupMembers applies an atomic LDAP Modify on groupDN's member

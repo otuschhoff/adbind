@@ -98,11 +98,11 @@ func TestSearchUsersAndSearchGroups(t *testing.T) {
 		}
 	}
 
-	if got, err := directory.BuildUserSearchFilter(directory.UserSearchOptions{Name: "ali", Substring: true}); err != nil || !strings.Contains(got, "(cn=*ali*)") {
-		t.Fatalf("BuildUserSearchFilter = (%q, %v)", got, err)
+	if got, userFilterErr := directory.BuildUserSearchFilter(directory.UserSearchOptions{Name: "ali", Substring: true}); userFilterErr != nil || !strings.Contains(got, "(cn=*ali*)") {
+		t.Fatalf("BuildUserSearchFilter = (%q, %v)", got, userFilterErr)
 	}
-	if got, err := directory.BuildGroupSearchFilter(directory.GroupSearchOptions{Name: "ops", Scope: directory.GroupScopeGlobal}); err != nil || !strings.Contains(got, "(cn=ops*)") {
-		t.Fatalf("BuildGroupSearchFilter = (%q, %v)", got, err)
+	if got, grpFilterErr := directory.BuildGroupSearchFilter(directory.GroupSearchOptions{Name: "ops", Scope: directory.GroupScopeGlobal}); grpFilterErr != nil || !strings.Contains(got, "(cn=ops*)") {
+		t.Fatalf("BuildGroupSearchFilter = (%q, %v)", got, grpFilterErr)
 	}
 	if got := directory.FilterUserTerm("alice"); got != "(|(sAMAccountName=alice)(userPrincipalName=alice)(sAMAccountName=*alice*)(cn=*alice*)(displayName=*alice*)(mail=*alice*))" {
 		t.Fatalf("FilterUserTerm = %q", got)
@@ -121,11 +121,11 @@ func TestSearchUsersAndSearchGroups(t *testing.T) {
 	if err != nil || selBase != parsedBase.String() || !strings.HasPrefix(selClause, "(objectGUID=\\33\\22\\11\\00") {
 		t.Fatalf("BuildSelectorFilter(guid) = (%q, %q, %v)", selBase, selClause, err)
 	}
-	if _, _, err := directory.BuildSelectorFilter(directory.ObjectKindGroup, "upn", "alice@example.test", parsedBase); !errors.Is(err, directory.ErrMalformed) {
-		t.Fatalf("group upn selector err = %v, want ErrMalformed", err)
+	if _, _, upnErr := directory.BuildSelectorFilter(directory.ObjectKindGroup, "upn", "alice@example.test", parsedBase); !errors.Is(upnErr, directory.ErrMalformed) {
+		t.Fatalf("group upn selector err = %v, want ErrMalformed", upnErr)
 	}
-	if _, _, err := directory.BuildSelectorFilter(directory.ObjectKindGroup, "dn", "CN=A,DC=other,DC=test", parsedBase); !errors.Is(err, directory.ErrMalformed) {
-		t.Fatalf("out-of-base dn selector err = %v, want ErrMalformed", err)
+	if _, _, dnErr := directory.BuildSelectorFilter(directory.ObjectKindGroup, "dn", "CN=A,DC=other,DC=test", parsedBase); !errors.Is(dnErr, directory.ErrMalformed) {
+		t.Fatalf("out-of-base dn selector err = %v, want ErrMalformed", dnErr)
 	}
 
 	groups, err := directory.SearchGroups(t.Context(), q, base, directory.GroupSearchOptions{

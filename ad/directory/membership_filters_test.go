@@ -165,12 +165,12 @@ func TestPOSIXFiltersAndPlanMemberChanges(t *testing.T) {
 		t.Fatalf("Unchanged=%v Changes=%+v", plan.Unchanged, plan.Changes)
 	}
 
-	if _, err := directory.PlanMemberChanges(
+	if _, conflictErr := directory.PlanMemberChanges(
 		nil,
 		[]string{"CN=Alice,DC=example,DC=test"},
 		[]string{"cn=alice,dc=example,dc=test"},
-	); !errors.Is(err, directory.ErrMalformed) {
-		t.Fatalf("conflict err = %v, want ErrMalformed", err)
+	); !errors.Is(conflictErr, directory.ErrMalformed) {
+		t.Fatalf("conflict err = %v, want ErrMalformed", conflictErr)
 	}
 
 	groupSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-513")

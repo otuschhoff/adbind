@@ -260,8 +260,8 @@ func TestPlanRenameAndAvailability(t *testing.T) {
 	}
 
 	// Collision -> ErrAccountExists.
-	if _, err := directory.PlanRename(t.Context(), q, base, "CN=res_old,OU=Groups,"+base, "res_old", "taken_grp", "taken_grp"); !errors.Is(err, directory.ErrAccountExists) {
-		t.Fatalf("PlanRename(collision) err = %v, want ErrAccountExists", err)
+	if _, collideErr := directory.PlanRename(t.Context(), q, base, "CN=res_old,OU=Groups,"+base, "res_old", "taken_grp", "taken_grp"); !errors.Is(collideErr, directory.ErrAccountExists) {
+		t.Fatalf("PlanRename(collision) err = %v, want ErrAccountExists", collideErr)
 	}
 
 	// Available new name with special character -> properly escaped NewDN.
