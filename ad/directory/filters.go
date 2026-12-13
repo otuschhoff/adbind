@@ -92,6 +92,50 @@ func FilterGroupTerm(term string) string {
 	)
 }
 
+// FilterUserTerms returns an LDAP filter matching Active Directory user
+// objects against one or more search terms (exact sAMAccountName /
+// userPrincipalName or substring cn / displayName). Returns "" when terms is
+// empty.
+func FilterUserTerms(terms []string) string {
+	if len(terms) == 0 {
+		return ""
+	}
+	clauses := make([]string, 0, len(terms)*4)
+	for _, term := range terms {
+		clauses = append(clauses,
+			FilterEquals(schema.AttrSAMAccountName, term),
+			FilterEquals(attrUPN, term),
+			FilterSubstring(schema.AttrCN, term),
+			FilterSubstring(schema.AttrDisplayName, term),
+		)
+	}
+	return FilterAnd(FilterUsers(), FilterOr(clauses...))
+}
+
+// FilterGroupTerms returns an LDAP filter matching Active Directory group
+// objects against one or more search terms (exact sAMAccountName or substring
+// cn / displayName), optionally excluding groups whose sAMAccountName starts
+// with excludePrefix. Returns "" when terms is empty.
+func FilterGroupTerms(terms []string, excludePrefix string) string {
+	if len(terms) == 0 {
+		return ""
+	}
+	termClauses := make([]string, 0, len(terms)*3)
+	for _, term := range terms {
+		termClauses = append(termClauses,
+			FilterEquals(schema.AttrSAMAccountName, term),
+			FilterSubstring(schema.AttrCN, term),
+			FilterSubstring(schema.AttrDisplayName, term),
+		)
+	}
+	parts := []string{FilterGroups()}
+	if excludePrefix != "" {
+		parts = append(parts, FilterNot(FilterPrefix(schema.AttrSAMAccountName, excludePrefix)))
+	}
+	parts = append(parts, FilterOr(termClauses...))
+	return FilterAnd(parts...)
+}
+
 // BuildSelectorFilter resolves a typed object selector ("dn", "guid",
 // "account"/"sam", or user-only "upn") into a canonical search base DN and
 // LDAP filter clause. For "dn" selectors, baseDN is validated as an ancestor
