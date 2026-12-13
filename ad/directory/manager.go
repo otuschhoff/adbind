@@ -2,6 +2,7 @@ package directory
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -51,7 +52,7 @@ func ResolveManager(ctx context.Context, q Querier, domainBase, managerDN string
 		Attributes:   []string{"objectClass", schema.AttrObjectGUID, attrDisplayName, schema.AttrSAMAccountName},
 	})
 	if err != nil {
-		return ManagerInfo{}, err
+		return ManagerInfo{}, fmt.Errorf("query manager %q: %w", targetDN.String(), err)
 	}
 	if len(rows) != 1 || !equalCanonicalDN(targetDN.String(), rows[0].DN) {
 		return ManagerInfo{}, ErrMalformed
@@ -82,7 +83,7 @@ type MemberDetail struct {
 	HasPOSIX    bool
 }
 
-// ResolveMemberDetails partitions memberDNs into local, foreign, and invalid
+// ResolveMemberDetails partitions members into local, foreign, and invalid
 // entries, resolves local DNs in batches, and decodes common member fields
 // (type, SID, account, displayName, description, enabled state, and POSIX
 // uidNumber/gidNumber presence) preserving input order.
@@ -90,9 +91,9 @@ func ResolveMemberDetails(
 	ctx context.Context,
 	q Querier,
 	domainBase string,
-	memberDNs []string,
-) (details []MemberDetail, complete bool, err error) {
-	if len(memberDNs) == 0 {
+	members []string,
+) ([]MemberDetail, bool, error) {
+	if len(members) == 0 {
 		return nil, true, nil
 	}
 	if ctx == nil || isNilInterface(q) {
@@ -102,14 +103,9 @@ func ResolveMemberDetails(
 	if parseErr != nil {
 		return nil, false, ErrMalformed
 	}
-	local, foreign, invalid := PartitionDNsByDomain(baseDN, memberDNs)
-	resolved := make(map[string]MemberDetail, len(memberDNs))
-	complete = len(invalid) == 0
-	for _, rawDN := range foreign {
-		if dn, dnErr := adldap.ParseDN(rawDN); dnErr == nil {
-			resolved[strings.ToLower(dn.String())] = MemberDetail{DN: rawDN, Kind: PrincipalForeign}
-		}
-	}
+	local, foreign, invalid := PartitionDNsByDomain(baseDN, members)
+	resolved := seedForeignMemberDetails(foreign, len(members))
+	complete := len(invalid) == 0
 
 	entries, resolveErr := ResolveDNs(
 		ctx, q, baseDN.String(), local,
@@ -130,18 +126,34 @@ func ResolveMemberDetails(
 		resolved[strings.ToLower(dn.String())] = decodeMemberDetail(row, dn.String())
 	}
 
-	details = make([]MemberDetail, 0, len(memberDNs))
-	for _, rawDN := range memberDNs {
+	details, allFound := collectOrderedMemberDetails(members, resolved)
+	return details, complete && allFound, resolveErr
+}
+
+func seedForeignMemberDetails(foreign []string, capacity int) map[string]MemberDetail {
+	resolved := make(map[string]MemberDetail, capacity)
+	for _, rawDN := range foreign {
+		if dn, dnErr := adldap.ParseDN(rawDN); dnErr == nil {
+			resolved[strings.ToLower(dn.String())] = MemberDetail{DN: rawDN, Kind: PrincipalForeign}
+		}
+	}
+	return resolved
+}
+
+func collectOrderedMemberDetails(members []string, resolved map[string]MemberDetail) ([]MemberDetail, bool) {
+	details := make([]MemberDetail, 0, len(members))
+	allFound := true
+	for _, rawDN := range members {
 		if dn, dnErr := adldap.ParseDN(rawDN); dnErr == nil {
 			if detail, ok := resolved[strings.ToLower(dn.String())]; ok {
 				details = append(details, detail)
 				continue
 			}
 		}
-		complete = false
+		allFound = false
 		details = append(details, MemberDetail{DN: rawDN, Kind: PrincipalOther})
 	}
-	return details, complete, resolveErr
+	return details, allFound
 }
 
 func decodeMemberDetail(row *adldap.Entry, dn string) MemberDetail {
