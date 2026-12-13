@@ -480,7 +480,7 @@ func planACLRemove(
 	if len(spec.Indexes) > 0 {
 		kept, removedACEs, err = secdesc.RemoveACEsByIndex(aces, spec.Indexes)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, false, fmt.Errorf("remove ACEs by index: %w", err)
 		}
 	} else {
 		filter, filterErr := buildACLRemoveFilter(ctx, q, domainBase, spec)
@@ -533,7 +533,7 @@ func parseACLNonZeroRights(spec string) (uint32, error) {
 	}
 	mask, err := secdesc.ParseAccessMask(trimmed)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("parse ACL rights: %w", err)
 	}
 	if mask == 0 {
 		return 0, fmt.Errorf("%w: rights must specify at least one non-zero right", ErrMalformed)

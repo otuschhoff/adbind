@@ -330,8 +330,8 @@ func TestListACL(t *testing.T) {
 		t.Fatalf("PlanACLChange(add) = (%+v, %v)", addPlan, err)
 	}
 	mut := &recordingMutator{}
-	if err := directory.ApplyACLChange(t.Context(), mut, addPlan); err != nil {
-		t.Fatalf("ApplyACLChange: %v", err)
+	if applyErr := directory.ApplyACLChange(t.Context(), mut, addPlan); applyErr != nil {
+		t.Fatalf("ApplyACLChange: %v", applyErr)
 	}
 	if len(mut.requests) != 1 {
 		t.Fatalf("expected 1 WriteDACL mutation, got %d", len(mut.requests))
@@ -348,16 +348,16 @@ func TestListACL(t *testing.T) {
 	if err != nil || dupPlan.Changed {
 		t.Fatalf("PlanACLChange(dup) = (changed=%v, err=%v), want false", dupPlan.Changed, err)
 	}
-	if err := directory.ApplyACLChange(t.Context(), mut, dupPlan); err != nil || len(mut.requests) != 1 {
-		t.Fatalf("ApplyACLChange(no-op) wrote unexpectedly: err=%v count=%d", err, len(mut.requests))
+	if applyErr := directory.ApplyACLChange(t.Context(), mut, dupPlan); applyErr != nil || len(mut.requests) != 1 {
+		t.Fatalf("ApplyACLChange(no-op) wrote unexpectedly: err=%v count=%d", applyErr, len(mut.requests))
 	}
 
 	// PlanACLChange: remove inherited ACE by index fails with secdesc.ErrInheritedACE.
-	if _, err := directory.PlanACLChange(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ACLChangeSpec{
+	if _, rmErr := directory.PlanACLChange(t.Context(), q, "DC=example,DC=test", "CN=Target,DC=example,DC=test", directory.ACLChangeSpec{
 		Action:  directory.ACLActionRemove,
 		Indexes: []int{2},
-	}); !errors.Is(err, secdesc.ErrInheritedACE) {
-		t.Fatalf("PlanACLChange(remove inherited) err = %v, want ErrInheritedACE", err)
+	}); !errors.Is(rmErr, secdesc.ErrInheritedACE) {
+		t.Fatalf("PlanACLChange(remove inherited) err = %v, want ErrInheritedACE", rmErr)
 	}
 
 	// PlanACLChange: remove by trustee filter removes explicit ACE and preserves inherited.
