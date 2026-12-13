@@ -101,6 +101,20 @@ func SearchGroups(
 	return runBoundedQuery(ctx, q, baseDN, filter, opts.Attributes, opts.MaxEntries)
 }
 
+// BuildUserSearchFilter builds the RFC 4515 LDAP filter for [UserSearchOptions]
+// without executing a search, allowing callers to validate and reuse one filter
+// across multiple domain controllers.
+func BuildUserSearchFilter(opts UserSearchOptions) (string, error) {
+	return buildUserSearchFilter(opts)
+}
+
+// BuildGroupSearchFilter builds the RFC 4515 LDAP filter for
+// [GroupSearchOptions] without executing a search, allowing callers to validate
+// and reuse one filter across multiple domain controllers.
+func BuildGroupSearchFilter(opts GroupSearchOptions) (string, error) {
+	return buildGroupSearchFilter(opts)
+}
+
 func validateSearchCommon(ctx context.Context, q Querier, baseDN string, maxEntries int) error {
 	if ctx == nil || q == nil {
 		return fmt.Errorf("%w: context and querier required", ErrMalformed)

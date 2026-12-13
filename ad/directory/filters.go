@@ -59,6 +59,70 @@ func FilterDisabledAccounts() string {
 	return FilterBitAnd(schema.AttrUserAccountControl, syntax.UACAccountDisable)
 }
 
+// FilterAccountEnabled returns an LDAP filter matching enabled accounts (when
+// enabled is true) or disabled accounts (when enabled is false).
+func FilterAccountEnabled(enabled bool) string {
+	if enabled {
+		return FilterNot(FilterDisabledAccounts())
+	}
+	return FilterDisabledAccounts()
+}
+
+// FilterUserTerm returns an LDAP OR filter matching a user search term against
+// exact sAMAccountName / userPrincipalName or substring sAMAccountName / cn /
+// displayName / mail.
+func FilterUserTerm(term string) string {
+	return FilterOr(
+		FilterEquals(schema.AttrSAMAccountName, term),
+		FilterEquals(attrUPN, term),
+		FilterSubstring(schema.AttrSAMAccountName, term),
+		FilterSubstring(schema.AttrCN, term),
+		FilterSubstring(schema.AttrDisplayName, term),
+		FilterSubstring(attrMail, term),
+	)
+}
+
+// FilterGroupTerm returns an LDAP OR filter matching a group search term
+// against exact sAMAccountName or substring cn / displayName.
+func FilterGroupTerm(term string) string {
+	return FilterOr(
+		FilterEquals(schema.AttrSAMAccountName, term),
+		FilterSubstring(schema.AttrCN, term),
+		FilterSubstring(schema.AttrDisplayName, term),
+	)
+}
+
+// BuildSelectorFilter resolves a typed object selector ("dn", "guid",
+// "account"/"sam", or user-only "upn") into a canonical search base DN and
+// LDAP filter clause. For "dn" selectors, baseDN is validated as an ancestor
+// (or equal) of the parsed DN and clause is "".
+func BuildSelectorFilter(kind ObjectKind, attr, value string, baseDN *adldap.DN) (string, string, error) {
+	if baseDN == nil || value == "" {
+		return "", "", fmt.Errorf("selector filter: %w: base DN and value required", ErrMalformed)
+	}
+	switch attr {
+	case "dn":
+		dn, err := adldap.ParseDN(value)
+		if err != nil || !baseDN.EqualOrAncestorOf(dn) {
+			return "", "", fmt.Errorf("selector dn %q: %w", value, ErrMalformed)
+		}
+		return dn.String(), "", nil
+	case "guid":
+		g, err := secdesc.ParseGUID(value)
+		if err != nil || g == (secdesc.GUID{}) {
+			return "", "", fmt.Errorf("selector guid %q: %w", value, ErrMalformed)
+		}
+		return baseDN.String(), FilterObjectGUID(g), nil
+	case "account", "sam":
+		return baseDN.String(), FilterEquals(schema.AttrSAMAccountName, value), nil
+	case "upn":
+		if kind == ObjectKindUser {
+			return baseDN.String(), FilterEquals(attrUPN, value), nil
+		}
+	}
+	return "", "", fmt.Errorf("selector %q: %w", attr, ErrMalformed)
+}
+
 // FilterPOSIXUsers returns an LDAP filter matching objects that carry both
 // RFC 2307 uidNumber and gidNumber attributes.
 func FilterPOSIXUsers() string {

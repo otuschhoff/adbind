@@ -98,6 +98,36 @@ func TestSearchUsersAndSearchGroups(t *testing.T) {
 		}
 	}
 
+	if got, err := directory.BuildUserSearchFilter(directory.UserSearchOptions{Name: "ali", Substring: true}); err != nil || !strings.Contains(got, "(cn=*ali*)") {
+		t.Fatalf("BuildUserSearchFilter = (%q, %v)", got, err)
+	}
+	if got, err := directory.BuildGroupSearchFilter(directory.GroupSearchOptions{Name: "ops", Scope: directory.GroupScopeGlobal}); err != nil || !strings.Contains(got, "(cn=ops*)") {
+		t.Fatalf("BuildGroupSearchFilter = (%q, %v)", got, err)
+	}
+	if got := directory.FilterUserTerm("alice"); got != "(|(sAMAccountName=alice)(userPrincipalName=alice)(sAMAccountName=*alice*)(cn=*alice*)(displayName=*alice*)(mail=*alice*))" {
+		t.Fatalf("FilterUserTerm = %q", got)
+	}
+	if got := directory.FilterGroupTerm("ops"); got != "(|(sAMAccountName=ops)(cn=*ops*)(displayName=*ops*))" {
+		t.Fatalf("FilterGroupTerm = %q", got)
+	}
+	if got := directory.FilterAccountEnabled(true); got != "(!(userAccountControl:1.2.840.113556.1.4.803:=2))" {
+		t.Fatalf("FilterAccountEnabled(true) = %q", got)
+	}
+	parsedBase, err := adldap.ParseDN(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selBase, selClause, err := directory.BuildSelectorFilter(directory.ObjectKindGroup, "guid", "00112233-4455-6677-8899-aabbccddeeff", parsedBase)
+	if err != nil || selBase != parsedBase.String() || !strings.HasPrefix(selClause, "(objectGUID=\\33\\22\\11\\00") {
+		t.Fatalf("BuildSelectorFilter(guid) = (%q, %q, %v)", selBase, selClause, err)
+	}
+	if _, _, err := directory.BuildSelectorFilter(directory.ObjectKindGroup, "upn", "alice@example.test", parsedBase); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("group upn selector err = %v, want ErrMalformed", err)
+	}
+	if _, _, err := directory.BuildSelectorFilter(directory.ObjectKindGroup, "dn", "CN=A,DC=other,DC=test", parsedBase); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("out-of-base dn selector err = %v, want ErrMalformed", err)
+	}
+
 	groups, err := directory.SearchGroups(t.Context(), q, base, directory.GroupSearchOptions{
 		Name:      "dev",
 		Substring: true,
