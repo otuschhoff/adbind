@@ -285,6 +285,8 @@ const MaxDescriptorBytes = 1 << 20
 
 // Well-known [MS-ADA2] Active Directory schema GUIDs in Windows mixed-endian
 // wire order.
+//
+//nolint:gochecknoglobals // Exported immutable AD schema GUID values.
 var (
 	// SchemaGUIDMember is the schemaIDGUID for the "member" attribute
 	// (bf9679c0-0de6-11d0-a285-00aa003049e2).
@@ -303,7 +305,7 @@ var (
 // InspectMemberWriteRights decodes a bounded raw nTSecurityDescriptor blob and
 // evaluates whether its DACL grants or denies WriteProperty on the AD "member"
 // attribute (or its Membership-Property-Set) for trusteeSID.
-func InspectMemberWriteRights(raw []byte, trusteeSID string) (allow, deny, uncertain bool, err error) {
+func InspectMemberWriteRights(raw []byte, trusteeSID string) (bool, bool, bool, error) {
 	if len(raw) == 0 || len(raw) > MaxDescriptorBytes {
 		return false, false, false, fmt.Errorf("%w: security descriptor length %d out of bounds", ErrMalformed, len(raw))
 	}
@@ -314,7 +316,7 @@ func InspectMemberWriteRights(raw []byte, trusteeSID string) (allow, deny, uncer
 	if sd.DACL == nil {
 		return false, false, false, fmt.Errorf("%w: security descriptor has no DACL", ErrMalformed)
 	}
-	allow, deny, uncertain = InspectDACLRights(
+	allow, deny, uncertain := InspectDACLRights(
 		sd, trusteeSID, RightWriteProperty, SchemaGUIDMember, SchemaGUIDMembershipSet,
 	)
 	return allow, deny, uncertain, nil

@@ -49,8 +49,8 @@ func TestFileTimeParseAndFormat(t *testing.T) {
 	}
 
 	for _, bad := range []string{"", "-1", "abc", "99999999999999999999"} {
-		if _, _, err := syntax.ParseFileTime(bad); !errors.Is(err, syntax.ErrMalformed) {
-			t.Fatalf("ParseFileTime(%q) err = %v, want ErrMalformed", bad, err)
+		if _, _, parseErr := syntax.ParseFileTime(bad); !errors.Is(parseErr, syntax.ErrMalformed) {
+			t.Fatalf("ParseFileTime(%q) err = %v, want ErrMalformed", bad, parseErr)
 		}
 	}
 

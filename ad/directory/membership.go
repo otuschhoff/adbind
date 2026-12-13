@@ -76,44 +76,14 @@ func ResolveUserPrimaryGroup(
 	if err != nil {
 		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group domain base: %w", ErrMalformed)
 	}
-	if err := validateDirectoryDN(userDN); err != nil {
-		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group user dn: %w", err)
+	if dnErr := validateDirectoryDN(userDN); dnErr != nil {
+		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group user dn: %w", dnErr)
 	}
-	if err := ctx.Err(); err != nil {
-		return PrimaryGroupInfo{}, fmt.Errorf("start resolve user primary group: %w", err)
-	}
-
-	userRows, err := q.Query(ctx, adldap.SearchRequest{
-		BaseDN:       userDN,
-		Scope:        adldap.ScopeBaseObject,
-		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    uniqueSearchSizeLimit,
-		Filter:       FilterUsers(),
-		Attributes:   []string{schema.AttrObjectGUID, schema.AttrObjectSID, attrPrimaryGroupID},
-	})
-	if err != nil {
-		return PrimaryGroupInfo{}, fmt.Errorf("query user primary group attributes: %w", err)
-	}
-	if len(userRows) == 0 {
-		return PrimaryGroupInfo{}, ErrNotFound
-	}
-	if len(userRows) != 1 || !equalCanonicalDN(userDN, userRows[0].DN) {
-		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: unexpected user entry", ErrMalformed)
-	}
-	userGUID, guidOK := userRows[0].GUID()
-	userSID, sidOK := userRows[0].SID()
-	rid, ridErr := strconv.ParseUint(strings.TrimSpace(userRows[0].Text(attrPrimaryGroupID)), decimalBase, uint32BitSize)
-	if !guidOK || !sidOK || ridErr != nil || rid == 0 {
-		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: incomplete user identity or primaryGroupID", ErrMissingAttribute)
-	}
-	if expectedUserGUID != (secdesc.GUID{}) && userGUID != expectedUserGUID {
-		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: user objectGUID mismatch", ErrMalformed)
-	}
-	if expectedDomainSID.Revision != 0 && !sidInDomain(userSID, expectedDomainSID) {
-		return PrimaryGroupInfo{}, fmt.Errorf("resolve user primary group: %w: user SID outside domain", ErrMalformed)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return PrimaryGroupInfo{}, fmt.Errorf("start resolve user primary group: %w", ctxErr)
 	}
 
-	primarySID, err := ResolvePrimaryGroupSID(userSID, uint32(rid))
+	primarySID, err := queryUserPrimaryGroupSID(ctx, q, expectedDomainSID, userDN, expectedUserGUID)
 	if err != nil {
 		return PrimaryGroupInfo{}, err
 	}
@@ -333,40 +303,77 @@ func EffectiveGroupUsers(
 	var out []*adldap.Entry
 	complete := true
 	linked := FilterInChain(schema.AttrMemberOf, groupDN)
-	runBatch := func(batch []uint32) error {
-		clauses := make([]string, 0, 1+len(batch))
-		if linked != "" {
-			clauses = append(clauses, linked)
-			linked = ""
-		}
-		for _, rid := range batch {
-			clauses = append(clauses, FilterEquals(attrPrimaryGroupID, strconv.FormatUint(uint64(rid), decimalBase)))
-		}
-		filter := FilterAnd(FilterUsers(), FilterOr(clauses...), opts.ExtraFilter)
-		batchRows, batchComplete, batchErr := searchBoundedMembershipInto(ctx, searcher, domainBase, filter, opts.Attributes, maxRows, seen, out)
-		if batchErr != nil {
-			return batchErr
-		}
-		out = batchRows
-		if !batchComplete {
-			complete = false
-		}
-		return nil
-	}
 	for batch := range slices.Chunk(rids, resolveSIDBatchSize) {
-		if err := runBatch(batch); err != nil {
-			return nil, false, err
+		filter := buildEffectiveGroupBatchFilter(linked, batch, opts.ExtraFilter)
+		linked = ""
+		var batchErr error
+		out, complete, batchErr = searchBoundedMembershipInto(ctx, searcher, domainBase, filter, opts.Attributes, maxRows, seen, out)
+		if batchErr != nil {
+			return nil, false, batchErr
 		}
 		if !complete {
 			return out, false, nil
 		}
 	}
 	if linked != "" {
-		if err := runBatch(nil); err != nil {
-			return nil, false, err
+		filter := buildEffectiveGroupBatchFilter(linked, nil, opts.ExtraFilter)
+		var batchErr error
+		out, complete, batchErr = searchBoundedMembershipInto(ctx, searcher, domainBase, filter, opts.Attributes, maxRows, seen, out)
+		if batchErr != nil {
+			return nil, false, batchErr
 		}
 	}
 	return out, complete, nil
+}
+
+func buildEffectiveGroupBatchFilter(linked string, batch []uint32, extraFilter string) string {
+	clauses := make([]string, 0, 1+len(batch))
+	if linked != "" {
+		clauses = append(clauses, linked)
+	}
+	for _, rid := range batch {
+		clauses = append(clauses, FilterEquals(attrPrimaryGroupID, strconv.FormatUint(uint64(rid), decimalBase)))
+	}
+	return FilterAnd(FilterUsers(), FilterOr(clauses...), extraFilter)
+}
+
+func queryUserPrimaryGroupSID(
+	ctx context.Context,
+	q Querier,
+	expectedDomainSID secdesc.SID,
+	userDN string,
+	expectedUserGUID secdesc.GUID,
+) (secdesc.SID, error) {
+	userRows, err := q.Query(ctx, adldap.SearchRequest{
+		BaseDN:       userDN,
+		Scope:        adldap.ScopeBaseObject,
+		DerefAliases: adldap.NeverDerefAliases,
+		SizeLimit:    uniqueSearchSizeLimit,
+		Filter:       FilterUsers(),
+		Attributes:   []string{schema.AttrObjectGUID, schema.AttrObjectSID, attrPrimaryGroupID},
+	})
+	if err != nil {
+		return secdesc.SID{}, fmt.Errorf("query user primary group attributes: %w", err)
+	}
+	if len(userRows) == 0 {
+		return secdesc.SID{}, ErrNotFound
+	}
+	if len(userRows) != 1 || !equalCanonicalDN(userDN, userRows[0].DN) {
+		return secdesc.SID{}, fmt.Errorf("resolve user primary group: %w: unexpected user entry", ErrMalformed)
+	}
+	userGUID, guidOK := userRows[0].GUID()
+	userSID, sidOK := userRows[0].SID()
+	rid, ridErr := strconv.ParseUint(strings.TrimSpace(userRows[0].Text(attrPrimaryGroupID)), decimalBase, uint32BitSize)
+	if !guidOK || !sidOK || ridErr != nil || rid == 0 {
+		return secdesc.SID{}, fmt.Errorf("resolve user primary group: %w: incomplete user identity or primaryGroupID", ErrMissingAttribute)
+	}
+	if expectedUserGUID != (secdesc.GUID{}) && userGUID != expectedUserGUID {
+		return secdesc.SID{}, fmt.Errorf("resolve user primary group: %w: user objectGUID mismatch", ErrMalformed)
+	}
+	if expectedDomainSID.Revision != 0 && !sidInDomain(userSID, expectedDomainSID) {
+		return secdesc.SID{}, fmt.Errorf("resolve user primary group: %w: user SID outside domain", ErrMalformed)
+	}
+	return ResolvePrimaryGroupSID(userSID, uint32(rid))
 }
 
 // EffectiveUserGroups returns all distinct groups userDN belongs to via

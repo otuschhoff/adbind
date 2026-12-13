@@ -201,8 +201,8 @@ func TestReadDomainSID(t *testing.T) {
 			Attributes: []adldap.Attribute{{Name: schema.AttrObjectSID, Values: [][]byte{everyoneWire}}},
 		}}, nil
 	})
-	if _, err := directory.ReadDomainSID(t.Context(), badQ, "DC=example,DC=test"); !errors.Is(err, directory.ErrMalformed) {
-		t.Fatalf("bad domain SID err = %v, want ErrMalformed", err)
+	if _, sidErr := directory.ReadDomainSID(t.Context(), badQ, "DC=example,DC=test"); !errors.Is(sidErr, directory.ErrMalformed) {
+		t.Fatalf("bad domain SID err = %v, want ErrMalformed", sidErr)
 	}
 
 	meta := directory.DomainMetadata{

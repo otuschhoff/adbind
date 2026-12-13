@@ -37,8 +37,8 @@ func ResolveKerberosAccount(
 		(expectedRealm != "" && !strings.EqualFold(realm, strings.TrimSpace(expectedRealm))) {
 		return nil, fmt.Errorf("resolve kerberos account %q: %w", principal, ErrMalformed)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("start resolve kerberos account: %w", err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("start resolve kerberos account: %w", ctxErr)
 	}
 
 	filter := FilterAnd(
@@ -84,7 +84,8 @@ func ResolveKerberosAccount(
 //   - invalid: raw strings that failed RFC 4514 DN parsing
 //
 //nolint:revive // DNs is the plural of DN (Distinguished Name), not DNS.
-func PartitionDNsByDomain(domainDN *adldap.DN, rawDNs []string) (local, foreign, invalid []string) {
+func PartitionDNsByDomain(domainDN *adldap.DN, rawDNs []string) ([]string, []string, []string) {
+	var local, foreign, invalid []string
 	seen := make(map[string]struct{}, len(rawDNs))
 	for _, raw := range rawDNs {
 		dn, err := adldap.ParseDN(raw)

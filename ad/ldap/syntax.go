@@ -153,7 +153,7 @@ func (dn *DN) IsDeletedObject() bool {
 // SplitDomainTail splits dn's formatted string into its relative non-DC prefix
 // and its trailing ",DC=..." domain suffix. When dn is nil, has no trailing
 // DC= components, or consists solely of DC= components, domainTail is "".
-func (dn *DN) SplitDomainTail() (relative, domainTail string) {
+func (dn *DN) SplitDomainTail() (string, string) {
 	if dn == nil {
 		return "", ""
 	}
