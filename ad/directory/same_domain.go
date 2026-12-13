@@ -3,6 +3,7 @@ package directory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -86,7 +87,7 @@ func FindOrdinaryGroupByGUID(
 		},
 	})
 	if err != nil {
-		return SameDomainIdentity{}, err
+		return SameDomainIdentity{}, fmt.Errorf("query ordinary group %q: %w", parsedGUID.String(), err)
 	}
 	if len(rows) != 1 {
 		return SameDomainIdentity{}, ErrNotFound
@@ -134,7 +135,7 @@ func ResolveSameDomainMembers(
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query same-domain members: %w", err)
 	}
 	return selectSameDomainMembers(rows, base, localSID, keys, byGUID)
 }
@@ -169,6 +170,37 @@ func selectSameDomainMembers(
 	keys []string,
 	byGUID bool,
 ) ([]SameDomainIdentity, error) {
+	candidates, err := indexSameDomainCandidates(rows, base, localSID, byGUID)
+	if err != nil {
+		return nil, err
+	}
+	users := make([]SameDomainIdentity, 0, len(keys))
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		user, ok := candidates[strings.ToLower(key)]
+		if !ok {
+			return nil, ErrNotFound
+		}
+		if !sameDomainKeyMatches(user, key, byGUID) {
+			return nil, ErrMalformed
+		}
+		if !seen[user.GUID] {
+			users = append(users, user)
+			seen[user.GUID] = true
+		}
+	}
+	if len(users) != len(rows) {
+		return nil, ErrMalformed
+	}
+	return users, nil
+}
+
+func indexSameDomainCandidates(
+	rows []adldap.Entry,
+	base *adldap.DN,
+	localSID string,
+	byGUID bool,
+) (map[string]SameDomainIdentity, error) {
 	candidates := make(map[string]SameDomainIdentity, len(rows))
 	for i := range rows {
 		id, ok := ParseSameDomainIdentity(&rows[i], base, localSID)
@@ -185,28 +217,14 @@ func selectSameDomainMembers(
 		}
 		candidates[k] = id
 	}
-	users := make([]SameDomainIdentity, 0, len(keys))
-	seen := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		user, ok := candidates[strings.ToLower(key)]
-		if !ok {
-			return nil, ErrNotFound
-		}
-		if byGUID && user.GUID != strings.ToLower(key) {
-			return nil, ErrMalformed
-		}
-		if !byGUID && !strings.EqualFold(user.Account, key) {
-			return nil, ErrMalformed
-		}
-		if !seen[user.GUID] {
-			users = append(users, user)
-			seen[user.GUID] = true
-		}
+	return candidates, nil
+}
+
+func sameDomainKeyMatches(user SameDomainIdentity, key string, byGUID bool) bool {
+	if byGUID {
+		return user.GUID == strings.ToLower(key)
 	}
-	if len(users) != len(rows) {
-		return nil, ErrMalformed
-	}
-	return users, nil
+	return strings.EqualFold(user.Account, key)
 }
 
 func validSameDomainText(s string) bool {

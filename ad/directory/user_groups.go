@@ -35,7 +35,7 @@ func ResolveUserGroups(
 	ctx context.Context,
 	q Querier,
 	domainBase string,
-	memberOfDNs []string,
+	memberOf []string,
 	gidNumber string,
 ) (UserGroupsDetail, error) {
 	if ctx == nil || isNilInterface(q) {
@@ -48,8 +48,8 @@ func ResolveUserGroups(
 
 	detail := UserGroupsDetail{Complete: true}
 	var resolveErr error
-	if len(memberOfDNs) > 0 {
-		groups, ok, gErr := resolveDirectUserGroups(ctx, q, baseDN, memberOfDNs)
+	if len(memberOf) > 0 {
+		groups, ok, gErr := resolveDirectUserGroups(ctx, q, baseDN, memberOf)
 		detail.Groups = groups
 		detail.Complete = detail.Complete && ok
 		resolveErr = errors.Join(resolveErr, gErr)
