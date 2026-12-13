@@ -24,8 +24,9 @@ const (
 // MembershipOptions configures bounds and projected attributes for transitive
 // group/user membership queries. Zero MaxEntries defaults to 10,000.
 type MembershipOptions struct {
-	MaxEntries int
-	Attributes []string
+	MaxEntries  int
+	Attributes  []string
+	ExtraFilter string
 }
 
 // ResolvePrimaryGroupSID synthesizes the primary group's SID by replacing the
@@ -154,13 +155,44 @@ func EffectiveGroupUsers(
 		return nil, false, err
 	}
 
-	membershipClauses := make([]string, 0, 1+len(rids))
-	membershipClauses = append(membershipClauses, FilterInChain(schema.AttrMemberOf, groupDN))
-	for _, rid := range rids {
-		membershipClauses = append(membershipClauses, FilterEquals(attrPrimaryGroupID, strconv.FormatUint(uint64(rid), decimalBase)))
+	seen := make(map[string]struct{})
+	var out []*adldap.Entry
+	complete := true
+	linked := FilterInChain(schema.AttrMemberOf, groupDN)
+	runBatch := func(batch []uint32) error {
+		clauses := make([]string, 0, 1+len(batch))
+		if linked != "" {
+			clauses = append(clauses, linked)
+			linked = ""
+		}
+		for _, rid := range batch {
+			clauses = append(clauses, FilterEquals(attrPrimaryGroupID, strconv.FormatUint(uint64(rid), decimalBase)))
+		}
+		filter := FilterAnd(FilterUsers(), FilterOr(clauses...), opts.ExtraFilter)
+		batchRows, batchComplete, batchErr := searchBoundedMembershipInto(ctx, searcher, domainBase, filter, opts.Attributes, maxRows, seen, out)
+		if batchErr != nil {
+			return batchErr
+		}
+		out = batchRows
+		if !batchComplete {
+			complete = false
+		}
+		return nil
 	}
-	filter := FilterAnd(FilterUsers(), FilterOr(membershipClauses...))
-	return searchBoundedMembership(ctx, searcher, domainBase, filter, opts.Attributes, maxRows)
+	for batch := range slices.Chunk(rids, resolveSIDBatchSize) {
+		if err := runBatch(batch); err != nil {
+			return nil, false, err
+		}
+		if !complete {
+			return out, false, nil
+		}
+	}
+	if linked != "" {
+		if err := runBatch(nil); err != nil {
+			return nil, false, err
+		}
+	}
+	return out, complete, nil
 }
 
 // EffectiveUserGroups returns all distinct groups userDN belongs to via
@@ -190,7 +222,7 @@ func EffectiveUserGroups(
 	clauses = append(clauses, FilterInChain(schema.AttrMember, userDN))
 	clauses = append(clauses, pgClauses...)
 
-	filter := FilterAnd(FilterGroups(), FilterOr(clauses...))
+	filter := FilterAnd(FilterGroups(), FilterOr(clauses...), opts.ExtraFilter)
 	return searchBoundedMembership(ctx, searcher, domainBase, filter, opts.Attributes, maxRows)
 }
 
@@ -365,6 +397,18 @@ func searchBoundedMembership(
 	attrs []string,
 	maxRows int,
 ) ([]*adldap.Entry, bool, error) {
+	return searchBoundedMembershipInto(ctx, searcher, domainBase, filter, attrs, maxRows, make(map[string]struct{}), nil)
+}
+
+func searchBoundedMembershipInto(
+	ctx context.Context,
+	searcher Searcher,
+	domainBase, filter string,
+	attrs []string,
+	maxRows int,
+	seen map[string]struct{},
+	out []*adldap.Entry,
+) ([]*adldap.Entry, bool, error) {
 	req := ldap.NewSearchRequest(
 		domainBase,
 		ldap.ScopeWholeSubtree,
@@ -383,8 +427,9 @@ func searchBoundedMembership(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, false, fmt.Errorf("finish effective membership search: %w", ctxErr)
 	}
-	seen := make(map[string]struct{}, len(entries))
-	out := make([]*adldap.Entry, 0, min(len(entries), maxRows))
+	if out == nil {
+		out = make([]*adldap.Entry, 0, min(len(entries), maxRows))
+	}
 	complete := true
 	for i := range entries {
 		key := strings.ToLower(entries[i].DN)
