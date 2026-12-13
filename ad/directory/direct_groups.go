@@ -36,7 +36,7 @@ func ListDirectGroupsForMember(
 	if err != nil {
 		return nil, ErrMalformed
 	}
-	if _, err := adldap.ParseDN(strings.TrimSpace(memberDN)); err != nil {
+	if _, parseErr := adldap.ParseDN(strings.TrimSpace(memberDN)); parseErr != nil {
 		return nil, ErrMalformed
 	}
 	rows, err := q.Query(ctx, adldap.SearchRequest{
@@ -47,7 +47,7 @@ func ListDirectGroupsForMember(
 		Attributes:   []string{schema.AttrObjectGUID, schema.AttrSAMAccountName},
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query direct groups for member: %w", err)
 	}
 	groups := make([]DirectGroupRef, 0, len(rows))
 	for i := range rows {

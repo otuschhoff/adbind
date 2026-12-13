@@ -57,8 +57,8 @@ func TestFindOrdinaryGroupByGUIDAndResolveSameDomainMembers(t *testing.T) {
 			},
 		}}, nil
 	})
-	if _, err := directory.FindOrdinaryGroupByGUID(t.Context(), qProtected, baseDN, localSID, groupGUID.String()); !errors.Is(err, directory.ErrProtectedGroup) {
-		t.Fatalf("protected group err = %v, want ErrProtectedGroup", err)
+	if _, protErr := directory.FindOrdinaryGroupByGUID(t.Context(), qProtected, baseDN, localSID, groupGUID.String()); !errors.Is(protErr, directory.ErrProtectedGroup) {
+		t.Fatalf("protected group err = %v, want ErrProtectedGroup", protErr)
 	}
 
 	qUser := funcQuerier(func(_ context.Context, _ adldap.SearchRequest) ([]adldap.Entry, error) {

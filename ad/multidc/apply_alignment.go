@@ -74,6 +74,27 @@ func ApplyAlignment(
 	target AlignmentTarget,
 	opts AlignmentOptions,
 ) ([][]AlignmentDCResult, error) {
+	opts = normalizeAlignmentOptions(opts)
+	writable, rodc := partitionAlignmentRoster(roster)
+	results := initAlignmentResults(len(groups), writable, rodc)
+
+	FanOut(ctx, len(writable), opts.Workers, func(dcIdx int) {
+		for groupIdx := range groups {
+			if ctx.Err() != nil {
+				break
+			}
+			dispatchAlignmentDC(ctx, writable[dcIdx], groups[groupIdx], &results[groupIdx][dcIdx], target, opts)
+		}
+	})
+
+	verifyAlignmentAll(ctx, roster, groups, results, target, opts)
+	if !AlignmentVerified(results) {
+		return results, ErrUnverified
+	}
+	return results, nil
+}
+
+func normalizeAlignmentOptions(opts AlignmentOptions) AlignmentOptions {
 	if opts.PerDC <= 0 {
 		opts.PerDC = defaultPerDC
 	}
@@ -83,7 +104,10 @@ func ApplyAlignment(
 	if opts.Workers <= 0 {
 		opts.Workers = 1
 	}
+	return opts
+}
 
+func partitionAlignmentRoster(roster []Replica) ([]Replica, []Replica) {
 	writable := make([]Replica, 0, len(roster))
 	rodc := make([]Replica, 0, len(roster))
 	for _, r := range roster {
@@ -93,9 +117,12 @@ func ApplyAlignment(
 			writable = append(writable, r)
 		}
 	}
+	return writable, rodc
+}
 
-	results := make([][]AlignmentDCResult, len(groups))
-	for i := range groups {
+func initAlignmentResults(groupCount int, writable, rodc []Replica) [][]AlignmentDCResult {
+	results := make([][]AlignmentDCResult, groupCount)
+	for i := range groupCount {
 		row := make([]AlignmentDCResult, 0, len(writable)+len(rodc))
 		for _, dc := range writable {
 			row = append(row, AlignmentDCResult{
@@ -113,21 +140,7 @@ func ApplyAlignment(
 		}
 		results[i] = row
 	}
-
-	FanOut(ctx, len(writable), opts.Workers, func(dcIdx int) {
-		for groupIdx := range groups {
-			if ctx.Err() != nil {
-				break
-			}
-			dispatchAlignmentDC(ctx, writable[dcIdx], groups[groupIdx], &results[groupIdx][dcIdx], target, opts)
-		}
-	})
-
-	verifyAlignmentAll(ctx, roster, groups, results, target, opts)
-	if !AlignmentVerified(results) {
-		return results, ErrUnverified
-	}
-	return results, nil
+	return results
 }
 
 // AlignmentVerified reports whether every (group, controller) result has a
