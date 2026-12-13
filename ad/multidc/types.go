@@ -19,6 +19,7 @@ const (
 // to one domain controller.
 type WriteOutcome string
 
+// WriteOutcome values.
 const (
 	WriteNotSent       WriteOutcome = "not_sent"
 	WriteApplied       WriteOutcome = "applied"
@@ -31,6 +32,7 @@ const (
 // VerifyStatus classifies an independent read-back observation on one replica.
 type VerifyStatus string
 
+// VerifyStatus values.
 const (
 	VerifyVerified    VerifyStatus = "verified"
 	VerifyMismatch    VerifyStatus = "mismatch"
@@ -41,6 +43,7 @@ const (
 // MemberAction identifies whether a member link is being added or removed.
 type MemberAction string
 
+// MemberAction values.
 const (
 	ActionAdd    MemberAction = "add"
 	ActionRemove MemberAction = "remove"

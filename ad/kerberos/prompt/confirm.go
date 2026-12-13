@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -34,56 +35,21 @@ type flushableTerminal interface {
 
 // Confirm opens the foreground controlling terminal, displays req.Plan, flushes
 // any pre-typed input, and requires an explicit req.ExpectedWord response.
-func Confirm(ctx context.Context, req ConfirmRequest) (approved bool, resultErr error) {
+func Confirm(ctx context.Context, req ConfirmRequest) (bool, error) {
 	term, err := openPlatformTerminal()
 	if err != nil {
 		return false, err
 	}
-	defer func() { resultErr = errors.Join(resultErr, term.Close()) }()
-	return ConfirmWithTerminal(ctx, term, req)
+	approved, confirmErr := ConfirmWithTerminal(ctx, term, req)
+	return approved, errors.Join(confirmErr, term.Close())
 }
 
 // ConfirmWithTerminal runs [Confirm] against an injected [Terminal] for testing.
 func ConfirmWithTerminal(ctx context.Context, term Terminal, req ConfirmRequest) (bool, error) {
-	if ctx == nil {
-		return false, errors.New("confirmation requires a non-nil context")
+	if err := prepareConfirmTerminal(ctx, term, req.Plan); err != nil {
+		return false, err
 	}
-	if term == nil {
-		return false, ErrNoTerminal
-	}
-	if ft, ok := term.(flushableTerminal); ok {
-		if err := ft.requireCanonical(); err != nil {
-			return false, err
-		}
-	}
-	expected := strings.TrimSpace(req.ExpectedWord)
-	if expected == "" {
-		expected = "yes"
-	}
-	label := req.Prompt
-	if label == "" {
-		label = fmt.Sprintf("Apply the displayed changes? Type %s to proceed: ", expected)
-	}
-	retryShort := req.RetryOnShort
-	if retryShort == "" && strings.EqualFold(expected, "yes") {
-		retryShort = "y"
-	}
-	retryLabel := req.RetryPrompt
-	if retryLabel == "" {
-		retryLabel = fmt.Sprintf("Please type the full word '%s' to confirm (anything else cancels): ", expected)
-	}
-
-	if req.Plan != "" {
-		if err := writePromptBytes(ctx, term, []byte(req.Plan)); err != nil {
-			return false, fmt.Errorf("show confirmation plan: %w", err)
-		}
-	}
-	if ft, ok := term.(flushableTerminal); ok {
-		// Input typed before the plan was shown is not approval.
-		if err := ft.flushInput(); err != nil {
-			return false, fmt.Errorf("flush pending confirmation input: %w", err)
-		}
-	}
+	expected, label, retryShort, retryLabel := normalizeConfirmRequest(req)
 
 	currentPrompt := label
 	for {
@@ -110,16 +76,63 @@ func ConfirmWithTerminal(ctx context.Context, term Terminal, req ConfirmRequest)
 	}
 }
 
+func prepareConfirmTerminal(ctx context.Context, term Terminal, plan string) error {
+	if ctx == nil {
+		return errors.New("confirmation requires a non-nil context")
+	}
+	if term == nil {
+		return ErrNoTerminal
+	}
+	ft, isFlushable := term.(flushableTerminal)
+	if isFlushable {
+		if err := ft.requireCanonical(); err != nil {
+			return err
+		}
+	}
+	if plan != "" {
+		if err := writePromptBytes(ctx, term, []byte(plan)); err != nil {
+			return fmt.Errorf("show confirmation plan: %w", err)
+		}
+	}
+	if isFlushable {
+		// Input typed before the plan was shown is not approval.
+		if err := ft.flushInput(); err != nil {
+			return fmt.Errorf("flush pending confirmation input: %w", err)
+		}
+	}
+	return nil
+}
+
+func normalizeConfirmRequest(req ConfirmRequest) (string, string, string, string) {
+	expected := strings.TrimSpace(req.ExpectedWord)
+	if expected == "" {
+		expected = "yes"
+	}
+	label := req.Prompt
+	if label == "" {
+		label = fmt.Sprintf("Apply the displayed changes? Type %s to proceed: ", expected)
+	}
+	retryShort := req.RetryOnShort
+	if retryShort == "" && strings.EqualFold(expected, "yes") {
+		retryShort = "y"
+	}
+	retryLabel := req.RetryPrompt
+	if retryLabel == "" {
+		retryLabel = fmt.Sprintf("Please type the full word '%s' to confirm (anything else cancels): ", expected)
+	}
+	return expected, label, retryShort, retryLabel
+}
+
 func writePromptBytes(ctx context.Context, term Terminal, data []byte) error {
 	if ct, ok := term.(contextTerminal); ok {
 		return ct.writeContext(ctx, data)
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
 	n, err := term.Write(data)
 	if err != nil {
-		return err
+		return fmt.Errorf("write terminal output: %w", err)
 	}
 	if n != len(data) {
 		return io.ErrShortWrite
@@ -132,8 +145,12 @@ func readPromptLine(ctx context.Context, term Terminal) ([]byte, error) {
 		return ct.readLineContext(ctx)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
+	return readPromptLineFallback(term)
+}
+
+func readPromptLineFallback(term Terminal) ([]byte, error) {
 	var line [terminalLineLimit]byte
 	defer clear(line[:])
 	total := 0
@@ -141,11 +158,8 @@ func readPromptLine(ctx context.Context, term Terminal) ([]byte, error) {
 		n, err := term.Read(line[total : total+1])
 		if n > 0 {
 			if line[total] == '\n' {
-				end := total
-				if end > 0 && line[end-1] == '\r' {
-					end--
-				}
-				return append([]byte(nil), line[:end]...), nil
+				trimmed := bytes.TrimSuffix(line[:total], []byte{'\r'})
+				return append([]byte(nil), trimmed...), nil
 			}
 			total += n
 		}
@@ -153,7 +167,7 @@ func readPromptLine(ctx context.Context, term Terminal) ([]byte, error) {
 			if errors.Is(err, io.EOF) {
 				return nil, io.ErrUnexpectedEOF
 			}
-			return nil, err
+			return nil, fmt.Errorf("read terminal input: %w", err)
 		}
 	}
 	return nil, errLineLimitExceeded

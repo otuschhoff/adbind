@@ -3,6 +3,8 @@ package directory
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -121,43 +123,15 @@ func WhoAmI(
 	opts WhoAmIOptions,
 ) WhoAmIReport {
 	report := WhoAmIReport{AdminGroups: []AdminGroup{}}
-	if ctx == nil || isNilInterface(q) {
-		report.Issue = "protected diagnostic session unavailable"
-		return report
-	}
-	domainDN, err := adldap.ParseDN(strings.TrimSpace(domainBase))
+	domainDN, resourceDN, maxGroups, maxLinks, err := whoAmIParseConfig(ctx, q, domainBase, opts)
 	if err != nil {
-		report.Issue = "domain naming context unavailable"
-		return report
-	}
-	resBaseText := strings.TrimSpace(opts.ResourceBaseDN)
-	if resBaseText == "" {
-		resBaseText = domainDN.String()
-	}
-	resourceDN, err := adldap.ParseDN(resBaseText)
-	if err != nil || !domainDN.EqualOrAncestorOf(resourceDN) {
-		report.Issue = "invalid diagnostic search base"
+		report.Issue = err.Error()
 		return report
 	}
 	report.ResourceBase = resourceDN.String()
 
-	maxGroups := opts.MaxGroups
-	if maxGroups <= 0 {
-		maxGroups = defaultWhoAmIMaxGroups
-	}
-	maxLinks := opts.MaxLinks
-	if maxLinks <= 0 {
-		maxLinks = defaultWhoAmIMaxLinks
-	}
-
-	acctEntry, err := ResolveKerberosAccount(ctx, q, domainDN.String(), principal, expectedRealm)
-	if err != nil {
-		report.Issue = "bound account could not be resolved uniquely"
-		return report
-	}
-	account, ok := whoAmIIdentity(acctEntry, domainDN)
-	guid, guidOK := acctEntry.GUID()
-	if !ok || !guidOK {
+	account, guid, ok := whoAmIResolveAccount(ctx, q, domainDN, principal, expectedRealm)
+	if !ok {
 		report.Issue = "bound account could not be resolved uniquely"
 		return report
 	}
@@ -177,22 +151,84 @@ func WhoAmI(
 
 	complete := true
 	if opts.InspectDelegation {
-		remaining := maxGroups
-		for i := range report.AdminGroups {
-			if !whoAmIInspectManagedLinks(ctx, q, resourceDN, &report.AdminGroups[i], &remaining) {
-				complete = false
-			}
-		}
-		if groups := report.ObservedResources(); len(groups) > 0 {
-			report.Nesting = whoAmIInspectNesting(ctx, q, domainDN, maxGroups, maxLinks, groups)
-			complete = complete && report.Nesting.Issue == ""
-		}
+		complete = whoAmIInspectDelegations(ctx, q, domainDN, resourceDN, maxGroups, maxLinks, &report)
 	}
 	if ctx.Err() != nil {
 		report.Issue = "diagnostic read budget expired or was canceled"
 	}
 	report.Complete = complete && report.Issue == ""
 	return report
+}
+
+func whoAmIParseConfig(
+	ctx context.Context,
+	q Querier,
+	domainBase string,
+	opts WhoAmIOptions,
+) (*adldap.DN, *adldap.DN, int, int, error) {
+	if ctx == nil || isNilInterface(q) {
+		return nil, nil, 0, 0, errors.New("protected diagnostic session unavailable")
+	}
+	domainDN, err := adldap.ParseDN(strings.TrimSpace(domainBase))
+	if err != nil {
+		return nil, nil, 0, 0, errors.New("domain naming context unavailable")
+	}
+	resBaseText := strings.TrimSpace(opts.ResourceBaseDN)
+	if resBaseText == "" {
+		resBaseText = domainDN.String()
+	}
+	resourceDN, err := adldap.ParseDN(resBaseText)
+	if err != nil || !domainDN.EqualOrAncestorOf(resourceDN) {
+		return nil, nil, 0, 0, errors.New("invalid diagnostic search base")
+	}
+	maxGroups := opts.MaxGroups
+	if maxGroups <= 0 {
+		maxGroups = defaultWhoAmIMaxGroups
+	}
+	maxLinks := opts.MaxLinks
+	if maxLinks <= 0 {
+		maxLinks = defaultWhoAmIMaxLinks
+	}
+	return domainDN, resourceDN, maxGroups, maxLinks, nil
+}
+
+func whoAmIResolveAccount(
+	ctx context.Context,
+	q Querier,
+	domainDN *adldap.DN,
+	principal, expectedRealm string,
+) (Identity, secdesc.GUID, bool) {
+	acctEntry, err := ResolveKerberosAccount(ctx, q, domainDN.String(), principal, expectedRealm)
+	if err != nil {
+		return Identity{}, secdesc.GUID{}, false
+	}
+	account, ok := whoAmIIdentity(acctEntry, domainDN)
+	guid, guidOK := acctEntry.GUID()
+	if !ok || !guidOK {
+		return Identity{}, secdesc.GUID{}, false
+	}
+	return account, guid, true
+}
+
+func whoAmIInspectDelegations(
+	ctx context.Context,
+	q Querier,
+	domainDN, resourceDN *adldap.DN,
+	maxGroups, maxLinks int,
+	report *WhoAmIReport,
+) bool {
+	complete := true
+	remaining := maxGroups
+	for i := range report.AdminGroups {
+		if !whoAmIInspectManagedLinks(ctx, q, resourceDN, &report.AdminGroups[i], &remaining) {
+			complete = false
+		}
+	}
+	if groups := report.ObservedResources(); len(groups) > 0 {
+		report.Nesting = whoAmIInspectNesting(ctx, q, domainDN, maxGroups, maxLinks, groups)
+		complete = complete && report.Nesting.Issue == ""
+	}
+	return complete
 }
 
 func whoAmIIdentity(row *adldap.Entry, base *adldap.DN) (Identity, bool) {
@@ -281,27 +317,51 @@ func whoAmIResolveAdmins(
 	}
 	admins := []AdminGroup{}
 	for _, row := range resolved {
-		id, ok := whoAmIIdentity(row, domainDN)
-		gt, gtErr := strconv.ParseInt(strings.TrimSpace(row.Text(attrGroupType)), decimalBase, uint32BitSize)
-		if !ok || !expected[id.SID] || gtErr != nil {
+		admin, include, rowErr := whoAmIAdminRow(row, domainDN, expected, filter)
+		if rowErr != nil {
+			return nil, rowErr
+		}
+		if !include {
+			continue
+		}
+		if len(admins) >= limit {
 			return nil, ErrMalformed
 		}
-		delete(expected, id.SID)
-		if gt < 0 && (filter == nil || filter(id.Account)) {
-			if len(admins) >= limit {
-				return nil, ErrMalformed
-			}
-			admins = append(admins, AdminGroup{Identity: id, Resources: []ManagedGroup{}})
-		}
+		admins = append(admins, admin)
 	}
-	localPrefix := whoAmISIDPrefix(accountSID)
-	for sid := range expected {
-		if whoAmISIDPrefix(sid) == localPrefix {
-			return nil, ErrMalformed
-		}
+	if whoAmIHasUnresolvedLocalSID(expected, accountSID) {
+		return nil, ErrMalformed
 	}
 	slices.SortFunc(admins, func(a, b AdminGroup) int { return cmp.Compare(a.SID, b.SID) })
 	return admins, nil
+}
+
+func whoAmIAdminRow(
+	row *adldap.Entry,
+	domainDN *adldap.DN,
+	expected map[string]bool,
+	filter func(string) bool,
+) (AdminGroup, bool, error) {
+	id, ok := whoAmIIdentity(row, domainDN)
+	gt, gtErr := strconv.ParseInt(strings.TrimSpace(row.Text(attrGroupType)), decimalBase, uint32BitSize)
+	if !ok || !expected[id.SID] || gtErr != nil {
+		return AdminGroup{}, false, ErrMalformed
+	}
+	delete(expected, id.SID)
+	if gt >= 0 || (filter != nil && !filter(id.Account)) {
+		return AdminGroup{}, false, nil
+	}
+	return AdminGroup{Identity: id, Resources: []ManagedGroup{}}, true, nil
+}
+
+func whoAmIHasUnresolvedLocalSID(expected map[string]bool, accountSID string) bool {
+	localPrefix := whoAmISIDPrefix(accountSID)
+	for sid := range expected {
+		if whoAmISIDPrefix(sid) == localPrefix {
+			return true
+		}
+	}
+	return false
 }
 
 func whoAmISIDPrefix(sid string) string {
@@ -480,32 +540,45 @@ func (w *whoAmINestingWalker) targets(ctx context.Context, source string, limit 
 	queue := []string{source}
 	for i := 0; i < len(queue); i++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("walk group nesting: %w", err)
 		}
 		parents, err := w.memberOf(ctx, queue[i])
 		if err != nil {
 			return nil, err
 		}
-		for _, parent := range parents {
-			key := strings.ToLower(parent)
-			sid := w.managed[key]
-			if sid == "" {
-				if !seen[key] {
-					seen[key] = true
-					queue = append(queue, parent)
-				}
-				continue
-			}
-			if _, exists := targets[sid]; exists {
-				continue
-			}
-			if len(targets) >= limit {
-				return nil, ErrWalkLimitExceeded
-			}
-			targets[sid] = i != 0
+		if visitErr := w.visitParents(parents, i != 0, limit, targets, seen, &queue); visitErr != nil {
+			return nil, visitErr
 		}
 	}
 	return targets, nil
+}
+
+func (w *whoAmINestingWalker) visitParents(
+	parents []string,
+	indirect bool,
+	limit int,
+	targets, seen map[string]bool,
+	queue *[]string,
+) error {
+	for _, parent := range parents {
+		key := strings.ToLower(parent)
+		sid := w.managed[key]
+		if sid == "" {
+			if !seen[key] {
+				seen[key] = true
+				*queue = append(*queue, parent)
+			}
+			continue
+		}
+		if _, exists := targets[sid]; exists {
+			continue
+		}
+		if len(targets) >= limit {
+			return ErrWalkLimitExceeded
+		}
+		targets[sid] = indirect
+	}
+	return nil
 }
 
 func (w *whoAmINestingWalker) memberOf(ctx context.Context, dn string) ([]string, error) {
@@ -544,6 +617,15 @@ func (w *whoAmINestingWalker) memberOf(ctx context.Context, dn string) ([]string
 		return nil, err
 	}
 	w.linksLeft -= len(rawLinks)
+	local, err := filterLocalMemberOf(rawLinks, w.domainDN)
+	if err != nil {
+		return nil, err
+	}
+	w.cache[key] = local
+	return local, nil
+}
+
+func filterLocalMemberOf(rawLinks []string, domainDN *adldap.DN) ([]string, error) {
 	local := make([]string, 0, len(rawLinks))
 	seen := make(map[string]struct{}, len(rawLinks))
 	for _, raw := range rawLinks {
@@ -557,11 +639,10 @@ func (w *whoAmINestingWalker) memberOf(ctx context.Context, dn string) ([]string
 			return nil, ErrMalformed
 		}
 		seen[k] = struct{}{}
-		if parsed.InSameDomain(w.domainDN) {
+		if parsed.InSameDomain(domainDN) {
 			local = append(local, canonical)
 		}
 	}
 	slices.Sort(local)
-	w.cache[key] = local
 	return local, nil
 }
