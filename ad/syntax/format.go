@@ -61,13 +61,13 @@ func formatAgeSpan(d time.Duration) string {
 // FormatAttribute decodes a raw Active Directory attribute value into both a
 // human-readable formatted string and a safe raw representation. Timestamps
 // are formatted relative to now.
-func FormatAttribute(attr string, raw []byte, now time.Time) (formatted, rawText string) {
+func FormatAttribute(attr string, raw []byte, now time.Time) (string, string) {
 	lower := strings.ToLower(attr)
 	if isForceBinaryAttr(lower) {
 		label := fmt.Sprintf("<binary: %d bytes>", len(raw))
 		return label, label
 	}
-	rawText = FormatRawBytes(raw)
+	rawText := FormatRawBytes(raw)
 	if dec, ok := formatBinaryAttr(lower, raw, now); ok {
 		return dec, rawText
 	}
