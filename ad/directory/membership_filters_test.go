@@ -172,4 +172,22 @@ func TestPOSIXFiltersAndPlanMemberChanges(t *testing.T) {
 	); !errors.Is(err, directory.ErrMalformed) {
 		t.Fatalf("conflict err = %v, want ErrMalformed", err)
 	}
+
+	groupSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-513")
+	q := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		if strings.Contains(req.Filter, "(objectClass=group)") {
+			return nil, nil
+		}
+		if !strings.Contains(req.Filter, "(sAMAccountName=*ali*)") {
+			t.Fatalf("expected ExtraFilter in query: %s", req.Filter)
+		}
+		return []adldap.Entry{{DN: "CN=Alice,DC=example,DC=test"}}, nil
+	})
+	rows, complete, err := directory.EffectiveGroupUsersQuery(
+		t.Context(), q, "DC=example,DC=test", "CN=Domain Users,DC=example,DC=test", groupSID,
+		directory.MembershipOptions{ExtraFilter: "(sAMAccountName=*ali*)"},
+	)
+	if err != nil || !complete || len(rows) != 1 {
+		t.Fatalf("EffectiveGroupUsersQuery = (len=%d, complete=%v, err=%v)", len(rows), complete, err)
+	}
 }

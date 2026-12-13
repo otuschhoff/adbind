@@ -1,6 +1,7 @@
 package directory_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -197,6 +198,45 @@ func TestReadRangedValuesMultiPageAndEdgeCases(t *testing.T) {
 		})
 		if _, err := directory.ReadRangedValues(t.Context(), noop, entry, "member", directory.RangedOptions{}); !errors.Is(err, directory.ErrMalformed) {
 			t.Fatalf("malformed DN err = %v, want ErrMalformed", err)
+		}
+	})
+
+	t.Run("ReadRangedBytesQuery and DN drift check", func(t *testing.T) {
+		t.Parallel()
+		sid1 := []byte{1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0}
+		sid2 := []byte{1, 1, 0, 0, 0, 0, 0, 5, 11, 0, 0, 0}
+		initial := &adldap.Entry{
+			DN: groupDN,
+			Attributes: []adldap.Attribute{
+				enrollmentAttr(schema.AttrObjectGUID, guid),
+				{Name: "tokenGroups;range=0-0", Values: [][]byte{sid1}},
+			},
+		}
+		q := funcQuerier(func(_ context.Context, _ adldap.SearchRequest) ([]adldap.Entry, error) {
+			return []adldap.Entry{{
+				DN: groupDN,
+				Attributes: []adldap.Attribute{
+					enrollmentAttr(schema.AttrObjectGUID, guid),
+					{Name: "tokenGroups;range=1-*", Values: [][]byte{sid2}},
+				},
+			}}, nil
+		})
+		got, err := directory.ReadRangedBytesQuery(t.Context(), q, initial, "tokenGroups", directory.RangedOptions{MaxValues: 5})
+		if err != nil || len(got) != 2 || !bytes.Equal(got[0], sid1) || !bytes.Equal(got[1], sid2) {
+			t.Fatalf("ReadRangedBytesQuery = (%v, %v)", got, err)
+		}
+
+		driftQ := funcQuerier(func(_ context.Context, _ adldap.SearchRequest) ([]adldap.Entry, error) {
+			return []adldap.Entry{{
+				DN: "CN=Moved,DC=example,DC=test",
+				Attributes: []adldap.Attribute{
+					enrollmentAttr(schema.AttrObjectGUID, guid),
+					{Name: "tokenGroups;range=1-*", Values: [][]byte{sid2}},
+				},
+			}}, nil
+		})
+		if _, err := directory.ReadRangedBytesQuery(t.Context(), driftQ, initial, "tokenGroups", directory.RangedOptions{}); !errors.Is(err, directory.ErrRangedObjectDrift) {
+			t.Fatalf("DN drift err = %v, want ErrRangedObjectDrift", err)
 		}
 	})
 }
