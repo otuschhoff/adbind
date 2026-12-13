@@ -22,7 +22,7 @@ func AllocatePOSIXID(
 	requested, minID int,
 	ownerAccount string,
 	used map[int]string,
-) (id, conflictOwner string, err error) {
+) (string, string, error) {
 	if requested == 0 && current != "" {
 		return current, "", nil
 	}

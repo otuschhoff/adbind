@@ -3,6 +3,7 @@ package directory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -122,8 +123,8 @@ func IsPreservedAlignmentObject(entry *adldap.Entry, sidBytes []byte, sid, accou
 	}
 }
 
-// CheckDirectMembers tests direct membership of each DN in memberDNs on
-// groupDN (pinned by groupGUID). It returns the indices of memberDNs whose
+// CheckDirectMembers tests direct membership of each DN in members on
+// groupDN (pinned by groupGUID). It returns the indices of members whose
 // current state differs from wantPresent.
 //
 // Because Active Directory treats unreadable attributes as absent during LDAP
@@ -134,7 +135,7 @@ func CheckDirectMembers(
 	ctx context.Context,
 	q Querier,
 	groupDN, groupGUID string,
-	memberDNs []string,
+	members []string,
 	wantPresent bool,
 ) ([]int, error) {
 	if ctx == nil || isNilInterface(q) {
@@ -146,29 +147,41 @@ func CheckDirectMembers(
 	}
 	guidClause := FilterObjectGUID(parsedGUID)
 	var delta []int
-	for i, memberDN := range memberDNs {
-		link := FilterEquals(schema.AttrMember, memberDN)
-		present, testErr := testDirectMemberFilter(ctx, q, groupDN, parsedGUID, guidClause, link)
-		if testErr != nil {
-			return nil, testErr
-		}
-		if !present {
-			absent, witnessErr := testDirectMemberFilter(
-				ctx, q, groupDN, parsedGUID, guidClause,
-				FilterAnd(FilterNot(link), "("+schema.AttrMember+"=*)"),
-			)
-			if witnessErr != nil {
-				return nil, witnessErr
-			}
-			if !absent {
-				return nil, ErrMemberAbsenceUnproven
-			}
+	for i, memberDN := range members {
+		present, checkErr := checkDirectMember(ctx, q, groupDN, parsedGUID, guidClause, memberDN)
+		if checkErr != nil {
+			return nil, checkErr
 		}
 		if present != wantPresent {
 			delta = append(delta, i)
 		}
 	}
 	return delta, nil
+}
+
+func checkDirectMember(
+	ctx context.Context,
+	q Querier,
+	groupDN string,
+	parsedGUID secdesc.GUID,
+	guidClause, memberDN string,
+) (bool, error) {
+	link := FilterEquals(schema.AttrMember, memberDN)
+	present, err := testDirectMemberFilter(ctx, q, groupDN, parsedGUID, guidClause, link)
+	if err != nil || present {
+		return present, err
+	}
+	absent, err := testDirectMemberFilter(
+		ctx, q, groupDN, parsedGUID, guidClause,
+		FilterAnd(FilterNot(link), "("+schema.AttrMember+"=*)"),
+	)
+	if err != nil {
+		return false, err
+	}
+	if !absent {
+		return false, ErrMemberAbsenceUnproven
+	}
+	return false, nil
 }
 
 func testDirectMemberFilter(
@@ -186,8 +199,11 @@ func testDirectMemberFilter(
 		Filter:       FilterAnd(FilterGroups(), guidClause, testClause),
 		Attributes:   []string{schema.AttrObjectGUID},
 	})
-	if err != nil || len(rows) == 0 {
-		return false, err
+	if err != nil {
+		return false, fmt.Errorf("test direct member filter: %w", err)
+	}
+	if len(rows) == 0 {
+		return false, nil
 	}
 	if len(rows) != 1 || !equalCanonicalDN(rows[0].DN, groupDN) {
 		return false, ErrMalformed
