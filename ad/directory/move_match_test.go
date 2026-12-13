@@ -239,3 +239,34 @@ func TestMatchPrincipalsClassifyAndGroupKind(t *testing.T) {
 		t.Fatal("GroupKind(user without groupType) returned ok=true")
 	}
 }
+
+func TestPlanRenameAndAvailability(t *testing.T) {
+	t.Parallel()
+
+	const base = "DC=example,DC=test"
+	q := &stubQuerier{
+		fn: func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+			if strings.Contains(req.Filter, "taken_grp") {
+				return []adldap.Entry{{DN: "CN=taken_grp,OU=Groups," + base}}, nil
+			}
+			return nil, nil
+		},
+	}
+
+	// Same CN & sAMAccountName -> Same=true without querying availability.
+	samePlan, err := directory.PlanRename(t.Context(), q, base, "CN=res_old,OU=Groups,"+base, "res_old", "res_old", "res_old")
+	if err != nil || !samePlan.Same || samePlan.NewDN != samePlan.OldDN {
+		t.Fatalf("PlanRename(same) = (%+v, %v)", samePlan, err)
+	}
+
+	// Collision -> ErrAccountExists.
+	if _, err := directory.PlanRename(t.Context(), q, base, "CN=res_old,OU=Groups,"+base, "res_old", "taken_grp", "taken_grp"); !errors.Is(err, directory.ErrAccountExists) {
+		t.Fatalf("PlanRename(collision) err = %v, want ErrAccountExists", err)
+	}
+
+	// Available new name with special character -> properly escaped NewDN.
+	plan, err := directory.PlanRename(t.Context(), q, base, "CN=res_old,OU=Groups,"+base, "res_old", "res_new,team", "res_new")
+	if err != nil || plan.Same || !strings.EqualFold(plan.NewDN, `CN=res_new\,team,OU=Groups,`+base) || plan.NewAccount != "res_new" {
+		t.Fatalf("PlanRename(valid) = (%+v, %v)", plan, err)
+	}
+}

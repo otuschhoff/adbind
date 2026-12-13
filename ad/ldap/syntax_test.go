@@ -1,6 +1,7 @@
 package ldap_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/otuschhoff/adbind/ad/ldap"
@@ -136,6 +137,37 @@ func TestDNOUPathLeafValueAndSplitAttributeOption(t *testing.T) {
 	}
 	if _, _, err := ldap.ResolveSearchBase("example.test", "OU=Users,DC=other,DC=test"); err == nil {
 		t.Fatal("ResolveSearchBase accepted outside base DN")
+	}
+
+	// InSameDomain excludes child domains and DNS partitions.
+	if !dn.InSameDomain(domBase) {
+		t.Fatalf("%q should be in same domain as %q", dn, domBase)
+	}
+	childDomainObj := mustParseDN(t, "CN=Bob,OU=Users,DC=child,DC=example,DC=test")
+	if childDomainObj.InSameDomain(domBase) {
+		t.Fatalf("child domain object %q must not be in same domain as %q", childDomainObj, domBase)
+	}
+	if domBase.InSameDomain(domBase) {
+		t.Fatal("domain root itself must not satisfy strict InSameDomain")
+	}
+
+	// IsDeletedObject detects Deleted Objects container and DEL marker.
+	if dn.IsDeletedObject() {
+		t.Fatalf("%q should not be deleted", dn)
+	}
+	deleted := mustParseDN(t, `CN=Former\0ADEL:1234,CN=Deleted Objects,DC=example,DC=test`)
+	if !deleted.IsDeletedObject() {
+		t.Fatalf("%q should be detected as deleted", deleted)
+	}
+
+	// SplitDomainTail separates relative non-DC prefix from ,DC=... tail.
+	rel, tail := dn.SplitDomainTail()
+	if !strings.EqualFold(rel, `CN=Alice\, Jr.,OU=Engineering,OU=Users`) || !strings.EqualFold(tail, ",DC=example,DC=test") {
+		t.Fatalf("SplitDomainTail() = (%q, %q)", rel, tail)
+	}
+	rootRel, rootTail := domBase.SplitDomainTail()
+	if !strings.EqualFold(rootRel, "DC=example,DC=test") || rootTail != "" {
+		t.Fatalf("SplitDomainTail(root) = (%q, %q)", rootRel, rootTail)
 	}
 
 	for _, tc := range []struct {

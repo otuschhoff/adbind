@@ -112,6 +112,92 @@ func (dn *DN) OUPath() string {
 	return strings.Join(parts, " / ")
 }
 
+// InSameDomain reports whether dn lies strictly under domainBase without
+// crossing into a child domain or DNS application partition (i.e. no
+// intermediate RDN between dn's leaf and domainBase has attribute type "dc").
+func (dn *DN) InSameDomain(domainBase *DN) bool {
+	if dn == nil || domainBase == nil || !domainBase.AncestorOf(dn) {
+		return false
+	}
+	extra := len(dn.parsed.RDNs) - len(domainBase.parsed.RDNs)
+	for _, rdn := range dn.parsed.RDNs[:extra] {
+		for _, attr := range rdn.Attributes {
+			if strings.EqualFold(attr.Type, "dc") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// IsDeletedObject reports whether dn represents an Active Directory tombstone
+// or deleted object (under "CN=Deleted Objects" or containing a "\nDEL:" RDN
+// marker).
+func (dn *DN) IsDeletedObject() bool {
+	if dn == nil {
+		return false
+	}
+	for _, rdn := range dn.parsed.RDNs {
+		for _, attr := range rdn.Attributes {
+			if strings.EqualFold(attr.Type, "cn") && strings.EqualFold(attr.Value, "Deleted Objects") {
+				return true
+			}
+			if strings.Contains(attr.Value, "\nDEL:") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SplitDomainTail splits dn's formatted string into its relative non-DC prefix
+// and its trailing ",DC=..." domain suffix. When dn is nil, has no trailing
+// DC= components, or consists solely of DC= components, domainTail is "".
+func (dn *DN) SplitDomainTail() (relative, domainTail string) {
+	if dn == nil {
+		return "", ""
+	}
+	full := FormatRDNs(dn.RDNs())
+	rdns := dn.parsed.RDNs
+	dcCount := 0
+	for i := len(rdns) - 1; i >= 0; i-- {
+		if len(rdns[i].Attributes) == 0 || !strings.EqualFold(rdns[i].Attributes[0].Type, "dc") {
+			break
+		}
+		dcCount++
+	}
+	if dcCount == 0 || dcCount == len(rdns) {
+		return full, ""
+	}
+	split := nthUnescapedComma(full, len(rdns)-dcCount)
+	if split < 0 {
+		return full, ""
+	}
+	return full[:split], full[split:]
+}
+
+func nthUnescapedComma(s string, target int) int {
+	count := 0
+	escaped := false
+	for i := range len(s) {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if s[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if s[i] == ',' {
+			count++
+			if count == target {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // DomainBaseDNString converts a non-empty DNS domain name (such as
 // "example.com") into an LDAP base DN string ("DC=example,DC=com"), escaping
 // each RDN value via [EscapeDNValue]. It rejects empty strings, whitespace,

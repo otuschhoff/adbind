@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -54,24 +55,146 @@ func ParseFileTime(raw string) (time.Time, bool, error) {
 // or a time before 1601-01-01T00:00:00Z formats as "0". Times beyond the
 // representable int64 FILETIME range clamp to "9223372036854775807".
 func FormatFileTime(t time.Time) string {
+	return strconv.FormatInt(TimeToFileTime(t), decimalBase)
+}
+
+// TimeToFileTime converts t into Windows FILETIME 100-nanosecond ticks since
+// 1601-01-01T00:00:00Z. A zero time or a time before the Windows epoch returns
+// 0; times beyond the representable int64 range clamp to math.MaxInt64.
+func TimeToFileTime(t time.Time) int64 {
 	if t.IsZero() {
-		return "0"
+		return 0
 	}
 	utc := t.UTC()
 	unixSec := utc.Unix()
 	if unixSec > maxFileTimeSec-windowsToUnixEpochSeconds {
-		return maxFileTimeString
+		return math.MaxInt64
 	}
 	sec := unixSec + windowsToUnixEpochSeconds
 	if sec < 0 {
-		return "0"
+		return 0
 	}
 	subTicks := int64(utc.Nanosecond()) / nanosPerTick
 	if sec == maxFileTimeSec && subTicks >= maxFileTimeRemTicks {
-		return maxFileTimeString
+		return math.MaxInt64
 	}
-	ticks := sec*ticksPerSecond + subTicks
-	return strconv.FormatInt(ticks, decimalBase)
+	return sec*ticksPerSecond + subTicks
+}
+
+// ParseExpirySpec parses an Active Directory accountExpires specification:
+//   - "never" (case-insensitive) -> (math.MaxInt64, zero, true, nil)
+//   - relative duration (e.g. "30d", "+2w", "6mo", "1y", "12h") -> now + dur
+//   - absolute date/timestamp ("YYYY-MM-DD" as 23:59:59 UTC, "YYYY-MM-DD HH:MM[:SS]",
+//     "YYYY-MM-DDTHH:MM[:SS]", or RFC3339).
+func ParseExpirySpec(spec string, now time.Time) (ticks int64, expiresAt time.Time, never bool, err error) {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return 0, time.Time{}, false, fmt.Errorf("%w: expiry value cannot be blank", ErrMalformed)
+	}
+	if strings.EqualFold(trimmed, "never") {
+		return math.MaxInt64, time.Time{}, true, nil
+	}
+	if dur, ok := parseExpiryRelativeDuration(trimmed); ok {
+		if dur <= 0 {
+			return 0, time.Time{}, false, fmt.Errorf("%w: relative expiry duration must be positive", ErrMalformed)
+		}
+		target := now.UTC().Add(dur).Truncate(time.Second)
+		return TimeToFileTime(target), target, false, nil
+	}
+	if target, ok := parseExpiryAbsolute(trimmed); ok {
+		return TimeToFileTime(target), target, false, nil
+	}
+	return 0, time.Time{}, false, fmt.Errorf("%w: invalid expiry %q", ErrMalformed, spec)
+}
+
+func parseExpiryAbsolute(s string) (time.Time, bool) {
+	const (
+		endOfDayHour   = 23
+		endOfDayMinute = 59
+		endOfDaySecond = 59
+	)
+	if d, err := time.Parse(time.DateOnly, s); err == nil {
+		return time.Date(d.Year(), d.Month(), d.Day(), endOfDayHour, endOfDayMinute, endOfDaySecond, 0, time.UTC), true
+	}
+	for _, layout := range []string{
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02 15:04",
+	} {
+		if parsed, err := time.Parse(layout, s); err == nil {
+			return parsed.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func parseExpiryRelativeDuration(s string) (time.Duration, bool) {
+	s = strings.TrimPrefix(s, "+")
+	if s == "" {
+		return 0, false
+	}
+	if d, err := time.ParseDuration(s); err == nil {
+		return d, true
+	}
+	var total time.Duration
+	for len(s) > 0 {
+		i := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		if i == 0 || i == len(s) {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(s[:i], decimalBase, int64BitSize)
+		if err != nil {
+			return 0, false
+		}
+		s = s[i:]
+		j := 0
+		for j < len(s) && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) {
+			j++
+		}
+		if j == 0 {
+			return 0, false
+		}
+		unit := strings.ToLower(s[:j])
+		s = s[j:]
+		step, ok := expiryUnitDuration(unit)
+		if !ok {
+			return 0, false
+		}
+		total += time.Duration(n) * step
+	}
+	return total, true
+}
+
+func expiryUnitDuration(unit string) (time.Duration, bool) {
+	const (
+		hoursPerDay  = 24
+		daysPerWeek  = 7
+		daysPerMonth = 30
+		daysPerYear  = 365
+	)
+	switch unit {
+	case "s":
+		return time.Second, true
+	case "m":
+		return time.Minute, true
+	case "h":
+		return time.Hour, true
+	case "d":
+		return hoursPerDay * time.Hour, true
+	case "w":
+		return daysPerWeek * hoursPerDay * time.Hour, true
+	case "mo":
+		return daysPerMonth * hoursPerDay * time.Hour, true
+	case "y":
+		return daysPerYear * hoursPerDay * time.Hour, true
+	default:
+		return 0, false
+	}
 }
 
 // ParseGeneralizedTime parses an Active Directory GeneralizedTime string in
