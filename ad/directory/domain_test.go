@@ -3,6 +3,7 @@ package directory_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,5 +242,30 @@ func TestReadDomainSID(t *testing.T) {
 	grp, err := directory.FindGroupByGID(t.Context(), gidQ, "DC=example,DC=test", "22100", []string{schema.AttrSAMAccountName})
 	if err != nil || grp.Text(schema.AttrSAMAccountName) != "hpc_users" {
 		t.Fatalf("FindGroupByGID = (%+v, %v)", grp, err)
+	}
+
+	userSID, _ := secdesc.ParseSID("S-1-5-21-100-200-300-1001")
+	userSIDWire, _ := secdesc.EncodeSID(userSID)
+	userGUID := secdesc.GUID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	acctQ := funcQuerier(func(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+		if !strings.Contains(req.Filter, "(sAMAccountName=alice)") {
+			t.Fatalf("unexpected ResolveKerberosAccount filter: %q", req.Filter)
+		}
+		return []adldap.Entry{{
+			DN: "CN=Alice,OU=Users,DC=example,DC=test",
+			Attributes: []adldap.Attribute{
+				{Name: schema.AttrSAMAccountName, Values: [][]byte{[]byte("alice")}},
+				{Name: "userPrincipalName", Values: [][]byte{[]byte("alice@example.test")}},
+				{Name: schema.AttrObjectSID, Values: [][]byte{userSIDWire}},
+				{Name: schema.AttrObjectGUID, Values: [][]byte{userGUID.Bytes()}},
+			},
+		}}, nil
+	})
+	acct, err := directory.ResolveKerberosAccount(t.Context(), acctQ, "DC=example,DC=test", "alice@EXAMPLE.TEST", "EXAMPLE.TEST")
+	if err != nil || acct.Text(schema.AttrSAMAccountName) != "alice" {
+		t.Fatalf("ResolveKerberosAccount = (%+v, %v)", acct, err)
+	}
+	if _, err := directory.ResolveKerberosAccount(t.Context(), acctQ, "DC=example,DC=test", "alice@OTHER.TEST", "EXAMPLE.TEST"); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("wrong realm err = %v, want ErrMalformed", err)
 	}
 }

@@ -238,5 +238,13 @@ func TestReadRangedValuesMultiPageAndEdgeCases(t *testing.T) {
 		if _, err := directory.ReadRangedBytesQuery(t.Context(), driftQ, initial, "tokenGroups", directory.RangedOptions{}); !errors.Is(err, directory.ErrRangedObjectDrift) {
 			t.Fatalf("DN drift err = %v, want ErrRangedObjectDrift", err)
 		}
+
+		chunk, err := directory.ExtractRangedChunk(initial, "tokenGroups", 0)
+		if err != nil || !chunk.Present || !chunk.Ranged || chunk.Complete || chunk.Low != 0 || chunk.High != 0 || len(chunk.Values) != 1 {
+			t.Fatalf("ExtractRangedChunk(initial) = (%+v, %v)", chunk, err)
+		}
+		if _, err := directory.ExtractRangedChunk(initial, "tokenGroups", 1); !errors.Is(err, directory.ErrIncompleteAttribute) {
+			t.Fatalf("ExtractRangedChunk(wrong offset) err = %v, want ErrIncompleteAttribute", err)
+		}
 	})
 }
