@@ -71,8 +71,10 @@ func TestFileTimeParseAndFormat(t *testing.T) {
 	if err != nil || neverExp || !expAt.Equal(time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)) {
 		t.Fatalf("ParseExpirySpec(date) = (%v, %v, %v)", expAt, neverExp, err)
 	}
-	if _, _, _, err := syntax.ParseExpirySpec("", now); !errors.Is(err, syntax.ErrMalformed) {
-		t.Fatalf("ParseExpirySpec(empty) err = %v, want ErrMalformed", err)
+	for _, bad := range []string{"", "300y", "600y", "10000000d", "200y200y"} {
+		if _, _, _, badErr := syntax.ParseExpirySpec(bad, now); !errors.Is(badErr, syntax.ErrMalformed) {
+			t.Fatalf("ParseExpirySpec(%q) err = %v, want ErrMalformed", bad, badErr)
+		}
 	}
 }
 

@@ -116,7 +116,7 @@ func parseExpiryAbsolute(s string) (time.Time, bool) {
 	if d, err := time.Parse(time.DateOnly, s); err == nil {
 		return time.Date(d.Year(), d.Month(), d.Day(), endOfDayHour, endOfDayMinute, endOfDaySecond, 0, time.UTC), true
 	}
-	for _, layout := range []string{
+	for _, layout := range [...]string{
 		time.RFC3339,
 		"2006-01-02T15:04:05",
 		"2006-01-02 15:04:05",
@@ -141,7 +141,7 @@ func parseExpiryRelativeDuration(s string) (time.Duration, bool) {
 	var total time.Duration
 	for len(s) > 0 {
 		part, rest, ok := nextExpiryDurationPart(s)
-		if !ok {
+		if !ok || part > math.MaxInt64-total {
 			return 0, false
 		}
 		total += part
@@ -159,7 +159,7 @@ func nextExpiryDurationPart(s string) (time.Duration, string, bool) {
 		return 0, "", false
 	}
 	n, err := strconv.ParseInt(s[:i], decimalBase, int64BitSize)
-	if err != nil {
+	if err != nil || n < 0 {
 		return 0, "", false
 	}
 	s = s[i:]
@@ -171,7 +171,7 @@ func nextExpiryDurationPart(s string) (time.Duration, string, bool) {
 		return 0, "", false
 	}
 	step, ok := expiryUnitDuration(strings.ToLower(s[:j]))
-	if !ok {
+	if !ok || n > int64(math.MaxInt64/step) {
 		return 0, "", false
 	}
 	return time.Duration(n) * step, s[j:], true
