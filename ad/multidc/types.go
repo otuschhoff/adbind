@@ -100,3 +100,26 @@ type Observation struct {
 	Residual   []string
 	ObservedAt time.Time
 }
+
+// ValidWritableRoster reports whether replicas is a non-empty, duplicate-free
+// classified roster containing only [RoleWritable] and [RoleRODC] entries and
+// at least one [RoleWritable] controller.
+func ValidWritableRoster(replicas []Replica) bool {
+	seen := make(map[string]bool, len(replicas))
+	var hasWritable bool
+	for _, r := range replicas {
+		host := CanonicalHost(r.Host)
+		if host == "" || seen[host] {
+			return false
+		}
+		switch r.Role {
+		case RoleWritable:
+			hasWritable = true
+		case RoleRODC:
+		default:
+			return false
+		}
+		seen[host] = true
+	}
+	return hasWritable
+}

@@ -163,3 +163,35 @@ func TestReadVersionedMembersDetectsUSNChange(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUSNChanged", err)
 	}
 }
+
+func TestValidWritableRoster(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		replicas []multidc.Replica
+		want     bool
+	}{
+		{name: "empty", want: false},
+		{name: "rodc only", replicas: []multidc.Replica{{Host: "r1.example.test", Role: multidc.RoleRODC}}, want: false},
+		{name: "writable and rodc", replicas: []multidc.Replica{
+			{Host: "dc1.example.test", Role: multidc.RoleWritable},
+			{Host: "r1.example.test", Role: multidc.RoleRODC},
+		}, want: true},
+		{name: "unknown role", replicas: []multidc.Replica{
+			{Host: "dc1.example.test", Role: multidc.RoleWritable},
+			{Host: "dc2.example.test", Role: "unknown"},
+		}, want: false},
+		{name: "duplicate canonical host", replicas: []multidc.Replica{
+			{Host: "DC1.example.test.", Role: multidc.RoleWritable},
+			{Host: "dc1.example.test", Role: multidc.RoleRODC},
+		}, want: false},
+		{name: "empty host", replicas: []multidc.Replica{{Host: " ", Role: multidc.RoleWritable}}, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := multidc.ValidWritableRoster(tc.replicas); got != tc.want {
+				t.Fatalf("ValidWritableRoster() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
