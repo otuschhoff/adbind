@@ -1,6 +1,10 @@
 package syntax
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // FlagDef pairs a bitmask bit with its canonical Active Directory flag name.
 type FlagDef struct {
@@ -48,6 +52,41 @@ const (
 	UACTrustedToAuthenticateForDelegation uint32 = 0x01000000
 	UACPartialSecretsAccount              uint32 = 0x04000000
 )
+
+// UserAccountControl is a parsed Active Directory userAccountControl bitmask
+// ([MS-ADTS] §2.2.16).
+type UserAccountControl uint32
+
+// ParseUserAccountControl parses a decimal userAccountControl LDAP attribute
+// value into a [UserAccountControl] bitmask.
+func ParseUserAccountControl(raw string) (UserAccountControl, error) {
+	v, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("parse userAccountControl %q: %w", raw, ErrMalformed)
+	}
+	return UserAccountControl(v), nil
+}
+
+// Has reports whether all bits in flag are set in u.
+func (u UserAccountControl) Has(flag uint32) bool { return uint32(u)&flag == flag }
+
+// Disabled reports whether [UACAccountDisable] is set.
+func (u UserAccountControl) Disabled() bool { return uint32(u)&UACAccountDisable != 0 }
+
+// Enabled reports whether [UACAccountDisable] is clear.
+func (u UserAccountControl) Enabled() bool { return !u.Disabled() }
+
+// WithEnabled returns u with [UACAccountDisable] cleared (enabled=true) or set
+// (enabled=false), preserving all other flags.
+func (u UserAccountControl) WithEnabled(enabled bool) UserAccountControl {
+	if enabled {
+		return UserAccountControl(uint32(u) &^ UACAccountDisable)
+	}
+	return UserAccountControl(uint32(u) | UACAccountDisable)
+}
+
+// Flags returns the canonical names of all set userAccountControl bits.
+func (u UserAccountControl) Flags() []string { return DecodeUserAccountControl(uint32(u)) }
 
 // DecodeUserAccountControl returns the names of all set userAccountControl flags.
 func DecodeUserAccountControl(mask uint32) []string {
