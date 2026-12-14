@@ -270,3 +270,31 @@ func TestParseUserAccountControl(t *testing.T) {
 		}
 	}
 }
+
+func TestFormatExpiryDateGeneralizedAgeAndIsLockedOut(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+	if label, expired, never := syntax.FormatExpiryDate("0", now); label != "never" || expired || !never {
+		t.Fatalf("FormatExpiryDate(0) = (%q, %v, %v)", label, expired, never)
+	}
+	past := syntax.FormatFileTime(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
+	if label, expired, never := syntax.FormatExpiryDate(past, now); label != "2025-01-01 (1y 11mo ago)" || !expired || never {
+		t.Fatalf("FormatExpiryDate(past) = (%q, %v, %v)", label, expired, never)
+	}
+	if label, expired, never := syntax.FormatExpiryDate("not-a-number", now); label != "not-a-number" || expired || never {
+		t.Fatalf("FormatExpiryDate(bad) = (%q, %v, %v)", label, expired, never)
+	}
+	if got := syntax.FormatGeneralizedTimeWithAge("20250101000000.0Z", now); got != "2025-01-01 (1y 11mo ago)" {
+		t.Fatalf("FormatGeneralizedTimeWithAge(gen) = %q", got)
+	}
+	if got := syntax.FormatGeneralizedTimeWithAge("2026-11-20T19:00:00Z", now); got != "2026-11-20 (13d ago)" {
+		t.Fatalf("FormatGeneralizedTimeWithAge(rfc3339) = %q", got)
+	}
+	if got := syntax.FormatGeneralizedTimeWithAge("bad", now); got != "bad" {
+		t.Fatalf("FormatGeneralizedTimeWithAge(bad) = %q", got)
+	}
+	if syntax.IsLockedOut("") || syntax.IsLockedOut("0") || syntax.IsLockedOut(" 0 ") || !syntax.IsLockedOut("133801632000000000") {
+		t.Fatal("IsLockedOut returned unexpected result")
+	}
+}

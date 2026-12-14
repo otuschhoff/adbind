@@ -16,6 +16,10 @@ import (
 // ErrMalformed indicates an invalid, out-of-range, or unsupported AD syntax value.
 var ErrMalformed = errors.New("malformed AD syntax")
 
+// FileTimeNever is the Active Directory sentinel Windows FILETIME value
+// meaning "never expires" (9223372036854775807).
+const FileTimeNever int64 = math.MaxInt64
+
 const (
 	// windowsToUnixEpochSeconds is the number of seconds between
 	// 1601-01-01T00:00:00Z (Windows FILETIME epoch) and 1970-01-01T00:00:00Z.
@@ -24,6 +28,8 @@ const (
 	nanosPerTick              int64 = 100
 	maxFileTimeSec            int64 = math.MaxInt64 / ticksPerSecond
 	maxFileTimeRemTicks       int64 = math.MaxInt64 % ticksPerSecond
+	minDisplayUnixSec         int64 = -62135596800  // 0001-01-01T00:00:00Z
+	maxDisplayUnixSec         int64 = 253402300799  // 9999-12-31T23:59:59Z
 	maxFileTimeString               = "9223372036854775807"
 	decimalBase                     = 10
 	int64BitSize                    = 64
@@ -241,4 +247,43 @@ func ParseADDuration(raw string) (time.Duration, bool, error) {
 		return 0, false, fmt.Errorf("%w: AD duration %q overflows time.Duration", ErrMalformed, raw)
 	}
 	return time.Duration(posTicks * nanosPerTick), false, nil
+}
+
+// FormatExpiryDate formats an AD decimal Windows FILETIME string (such as
+// accountExpires or lockoutTime) as "never" or "YYYY-MM-DD (<age>)" relative
+// to now. Malformed or out-of-range (outside years 0001..9999) inputs are
+// returned verbatim with expired=false, never=false.
+func FormatExpiryDate(raw string, now time.Time) (label string, expired, never bool) {
+	t, isNever, err := ParseFileTime(strings.TrimSpace(raw))
+	if err != nil {
+		return raw, false, false
+	}
+	if isNever {
+		return "never", false, true
+	}
+	if unix := t.Unix(); unix < minDisplayUnixSec || unix > maxDisplayUnixSec {
+		return raw, false, false
+	}
+	return t.UTC().Format(time.DateOnly) + " (" + FormatHumanAge(now.UTC().Sub(t.UTC())) + ")", t.Before(now.UTC()), false
+}
+
+// FormatGeneralizedTimeWithAge formats an AD GeneralizedTime (or RFC3339
+// fallback) timestamp as "YYYY-MM-DD (<age>)" relative to now. Unparseable
+// inputs are returned verbatim.
+func FormatGeneralizedTimeWithAge(raw string, now time.Time) string {
+	parsed, err := ParseGeneralizedTime(raw)
+	if err != nil {
+		parsed, err = time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return raw
+		}
+	}
+	return parsed.UTC().Format(time.DateOnly) + " (" + FormatHumanAge(now.UTC().Sub(parsed.UTC())) + ")"
+}
+
+// IsLockedOut reports whether an AD lockoutTime attribute string indicates an
+// active lockout (non-empty and not "0").
+func IsLockedOut(lockoutTime string) bool {
+	trimmed := strings.TrimSpace(lockoutTime)
+	return trimmed != "" && trimmed != "0"
 }

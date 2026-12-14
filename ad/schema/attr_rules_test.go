@@ -31,3 +31,22 @@ func TestIsProtectedAttribute(t *testing.T) {
 		t.Fatal("description should not be protected")
 	}
 }
+
+func TestValidSAMAccountNameAndGroupName(t *testing.T) {
+	t.Parallel()
+	for _, good := range []string{"alice", "svc.ops-1", "res_team"} {
+		if !schema.ValidSAMAccountName(good) || !schema.ValidGroupName(good) {
+			t.Errorf("expected %q valid for both SAM and group name", good)
+		}
+	}
+	for _, bad := range []string{"", " alice", "dom\\alice", "alice@example.test", "bad/name", "bad\x00name"} {
+		if schema.ValidSAMAccountName(bad) {
+			t.Errorf("ValidSAMAccountName(%q) = true, want false", bad)
+		}
+	}
+	for _, bad := range []string{"", " res_ops", "bad*group", "bad[1]", "bad:name"} {
+		if schema.ValidGroupName(bad) {
+			t.Errorf("ValidGroupName(%q) = true, want false", bad)
+		}
+	}
+}
