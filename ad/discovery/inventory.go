@@ -47,6 +47,27 @@ type InventoryEvent struct {
 	Retired      []Endpoint
 }
 
+// Clone returns an independently owned deep copy of event, cloning Advertised,
+// Current.Candidates, Retired, and every endpoint's Addresses slice so
+// callbacks can retain history without aliasing SDK-owned buffers.
+func (event InventoryEvent) Clone() InventoryEvent {
+	event.Advertised = cloneEndpointSlice(event.Advertised)
+	event.Current.Candidates = cloneEndpointSlice(event.Current.Candidates)
+	event.Retired = cloneEndpointSlice(event.Retired)
+	return event
+}
+
+func cloneEndpointSlice(endpoints []Endpoint) []Endpoint {
+	if endpoints == nil {
+		return nil
+	}
+	out := make([]Endpoint, len(endpoints))
+	for i, ep := range endpoints {
+		out[i] = cloneEndpoint(ep)
+	}
+	return out
+}
+
 func (locator *Locator) advertised(ctx context.Context, role Role, endpoints []Endpoint) {
 	if locator.inventory == nil {
 		return

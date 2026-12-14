@@ -105,3 +105,30 @@ func (o Options) SourcePath(source Source) string {
 		return ""
 	}
 }
+
+// ValidateRealm trims spaces around raw, rejects empty strings or forbidden
+// realm characters (control characters, whitespace, '/', '@'), and returns
+// the canonical uppercase Kerberos realm.
+func ValidateRealm(raw string) (string, error) {
+	if strings.ContainsAny(raw, "\r\n\x00/@") {
+		return "", errors.New("invalid Kerberos realm")
+	}
+	realm := strings.TrimSpace(raw)
+	if realm == "" || strings.ContainsAny(realm, " \t") {
+		return "", errors.New("invalid Kerberos realm")
+	}
+	return strings.ToUpper(realm), nil
+}
+
+// ValidateSPN trims spaces around raw and rejects empty strings or forbidden
+// control characters in a Kerberos service principal name (e.g. "smtp/mail.example.com").
+func ValidateSPN(raw string) (string, error) {
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return "", errors.New("invalid Kerberos service principal")
+	}
+	spn := strings.TrimSpace(raw)
+	if spn == "" {
+		return "", errors.New("invalid Kerberos service principal")
+	}
+	return spn, nil
+}

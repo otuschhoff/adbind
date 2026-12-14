@@ -113,3 +113,57 @@ func TestOptionsSourcePath(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRealmAndSPN(t *testing.T) {
+	t.Parallel()
+
+	realm, err := kerberos.ValidateRealm(" example.test ")
+	if err != nil || realm != "EXAMPLE.TEST" {
+		t.Fatalf("ValidateRealm = (%q, %v)", realm, err)
+	}
+	for _, bad := range []string{"", " ", "BAD/REALM", "BAD@REALM", "BAD\nREALM", "BAD REALM"} {
+		if _, badErr := kerberos.ValidateRealm(bad); badErr == nil {
+			t.Fatalf("expected ValidateRealm(%q) to fail", bad)
+		}
+	}
+
+	spn, err := kerberos.ValidateSPN(" smtp/mail.example.test ")
+	if err != nil || spn != "smtp/mail.example.test" {
+		t.Fatalf("ValidateSPN = (%q, %v)", spn, err)
+	}
+	for _, bad := range []string{"", " ", "smtp/bad\r\n", "smtp/bad\x00"} {
+		if _, badErr := kerberos.ValidateSPN(bad); badErr == nil {
+			t.Fatalf("expected ValidateSPN(%q) to fail", bad)
+		}
+	}
+}
+
+func TestTicketMetadataAssessStrengthAndSSPI(t *testing.T) {
+	t.Parallel()
+
+	modern := kerberos.TicketMetadata{
+		TicketEncryption: kerberos.EnctypeMetadata{
+			ID:             kerberos.MetadataField[int32]{Value: 18, Available: true},
+			NominalKeyBits: kerberos.MetadataField[int]{Value: 256, Available: true},
+		},
+		SessionKey: kerberos.EnctypeMetadata{
+			ID:             kerberos.MetadataField[int32]{Value: 17, Available: true},
+			NominalKeyBits: kerberos.MetadataField[int]{Value: 128, Available: true},
+		},
+	}
+	assessed := modern.AssessStrength()
+	if assessed.TicketBits != 256 || assessed.SessionKeyBits != 128 || assessed.OverallBits != 128 {
+		t.Fatalf("AssessStrength = %+v", assessed)
+	}
+	if modern.HasSSPIContext() {
+		t.Fatal("expected HasSSPIContext() = false for non-SSPI metadata")
+	}
+	sspiMeta := kerberos.TicketMetadata{
+		TicketEncryption: kerberos.EnctypeMetadata{
+			ID: kerberos.MetadataField[int32]{Reason: kerberos.MetadataOSUnavailable},
+		},
+	}
+	if !sspiMeta.HasSSPIContext() {
+		t.Fatal("expected HasSSPIContext() = true for OS-unavailable ticket metadata")
+	}
+}
