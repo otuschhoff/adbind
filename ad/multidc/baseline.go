@@ -40,22 +40,10 @@ func ReadDesiredStateBaseline(
 	group Identity,
 	opts DesiredStateBaselineOptions,
 ) (DesiredStateBaseline, error) {
-	domainBase, err := adldap.ParseDN(opts.DomainBaseDN)
+	domainBase, groupBase, groupFilter, err := parseDesiredStateBaselineConfig(group, opts)
 	if err != nil {
-		return DesiredStateBaseline{}, fmt.Errorf("parse domain base DN: %w", directory.ErrMalformed)
+		return DesiredStateBaseline{}, err
 	}
-	groupBase := domainBase
-	if opts.GroupBaseDN != "" {
-		groupBase, err = adldap.ParseDN(opts.GroupBaseDN)
-		if err != nil {
-			return DesiredStateBaseline{}, fmt.Errorf("parse group base DN: %w", directory.ErrMalformed)
-		}
-	}
-	parsedGUID, err := secdesc.ParseGUID(group.GUID)
-	if err != nil || parsedGUID == (secdesc.GUID{}) {
-		return DesiredStateBaseline{}, fmt.Errorf("invalid group GUID: %w", directory.ErrMalformed)
-	}
-	groupFilter := "(&(objectClass=group)" + directory.FilterObjectGUID(parsedGUID) + ")"
 	readLinks := func(expectedUSN string) ([]string, string, error) {
 		return ReadVersionedMembersWithOptions(ctx, q, group.DN, opts.MaxLinks, expectedUSN, VersionedMemberOptions{
 			Filter: groupFilter,
@@ -78,25 +66,9 @@ func ReadDesiredStateBaseline(
 	if err != nil {
 		return DesiredStateBaseline{}, err
 	}
-	baseline := DesiredStateBaseline{
-		Group: group,
-		Users: []Identity{},
-	}
-	seen := map[string]bool{group.GUID: true}
-	for _, link := range links {
-		id, managed, classifyErr := classifyBaselineLink(ctx, q, domainBase, opts.LocalSID, link)
-		if classifyErr != nil {
-			return DesiredStateBaseline{}, classifyErr
-		}
-		if seen[id.GUID] {
-			return DesiredStateBaseline{}, fmt.Errorf("duplicate member GUID in baseline: %w", directory.ErrMalformed)
-		}
-		seen[id.GUID] = true
-		if managed {
-			baseline.Users = append(baseline.Users, id)
-		} else {
-			baseline.OtherCount++
-		}
+	baseline, err := classifyDesiredStateLinks(ctx, q, domainBase, opts.LocalSID, group, links)
+	if err != nil {
+		return DesiredStateBaseline{}, err
 	}
 	// A target rename can change a returned link DN without editing the group.
 	// Require both the link values and the group's USN to agree after lookup.
@@ -110,6 +82,59 @@ func ReadDesiredStateBaseline(
 	slices.SortFunc(baseline.Users, func(a, b Identity) int {
 		return strings.Compare(a.GUID, b.GUID)
 	})
+	return baseline, nil
+}
+
+func parseDesiredStateBaselineConfig(
+	group Identity,
+	opts DesiredStateBaselineOptions,
+) (*adldap.DN, *adldap.DN, string, error) {
+	domainBase, err := adldap.ParseDN(opts.DomainBaseDN)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("parse domain base DN: %w", directory.ErrMalformed)
+	}
+	groupBase := domainBase
+	if opts.GroupBaseDN != "" {
+		groupBase, err = adldap.ParseDN(opts.GroupBaseDN)
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("parse group base DN: %w", directory.ErrMalformed)
+		}
+	}
+	parsedGUID, err := secdesc.ParseGUID(group.GUID)
+	if err != nil || parsedGUID == (secdesc.GUID{}) {
+		return nil, nil, "", fmt.Errorf("invalid group GUID: %w", directory.ErrMalformed)
+	}
+	return domainBase, groupBase, "(&(objectClass=group)" + directory.FilterObjectGUID(parsedGUID) + ")", nil
+}
+
+func classifyDesiredStateLinks(
+	ctx context.Context,
+	q directory.Querier,
+	domainBase *adldap.DN,
+	localSID string,
+	group Identity,
+	links []string,
+) (DesiredStateBaseline, error) {
+	baseline := DesiredStateBaseline{
+		Group: group,
+		Users: []Identity{},
+	}
+	seen := map[string]bool{group.GUID: true}
+	for _, link := range links {
+		id, managed, classifyErr := classifyBaselineLink(ctx, q, domainBase, localSID, link)
+		if classifyErr != nil {
+			return DesiredStateBaseline{}, classifyErr
+		}
+		if seen[id.GUID] {
+			return DesiredStateBaseline{}, fmt.Errorf("duplicate member GUID in baseline: %w", directory.ErrMalformed)
+		}
+		seen[id.GUID] = true
+		if managed {
+			baseline.Users = append(baseline.Users, id)
+		} else {
+			baseline.OtherCount++
+		}
+	}
 	return baseline, nil
 }
 
@@ -148,7 +173,7 @@ func classifyBaselineLink(
 		},
 	})
 	if err != nil {
-		return Identity{}, false, err
+		return Identity{}, false, fmt.Errorf("query baseline member link %q: %w", link, err)
 	}
 	if len(rows) == 1 && adldap.EqualDN(rows[0].DN, dn.String()) {
 		if id, managed, known := ClassifyDesiredStateLink(&rows[0], domainBase, localSID); known {
@@ -163,7 +188,7 @@ func classifyBaselineLink(
 // managed=true, known=true), a preserved non-user object (computer, contact,
 // FSP, etc., managed=false, known=true), or an unrecognized/malformed object
 // (known=false).
-func ClassifyDesiredStateLink(entry *adldap.Entry, domainBase *adldap.DN, localSID string) (id Identity, managed, known bool) {
+func ClassifyDesiredStateLink(entry *adldap.Entry, domainBase *adldap.DN, localSID string) (Identity, bool, bool) {
 	if entry == nil {
 		return Identity{}, false, false
 	}
@@ -181,7 +206,7 @@ func ClassifyDesiredStateLink(entry *adldap.Entry, domainBase *adldap.DN, localS
 	}
 	accountType := string(typeRaw)
 	_, local := directory.ParseSameDomainIdentity(entry, domainBase, localSID)
-	id = Identity{
+	id := Identity{
 		GUID:    guid.String(),
 		DN:      entry.DN,
 		Account: entry.Text(schema.AttrSAMAccountName),

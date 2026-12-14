@@ -30,8 +30,9 @@ func CompareReplicaSets[T any](
 	key func(T) string,
 	equal func(T, T) bool,
 	maxDiffs int,
-) (diffs []ReplicaDiff, truncated bool) {
-	diffs = existing
+) ([]ReplicaDiff, bool) {
+	diffs := existing
+	truncated := false
 	appendDiff := func(k, change string) {
 		if maxDiffs > 0 && len(diffs) >= maxDiffs {
 			truncated = true

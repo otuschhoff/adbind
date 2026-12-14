@@ -32,10 +32,10 @@ func (f *fakePinClient) Close(context.Context) error {
 	return nil
 }
 
-func testPinProvenance(host string, connID adclient.ConnectionID) adclient.EndpointProvenance {
+func testPinProvenance(connID adclient.ConnectionID) adclient.EndpointProvenance {
 	return adclient.EndpointProvenance{
 		Source:       adclient.EndpointExplicit,
-		Endpoint:     adclient.Endpoint{Hostname: host, Port: 389},
+		Endpoint:     adclient.Endpoint{Hostname: "dc1.example.test", Port: 389},
 		ConnectionID: connID,
 	}
 }
@@ -60,14 +60,14 @@ func TestControllerPinProvenanceAndUnreachable(t *testing.T) {
 
 	t.Run("connection change mid-session fails with ErrPinProvenance", func(t *testing.T) {
 		t.Parallel()
-		calls := 0
+		var calls adclient.ConnectionID
 		pin := adclient.NewControllerPin(&fakePinClient{
 			query: func(_ context.Context, _ adclient.SearchRequest, opts adclient.SearchOptions) ([]adclient.Entry, adclient.EndpointProvenance, error) {
 				calls++
 				if !opts.SingleNamingContext {
 					t.Error("expected SingleNamingContext=true for non-empty BaseDN")
 				}
-				return []adclient.Entry{{DN: "DC=example,DC=test"}}, testPinProvenance(host, adclient.ConnectionID(calls)), nil
+				return []adclient.Entry{{DN: "DC=example,DC=test"}}, testPinProvenance(calls), nil
 			},
 		}, addr)
 		if _, err := pin.Query(t.Context(), adldap.SearchRequest{BaseDN: "DC=example,DC=test", Filter: "(objectClass=*)"}); err != nil {
@@ -86,10 +86,10 @@ func TestControllerPinProvenanceAndUnreachable(t *testing.T) {
 		var mutateConn adclient.ConnectionID = 1
 		pin := adclient.NewControllerPin(&fakePinClient{
 			query: func(context.Context, adclient.SearchRequest, adclient.SearchOptions) ([]adclient.Entry, adclient.EndpointProvenance, error) {
-				return []adclient.Entry{{DN: "DC=example,DC=test"}}, testPinProvenance(host, 1), nil
+				return []adclient.Entry{{DN: "DC=example,DC=test"}}, testPinProvenance(1), nil
 			},
 			mutate: func(context.Context, adclient.MutationRequest) (adclient.MutationResult, adclient.EndpointProvenance, error) {
-				return adclient.MutationResult{Outcome: adclient.MutationApplied}, testPinProvenance(host, mutateConn), nil
+				return adclient.MutationResult{Outcome: adclient.MutationApplied}, testPinProvenance(mutateConn), nil
 			},
 		}, addr)
 		if _, err := pin.Query(t.Context(), adldap.SearchRequest{BaseDN: "DC=example,DC=test", Filter: "(objectClass=*)"}); err != nil {
@@ -125,7 +125,7 @@ func TestControllerPinVerifyController(t *testing.T) {
 		}
 		return adclient.NewControllerPin(&fakePinClient{
 			query: func(_ context.Context, req adclient.SearchRequest, _ adclient.SearchOptions) ([]adclient.Entry, adclient.EndpointProvenance, error) {
-				prov := testPinProvenance(host, 7)
+				prov := testPinProvenance(7)
 				switch {
 				case req.BaseDN == "":
 					return []adclient.Entry{{Attributes: []adldap.Attribute{

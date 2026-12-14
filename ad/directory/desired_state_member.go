@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -101,7 +102,7 @@ func ResolveTypedSelector(
 		Attributes:   []string{schema.AttrObjectGUID, schema.AttrSAMAccountName},
 	})
 	if err != nil {
-		return DirectGroupRef{}, err
+		return DirectGroupRef{}, fmt.Errorf("query typed object selector: %w", err)
 	}
 	if len(rows) == 0 {
 		return DirectGroupRef{}, ErrNotFound
@@ -226,8 +227,9 @@ func resolveDesiredGroupSelectors(
 	return groups, nil
 }
 
-func diffDirectGroupRefs(desired, current []DirectGroupRef) (actions []MemberDesiredStateAction, adds, removes int) {
-	actions = []MemberDesiredStateAction{}
+func diffDirectGroupRefs(desired, current []DirectGroupRef) ([]MemberDesiredStateAction, int, int) {
+	actions := []MemberDesiredStateAction{}
+	var adds, removes int
 	for len(desired) != 0 || len(current) != 0 {
 		switch {
 		case len(current) == 0 || (len(desired) != 0 && desired[0].GUID < current[0].GUID):

@@ -200,6 +200,8 @@ func ReadRangedBytesQuery(
 // entry (optionally injecting fallbackGUID when entry omits objectGUID),
 // validates each value as a non-empty unique LDAP DN, and returns them sorted
 // in canonical form.
+//
+//nolint:revive // DNs is the plural of DN (Distinguished Name), not DNS.
 func ReadRangedDNsQuery(
 	ctx context.Context,
 	q Querier,

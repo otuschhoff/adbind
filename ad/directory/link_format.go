@@ -9,6 +9,8 @@ import (
 
 // CollectSameDomainLinkDNs filters rawDNs to unique canonical DNs that belong
 // to the same Active Directory domain as domainDN.
+//
+//nolint:revive // DNs is the plural of DN (Distinguished Name), not DNS.
 func CollectSameDomainLinkDNs(domainDN *adldap.DN, rawDNs []string) []string {
 	if domainDN == nil || len(rawDNs) == 0 {
 		return nil
