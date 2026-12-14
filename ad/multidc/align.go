@@ -177,7 +177,10 @@ func readVersionedMemberPage(
 		Filter:       filter,
 		Attributes:   attrs,
 	})
-	if err != nil || len(rows) != 1 {
+	if err != nil {
+		return nil, "", err
+	}
+	if len(rows) != 1 {
 		return nil, "", directory.ErrMalformed
 	}
 	if verifyRow != nil {
