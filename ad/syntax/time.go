@@ -253,7 +253,7 @@ func ParseADDuration(raw string) (time.Duration, bool, error) {
 // accountExpires or lockoutTime) as "never" or "YYYY-MM-DD (<age>)" relative
 // to now. Malformed or out-of-range (outside years 0001..9999) inputs are
 // returned verbatim with expired=false, never=false.
-func FormatExpiryDate(raw string, now time.Time) (label string, expired, never bool) {
+func FormatExpiryDate(raw string, now time.Time) (string, bool, bool) {
 	t, isNever, err := ParseFileTime(strings.TrimSpace(raw))
 	if err != nil {
 		return raw, false, false
