@@ -28,8 +28,8 @@ const (
 	nanosPerTick              int64 = 100
 	maxFileTimeSec            int64 = math.MaxInt64 / ticksPerSecond
 	maxFileTimeRemTicks       int64 = math.MaxInt64 % ticksPerSecond
-	minDisplayUnixSec         int64 = -62135596800  // 0001-01-01T00:00:00Z
-	maxDisplayUnixSec         int64 = 253402300799  // 9999-12-31T23:59:59Z
+	minDisplayUnixSec         int64 = -62135596800 // 0001-01-01T00:00:00Z
+	maxDisplayUnixSec         int64 = 253402300799 // 9999-12-31T23:59:59Z
 	maxFileTimeString               = "9223372036854775807"
 	decimalBase                     = 10
 	int64BitSize                    = 64
