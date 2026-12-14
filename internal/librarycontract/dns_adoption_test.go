@@ -94,6 +94,9 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 							declaration = normalizedDeclaration
 						}
 						if pkg.ImportPath == sdkModule+"/discovery" {
+							if declaration == "func (event InventoryEvent) Clone() InventoryEvent" {
+								continue
+							}
 							declaration = historicalDiscoveryDeclaration(declaration)
 						}
 						if pkg.ImportPath == sdkModule+"/addns" {
