@@ -137,6 +137,46 @@ type TicketMetadata struct {
 	Context          ContextMetadata
 }
 
+// TicketStrengthAssessment summarizes the classical key strength of a Kerberos
+// service ticket's ticket-encryption and session-key enctypes.
+type TicketStrengthAssessment struct {
+	TicketBits     int
+	SessionKeyBits int
+	OverallBits    int
+}
+
+// HasSSPIContext reports whether metadata carries Windows SSPI context
+// attributes or indicates OS-managed ticket metadata unavailability.
+func (m TicketMetadata) HasSSPIContext() bool {
+	return m.TicketEncryption.ID.Reason == MetadataOSUnavailable ||
+		m.Context.ValidFrom.Available || m.Context.Expires.Available ||
+		m.Context.Name.Available || m.Context.AlgorithmID.Available
+}
+
+// AssessStrength computes the classical key strength in bits for modern
+// (AES/Camellia) ticket and session-key enctypes. Legacy or unavailable
+// enctypes receive 0 bits.
+func (m TicketMetadata) AssessStrength() TicketStrengthAssessment {
+	ticketBits := modernEnctypeBits(m.TicketEncryption)
+	sessionBits := modernEnctypeBits(m.SessionKey)
+	overall := 0
+	if ticketBits > 0 && sessionBits > 0 {
+		overall = min(ticketBits, sessionBits)
+	}
+	return TicketStrengthAssessment{
+		TicketBits:     ticketBits,
+		SessionKeyBits: sessionBits,
+		OverallBits:    overall,
+	}
+}
+
+func modernEnctypeBits(e EnctypeMetadata) int {
+	if e.Strength() != EnctypeStrengthModern || !e.NominalKeyBits.Available || e.NominalKeyBits.Value <= 0 {
+		return 0
+	}
+	return e.NominalKeyBits.Value
+}
+
 // TicketMetadataProvider is optional. SecurityContext's mandatory method set is
 // unchanged, so application-owned implementations need not provide diagnostics.
 // Implementations must return concurrent-safe snapshots without I/O or changing

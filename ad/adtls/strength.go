@@ -42,7 +42,11 @@ type TLSStrengthAssessment struct {
 	KeyExchangeBits    int
 	CertificateKeyBits int
 	CertificateSigBits int
-	UnavailableReason  string
+	// VerifiedChainBits is the minimum of CertificateKeyBits and
+	// CertificateSigBits (when present) when state carries verified chains,
+	// or 0 otherwise.
+	VerifiedChainBits int
+	UnavailableReason string
 }
 
 // PublicKeyStrength returns a human-readable key description and its NIST
@@ -262,6 +266,12 @@ func AssessTLSStrength(state tls.ConnectionState) TLSStrengthAssessment {
 	keyBits, sigBits, hasSig, chainReason := assessChainStrength(state)
 	res.CertificateKeyBits = keyBits
 	res.CertificateSigBits = sigBits
+	if len(state.PeerCertificates) > 0 && len(state.VerifiedChains) > 0 && keyBits > 0 {
+		res.VerifiedChainBits = keyBits
+		if sigBits > 0 {
+			res.VerifiedChainBits = min(res.VerifiedChainBits, sigBits)
+		}
+	}
 
 	var reasons []string
 	if res.CipherBits == 0 {

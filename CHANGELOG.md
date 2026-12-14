@@ -6,6 +6,37 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.20.4 / SDK 0.30.4 - 2026-12-14
+
+Tags: `v0.20.4` (application) and `ad/v0.30.4` (SDK).
+
+CLI development defaults advance to `v0.20.4+dev`; release builds inject `v0.20.4`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.30.4`.
+
+- Server-side mTLS/GSSAPI authentication and reusable CLI/telemetry helpers
+  across `ad/adtls`, `ad/kerberos`, `ad/kerberos/gssapi`, `ad/discovery`, and
+  `ad/adcli`:
+  - `ad/adtls`:
+    - Add `(*PreparedTrust).VerifyClient(peerCerts, now, opts)` enforcing leaf
+      non-CA/KeyUsage/ClientAuth EKU and CA Allow/Deny SHA-256 selectors.
+    - Add `ServerTLSConfig(serverCert, clientTrust, opts)` with TLS 1.2+ floor
+      and `RequireClientCert` / `VerifyClientCertIfGiven` wiring.
+    - Add `ExtractClientPrincipal(cert)` (AD UPN/PKINIT SAN -> Email SAN -> DNS
+      SAN -> CN), `ChainCertificates(state)` for deduplicated chain inspection,
+      and `TLSStrengthAssessment.VerifiedChainBits`.
+  - `ad/kerberos` & `ad/kerberos/gssapi`:
+    - Add server-side Kerberos GSSAPI acceptor (`kerberos.NewAcceptor`,
+      `Acceptor`, `AcceptorOptions`, `AcceptorSession`, `gssapi.NewAcceptor`)
+      verifying `AP-REQ` tokens against a private service keytab, issuing
+      mutual-auth `AP-REP`, and completing RFC 4752 SASL negotiation.
+    - Add `ValidateRealm(raw)`, `ValidateSPN(raw)`,
+      `(TicketMetadata).HasSSPIContext()`, and
+      `(TicketMetadata).AssessStrength()` (`TicketStrengthAssessment`).
+  - `ad/discovery`:
+    - Add `(InventoryEvent).Clone()` for safe callback slice retention.
+  - `ad/adcli`:
+    - Add `NewLogger(level, format, output)` for standardized CLI `slog` setup.
+
 ## 0.20.3 / SDK 0.30.3 - 2026-12-11
 
 Tags: `v0.20.3` (application) and `ad/v0.30.3` (SDK).

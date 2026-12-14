@@ -333,3 +333,25 @@ func TestIsFatalFallbackError(t *testing.T) {
 		t.Fatal("expected nil context with generic error not to stop fallback")
 	}
 }
+
+func TestNewLogger(t *testing.T) {
+	t.Parallel()
+
+	if logger, err := NewLogger("off", "text", nil); err != nil || logger != nil {
+		t.Fatalf("NewLogger(off) = (%v, %v), want (nil, nil)", logger, err)
+	}
+	for _, level := range []string{"debug", "info", "warn", "error"} {
+		for _, format := range []string{"text", "json"} {
+			logger, err := NewLogger(level, format, nil)
+			if err != nil || logger == nil {
+				t.Fatalf("NewLogger(%q, %q) = (%v, %v)", level, format, logger, err)
+			}
+		}
+	}
+	if _, err := NewLogger("trace", "text", nil); err == nil {
+		t.Fatal("expected invalid log level to fail")
+	}
+	if _, err := NewLogger("info", "yaml", nil); err == nil {
+		t.Fatal("expected invalid log format to fail")
+	}
+}
