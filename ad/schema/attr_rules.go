@@ -1,8 +1,16 @@
 package schema
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
-const maxLDAPAttrNameLen = 128
+const (
+	maxLDAPAttrNameLen   = 128
+	maxSAMAccountNameLen = 256
+	maxGroupNameRunes    = 64
+)
 
 // ValidAttributeName reports whether name is a syntactically valid RFC 4512
 // LDAP attribute description short name (starts with ASCII letter, followed by
@@ -52,4 +60,28 @@ func IsProtectedAttribute(name string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// ValidSAMAccountName reports whether name is a safe, unqualified Active
+// Directory sAMAccountName (1..256 bytes, valid UTF-8, no surrounding
+// whitespace, no \, /, @, control, or Unicode format characters).
+func ValidSAMAccountName(name string) bool {
+	return name != "" && len(name) <= maxSAMAccountNameLen && utf8.ValidString(name) &&
+		strings.TrimSpace(name) == name && !strings.ContainsAny(name, `\/@`) &&
+		strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
+}
+
+// ValidGroupName reports whether name is a valid Active Directory group
+// cn/sAMAccountName (1..64 runes, valid UTF-8, no surrounding whitespace, and
+// free of control runes or AD-disallowed characters /\[]":;|=+*?<>).
+func ValidGroupName(name string) bool {
+	if name == "" || !utf8.ValidString(name) || strings.TrimSpace(name) != name || utf8.RuneCountInString(name) > maxGroupNameRunes {
+		return false
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || strings.ContainsRune(`/\[]":;|=+*?<>`, r) {
+			return false
+		}
+	}
+	return true
 }
