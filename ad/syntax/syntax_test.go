@@ -242,3 +242,31 @@ func TestGeneratePassword(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUserAccountControl(t *testing.T) {
+	t.Parallel()
+
+	uac, err := syntax.ParseUserAccountControl("66050") // NORMAL_ACCOUNT | DONT_EXPIRE_PASSWORD | ACCOUNTDISABLE
+	if err != nil {
+		t.Fatalf("ParseUserAccountControl(66050): %v", err)
+	}
+	if !uac.Disabled() || uac.Enabled() || !uac.Has(syntax.UACNormalAccount) || !uac.Has(syntax.UACDontExpirePasswd) {
+		t.Fatalf("unexpected uac state: %d", uac)
+	}
+	enabled := uac.WithEnabled(true)
+	if !enabled.Enabled() || enabled.Disabled() || uint32(enabled) != 66048 {
+		t.Fatalf("WithEnabled(true) = %d, want 66048", enabled)
+	}
+	if disabled := enabled.WithEnabled(false); uint32(disabled) != 66050 {
+		t.Fatalf("WithEnabled(false) = %d, want 66050", disabled)
+	}
+	wantFlags := []string{"ACCOUNTDISABLE", "NORMAL_ACCOUNT", "DONT_EXPIRE_PASSWORD"}
+	if !reflect.DeepEqual(uac.Flags(), wantFlags) {
+		t.Fatalf("Flags() = %v, want %v", uac.Flags(), wantFlags)
+	}
+	for _, bad := range []string{"", "-1", "abc", "4294967296"} {
+		if _, err := syntax.ParseUserAccountControl(bad); !errors.Is(err, syntax.ErrMalformed) {
+			t.Fatalf("ParseUserAccountControl(%q) err = %v, want ErrMalformed", bad, err)
+		}
+	}
+}
