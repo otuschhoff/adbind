@@ -3,6 +3,7 @@ package directory
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -98,8 +99,8 @@ func ListEffectiveGroupMemberMatrix(
 
 	users := map[string]*matrixUserAccum{}
 	for i := range matched {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return result, fmt.Errorf("list effective group member matrix: %w", ctxErr)
 		}
 		total, gErr := collectMatrixGroupUsers(ctx, q, domainDN, matched[i], opts, users)
 		matched[i].info.TotalUsers = total
@@ -151,8 +152,8 @@ func ListEffectiveUserGroupMatrix(
 	}
 	groups := make(map[string]*matrixGroupAccum, hint)
 	for i := range matched {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return result, fmt.Errorf("list effective user group matrix: %w", ctxErr)
 		}
 		total, uErr := collectMatrixUserGroups(ctx, q, domainDN, matched[i], opts, groups)
 		matched[i].info.TotalGroups = total
@@ -202,7 +203,7 @@ func findMatrixGroups(
 		Attributes:   []string{schema.AttrObjectGUID, schema.AttrObjectSID, attrCN, schema.AttrSAMAccountName},
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("query matrix groups: %w", err)
 	}
 	seen := make(map[string]bool, len(rows))
 	groups := make([]matrixGroupMatch, 0, len(rows))
@@ -243,20 +244,12 @@ func collectMatrixGroupUsers(
 	opts MatrixOptions,
 	users map[string]*matrixUserAccum,
 ) (int, error) {
-	extraFilter := opts.ExtraFilter
-	if extraFilter == "" && opts.MemberFilter != "" {
-		extraFilter = FilterOr(
-			FilterSubstring(schema.AttrSAMAccountName, opts.MemberFilter),
-			FilterSubstring(attrDisplayName, opts.MemberFilter),
-			FilterSubstring(attrCN, opts.MemberFilter),
-		)
-	}
 	rows, complete, err := EffectiveGroupUsersQuery(
 		ctx, q, domainDN.String(), group.info.DN, group.sid,
 		MembershipOptions{
 			MaxEntries:  opts.MaxLinks,
 			Attributes:  []string{schema.AttrObjectGUID, schema.AttrSAMAccountName, attrDisplayName, attrCN, schema.AttrUserAccountControl},
-			ExtraFilter: extraFilter,
+			ExtraFilter: matrixGroupUserExtraFilter(opts),
 		},
 	)
 	if err != nil {
@@ -265,44 +258,69 @@ func collectMatrixGroupUsers(
 	groupSeen := make(map[string]bool, len(rows))
 	needle := strings.ToLower(opts.MemberFilter)
 	for _, row := range rows {
-		guid, guidOK := row.GUID()
-		dn, dnErr := adldap.ParseDN(row.DN)
-		if !guidOK || dnErr != nil || !dn.InSameDomain(domainDN) {
-			return len(groupSeen), ErrMalformed
+		if rowErr := recordMatrixGroupUserRow(row, domainDN, group.info.Account, needle, opts.MaxLinks, groupSeen, users); rowErr != nil {
+			return len(groupSeen), rowErr
 		}
-		account := row.Text(schema.AttrSAMAccountName)
-		display := row.Text(attrDisplayName)
-		cn := row.Text(attrCN)
-		if display == "" {
-			display = cn
-		}
-		if !matrixMatchesFilter(needle, account, display, cn) {
-			continue
-		}
-		guidStr := guid.String()
-		groupSeen[guidStr] = true
-		if opts.MaxLinks > 0 && len(groupSeen) > opts.MaxLinks {
-			return len(groupSeen), ErrMalformed
-		}
-		entry, exists := users[guidStr]
-		if !exists {
-			entry = &matrixUserAccum{
-				info: MatrixUser{
-					GUID:        guidStr,
-					Account:     account,
-					DisplayName: display,
-					Enabled:     matrixAccountEnabled(row),
-				},
-				groups: map[string]bool{},
-			}
-			users[guidStr] = entry
-		}
-		entry.groups[group.info.Account] = true
 	}
 	if !complete {
 		return len(groupSeen), ErrMalformed
 	}
 	return len(groupSeen), nil
+}
+
+func matrixGroupUserExtraFilter(opts MatrixOptions) string {
+	if opts.ExtraFilter != "" || opts.MemberFilter == "" {
+		return opts.ExtraFilter
+	}
+	return FilterOr(
+		FilterSubstring(schema.AttrSAMAccountName, opts.MemberFilter),
+		FilterSubstring(attrDisplayName, opts.MemberFilter),
+		FilterSubstring(attrCN, opts.MemberFilter),
+	)
+}
+
+func recordMatrixGroupUserRow(
+	row *adldap.Entry,
+	domainDN *adldap.DN,
+	groupAccount, needle string,
+	maxLinks int,
+	groupSeen map[string]bool,
+	users map[string]*matrixUserAccum,
+) error {
+	guid, guidOK := row.GUID()
+	dn, dnErr := adldap.ParseDN(row.DN)
+	if !guidOK || dnErr != nil || !dn.InSameDomain(domainDN) {
+		return ErrMalformed
+	}
+	account := row.Text(schema.AttrSAMAccountName)
+	display := row.Text(attrDisplayName)
+	cn := row.Text(attrCN)
+	if display == "" {
+		display = cn
+	}
+	if !matrixMatchesFilter(needle, account, display, cn) {
+		return nil
+	}
+	guidStr := guid.String()
+	groupSeen[guidStr] = true
+	if maxLinks > 0 && len(groupSeen) > maxLinks {
+		return ErrMalformed
+	}
+	entry, exists := users[guidStr]
+	if !exists {
+		entry = &matrixUserAccum{
+			info: MatrixUser{
+				GUID:        guidStr,
+				Account:     account,
+				DisplayName: display,
+				Enabled:     matrixAccountEnabled(row),
+			},
+			groups: map[string]bool{},
+		}
+		users[guidStr] = entry
+	}
+	entry.groups[groupAccount] = true
+	return nil
 }
 
 func findMatrixUsers(
@@ -323,44 +341,20 @@ func findMatrixUsers(
 		},
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("query matrix users: %w", err)
 	}
 	seen := make(map[string]bool, len(rows))
 	users := make([]matrixUserMatch, 0, len(rows))
 	for i := range rows {
-		dn, dnErr := adldap.ParseDN(rows[i].DN)
-		guid, guidOK := rows[i].GUID()
-		sid, sidOK := rows[i].SID()
-		account := rows[i].Text(schema.AttrSAMAccountName)
-		if dnErr != nil || !baseDN.EqualOrAncestorOf(dn) || !guidOK || !sidOK || account == "" {
-			return nil, false, ErrMalformed
+		match, parseErr := parseMatrixUserRow(&rows[i], baseDN)
+		if parseErr != nil {
+			return nil, false, parseErr
 		}
-		guidStr := guid.String()
-		if seen[guidStr] {
+		if seen[match.info.GUID] {
 			continue
 		}
-		seen[guidStr] = true
-		display := rows[i].Text(attrDisplayName)
-		if display == "" {
-			display = rows[i].Text(attrCN)
-		}
-		var primaryRID uint32
-		if rawRID := rows[i].Text(attrPrimaryGroupID); rawRID != "" {
-			if rid, parseErr := strconv.ParseUint(rawRID, decimalBase, uint32BitSize); parseErr == nil {
-				primaryRID = uint32(rid)
-			}
-		}
-		users = append(users, matrixUserMatch{
-			info: MatrixUser{
-				GUID:        guidStr,
-				DN:          dn.String(),
-				Account:     account,
-				DisplayName: display,
-				Enabled:     matrixAccountEnabled(&rows[i]),
-			},
-			sid:          sid,
-			primaryGroup: primaryRID,
-		})
+		seen[match.info.GUID] = true
+		users = append(users, match)
 	}
 	slices.SortFunc(users, func(a, b matrixUserMatch) int {
 		return cmp.Or(compareFold(a.info.Account, b.info.Account), cmp.Compare(a.info.GUID, b.info.GUID))
@@ -371,6 +365,37 @@ func findMatrixUsers(
 		capped = true
 	}
 	return users, capped, nil
+}
+
+func parseMatrixUserRow(row *adldap.Entry, baseDN *adldap.DN) (matrixUserMatch, error) {
+	dn, dnErr := adldap.ParseDN(row.DN)
+	guid, guidOK := row.GUID()
+	sid, sidOK := row.SID()
+	account := row.Text(schema.AttrSAMAccountName)
+	if dnErr != nil || !baseDN.EqualOrAncestorOf(dn) || !guidOK || !sidOK || account == "" {
+		return matrixUserMatch{}, ErrMalformed
+	}
+	display := row.Text(attrDisplayName)
+	if display == "" {
+		display = row.Text(attrCN)
+	}
+	var primaryRID uint32
+	if rawRID := row.Text(attrPrimaryGroupID); rawRID != "" {
+		if rid, parseErr := strconv.ParseUint(rawRID, decimalBase, uint32BitSize); parseErr == nil {
+			primaryRID = uint32(rid)
+		}
+	}
+	return matrixUserMatch{
+		info: MatrixUser{
+			GUID:        guid.String(),
+			DN:          dn.String(),
+			Account:     account,
+			DisplayName: display,
+			Enabled:     matrixAccountEnabled(row),
+		},
+		sid:          sid,
+		primaryGroup: primaryRID,
+	}, nil
 }
 
 func collectMatrixUserGroups(
@@ -395,49 +420,63 @@ func collectMatrixUserGroups(
 	userSeen := make(map[string]bool, len(rows))
 	needle := strings.ToLower(opts.MemberFilter)
 	for _, row := range rows {
-		guid, guidOK := row.GUID()
-		dn, dnErr := adldap.ParseDN(row.DN)
-		account := row.Text(schema.AttrSAMAccountName)
-		if !guidOK || dnErr != nil || !dn.InSameDomain(domainDN) || account == "" {
-			return len(userSeen), ErrMalformed
+		if rowErr := recordMatrixUserGroupRow(row, domainDN, user.info.Account, needle, opts, userSeen, groups); rowErr != nil {
+			return len(userSeen), rowErr
 		}
-		name := row.Text(attrCN)
-		desc := row.Text(attrDescription)
-		if opts.ExcludeGroup != nil && opts.ExcludeGroup(account) {
-			continue
-		}
-		if !matrixMatchesFilter(needle, account, name, desc) {
-			continue
-		}
-		guidStr := guid.String()
-		userSeen[guidStr] = true
-		if opts.MaxLinks > 0 && len(userSeen) > opts.MaxLinks {
-			return len(userSeen), ErrMalformed
-		}
-		entry, exists := groups[guidStr]
-		if !exists {
-			scopeStr := ""
-			if scope, _, ok := GroupKind(row); ok {
-				scopeStr = string(scope)
-			}
-			entry = &matrixGroupAccum{
-				info: MatrixGroup{
-					GUID:        guidStr,
-					Account:     account,
-					Name:        name,
-					Scope:       scopeStr,
-					Description: desc,
-				},
-				users: map[string]bool{},
-			}
-			groups[guidStr] = entry
-		}
-		entry.users[user.info.Account] = true
 	}
 	if !complete {
 		return len(userSeen), ErrMalformed
 	}
 	return len(userSeen), nil
+}
+
+func recordMatrixUserGroupRow(
+	row *adldap.Entry,
+	domainDN *adldap.DN,
+	userAccount, needle string,
+	opts MatrixOptions,
+	userSeen map[string]bool,
+	groups map[string]*matrixGroupAccum,
+) error {
+	guid, guidOK := row.GUID()
+	dn, dnErr := adldap.ParseDN(row.DN)
+	account := row.Text(schema.AttrSAMAccountName)
+	if !guidOK || dnErr != nil || !dn.InSameDomain(domainDN) || account == "" {
+		return ErrMalformed
+	}
+	name := row.Text(attrCN)
+	desc := row.Text(attrDescription)
+	if opts.ExcludeGroup != nil && opts.ExcludeGroup(account) {
+		return nil
+	}
+	if !matrixMatchesFilter(needle, account, name, desc) {
+		return nil
+	}
+	guidStr := guid.String()
+	userSeen[guidStr] = true
+	if opts.MaxLinks > 0 && len(userSeen) > opts.MaxLinks {
+		return ErrMalformed
+	}
+	entry, exists := groups[guidStr]
+	if !exists {
+		scopeStr := ""
+		if scope, _, ok := GroupKind(row); ok {
+			scopeStr = string(scope)
+		}
+		entry = &matrixGroupAccum{
+			info: MatrixGroup{
+				GUID:        guidStr,
+				Account:     account,
+				Name:        name,
+				Scope:       scopeStr,
+				Description: desc,
+			},
+			users: map[string]bool{},
+		}
+		groups[guidStr] = entry
+	}
+	entry.users[userAccount] = true
+	return nil
 }
 
 func matrixAccountEnabled(row *adldap.Entry) *bool {

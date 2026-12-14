@@ -178,7 +178,7 @@ func readVersionedMemberPage(
 		Attributes:   attrs,
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("query versioned member page %q: %w", groupDN, err)
 	}
 	if len(rows) != 1 {
 		return nil, "", directory.ErrMalformed

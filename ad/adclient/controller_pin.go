@@ -62,7 +62,12 @@ func OpenControllerPin(opts Options) (*ControllerPin, error) {
 }
 
 // Close closes the underlying client.
-func (p *ControllerPin) Close(ctx context.Context) error { return p.client.Close(ctx) }
+func (p *ControllerPin) Close(ctx context.Context) error {
+	if err := p.client.Close(ctx); err != nil {
+		return fmt.Errorf("close pinned controller %q: %w", p.endpoint, err)
+	}
+	return nil
+}
 
 // ReadProfile returns the underlying client's read profile.
 func (p *ControllerPin) ReadProfile() ReadProfile { return p.client.ReadProfile() }
@@ -97,7 +102,7 @@ func (p *ControllerPin) Query(ctx context.Context, req adldap.SearchRequest) ([]
 		if p.connectionID == 0 && provenance.ConnectionID == 0 {
 			return nil, fmt.Errorf("%w: %w", ErrPinUnreachable, err)
 		}
-		return nil, err
+		return nil, fmt.Errorf("query pinned controller %q: %w", p.endpoint, err)
 	}
 	if !p.SameEndpoint(provenance) || provenance.ConnectionID == 0 ||
 		(p.connectionID != 0 && !p.SameConnection(provenance)) {
@@ -115,7 +120,10 @@ func (p *ControllerPin) Mutate(ctx context.Context, req MutationRequest) (Mutati
 	if outcome.Outcome != MutationNotSent && !p.SameConnection(provenance) {
 		return MutationResult{Outcome: MutationUnknown}, ErrPinProvenance
 	}
-	return outcome, err
+	if err != nil {
+		return outcome, fmt.Errorf("mutate pinned controller %q: %w", p.endpoint, err)
+	}
+	return outcome, nil
 }
 
 // VerifyRole verifies on the locked connection that the controller's RootDSE
@@ -124,7 +132,7 @@ func (p *ControllerPin) VerifyRole(ctx context.Context, domainBase, expectedHost
 	info, err := directory.VerifyControllerRole(ctx, p, domainBase, expectedHost)
 	if err != nil {
 		if errors.Is(err, ErrPinUnreachable) || errors.Is(err, ErrPinProvenance) {
-			return err
+			return fmt.Errorf("verify pinned controller %q: %w", p.endpoint, err)
 		}
 		return fmt.Errorf("%w: %w", ErrPinRoleMismatch, err)
 	}
