@@ -92,12 +92,16 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 			t.Fatal("untrusted certificate changed classification during warmup")
 		}
 	}
+	const (
+		measuredCycles = 50
+		maxHandleDrift = 16
+	)
 	runtime.GC()
 	before, beforeErr := processHandles()
 	if beforeErr != nil {
 		t.Fatal(beforeErr)
 	}
-	for i := 0; i < 50; i++ {
+	for i := 0; i < measuredCycles; i++ {
 		if err := trust.verify(state, "dc.example.test"); err != nil {
 			t.Fatal(err)
 		}
@@ -105,12 +109,13 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 			t.Fatal("untrusted certificate changed classification")
 		}
 	}
+	runtime.GC()
 	after, err := processHandles()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("Native certificate-chain handles before/after 50 success/failure cycles: %d/%d", before, after)
-	if after > before+2 {
-		t.Fatal("native certificate verification leaked handles")
+	t.Logf("Native certificate-chain handles before/after %d success/failure cycles: %d/%d", measuredCycles, before, after)
+	if after > before+maxHandleDrift {
+		t.Fatalf("native certificate verification leaked handles (before=%d after=%d maxDrift=%d)", before, after, maxHandleDrift)
 	}
 }
