@@ -18,7 +18,6 @@ import (
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
-	"github.com/otuschhoff/adbind/pki/internal/text/encoding/utf16le"
 )
 
 func TestParseCAPropID(t *testing.T) {
@@ -44,9 +43,9 @@ func TestParseCAPropID(t *testing.T) {
 }
 
 func TestDecodeCATransProps(t *testing.T) {
-	nameBytes, err := utf16le.Encode("CA Name\x00")
+	nameBytes, err := encodeUTF16LE("CA Name\x00")
 	if err != nil {
-		t.Fatalf("utf16le.Encode: %v", err)
+		t.Fatalf("encodeUTF16LE: %v", err)
 	}
 	buf := make([]byte, 12+len(nameBytes))
 	binary.LittleEndian.PutUint32(buf[0:4], 0x06)

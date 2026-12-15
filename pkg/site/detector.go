@@ -1,6 +1,6 @@
-// Package sitedetect parses Active Directory site records and matches IPv4
-// addresses to sites using subnet mappings.
-package sitedetect
+// Package site provides Active Directory site queries, subnet parsing, and
+// IPv4-to-site detection.
+package site
 
 import (
 	"errors"
@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// SiteSubnet represents an AD site and its associated subnet.
-type SiteSubnet struct {
+// Subnet represents an AD site and its associated subnet.
+type Subnet struct {
 	Site   string
 	Subnet *net.IPNet
 }
@@ -21,21 +21,21 @@ type ListSitesQuery interface {
 	// QueryRootDSE returns root DSE with specified attributes
 	QueryRootDSE(attributes []string) (map[string][]string, error)
 	// SearchSites finds all sites in AD
-	SearchSites() ([]*SiteInfo, error)
+	SearchSites() ([]*Info, error)
 }
 
-// SiteInfo holds site information from AD.
-type SiteInfo struct {
+// Info holds site information from AD.
+type Info struct {
 	Name string
 }
 
 // SubnetDetector finds which AD site a client IP belongs to based on subnet mappings.
 type SubnetDetector struct {
-	subnets []SiteSubnet
+	subnets []Subnet
 }
 
 // NewSubnetDetector creates a subnet detector with given site subnet mappings.
-func NewSubnetDetector(subnets []SiteSubnet) *SubnetDetector {
+func NewSubnetDetector(subnets []Subnet) *SubnetDetector {
 	return &SubnetDetector{subnets: subnets}
 }
 
@@ -91,11 +91,11 @@ func ParseSiteNameFromDN(dn string) string {
 	return cn[3:]
 }
 
-// ParseSubnets converts LDAP subnet entries into SiteSubnet records.
+// ParseSubnets converts LDAP subnet entries into Subnet records.
 // Expects entries with "cn" (CIDR notation) and "siteObject" (DN of site) attributes.
 // Skips entries that fail CIDR parsing or site name extraction.
-func ParseSubnets(subnetEntries []map[string]string) []SiteSubnet {
-	results := make([]SiteSubnet, 0, len(subnetEntries))
+func ParseSubnets(subnetEntries []map[string]string) []Subnet {
+	results := make([]Subnet, 0, len(subnetEntries))
 	for _, entry := range subnetEntries {
 		cidr := entry["cn"]
 		if cidr == "" {
@@ -112,7 +112,7 @@ func ParseSubnets(subnetEntries []map[string]string) []SiteSubnet {
 			continue
 		}
 
-		results = append(results, SiteSubnet{Site: siteName, Subnet: ipnet})
+		results = append(results, Subnet{Site: siteName, Subnet: ipnet})
 	}
 	return results
 }
@@ -122,8 +122,8 @@ func SortSiteNames(sites []string) {
 	sort.Strings(sites)
 }
 
-// ExtractSiteNames converts SiteInfo records to sorted names.
-func ExtractSiteNames(sites []*SiteInfo) []string {
+// ExtractSiteNames converts Info records to sorted names.
+func ExtractSiteNames(sites []*Info) []string {
 	names := make([]string, 0, len(sites))
 	for _, site := range sites {
 		if site.Name != "" {

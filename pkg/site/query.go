@@ -1,5 +1,4 @@
-// Package sitequery provides Active Directory site detection and queries.
-package sitequery
+package site
 
 import (
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/ldap/v3"
 )
 
@@ -18,15 +16,15 @@ type Searcher interface {
 	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
 }
 
-// SiteQuery handles site detection and queries against Active Directory.
-type SiteQuery struct {
+// Query handles site detection and queries against Active Directory.
+type Query struct {
 	conn       Searcher
 	domainInfo *domaininfo.DomainInfo
 }
 
-// NewSiteQuery creates a new SiteQuery instance.
-func NewSiteQuery(conn Searcher, baseDN string) *SiteQuery {
-	return &SiteQuery{
+// NewQuery creates a new Query instance.
+func NewQuery(conn Searcher, baseDN string) *Query {
+	return &Query{
 		conn:       conn,
 		domainInfo: domaininfo.NewDomainInfo(conn, baseDN),
 	}
@@ -34,7 +32,7 @@ func NewSiteQuery(conn Searcher, baseDN string) *SiteQuery {
 
 // GetClientSiteName retrieves the client's site name via rootDSE query.
 // The msDS-SiteName attribute indicates the site associated with the LDAP connection endpoint.
-func (sq *SiteQuery) GetClientSiteName() (string, error) {
+func (sq *Query) GetClientSiteName() (string, error) {
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"msDS-SiteName"})
 	if err != nil {
 		return "", fmt.Errorf("read site name from rootDSE: %w", err)
@@ -49,7 +47,7 @@ func (sq *SiteQuery) GetClientSiteName() (string, error) {
 }
 
 // ListSites returns the Active Directory site names from the configuration partition.
-func (sq *SiteQuery) ListSites() ([]string, error) {
+func (sq *Query) ListSites() ([]string, error) {
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{schema.RootDSEConfigurationNamingContext})
 	if err != nil {
 		return nil, fmt.Errorf("read site configuration from rootDSE: %w", err)
@@ -86,12 +84,12 @@ func (sq *SiteQuery) ListSites() ([]string, error) {
 		}
 	}
 
-	sites := sitedetect.ExtractSiteNames(siteInfoFromLDAPEntries(result.Entries))
+	sites := ExtractSiteNames(siteInfoFromLDAPEntries(result.Entries))
 	return sites, nil
 }
 
 // ListSiteSubnets returns all AD site subnet mappings.
-func (sq *SiteQuery) ListSiteSubnets() ([]sitedetect.SiteSubnet, error) {
+func (sq *Query) ListSiteSubnets() ([]Subnet, error) {
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{schema.RootDSEConfigurationNamingContext})
 	if err != nil {
 		return nil, fmt.Errorf("read subnet configuration from rootDSE: %w", err)
@@ -128,17 +126,17 @@ func (sq *SiteQuery) ListSiteSubnets() ([]sitedetect.SiteSubnet, error) {
 		}
 	}
 
-	subnets := sitedetect.ParseSubnets(subnetEntriesFromLDAP(result.Entries))
+	subnets := ParseSubnets(subnetEntriesFromLDAP(result.Entries))
 	return subnets, nil
 }
 
 // DetectClientSiteBySubnet determines the client site by matching the IP to known subnets.
-func (sq *SiteQuery) DetectClientSiteBySubnet(ip net.IP) (string, error) {
+func (sq *Query) DetectClientSiteBySubnet(ip net.IP) (string, error) {
 	subnets, err := sq.ListSiteSubnets()
 	if err != nil {
 		return "", err
 	}
-	detector := sitedetect.NewSubnetDetector(subnets)
+	detector := NewSubnetDetector(subnets)
 	site, err := detector.DetectSite(ip)
 	if err != nil {
 		return site, fmt.Errorf("match client address to a site subnet: %w", err)
@@ -150,7 +148,7 @@ func (sq *SiteQuery) DetectClientSiteBySubnet(ip net.IP) (string, error) {
 // owns the preceding CLDAP attempt. The host/address arguments are retained
 // for source compatibility; this searcher only queries rootDSE msDS-SiteName,
 // which describes the connection endpoint, not necessarily the client's site.
-func (sq *SiteQuery) GetClientSiteWithFallback(_, _ string) (string, string, error) {
+func (sq *Query) GetClientSiteWithFallback(_, _ string) (string, string, error) {
 	detectedSite, err := sq.GetClientSiteName()
 	if err == nil && detectedSite != "" {
 		return "LDAP", detectedSite, nil
@@ -159,7 +157,7 @@ func (sq *SiteQuery) GetClientSiteWithFallback(_, _ string) (string, string, err
 	return "", "", fmt.Errorf("site detection failed: LDAP query returned: %w", err)
 }
 
-// subnetEntriesFromLDAP converts LDAP entries to map format for sitedetect.ParseSubnets.
+// subnetEntriesFromLDAP converts LDAP entries to map format for ParseSubnets.
 func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
 	results := make([]map[string]string, 0, len(entries))
 	for _, entry := range entries {
@@ -172,13 +170,13 @@ func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
 	return results
 }
 
-// siteInfoFromLDAPEntries converts LDAP site entries to sitedetect.SiteInfo.
-func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*sitedetect.SiteInfo {
-	results := make([]*sitedetect.SiteInfo, 0, len(entries))
+// siteInfoFromLDAPEntries converts LDAP site entries to Info.
+func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*Info {
+	results := make([]*Info, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.GetEqualFoldAttributeValue("cn")
 		if name != "" {
-			results = append(results, &sitedetect.SiteInfo{Name: name})
+			results = append(results, &Info{Name: name})
 		}
 	}
 	return results

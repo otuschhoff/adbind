@@ -14,7 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
-	"github.com/otuschhoff/adbind/pkg/sitequery"
+	"github.com/otuschhoff/adbind/pkg/site"
 )
 
 // A trustedDomainSession owns one protected connection for one metadata read.
@@ -29,7 +29,7 @@ func (s *trustedDomainSession) domainGUID() (string, error) {
 }
 
 func (s *trustedDomainSession) sites() ([]string, error) {
-	sites, err := sitequery.NewSiteQuery(s.searcher, s.baseDN).ListSites()
+	sites, err := site.NewQuery(s.searcher, s.baseDN).ListSites()
 	return sites, errors.Join(err, s.searcher.conn.Close())
 }
 
