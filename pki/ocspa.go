@@ -14,6 +14,12 @@ import (
 	"github.com/otuschhoff/adbind/pki/internal/msrpc/dtyp"
 )
 
+const (
+	// CLSID_OCSPAdminD (MS-OCSPA section 2.1).
+	clsidOCSPAdminD = "6d5ad135-1730-4f19-a4eb-3f78e7c976bb"
+	emptyValueLabel = "<empty>"
+)
+
 // OCSPASession is an active MS-OCSPA DCOM session (IOCSPAdminD).
 type OCSPASession struct {
 	act    *dcomActivation
@@ -22,8 +28,7 @@ type OCSPASession struct {
 
 // OpenOCSPA activates CLSID_OCSPAdminD and binds IOCSPAdminD.
 func OpenOCSPA(ctx context.Context, opts Options) (*OCSPASession, error) {
-	// CLSID_OCSPAdminD: {6d5ad135-1730-4f19-a4eb-3f78e7c976bb} (MS-OCSPA section 2.1).
-	clsid := dtyp.GUIDFromUUID(uuid.MustParse("6d5ad135-1730-4f19-a4eb-3f78e7c976bb"))
+	clsid := dtyp.GUIDFromUUID(uuid.MustParse(clsidOCSPAdminD))
 	act, err := openDCOM(ctx, opts, clsid, []*dcom.IID{iocspadmind.OCSPAdminDIID})
 	if err != nil {
 		return nil, err
@@ -45,12 +50,17 @@ func (s *OCSPASession) Close(ctx context.Context) {
 }
 
 // Host returns the target Online Responder hostname.
-func (s *OCSPASession) Host() string { return s.act.host }
+func (s *OCSPASession) Host() string {
+	if s == nil || s.act == nil {
+		return ""
+	}
+	return s.act.host
+}
 
 // Ping calls IOCSPAdminD::Ping.
 func (s *OCSPASession) Ping(ctx context.Context) error {
 	_, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).Ping(ctx, &iocspadmind.PingRequest{
-		This: s.act.orpcThis(),
+		This: &dcom.ORPCThis{Version: s.act.comVersion},
 	})
 	if err != nil {
 		return fmt.Errorf("IOCSPAdminD::Ping: %w", err)
@@ -61,7 +71,7 @@ func (s *OCSPASession) Ping(ctx context.Context) error {
 // GetMyRoles calls IOCSPAdminD::GetMyRoles.
 func (s *OCSPASession) GetMyRoles(ctx context.Context) (int32, error) {
 	resp, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).GetMyRoles(ctx, &iocspadmind.GetMyRolesRequest{
-		This: s.act.orpcThis(),
+		This: &dcom.ORPCThis{Version: s.act.comVersion},
 	})
 	if err != nil {
 		return 0, fmt.Errorf("IOCSPAdminD::GetMyRoles: %w", err)
@@ -76,8 +86,8 @@ func (s *OCSPASession) GetProperty(ctx context.Context, name string) (string, er
 		return "", errors.New("property name is required")
 	}
 	resp, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).GetOCSPProperty(ctx, &iocspadmind.GetOCSPPropertyRequest{
-		This:      s.act.orpcThis(),
-		EntryName: bstr(name),
+		This:      &dcom.ORPCThis{Version: s.act.comVersion},
+		EntryName: &oaut.String{Data: name},
 	})
 	if err != nil {
 		return "", fmt.Errorf("IOCSPAdminD::GetOCSPProperty(%q): %w", name, err)
@@ -92,8 +102,8 @@ func (s *OCSPASession) GetHashAlgorithms(ctx context.Context, configID string) (
 		return "", errors.New("revocation config ID is required")
 	}
 	resp, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).GetHashAlgorithms(ctx, &iocspadmind.GetHashAlgorithmsRequest{
-		This: s.act.orpcThis(),
-		CAID: bstr(configID),
+		This: &dcom.ORPCThis{Version: s.act.comVersion},
+		CAID: &oaut.String{Data: configID},
 	})
 	if err != nil {
 		return "", fmt.Errorf("IOCSPAdminD::GetHashAlgorithms(%q): %w", configID, err)
@@ -101,24 +111,17 @@ func (s *OCSPASession) GetHashAlgorithms(ctx context.Context, configID string) (
 	return formatVariantValue(resp.HashAlgorithms), nil
 }
 
-func bstr(s string) *oaut.String {
-	if s == "" {
-		return oaut.EmptyString()
-	}
-	return &oaut.String{Data: s}
-}
-
 func formatVariantValue(v *oaut.Variant) string {
 	if v == nil || v.VarUnion == nil {
-		return "<empty>"
+		return emptyValueLabel
 	}
 	val := v.VarUnion.GetValue()
 	if val == nil {
-		return "<empty>"
+		return emptyValueLabel
 	}
 	if x, ok := val.(*oaut.String); ok {
 		if x == nil {
-			return "<empty>"
+			return emptyValueLabel
 		}
 		return x.Data
 	}

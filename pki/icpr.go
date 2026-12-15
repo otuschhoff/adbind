@@ -1,9 +1,11 @@
 package pki
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -17,6 +19,12 @@ import (
 // DefaultICPREndpoint is the standard named-pipe binding for MS-ICPR.
 const DefaultICPREndpoint = `ncacn_np:[\pipe\cert]`
 
+const (
+	icprEndpointEPM       = "epm"
+	icprNamedPipePrefix   = "ncacn_np:"
+	icprDefaultSMBService = "cifs/"
+)
+
 // HRESULTInvalidArg is E_INVALIDARG (0x80070057), the expected disposition when
 // probing ICertPassage::CertServerRequest with an empty CSR.
 const HRESULTInvalidArg uint32 = 0x80070057
@@ -27,6 +35,7 @@ type ICPRSession struct {
 	ca     string
 	client icertpassage.CertPassageClient
 	conn   dcerpc.Conn
+	logger *slog.Logger
 }
 
 // OpenICPR dials and binds ICertPassage over SMB2 named pipe (default) or EPM.
@@ -39,12 +48,12 @@ func OpenICPR(ctx context.Context, opts Options, endpoint, smbSPN string) (*ICPR
 		endpoint = DefaultICPREndpoint
 	}
 
-	secOpts, err := opts.rpcSecurityOptions("HOST", host)
+	secOpts, err := opts.rpcSecurityOptions(defaultRPCService, host)
 	if err != nil {
 		return nil, err
 	}
 
-	timeout := opts.effectiveTimeout()
+	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
 	dialOpts := buildICPRDialOptions(ctx, host, endpoint, smbSPN, timeout, opts)
 
 	conn, err := dcerpc.Dial(ctx, host, dialOpts...)
@@ -52,9 +61,14 @@ func OpenICPR(ctx context.Context, opts Options, endpoint, smbSPN string) (*ICPR
 		return nil, fmt.Errorf("dial ICPR host %q: %w", host, err)
 	}
 
+	logger := opts.effectiveLogger()
 	cli, err := icertpassage.NewCertPassageClient(ctx, conn, secOpts...)
 	if err != nil {
-		_ = conn.Close(ctx)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer cancel()
+		if closeErr := conn.Close(closeCtx); closeErr != nil {
+			logger.Debug("close ICPR connection after bind failure", "host", host, "err", closeErr)
+		}
 		return nil, fmt.Errorf("bind ICertPassage: %w", err)
 	}
 
@@ -63,34 +77,50 @@ func OpenICPR(ctx context.Context, opts Options, endpoint, smbSPN string) (*ICPR
 		ca:     strings.TrimSpace(opts.CA),
 		client: cli,
 		conn:   conn,
+		logger: logger,
 	}, nil
 }
 
 // Close closes the underlying RPC connection.
 func (s *ICPRSession) Close(ctx context.Context) {
-	if s != nil && s.conn != nil {
-		_ = s.conn.Close(ctx)
+	if s == nil || s.conn == nil {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+	if err := s.conn.Close(closeCtx); err != nil && s.logger != nil {
+		s.logger.Debug("close ICPR connection", "host", s.host, "err", err)
 	}
 }
 
 // Host returns the target CA server hostname.
-func (s *ICPRSession) Host() string { return s.host }
+func (s *ICPRSession) Host() string {
+	if s == nil {
+		return ""
+	}
+	return s.host
+}
 
 // CA returns the configured CA authority name.
-func (s *ICPRSession) CA() string { return s.ca }
+func (s *ICPRSession) CA() string {
+	if s == nil {
+		return ""
+	}
+	return s.ca
+}
 
 func buildICPRDialOptions(ctx context.Context, host, endpoint, smbSPN string, timeout time.Duration, opts Options) []dcerpc.Option {
 	dialOpts := []dcerpc.Option{dcerpc.WithTimeout(timeout)}
-	if strings.EqualFold(strings.TrimSpace(endpoint), "epm") {
+	if strings.EqualFold(strings.TrimSpace(endpoint), icprEndpointEPM) {
 		return append(dialOpts, epm.EndpointMapper(ctx, host, dcerpc.WithTimeout(timeout)))
 	}
 	dialOpts = append(dialOpts, dcerpc.WithEndpoint(endpoint))
-	if !strings.HasPrefix(strings.ToLower(endpoint), "ncacn_np:") {
+	if !strings.HasPrefix(strings.ToLower(endpoint), icprNamedPipePrefix) {
 		return dialOpts
 	}
 	cifsSPN := strings.TrimSpace(smbSPN)
 	if cifsSPN == "" {
-		cifsSPN = "cifs/" + host
+		cifsSPN = icprDefaultSMBService + host
 	}
 	return append(dialOpts, dcerpc.WithSMBDialer(
 		smb2.NewDialer(smb2.WithKerberos(opts.Kerberos, cifsSPN)),

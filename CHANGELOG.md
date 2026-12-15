@@ -6,6 +6,37 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.21.2 / SDK 0.62.2 / PKI 0.1.2 - 2026-12-15
+
+Tags: `v0.21.2` (application), `ad/v0.62.2` (AD SDK), and `pki/v0.1.2` (PKI module).
+
+CLI development defaults advance to `v0.21.2+dev`; release builds inject `v0.21.2`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.62.2` and
+`github.com/otuschhoff/adbind/pki v0.1.2`.
+
+- **PKI module (`pki/v0.1.2`) and `adctl pki` security & code-quality hardening**:
+  - Capped server-reported counts (`CAINFO` cert/exit-module counts and CSRA
+    `EnumViewColumn` pagination) to prevent OOM/DoS on malformed CA responses.
+  - Added atomic, symlink-refusing `0600` private key writer
+    `pki.WritePrivateKeyFile`, wiped discarded ECDSA key material before RSA
+    fallback in `EnrollWithFallback`, and tracked/destroyed all owned Kerberos
+    clients in `adctl pki` cleanup.
+  - Added hex serial validation in `RevokeCertificate`, stderr warnings for
+    `--level connect` and `--insecure`, bounded `context.WithoutCancel` cleanup
+    for `Close`/`CloseView`, and nil guards on DCOM activation and session
+    accessors.
+  - Propagated CSRA column decode errors, respected `ctx.Err()` on optional WCCE
+    property reads, bounded `parseAttrInt32` to `[math.MinInt32, math.MaxUint32]`,
+    and removed per-comparison allocations in `ParseCATemplates`.
+  - Split `pki/wcce_codec.go` and `cmd/adctl/pki_auth.go`, deduplicated WCCE
+    cert/request/ping helpers and key-strength validation, and replaced magic
+    protocol literals with named constants.
+- **AD SDK (`ad/v0.62.2`) & CI archive qualification**:
+  - `ad/multidc`: default nil `AlignmentOptions.Gates` to `NewKeyedLocks()` and
+    deduplicate `roster` by canonical host in `ApplyAlignment`.
+  - `internal/librarycontract`: included the nested `pki` module in SDK archive
+    prerequisite preparation and replacement-free candidate archive tests.
+
 ## 0.21.1 / SDK 0.62.1 / PKI 0.1.1 - 2026-12-15
 
 Tags: `v0.21.1` (application), `ad/v0.62.1` (AD SDK), and `pki/v0.1.1` (PKI module).

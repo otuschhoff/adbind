@@ -1,8 +1,8 @@
 package pki
 
 import (
+	"cmp"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"strconv"
@@ -19,11 +19,31 @@ import (
 	"github.com/otuschhoff/adbind/pki/internal/msrpc/dtyp"
 )
 
+// DefaultCSRAListLimit is the default maximum number of CA database rows returned by ListRows.
+const DefaultCSRAListLimit uint32 = 50
+
 const (
+	// CLSID_CCertAdminD (MS-CSRA section 1.9).
+	clsidCertAdminD = "d99e6e73-fc88-11d0-b498-00a0c90312f3"
+
 	cvrSeekGE              int32  = 0x00000008
 	cvrSortAscend          int32  = 0x00000001
 	cvrSortDescend         int32  = 0x00000002
 	defaultEnumColumnBatch uint32 = 128
+	maxCSRADBColumns       uint32 = 1024
+)
+
+// CRL revocation reason codes accepted by ICertAdminD::RevokeCertificate (RFC 5280 / MS-CSRA).
+const (
+	CRLReasonUnspecified          uint32 = 0
+	CRLReasonKeyCompromise        uint32 = 1
+	CRLReasonCACompromise         uint32 = 2
+	CRLReasonAffiliationChanged   uint32 = 3
+	CRLReasonSuperseded           uint32 = 4
+	CRLReasonCessationOfOperation uint32 = 5
+	CRLReasonCertificateHold      uint32 = 6
+	CRLReasonRemoveFromCRL        uint32 = 8
+	CRLReasonUnrevoke             uint32 = 0xffffffff
 )
 
 // MS-CSRA Request.Disposition database values.
@@ -83,8 +103,7 @@ type CSRASession struct {
 
 // OpenCSRA activates CLSID_CCertAdminD and binds ICertAdminD + ICertAdminD2.
 func OpenCSRA(ctx context.Context, opts Options) (*CSRASession, error) {
-	// CLSID_CCertAdminD: {d99e6e73-fc88-11d0-b498-00a0c90312f3} (MS-CSRA section 1.9).
-	clsid := dtyp.GUIDFromUUID(uuid.MustParse("d99e6e73-fc88-11d0-b498-00a0c90312f3"))
+	clsid := dtyp.GUIDFromUUID(uuid.MustParse(clsidCertAdminD))
 	act, err := openDCOM(ctx, opts, clsid, []*dcom.IID{
 		icertadmind.CertAdminDIID,
 		icertadmind2.CertAdminD2IID,
@@ -109,15 +128,25 @@ func (s *CSRASession) Close(ctx context.Context) {
 }
 
 // Host returns the target CA server hostname.
-func (s *CSRASession) Host() string { return s.act.host }
+func (s *CSRASession) Host() string {
+	if s == nil || s.act == nil {
+		return ""
+	}
+	return s.act.host
+}
 
 // CA returns the configured CA authority name.
-func (s *CSRASession) CA() string { return s.ca }
+func (s *CSRASession) CA() string {
+	if s == nil {
+		return ""
+	}
+	return s.ca
+}
 
 // GetMyRoles calls ICertAdminD2::GetMyRoles.
 func (s *CSRASession) GetMyRoles(ctx context.Context) (int32, error) {
 	resp, err := s.client.CertAdminD2().IPID(ctx, s.act.ipids[1]).GetMyRoles(ctx, &icertadmind2.GetMyRolesRequest{
-		This:      s.act.orpcThis(),
+		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
 	})
 	if err != nil {
@@ -149,12 +178,16 @@ func (s *CSRASession) fetchRawColumns(ctx context.Context) ([]*csra.Column, erro
 	admin := s.client.CertAdminD().IPID(ctx, s.act.ipids[0])
 	var all []*csra.Column
 	var offset uint32
-	for {
+	for offset < maxCSRADBColumns {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("enumerate CA columns: %w", err)
+		}
+		batchSize := min(defaultEnumColumnBatch, maxCSRADBColumns-offset)
 		resp, err := admin.EnumViewColumn(ctx, &icertadmind.EnumViewColumnRequest{
-			This:        s.act.orpcThis(),
+			This:        &dcom.ORPCThis{Version: s.act.comVersion},
 			Authority:   s.ca,
 			Column:      offset,
-			ColumnCount: defaultEnumColumnBatch,
+			ColumnCount: batchSize,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("ICertAdminD::EnumViewColumn(offset=%d): %w", offset, err)
@@ -168,7 +201,7 @@ func (s *CSRASession) fetchRawColumns(ctx context.Context) ([]*csra.Column, erro
 		}
 		all = append(all, batch...)
 		offset += resp.ColumnOutCount
-		if resp.ColumnOutCount < defaultEnumColumnBatch {
+		if resp.ColumnOutCount < batchSize {
 			break
 		}
 	}
@@ -193,10 +226,7 @@ func (s *CSRASession) ListRows(ctx context.Context, opts CSRAListOptions) (*CSRA
 	if opts.StartRow == 0 {
 		return nil, errors.New("start row must be >= 1 (MS-CSRA OpenView row index is 1-based)")
 	}
-	limit := opts.Limit
-	if limit == 0 {
-		limit = 50
-	}
+	limit := cmp.Or(opts.Limit, DefaultCSRAListLimit)
 
 	allCols, err := s.ListColumns(ctx)
 	if err != nil {
@@ -211,11 +241,11 @@ func (s *CSRASession) ListRows(ctx context.Context, opts CSRAListOptions) (*CSRA
 
 	admin := s.client.CertAdminD().IPID(ctx, s.act.ipids[0])
 	openResp, err := admin.OpenView(ctx, &icertadmind.OpenViewRequest{
-		This:                     s.act.orpcThis(),
+		This:                     &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority:                s.ca,
 		CertViewRestrictionCount: uint32(len(restrictions)), //nolint:gosec // Bounded to at most 1 restriction.
 		CertViewRestrictions:     restrictions,
-		ColumnsCountOut:          uint32(len(selectedIDs)), //nolint:gosec // Bounded by CA DB column count (<=128).
+		ColumnsCountOut:          uint32(len(selectedIDs)), //nolint:gosec // Bounded by maxCSRADBColumns.
 		ColumnsOut:               selectedIDs,
 		ID:                       opts.StartRow,
 		Count:                    limit,
@@ -224,8 +254,10 @@ func (s *CSRASession) ListRows(ctx context.Context, opts CSRAListOptions) (*CSRA
 		return nil, fmt.Errorf("ICertAdminD::OpenView: %w", err)
 	}
 	defer func() {
-		if _, closeErr := admin.CloseView(ctx, &icertadmind.CloseViewRequest{
-			This:      s.act.orpcThis(),
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer cancel()
+		if _, closeErr := admin.CloseView(closeCtx, &icertadmind.CloseViewRequest{
+			This:      &dcom.ORPCThis{Version: s.act.comVersion},
 			Authority: s.ca,
 		}); closeErr != nil && s.act.logger != nil {
 			s.act.logger.Debug("close CSRA view", "ca", s.ca, "err", closeErr)
@@ -257,7 +289,7 @@ func (s *CSRASession) enumRemainingRows(
 	rows := make([]CSRADatabaseRow, 0, remaining)
 	for remaining > 0 {
 		enumResp, err := admin.EnumView(ctx, &icertadmind.EnumViewRequest{
-			This:      s.act.orpcThis(),
+			This:      &dcom.ORPCThis{Version: s.act.comVersion},
 			Authority: s.ca,
 			ID:        nextRow,
 			Count:     remaining,
@@ -317,13 +349,11 @@ func buildCSRASortRestrictions(reqIDCol *CSRADatabaseColumn, oldestFirst bool) [
 	if oldestFirst {
 		sortOrder = cvrSortAscend
 	}
-	minID := make([]byte, 4)
-	binary.LittleEndian.PutUint32(minID, 1)
 	return []*csra.CertViewRestriction{{
 		ColumnIndex:  reqIDCol.Index,
 		SeekOperator: cvrSeekGE,
 		SortOrder:    sortOrder,
-		Value:        minID,
+		Value:        []byte{1, 0, 0, 0},
 		ValueLength:  4,
 	}}
 }
@@ -336,15 +366,16 @@ func decodeCSRARowBlob(blob *csra.CertTransportBlob, numCols int, maxRows uint32
 	if err != nil {
 		return nil, false, fmt.Errorf("parse CSRA row blob: %w", err)
 	}
-	out := make([]CSRADatabaseRow, 0, len(rawRows))
-	for _, r := range rawRows {
+	capHint := min(len(rawRows), int(maxRows))
+	out := make([]CSRADatabaseRow, 0, capHint)
+	for rowIdx, r := range rawRows {
 		vals := make([]any, numCols)
-		for i := range numCols {
-			if i < len(r.Columns) {
-				if v, vErr := r.Columns[i].Value(); vErr == nil {
-					vals[i] = v
-				}
+		for i := range min(numCols, len(r.Columns)) {
+			v, vErr := r.Columns[i].Value()
+			if vErr != nil {
+				return nil, false, fmt.Errorf("decode CSRA row %d column %d: %w", rowIdx, i, vErr)
 			}
+			vals[i] = v
 		}
 		out = append(out, CSRADatabaseRow{Values: vals})
 		if len(out) >= int(maxRows) {
@@ -360,7 +391,7 @@ func (s *CSRASession) ApproveRequest(ctx context.Context, requestID uint32) (uin
 		return 0, errors.New("request ID must be > 0")
 	}
 	resp, err := s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).ResubmitRequest(ctx, &icertadmind.ResubmitRequestRequest{
-		This:      s.act.orpcThis(),
+		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
 		RequestID: requestID,
 	})
@@ -376,7 +407,7 @@ func (s *CSRASession) DenyRequest(ctx context.Context, requestID uint32) error {
 		return errors.New("request ID must be > 0")
 	}
 	_, err := s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).DenyRequest(ctx, &icertadmind.DenyRequestRequest{
-		This:      s.act.orpcThis(),
+		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
 		RequestID: requestID,
 	})
@@ -388,15 +419,15 @@ func (s *CSRASession) DenyRequest(ctx context.Context, requestID uint32) error {
 
 // RevokeCertificate calls ICertAdminD::RevokeCertificate.
 func (s *CSRASession) RevokeCertificate(ctx context.Context, serial string, reason uint32, at time.Time) error {
-	serial = strings.TrimPrefix(strings.TrimSpace(serial), "0x")
-	if serial == "" {
-		return errors.New("serial number is required")
+	serial, err := normalizeHexSerial(serial)
+	if err != nil {
+		return err
 	}
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	_, err := s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).RevokeCertificate(ctx, &icertadmind.RevokeCertificateRequest{
-		This:         s.act.orpcThis(),
+	_, err = s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).RevokeCertificate(ctx, &icertadmind.RevokeCertificateRequest{
+		This:         &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority:    s.ca,
 		SerialNumber: serial,
 		Reason:       reason,
@@ -408,10 +439,28 @@ func (s *CSRASession) RevokeCertificate(ctx context.Context, serial string, reas
 	return nil
 }
 
+func normalizeHexSerial(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if len(s) >= 2 && (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+		s = s[2:]
+	}
+	if s == "" {
+		return "", errors.New("serial number is required")
+	}
+	for i := range len(s) {
+		c := s[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return "", fmt.Errorf("invalid hex serial number %q", raw)
+		}
+	}
+	return s, nil
+}
+
 // PublishCRL calls ICertAdminD::PublishCRL.
 func (s *CSRASession) PublishCRL(ctx context.Context) error {
 	_, err := s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).PublishCRL(ctx, &icertadmind.PublishCRLRequest{
-		This:      s.act.orpcThis(),
+		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
 		FileTime:  &dtyp.Filetime{},
 	})
@@ -486,23 +535,23 @@ func CSRADispositionName(d int32) string {
 func ParseRevocationReason(s string) (uint32, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "0", "unspecified":
-		return 0, nil
+		return CRLReasonUnspecified, nil
 	case "1", "keycompromise":
-		return 1, nil
+		return CRLReasonKeyCompromise, nil
 	case "2", "cacompromise":
-		return 2, nil
+		return CRLReasonCACompromise, nil
 	case "3", "affiliationchanged":
-		return 3, nil
+		return CRLReasonAffiliationChanged, nil
 	case "4", "superseded":
-		return 4, nil
+		return CRLReasonSuperseded, nil
 	case "5", "cessationofoperation":
-		return 5, nil
+		return CRLReasonCessationOfOperation, nil
 	case "6", "certificatehold":
-		return 6, nil
+		return CRLReasonCertificateHold, nil
 	case "8", "removefromcrl":
-		return 8, nil
+		return CRLReasonRemoveFromCRL, nil
 	case "unrevoke":
-		return 0xffffffff, nil
+		return CRLReasonUnrevoke, nil
 	default:
 		return 0, fmt.Errorf("unsupported revocation reason %q", s)
 	}
