@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.22.2 - 2026-12-16
+
+Tag: `v0.22.2` (application; AD SDK remains `ad/v0.62.2` and PKI module remains `pki/v0.1.4`).
+
+CLI development defaults advance to `v0.22.2+dev`; release builds inject `v0.22.2`.
+
+- **File-size & cohesion refactoring (zero non-generated production files >1,000 lines)**:
+  - Split oversized production files along responsibility boundaries with no
+    behavior changes across `pkg/ldapclient` (`dns_optimize.go`, `auth_bind.go`,
+    `queries.go`), `pkg/join` (`resolve.go`, `computer_account.go`,
+    `keytab_artifacts.go`), `pkg/domain` (`ldap_pool.go`), `pkg/config`
+    (`yaml_shape.go`, `proxy_logging.go`), `pkg/automount`
+    (`publication_manifest_linux.go`, `publication_stage_linux.go`),
+    `pkg/windowsinstall` (`install_actions_windows.go`, `install_os_windows.go`),
+    `cmd/adbind` (`runtime_listeners_nonwindows.go`), `pkg/handlers`
+    (`backend.go`), `internal/dcroute` (`selection.go`), and `cmd/strace-decode`
+    (`request_decode.go`, `response_decode.go`, `packet_format.go`,
+    `comparison_diff.go`).
+  - Updated `integration/daemon/wbinfo_integration_test.go` (`//go:build integration`)
+    to match current `protocol` and `handlers.NewHandler` APIs.
+
 ## 0.22.1 / PKI 0.1.4 - 2026-12-15
 
 Tags: `v0.22.1` (application) and `pki/v0.1.4` (PKI module; AD SDK remains `ad/v0.62.2`).
