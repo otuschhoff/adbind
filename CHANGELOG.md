@@ -6,6 +6,51 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.21.0 / SDK 0.62.0 / PKI 0.1.0 - 2026-12-15
+
+Tags: `v0.21.0` (application), `ad/v0.62.0` (AD SDK), and `pki/v0.1.0` (PKI module).
+
+CLI development defaults advance to `v0.21.0+dev`; release builds inject `v0.21.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.62.0` and
+`github.com/otuschhoff/adbind/pki v0.1.0`.
+
+- **New nested `github.com/otuschhoff/adbind/pki` ADCS client module (`pki/v0.1.0`)**:
+  - High-level Active Directory Certificate Services client covering `MS-WCCE`,
+    `MS-ICPR`, `MS-CSRA`, `MS-OCSPA`, and `MS-XCEP` over Kerberos/SPNEGO
+    DCE/RPC and DCOM, including ADCS CA discovery, certificate template
+    inspection, CSR enrollment/retrieval, CA database queries, request
+    approve/deny/revoke, CRL publication, OCSP responder administration, and
+    enrollment policy retrieval.
+  - Integrated `pki-check-core` / `pki-quality` gates into `Makefile` and
+    `.golangci.yml`.
+- **New `adctl pki` subcommand tree (`cmd/adctl`)**:
+  - Added `adctl pki discover`, `wcce` (`server-alive`, `ping`, `ping2`,
+    `ca-cert`, `ca-prop`, `ca-prop-info`, `ca-info`, `ca-certs`, `crl`,
+    `templates`, `request`, `request2`, `retrieve`, `enroll`, `probe`), `icpr`
+    (`probe`, `request`, `retrieve`, `enroll`), `csra` (`roles`, `columns`,
+    `list`, `approve`, `deny`, `revoke`, `publish-crl`), `ocspa` (`ping`,
+    `roles`, `prop`, `hash-algs`, `probe`), and `xcep` (`policies`).
+- **AD SDK (`ad/v0.62.0`) hardening and refinements**:
+  - `ad/adtls`: enforce `clientTrust.VerifyClient` CA Allow/Deny selectors and
+    leaf constraints during TLS handshakes via `ServerTLSConfig`
+    `VerifyConnection`, require non-nil `serverCert.PrivateKey`, and deduplicate
+    public-key strength extraction.
+  - `ad/kerberos` & `ad/kerberos/gssapi`: add `NewAcceptorWithDecryptor` to
+    synchronize keytab ticket decryption with `Acceptor.Close()` erasure,
+    validate RFC 4120 `SeqNumber` bounds, enforce RFC 4752 zero max-buffer-size
+    and reject unexpected `authzid`, and wrap underlying SASL parse/verify
+    errors.
+  - `ad/directory`: enforce `[0, math.MaxInt32]` bounds and exhaustion checks in
+    `AllocatePOSIXID`, guard nil `ctx`/`Querier` in `PlanMemberDesiredState`,
+    and unify UAC `ACCOUNTDISABLE` decoding via `syntax.ParseUserAccountControl`.
+  - `ad/multidc`: preserve `Replica` and propagate `ctx.Err()` for skipped
+    replicas in `StrictRead`, and preserve underlying `ParseDN` errors in
+    `ReadDesiredStateBaseline`.
+  - Consolidates SDK features added in `ad/v0.43.0`–`ad/v0.61.0` (`ad/multidc`,
+    `ad/adclient.ControllerPin`, `ad/directory` WhoAmI/POSIX/matrix/desired-state
+    helpers, `ad/syntax` UAC/time/formatting helpers, `ad/schema` attribute rules,
+    and `ad/kerberos/prompt.Confirm`).
+
 ## 0.20.4 / SDK 0.30.4 - 2026-12-14
 
 Tags: `v0.20.4` (application) and `ad/v0.30.4` (SDK).

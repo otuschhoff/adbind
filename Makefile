@@ -1,6 +1,7 @@
 GO := env -u GOROOT GOTOOLCHAIN=go1.26.12 go
 PACKAGES := ./pkg/... ./cmd/... ./internal/...
 SDK_GO := env GOWORK=off $(GO) -C ad
+PKI_GO := env GOWORK=off $(GO) -C pki
 DNS_CONSUMER_GO := env GOWORK=off $(GO) -C integration/library-consumers/ad-dns
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
@@ -17,15 +18,16 @@ LINT_REPORT_DIR ?= lint-reports
 LINT_REPORT_GOOS ?= $(shell $(GO) env GOOS)
 
 .PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
+.PHONY: pki-check-core pki-quality pki-format pki-tidy pki-lint pki-golangci pki-build pki-test pki-vet pki-race pki-shuffle
 .PHONY: sdk-archive-prerequisites sdk-archive-check sdk-dns-consumer-check sdk-combined-consumer-check
 .PHONY: lint-report lint-plugin-tool-check lint-report-tool-check root-lint-report sdk-lint-report lint-report-tools
 .PHONY: check-core sdk-check-core
 
 check: check-core lint-report
 
-check-core: quality resources query-support build test vet race shuffle sdk-check-core sdk-dns-consumer-check sdk-combined-consumer-check
+check-core: quality resources query-support build test vet race shuffle sdk-check-core pki-check-core sdk-dns-consumer-check sdk-combined-consumer-check
 
-quality: format tidy lint golangci sdk-quality
+quality: format tidy lint golangci sdk-quality pki-quality
 
 format: sdk-format
 	@files="$$(find pkg cmd internal -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
@@ -139,6 +141,40 @@ sdk-race:
 
 sdk-shuffle:
 	$(SDK_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
+pki-check-core: pki-quality pki-build pki-test pki-vet pki-race pki-shuffle
+
+pki-quality: pki-format pki-tidy pki-lint pki-golangci
+
+pki-format:
+	@files="$$(find pki -maxdepth 1 -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
+	if [ -n "$$files" ]; then printf 'Unformatted PKI Go files:\n%s\n' "$$files"; exit 1; fi
+
+pki-tidy:
+	GOPROXY=off $(PKI_GO) mod tidy -diff
+
+pki-lint:
+	@test -x "$(STATICCHECK)" || { echo "Missing pinned Staticcheck; run make lint-tools (network installation)."; exit 1; }
+	@version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }
+	cd pki && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' .
+
+pki-golangci: lint-plugin-tool-check
+	cd pki && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_REPORT)" run --config=../.golangci.yml .
+
+pki-build:
+	$(PKI_GO) build ./...
+
+pki-test:
+	$(PKI_GO) test -short -count=1 -timeout=120s ./...
+
+pki-vet:
+	$(PKI_GO) vet ./...
+
+pki-race:
+	$(PKI_GO) test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./...
+
+pki-shuffle:
+	$(PKI_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
+
 
 sdk-archive-prerequisites:
 	ADBIND_LIBRARY_ARCHIVE_PREPARE=1 $(GO) test ./internal/librarycontract -run '^TestSDKArchivePrerequisites$$' -count=1 -timeout=300s

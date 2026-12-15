@@ -10,7 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-var version = "v0.20.4+dev"
+var version = "v0.21.0+dev"
 
 func main() {
 	os.Exit(controlMain())
@@ -41,6 +41,7 @@ func newControlCommand(appLogger *logging.Logger) *cobra.Command {
 
 	rootCmd.AddCommand(newJoinCmd(appLogger))
 	rootCmd.AddCommand(newSPNCmd(appLogger))
+	rootCmd.AddCommand(newPKICmd(appLogger))
 	addPlatformCommands(appLogger, rootCmd)
 
 	return rootCmd
