@@ -28,8 +28,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/sidlookup"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
-	"github.com/otuschhoff/adbind/pkg/sitedetect"
-	"github.com/otuschhoff/adbind/pkg/sitequery"
+	"github.com/otuschhoff/adbind/pkg/site"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
 	"github.com/otuschhoff/ldap/v3"
@@ -129,7 +128,7 @@ type ADClient struct {
 	domainInfo *domaininfo.DomainInfo
 
 	// Site query for site detection
-	siteQuery *sitequery.SiteQuery
+	siteQuery *site.Query
 
 	// Domain SID queries for domain and computer SID retrieval
 	domainSID *domainsid.DomainSID
@@ -240,8 +239,8 @@ type TrustedDomainInfo struct {
 	Online    bool
 }
 
-// SiteSubnet is exported for backward compatibility; the canonical definition is in sitedetect.
-type SiteSubnet = sitedetect.SiteSubnet
+// SiteSubnet is exported for backward compatibility; the canonical definition is in pkg/site.
+type SiteSubnet = site.Subnet
 
 // NewADClientContext establishes a protected LDAP session, selects the server
 // from the configured domain when omitted, and initializes directory queries.
@@ -488,7 +487,7 @@ func (target adTarget) newClient(conn *ldap.Conn, config Config) *ADClient {
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(target.logger, conn, config.BaseDN, config.HomeDirBasePath),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
-		siteQuery:                 sitequery.NewSiteQuery(conn, config.BaseDN),
+		siteQuery:                 site.NewQuery(conn, config.BaseDN),
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, true),
 	}
@@ -820,7 +819,7 @@ func (c *ADClient) WithContext(ctx context.Context) *ADClient {
 	scoped.sidMapper = sidmapper.NewMapper(searcher, c.baseDN)
 	scoped.sidLookup = sidlookup.NewLookup(c.logger, searcher, c.baseDN, c.homeDirBasePath)
 	scoped.domainInfo = domaininfo.NewDomainInfo(searcher, c.baseDN)
-	scoped.siteQuery = sitequery.NewSiteQuery(searcher, c.baseDN)
+	scoped.siteQuery = site.NewQuery(searcher, c.baseDN)
 	scoped.domainSID = domainsid.NewDomainSID(searcher, c.baseDN)
 	scoped.trustDomain = trustdomain.NewTrustDomain(searcher, nil, c.baseDN, c.dnsDomain, c.kerberosKeytab, c.kerberosPrincipal, c.useTLS)
 	return &scoped

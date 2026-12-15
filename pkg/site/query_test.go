@@ -1,4 +1,4 @@
-package sitequery
+package site
 
 import (
 	"errors"
@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/ldap/v3"
 )
 
@@ -19,7 +18,7 @@ func TestSiteAndSubnetQueryFailures(t *testing.T) {
 		for _, stage := range []string{"root", "context-missing", "context-ambiguous", "transport", "nil", "nil-entry"} {
 			cause := errors.New("configuration partition unavailable")
 			calls := 0
-			q := NewSiteQuery(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+			q := NewQuery(searchFunc(func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 				calls++
 				if stage == "root" || calls == 2 && stage == "transport" {
 					return nil, cause
@@ -41,7 +40,7 @@ func TestSiteAndSubnetQueryFailures(t *testing.T) {
 			}), "DC=test")
 			var err error
 			if subnet {
-				var values []sitedetect.SiteSubnet
+				var values []Subnet
 				values, err = q.ListSiteSubnets()
 				if values != nil {
 					t.Fatal("failed subnet query returned partial output")
@@ -63,7 +62,7 @@ func TestSiteAndSubnetQueryFailures(t *testing.T) {
 
 func TestSiteAndSubnetQueryValidControls(t *testing.T) {
 	for _, empty := range []bool{false, true} {
-		q := NewSiteQuery(searchFunc(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		q := NewQuery(searchFunc(func(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
 			if r.BaseDN == "" {
 				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"configurationNamingContext": {"CN=Configuration,DC=test"}})}}, nil
 			}

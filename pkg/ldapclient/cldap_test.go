@@ -17,7 +17,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/otuschhoff/adbind/ad/discovery/netlogon"
-	"github.com/otuschhoff/adbind/pkg/sitequery"
+	"github.com/otuschhoff/adbind/pkg/site"
 	"github.com/otuschhoff/ldap/v3"
 )
 
@@ -86,7 +86,7 @@ func TestCLDAPSiteFallbackAndCancellation(t *testing.T) {
 			defer cancel()
 			pings, searches := 0, 0
 			client := &ADClient{serverHost: "dc.example.invalid", ctx: ctx}
-			client.siteQuery = sitequery.NewSiteQuery(cldapSiteSearcher{search: func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
+			client.siteQuery = site.NewQuery(cldapSiteSearcher{search: func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
 				searches++
 				if scenario == "canceled-ldap" {
 					cancel()

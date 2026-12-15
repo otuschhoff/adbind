@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.22.1 / PKI 0.1.4 - 2026-12-15
+
+Tags: `v0.22.1` (application) and `pki/v0.1.4` (PKI module; AD SDK remains `ad/v0.62.2`).
+
+CLI development defaults advance to `v0.22.1+dev`; release builds inject `v0.22.1`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.1.4`.
+
+- **Project structure cleanup (`v0.22.1` / `pki/v0.1.4`)**:
+  - Removed obsolete unbuilt root test scripts (`test_protocol.go`,
+    `test_server.go`, `test_socket.go`, `test_wbinfo_server.go`).
+  - Renamed `internal/krbdiag/main*.go` and `internal/dnsdiag/main*.go` to
+    package-named files (`krbdiag.go`, `krbdiag_test.go`, `entrypoint_test.go`,
+    `dnsdiag.go`, `dnsdiag_test.go`).
+  - Consolidated `pkg/sitedetect` and `pkg/sitequery` into `pkg/site`, removed
+    unused `pkg/sitemanager`, and moved test-only `pkg/integration` to
+    `integration/daemon`.
+  - Inlined the 16-line `pki/internal/text/encoding/utf16le` wrapper into
+    `pki/wcce_codec.go` and removed `pki/internal/text`.
+
 ## 0.22.0 - 2026-12-15
 
 Tag: `v0.22.0` (application; AD SDK remains `ad/v0.62.2` and PKI module remains `pki/v0.1.3`).

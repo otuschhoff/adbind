@@ -12,8 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	xunicode "golang.org/x/text/encoding/unicode"
+
 	"github.com/otuschhoff/adbind/pki/internal/msrpc/dcom/wcce"
-	"github.com/otuschhoff/adbind/pki/internal/text/encoding/utf16le"
 )
 
 const (
@@ -448,22 +449,30 @@ func CRLPublishStatusName(status uint32) string {
 	return strings.Join(parts, "|")
 }
 
+func encodeUTF16LE(s string) ([]byte, error) {
+	b, err := xunicode.UTF16(xunicode.LittleEndian, xunicode.IgnoreBOM).NewEncoder().Bytes([]byte(s))
+	if err != nil {
+		return nil, fmt.Errorf("encode UTF-16LE: %w", err)
+	}
+	return b, nil
+}
+
 func decodeUTF16LEBytes(b []byte) string {
 	if len(b) == 0 {
 		return ""
 	}
-	s, err := utf16le.Decode(b)
+	out, err := xunicode.UTF16(xunicode.LittleEndian, xunicode.IgnoreBOM).NewDecoder().Bytes(b)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimRight(s, "\x00")
+	return strings.TrimRight(string(out), "\x00")
 }
 
 func encodeUTF16LEBlob(s string) (*wcce.CertTransportBlob, error) {
 	if s == "" {
 		return &wcce.CertTransportBlob{}, nil
 	}
-	b, err := utf16le.Encode(s + "\x00")
+	b, err := encodeUTF16LE(s + "\x00")
 	if err != nil {
 		return nil, fmt.Errorf("encode UTF-16LE blob: %w", err)
 	}
@@ -481,9 +490,5 @@ func readNullTerminatedUTF16LE(b []byte) string {
 			break
 		}
 	}
-	s, err := utf16le.Decode(b[:end])
-	if err != nil {
-		return ""
-	}
-	return s
+	return decodeUTF16LEBytes(b[:end])
 }
