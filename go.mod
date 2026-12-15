@@ -13,8 +13,8 @@ require (
 	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jcmturner/gofork v1.7.6
-	github.com/otuschhoff/adbind/ad v0.62.1
-	github.com/otuschhoff/adbind/pki v0.1.1
+	github.com/otuschhoff/adbind/ad v0.62.2
+	github.com/otuschhoff/adbind/pki v0.1.2
 	github.com/otuschhoff/gokrb5/v9 v9.2.0
 	github.com/otuschhoff/ldap/v3 v3.5.1
 	github.com/otuschhoff/tblx v0.4.0

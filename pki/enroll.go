@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/otuschhoff/adbind/ad/hostinfo"
@@ -26,6 +27,10 @@ const (
 	// DefaultRSABits is the recommended minimum RSA key size (4096 bits).
 	DefaultRSABits = 4096
 
+	ecdsaBits256    = 256
+	ecdsaBits521    = 521
+	minRSABits      = 2048
+	maxRSABits      = 8192
 	maxCSRFileBytes = 256 * 1024
 )
 
@@ -80,10 +85,6 @@ func qualifyHostName(name, defaultDomain string) string {
 	return name
 }
 
-func isDNSLikeName(name string) bool {
-	return name != "" && !strings.ContainsAny(name, " \t@") && net.ParseIP(name) == nil
-}
-
 func appendUniqueDNS(list []string, seen map[string]struct{}, name string) []string {
 	if name == "" {
 		return list
@@ -114,7 +115,7 @@ func NormalizeCSRSpec(spec CSRSpec, canonicalHost, adDomain string) CSRSpec {
 	if out.CN == "" && len(spec.DNSNames) == 0 {
 		out.CN = qualifyHostName(canonicalHost, defaultDomain)
 	}
-	if isDNSLikeName(out.CN) {
+	if out.CN != "" && !strings.ContainsAny(out.CN, " \t@") && net.ParseIP(out.CN) == nil {
 		dnsNames = appendUniqueDNS(dnsNames, seen, out.CN)
 	}
 	for _, d := range spec.DNSNames {
@@ -135,53 +136,41 @@ func NormalizeCSRSpec(spec CSRSpec, canonicalHost, adDomain string) CSRSpec {
 // ValidateKeySpec validates and normalizes KeyType/KeyBits, rejecting weaker
 // than recommended key sizes unless Force is true.
 func ValidateKeySpec(spec CSRSpec, warnW io.Writer) (string, int, error) {
-	kt := strings.ToLower(strings.TrimSpace(spec.KeyType))
-	switch kt {
+	switch strings.ToLower(strings.TrimSpace(spec.KeyType)) {
 	case "", "auto", "ecdsa", "ec":
-		return validateECDSASpec(spec.KeyBits, spec.Force, warnW)
+		bits := cmp.Or(spec.KeyBits, DefaultECDSABits)
+		if bits != ecdsaBits256 && bits != DefaultECDSABits && bits != ecdsaBits521 {
+			return "", 0, fmt.Errorf("invalid ECDSA curve bits %d (want %d, %d, or %d)", bits, ecdsaBits256, DefaultECDSABits, ecdsaBits521)
+		}
+		if err := checkMinimumKeyStrength("ECDSA P-", bits, DefaultECDSABits, spec.Force, warnW); err != nil {
+			return "", 0, err
+		}
+		return "ecdsa", bits, nil
 	case "rsa":
-		return validateRSASpec(spec.KeyBits, spec.Force, warnW)
+		bits := cmp.Or(spec.KeyBits, DefaultRSABits)
+		if bits < minRSABits || bits > maxRSABits {
+			return "", 0, fmt.Errorf("invalid RSA key size %d (want %d..%d)", bits, minRSABits, maxRSABits)
+		}
+		if err := checkMinimumKeyStrength("RSA-", bits, DefaultRSABits, spec.Force, warnW); err != nil {
+			return "", 0, err
+		}
+		return "rsa", bits, nil
 	default:
 		return "", 0, fmt.Errorf("unsupported key type %q (want auto, ecdsa, or rsa)", spec.KeyType)
 	}
 }
 
-func validateECDSASpec(bits int, force bool, warnW io.Writer) (string, int, error) {
-	if bits == 0 {
-		bits = DefaultECDSABits
+func checkMinimumKeyStrength(label string, bits, minRecommended int, force bool, warnW io.Writer) error {
+	if bits >= minRecommended {
+		return nil
 	}
-	switch bits {
-	case 256, 384, 521:
-	default:
-		return "", 0, fmt.Errorf("invalid ECDSA curve bits %d (want 256, 384, or 521)", bits)
+	if warnW != nil {
+		_, _ = fmt.Fprintf(warnW, "WARNING: %s%d is weaker than the recommended minimum (%s%d)\n", label, bits, label, minRecommended)
 	}
-	if bits < DefaultECDSABits {
-		if warnW != nil {
-			_, _ = fmt.Fprintf(warnW, "WARNING: ECDSA P-%d is weaker than the recommended minimum (ECDSA P-%d)\n", bits, DefaultECDSABits)
-		}
-		if !force {
-			return "", 0, fmt.Errorf("%w: ECDSA P-%d rejected (minimum recommended is ECDSA P-%d); pass --force to confirm", ErrWeakKey, bits, DefaultECDSABits)
-		}
+	if !force {
+		return fmt.Errorf("%w: %s%d rejected (minimum recommended is %s%d); pass --force to confirm", ErrWeakKey, label, bits, label, minRecommended)
 	}
-	return "ecdsa", bits, nil
-}
-
-func validateRSASpec(bits int, force bool, warnW io.Writer) (string, int, error) {
-	if bits == 0 {
-		bits = DefaultRSABits
-	}
-	if bits < 2048 || bits > 8192 {
-		return "", 0, fmt.Errorf("invalid RSA key size %d (want 2048..8192)", bits)
-	}
-	if bits < DefaultRSABits {
-		if warnW != nil {
-			_, _ = fmt.Fprintf(warnW, "WARNING: RSA-%d is weaker than the recommended minimum (RSA-%d)\n", bits, DefaultRSABits)
-		}
-		if !force {
-			return "", 0, fmt.Errorf("%w: RSA-%d rejected (minimum recommended is RSA-%d); pass --force to confirm", ErrWeakKey, bits, DefaultRSABits)
-		}
-	}
-	return "rsa", bits, nil
+	return nil
 }
 
 // GenerateKeyAndCSR generates a fresh private key (PKCS#8 PEM) and PKCS#10 CSR (DER).
@@ -235,9 +224,9 @@ func generateSigner(keyType string, bits int) (crypto.Signer, error) {
 	}
 	var curve elliptic.Curve
 	switch bits {
-	case 256:
+	case ecdsaBits256:
 		curve = elliptic.P256()
-	case 384:
+	case DefaultECDSABits:
 		curve = elliptic.P384()
 	default:
 		curve = elliptic.P521()
@@ -247,11 +236,6 @@ func generateSigner(keyType string, bits int) (crypto.Signer, error) {
 		return nil, fmt.Errorf("generate ECDSA key: %w", err)
 	}
 	return k, nil
-}
-
-func isAutoKeyType(keyType string) bool {
-	kt := strings.ToLower(strings.TrimSpace(keyType))
-	return kt == "" || kt == "auto"
 }
 
 // EnrollWithFallback generates a key+CSR and calls submit. When spec.KeyType is
@@ -268,9 +252,13 @@ func EnrollWithFallback(
 
 	out, err := submit(csrDER)
 	accepted := err == nil && (out.Disposition == CRDispIssued || out.Disposition == CRDispUnderSubmission)
-	if accepted || !isAutoKeyType(spec.KeyType) {
+	kt := strings.ToLower(strings.TrimSpace(spec.KeyType))
+	if accepted || (kt != "" && kt != "auto") {
 		return keyPEM, out, err
 	}
+
+	// Wipe the discarded ECDSA private key before generating the RSA fallback.
+	clear(keyPEM)
 
 	reason := ""
 	if err != nil {
@@ -321,7 +309,7 @@ func LoadCSRBytes(path string) ([]byte, error) {
 // BuildAttributesString formats a newline-delimited MS-WCCE/MS-ICPR request
 // attribute string from an optional template name and extra Name:Value pairs.
 func BuildAttributesString(template string, attrs []string) string {
-	var parts []string
+	parts := make([]string, 0, len(attrs)+1)
 	if template != "" {
 		parts = append(parts, "CertificateTemplate:"+template)
 	}
@@ -331,6 +319,52 @@ func BuildAttributesString(template string, attrs []string) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// WritePrivateKeyFile writes keyPEM atomically to outPath with mode 0600,
+// refusing to follow an existing symlink and enforcing 0600 even when replacing
+// a pre-existing file with broader permissions.
+func WritePrivateKeyFile(outPath string, keyPEM []byte) error {
+	if outPath == "" || len(keyPEM) == 0 {
+		return nil
+	}
+	if info, err := os.Lstat(outPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("refusing to write private key through symlink %q", outPath)
+	}
+
+	dir := filepath.Dir(outPath)
+	tmp, err := os.CreateTemp(dir, ".adbind-key-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp key file in %q: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp key file: %w", err)
+	}
+	if _, err := tmp.Write(keyPEM); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp key file: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp key file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp key file: %w", err)
+	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		return fmt.Errorf("rename private key %q: %w", outPath, err)
+	}
+	cleanup = false
+	return nil
 }
 
 // WriteCertOutput writes der to outPath, PEM-encoding it when it parses as an X.509 certificate.

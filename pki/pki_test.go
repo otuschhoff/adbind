@@ -249,7 +249,46 @@ func TestCSRAHelpers(t *testing.T) {
 	if got := CSRADispositionName(20); got != "Issued (20)" {
 		t.Fatalf("CSRADispositionName(20) = %q", got)
 	}
-	if r, err := ParseRevocationReason("keyCompromise"); err != nil || r != 1 {
+	if r, err := ParseRevocationReason("keyCompromise"); err != nil || r != CRLReasonKeyCompromise {
 		t.Fatalf("ParseRevocationReason = (%d, %v)", r, err)
+	}
+	if s, err := normalizeHexSerial("0X1a2B"); err != nil || s != "1a2B" {
+		t.Fatalf("normalizeHexSerial(0X1a2B) = (%q, %v)", s, err)
+	}
+	if _, err := normalizeHexSerial("0xZZZ"); err == nil {
+		t.Fatal("expected error for non-hex serial")
+	}
+	if got := parseAttrInt32([]byte("99999999999999")); got != 0 {
+		t.Fatalf("parseAttrInt32(overflow) = %d, want 0", got)
+	}
+}
+
+func TestWritePrivateKeyFile(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "server.key")
+
+	// Pre-create with overly permissive mode and verify atomic replacement enforces 0600.
+	if err := os.WriteFile(keyPath, []byte("old"), 0o644); err != nil { //nolint:gosec // Intentionally creates overly permissive file to verify mode tightening.
+		t.Fatal(err)
+	}
+	payload := []byte("-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n")
+	if err := WritePrivateKeyFile(keyPath, payload); err != nil {
+		t.Fatalf("WritePrivateKeyFile: %v", err)
+	}
+	info, err := os.Lstat(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %o, want 0600", info.Mode().Perm())
+	}
+
+	// Symlink target must be rejected.
+	linkPath := filepath.Join(dir, "link.key")
+	if err := os.Symlink(keyPath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := WritePrivateKeyFile(linkPath, payload); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("expected symlink rejection, got %v", err)
 	}
 }

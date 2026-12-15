@@ -182,7 +182,7 @@ func newPKICSRAListCmd(cfg *pkiConfig) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().Uint32Var(&limit, "limit", 50, "Maximum number of rows to fetch")
+	cmd.Flags().Uint32Var(&limit, "limit", pki.DefaultCSRAListLimit, "Maximum number of rows to fetch")
 	cmd.Flags().Uint32Var(&startRow, "start", 1, "Starting 1-based row index (ielt)")
 	cmd.Flags().StringSliceVar(&colNames, "columns", nil, "Comma-separated column names to query")
 	cmd.Flags().BoolVar(&showSerial, "serial", false, "Show SerialNumber column")
@@ -223,15 +223,20 @@ func buildPKICSRAListRow(cols []pki.CSRADatabaseColumn, values []any, tmplByOID 
 	expired := isPKICSRARowExpired(cols, values, now)
 	row := make(tblx.Row, len(cols))
 	for i, col := range cols {
-		if i < len(values) {
-			cell := formatPKICSRAColumnValue(col.Name, values[i], tmplByOID, now)
-			if expired {
-				row[i] = mutePKICell(cell)
-			} else {
-				row[i] = cell
-			}
-		} else {
+		if i >= len(values) {
 			row[i] = tblx.Cell{Text: "-", Tone: tblx.ToneMuted}
+			continue
+		}
+		cell := formatPKICSRAColumnValue(col.Name, values[i], tmplByOID, now)
+		if !expired {
+			row[i] = cell
+			continue
+		}
+		if c, ok := cell.(tblx.Cell); ok {
+			c.Tone = tblx.ToneMuted
+			row[i] = c
+		} else {
+			row[i] = tblx.Cell{Text: fmt.Sprintf("%v", cell), Tone: tblx.ToneMuted}
 		}
 	}
 	return row
@@ -247,14 +252,6 @@ func isPKICSRARowExpired(cols []pki.CSRADatabaseColumn, values []any, now time.T
 		}
 	}
 	return false
-}
-
-func mutePKICell(cell any) tblx.Cell {
-	if c, ok := cell.(tblx.Cell); ok {
-		c.Tone = tblx.ToneMuted
-		return c
-	}
-	return tblx.Cell{Text: fmt.Sprintf("%v", cell), Tone: tblx.ToneMuted}
 }
 
 func formatPKICSRAColumnValue(colName string, val any, tmplByOID map[string]string, now time.Time) any {

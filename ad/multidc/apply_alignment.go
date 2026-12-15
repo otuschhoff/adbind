@@ -74,8 +74,21 @@ func ApplyAlignment(
 	target AlignmentTarget,
 	opts AlignmentOptions,
 ) ([][]AlignmentDCResult, error) {
-	opts = normalizeAlignmentOptions(opts)
-	writable, rodc := partitionAlignmentRoster(roster)
+	if opts.PerDC <= 0 {
+		opts.PerDC = defaultPerDC
+	}
+	if opts.Verify <= 0 {
+		opts.Verify = defaultVerifyTimeout
+	}
+	if opts.Workers <= 0 {
+		opts.Workers = 1
+	}
+	if opts.Gates == nil {
+		opts.Gates = NewKeyedLocks()
+	}
+
+	deduped := deduplicateAlignmentRoster(roster)
+	writable, rodc := partitionAlignmentRoster(deduped)
 	results := initAlignmentResults(len(groups), writable, rodc)
 
 	FanOut(ctx, len(writable), opts.Workers, func(dcIdx int) {
@@ -87,24 +100,25 @@ func ApplyAlignment(
 		}
 	})
 
-	verifyAlignmentAll(ctx, roster, groups, results, target, opts)
+	verifyAlignmentAll(ctx, deduped, groups, results, target, opts)
 	if !AlignmentVerified(results) {
 		return results, ErrUnverified
 	}
 	return results, nil
 }
 
-func normalizeAlignmentOptions(opts AlignmentOptions) AlignmentOptions {
-	if opts.PerDC <= 0 {
-		opts.PerDC = defaultPerDC
+func deduplicateAlignmentRoster(roster []Replica) []Replica {
+	seen := make(map[string]struct{}, len(roster))
+	out := make([]Replica, 0, len(roster))
+	for _, r := range roster {
+		key := CanonicalHost(r.Host)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, r)
 	}
-	if opts.Verify <= 0 {
-		opts.Verify = defaultVerifyTimeout
-	}
-	if opts.Workers <= 0 {
-		opts.Workers = 1
-	}
-	return opts
+	return out
 }
 
 func partitionAlignmentRoster(roster []Replica) ([]Replica, []Replica) {

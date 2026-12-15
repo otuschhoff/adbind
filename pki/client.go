@@ -3,6 +3,7 @@
 package pki
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +25,13 @@ import (
 // DefaultTimeout is the default network and RPC timeout for PKI operations.
 const DefaultTimeout = 15 * time.Second
 
-const protocolSeqNCACNIPTCP uint16 = 7
+const (
+	protocolSeqNCACNIPTCP  uint16 = 7
+	protocolNameNCACNIPTCP        = "ncacn_ip_tcp"
+	dcomEndpointPort              = "135"
+	defaultRPCService             = "HOST"
+	closeTimeout                  = 3 * time.Second
+)
 
 // Sentinel errors returned by package pki for programmatic inspection via errors.Is.
 var (
@@ -94,25 +101,11 @@ func ParseAuthLevel(raw string) (AuthLevel, error) {
 	}
 }
 
-func (o Options) effectiveTimeout() time.Duration {
-	if o.Timeout > 0 {
-		return o.Timeout
-	}
-	return DefaultTimeout
-}
-
 func (o Options) effectiveLogger() *slog.Logger {
 	if o.Logger != nil {
 		return o.Logger
 	}
 	return slog.New(slog.DiscardHandler)
-}
-
-func (o Options) targetSPN(defaultService, host string) string {
-	if strings.TrimSpace(o.SPN) != "" {
-		return strings.TrimSpace(o.SPN)
-	}
-	return defaultService + "/" + host
 }
 
 func (o Options) rpcSecurityOptions(defaultService, host string) ([]dcerpc.Option, error) {
@@ -142,11 +135,16 @@ func (o Options) rpcSecurityOptions(defaultService, host string) ([]dcerpc.Optio
 		return nil, fmt.Errorf("unsupported auth level %q", o.Level)
 	}
 
+	spn := strings.TrimSpace(o.SPN)
+	if spn == "" {
+		spn = defaultService + "/" + host
+	}
+
 	return []dcerpc.Option{
 		dcerpc.WithKerberos(o.Kerberos),
 		dcerpc.WithSecurityProvider(authType),
 		dcerpc.WithSecurityLevel(authLevel),
-		dcerpc.WithTargetName(o.targetSPN(defaultService, host)),
+		dcerpc.WithTargetName(spn),
 		dcerpc.WithLogger(o.effectiveLogger()),
 	}, nil
 }
@@ -163,20 +161,18 @@ type dcomActivation struct {
 }
 
 func (a *dcomActivation) close(ctx context.Context) {
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
 	if a.dcomConn != nil {
-		if err := a.dcomConn.Close(ctx); err != nil && a.logger != nil {
+		if err := a.dcomConn.Close(closeCtx); err != nil && a.logger != nil {
 			a.logger.Debug("close DCOM OXID connection", "host", a.host, "err", err)
 		}
 	}
 	if a.epmConn != nil {
-		if err := a.epmConn.Close(ctx); err != nil && a.logger != nil {
+		if err := a.epmConn.Close(closeCtx); err != nil && a.logger != nil {
 			a.logger.Debug("close DCOM EPM connection", "host", a.host, "err", err)
 		}
 	}
-}
-
-func (a *dcomActivation) orpcThis() *dcom.ORPCThis {
-	return &dcom.ORPCThis{Version: a.comVersion}
 }
 
 func openDCOM(ctx context.Context, opts Options, clsid *dtyp.GUID, iids []*dcom.IID) (*dcomActivation, error) {
@@ -184,15 +180,15 @@ func openDCOM(ctx context.Context, opts Options, clsid *dtyp.GUID, iids []*dcom.
 	if host == "" {
 		return nil, errors.New("target host is required")
 	}
-	secOpts, err := opts.rpcSecurityOptions("HOST", host)
+	secOpts, err := opts.rpcSecurityOptions(defaultRPCService, host)
 	if err != nil {
 		return nil, err
 	}
 
-	timeout := opts.effectiveTimeout()
-	epmConn, err := dcerpc.Dial(ctx, net.JoinHostPort(host, "135"), dcerpc.WithTimeout(timeout))
+	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
+	epmConn, err := dcerpc.Dial(ctx, net.JoinHostPort(host, dcomEndpointPort), dcerpc.WithTimeout(timeout))
 	if err != nil {
-		return nil, fmt.Errorf("dial DCOM port 135 on %q: %w", host, err)
+		return nil, fmt.Errorf("dial DCOM port %s on %q: %w", dcomEndpointPort, host, err)
 	}
 
 	act := &dcomActivation{
@@ -260,10 +256,16 @@ func activateDCOMClass(ctx context.Context, act *dcomActivation, clsid *dtyp.GUI
 
 	act.ipids = make([]*dcom.IPID, len(iids))
 	for i := range iids {
+		if resp.InterfaceData[i] == nil {
+			return fmt.Errorf("RemoteActivation returned nil interface data at index %d", i)
+		}
 		act.ipids[i] = resp.InterfaceData[i].IPID()
 	}
 
-	tcpEndpoints := resp.OXIDBindings.EndpointsByProtocol("ncacn_ip_tcp")
+	if resp.OXIDBindings == nil {
+		return errors.New("RemoteActivation returned nil OXID bindings")
+	}
+	tcpEndpoints := resp.OXIDBindings.EndpointsByProtocol(protocolNameNCACNIPTCP)
 	if len(tcpEndpoints) == 0 {
 		return errors.New("RemoteActivation returned no ncacn_ip_tcp OXID bindings")
 	}

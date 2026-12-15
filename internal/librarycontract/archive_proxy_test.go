@@ -262,56 +262,43 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	outputs, cache := archivePrerequisites(t, root, true)
 	seedArchiveProxy(t, proxy.proxy, cache, outputs)
 	createCandidateArchive(t, proxy.proxy, sdkModule, candidateSDKVersion, candidateSources(t, root, "ad"))
-	pki := candidateSources(t, root, "pki")
-	pkiManifest := filepath.Join(directory, "pki-manifest")
-	if err := os.Mkdir(pkiManifest, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	pkiManifestRoot := openFixtureRoot(t, pkiManifest)
-	for name, body := range pki {
-		writeRootedArchiveFile(t, pkiManifestRoot, filepath.FromSlash(name), body)
-	}
-	archiveCommand(t, pkiManifest, proxy.environment("linux"), "mod", "edit",
+	publishReplacementFreeCandidate(t, proxy, directory, "pki", pkiModule, candidatePKIVersion,
 		"-dropreplace="+sdkModule, "-require="+sdkModule+"@"+candidateSDKVersion)
-	archiveCommand(t, pkiManifest, proxy.environment("linux"), "mod", "tidy")
-	for _, name := range []string{"go.mod", "go.sum"} {
-		body, err := pkiManifestRoot.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pki[name] = body
+	publishReplacementFreeCandidate(t, proxy, directory, "", appModule, candidateAppVersion,
+		"-dropreplace="+sdkModule, "-require="+sdkModule+"@"+candidateSDKVersion,
+		"-dropreplace="+pkiModule, "-require="+pkiModule+"@"+candidatePKIVersion)
+	return proxy
+}
+
+func publishReplacementFreeCandidate(t *testing.T, proxy archiveProxy, workDir, subdir, module, version string, editArgs ...string) {
+	t.Helper()
+	sources := candidateSources(t, proxy.root, subdir)
+	label := subdir
+	if label == "" {
+		label = "app"
 	}
-	var pkiSpec struct{ Replace []json.RawMessage }
-	if err := json.Unmarshal(archiveCommand(t, pkiManifest, proxy.environment("linux"), "mod", "edit", "-json"), &pkiSpec); err != nil || len(pkiSpec.Replace) != 0 {
-		t.Fatal("PKI candidate retains replacement", err, pkiSpec)
-	}
-	createCandidateArchive(t, proxy.proxy, pkiModule, candidatePKIVersion, pki)
-	app := candidateSources(t, root, "")
-	manifest := filepath.Join(directory, "app-manifest")
+	manifest := filepath.Join(workDir, label+"-manifest")
 	if err := os.Mkdir(manifest, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	manifestRoot := openFixtureRoot(t, manifest)
-	for name, body := range app {
+	for name, body := range sources {
 		writeRootedArchiveFile(t, manifestRoot, filepath.FromSlash(name), body)
 	}
-	archiveCommand(t, manifest, proxy.environment("linux"), "mod", "edit",
-		"-dropreplace="+sdkModule, "-require="+sdkModule+"@"+candidateSDKVersion,
-		"-dropreplace="+pkiModule, "-require="+pkiModule+"@"+candidatePKIVersion)
+	archiveCommand(t, manifest, proxy.environment("linux"), append([]string{"mod", "edit"}, editArgs...)...)
 	archiveCommand(t, manifest, proxy.environment("linux"), "mod", "tidy")
 	for _, name := range []string{"go.mod", "go.sum"} {
 		body, err := manifestRoot.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		app[name] = body
+		sources[name] = body
 	}
-	var specification struct{ Replace []json.RawMessage }
-	if err := json.Unmarshal(archiveCommand(t, manifest, proxy.environment("linux"), "mod", "edit", "-json"), &specification); err != nil || len(specification.Replace) != 0 {
-		t.Fatal("application candidate retains replacement", err, specification)
+	var spec struct{ Replace []json.RawMessage }
+	if err := json.Unmarshal(archiveCommand(t, manifest, proxy.environment("linux"), "mod", "edit", "-json"), &spec); err != nil || len(spec.Replace) != 0 {
+		t.Fatalf("%s candidate retains replacement: %v %+v", label, err, spec)
 	}
-	createCandidateArchive(t, proxy.proxy, appModule, candidateAppVersion, app)
-	return proxy
+	createCandidateArchive(t, proxy.proxy, module, version, sources)
 }
 
 func seedArchiveProxy(t *testing.T, directory, cache string, outputs [][]byte) {

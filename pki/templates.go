@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -220,37 +221,37 @@ func applyTemplateAttr(
 	hasGeneralFlags *bool,
 	nameFlags, enrollFlags, keyFlags *int32,
 ) {
-	switch strings.ToLower(attrName) {
-	case "cn":
+	switch {
+	case strings.EqualFold(attrName, schema.AttrCN):
 		info.CN = string(values[0])
-	case "displayname":
+	case strings.EqualFold(attrName, schema.AttrDisplayName):
 		info.DisplayName = string(values[0])
-	case "description":
+	case strings.EqualFold(attrName, attrDescription):
 		info.Description = string(values[0])
-	case "mspki-cert-template-oid":
+	case strings.EqualFold(attrName, attrTemplateOID):
 		info.OID = string(values[0])
-	case "flags":
+	case strings.EqualFold(attrName, schema.AttrFlags):
 		*generalFlags = parseAttrInt32(values[0])
 		*hasGeneralFlags = true
-	case "revision":
+	case strings.EqualFold(attrName, attrRevision):
 		info.Revision = parseAttrInt32(values[0])
-	case "mspki-template-schema-version":
+	case strings.EqualFold(attrName, attrTemplateSchemaVer):
 		info.SchemaVersion = parseAttrInt32(values[0])
-	case "mspki-template-minor-revision":
+	case strings.EqualFold(attrName, attrTemplateMinorRev):
 		info.MinorRevision = parseAttrInt32(values[0])
-	case "mspki-minimal-key-size":
+	case strings.EqualFold(attrName, attrMinimalKeySize):
 		info.MinKeySize = parseAttrInt32(values[0])
-	case "mspki-certificate-name-flag":
+	case strings.EqualFold(attrName, attrCertNameFlag):
 		*nameFlags = parseAttrInt32(values[0])
-	case "mspki-enrollment-flag":
+	case strings.EqualFold(attrName, attrEnrollmentFlag):
 		*enrollFlags = parseAttrInt32(values[0])
-	case "mspki-private-key-flag":
+	case strings.EqualFold(attrName, attrPrivateKeyFlag):
 		*keyFlags = parseAttrInt32(values[0])
-	case "pkiexpirationperiod":
+	case strings.EqualFold(attrName, attrExpirationPeriod):
 		info.Validity = DecodeADInterval(values[0])
-	case "pkioverlapperiod":
+	case strings.EqualFold(attrName, attrOverlapPeriod):
 		info.Renewal = DecodeADInterval(values[0])
-	case "pkiextendedkeyusage":
+	case strings.EqualFold(attrName, attrExtendedKeyUsage):
 		info.EKUs = appendTemplateEKUs(info.EKUs, values)
 	}
 }
@@ -272,7 +273,7 @@ func appendTemplateEKUs(ekus []string, values [][]byte) []string {
 
 func parseAttrInt32(b []byte) int32 {
 	v, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
+	if err != nil || v < math.MinInt32 || v > math.MaxUint32 {
 		return 0
 	}
 	return int32(v) //nolint:gosec // AD flag/version attributes are 32-bit integers sometimes stored as unsigned decimal.
@@ -304,7 +305,7 @@ func FormatTemplateVersion(schemaVer, rev, minorRev int32) string {
 }
 
 func extractTemplateNotes(nameFlags, enrollFlags, keyFlags int32) ([]string, bool) {
-	var notes []string
+	notes := make([]string, 0, 5)
 	supplySubj := nameFlags&(ctFlagEnrolleeSuppliesSubject|ctFlagEnrolleeSuppliesSubjectAlt) != 0
 	if supplySubj {
 		notes = append(notes, "EnrolleeSuppliesSubject")

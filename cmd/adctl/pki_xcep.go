@@ -14,6 +14,8 @@ import (
 	"github.com/otuschhoff/tblx"
 )
 
+const defaultXCEPURLTemplate = "https://%s/ADPolicyProvider_CEP_Kerberos/service.svc/CEP"
+
 func newPKIXCEPCmd(cfg *pkiConfig) *cobra.Command {
 	var endpointURL string
 	var insecureTLS bool
@@ -61,9 +63,13 @@ func runPKIXCEPPolicies(
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 
-	targetURL, err := resolvePKIXCEPURL(endpointURL, cfg.host)
-	if err != nil {
-		return err
+	targetURL := strings.TrimSpace(endpointURL)
+	if targetURL == "" {
+		h := strings.TrimSpace(cfg.host)
+		if h == "" {
+			return errors.New("either --url or --host is required for xcep commands")
+		}
+		targetURL = fmt.Sprintf(defaultXCEPURLTemplate, h)
 	}
 
 	opts := pki.XCEPOptions{
@@ -72,6 +78,7 @@ func runPKIXCEPPolicies(
 		PolicyOIDs: policyOIDs,
 	}
 	if insecureTLS {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "WARNING: --insecure disables TLS certificate verification for XCEP")
 		opts.TLSConfig = &tls.Config{
 			MinVersion:         tls.VersionTLS12,
 			InsecureSkipVerify: true, //nolint:gosec // Explicit user --insecure flag for lab CAs.
@@ -80,6 +87,7 @@ func runPKIXCEPPolicies(
 
 	var krbCl *krbclient.Client
 	if !noAuth {
+		var err error
 		krbCl, err = cfg.newKerberosClient(ctx)
 		if err != nil {
 			return err
@@ -99,18 +107,8 @@ func runPKIXCEPPolicies(
 	return renderPKITable(out, buildPKIXCEPPolicyTable(resp, showOID), plain)
 }
 
-func resolvePKIXCEPURL(endpointURL, host string) (string, error) {
-	if target := strings.TrimSpace(endpointURL); target != "" {
-		return target, nil
-	}
-	if h := strings.TrimSpace(host); h != "" {
-		return fmt.Sprintf("https://%s/ADPolicyProvider_CEP_Kerberos/service.svc/CEP", h), nil
-	}
-	return "", errors.New("either --url or --host is required for xcep commands")
-}
-
 func buildPKIXCEPCATable(resp *pki.XCEPResponse) tblx.Table {
-	var caRows []tblx.Row
+	caRows := make([]tblx.Row, 0, len(resp.CAs))
 	for _, ca := range resp.CAs {
 		if len(ca.URIs) == 0 {
 			caRows = append(caRows, tblx.Row{ca.CAReferenceID, "-", "-", strconv.FormatBool(ca.EnrollPermission)})
@@ -152,7 +150,15 @@ func buildPKIXCEPPolicyTable(resp *pki.XCEPResponse, showOID bool) tblx.Table {
 		if pol.MinimalKeyLength > 0 {
 			keyLen = strconv.Itoa(pol.MinimalKeyLength)
 		}
-		perm := formatPKIXCEPPermission(pol.Enroll, pol.AutoEnroll)
+		perm := "-"
+		switch {
+		case pol.Enroll && pol.AutoEnroll:
+			perm = "Enroll, AutoEnroll"
+		case pol.Enroll:
+			perm = "Enroll"
+		case pol.AutoEnroll:
+			perm = "AutoEnroll"
+		}
 		rows = append(rows, tblx.Row{
 			pol.CommonName,
 			pki.FormatTemplateType(int32(pol.GeneralFlags)), //nolint:gosec // MS-CRTD generalFlags is a 32-bit bitmask.
@@ -176,18 +182,5 @@ func buildPKIXCEPPolicyTable(resp *pki.XCEPResponse, showOID bool) tblx.Table {
 		},
 		Rows:   rows,
 		Footer: tblx.Row{"Total", len(rows), "", "", "", "", ""},
-	}
-}
-
-func formatPKIXCEPPermission(enroll, autoEnroll bool) string {
-	switch {
-	case enroll && autoEnroll:
-		return "Enroll, AutoEnroll"
-	case enroll:
-		return "Enroll"
-	case autoEnroll:
-		return "AutoEnroll"
-	default:
-		return "-"
 	}
 }

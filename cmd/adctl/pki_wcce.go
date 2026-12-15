@@ -17,6 +17,8 @@ import (
 	"github.com/otuschhoff/tblx"
 )
 
+const maxPKIExitModules uint32 = 64
+
 func newPKIWCCECmd(cfg *pkiConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "wcce",
@@ -25,8 +27,8 @@ func newPKIWCCECmd(cfg *pkiConfig) *cobra.Command {
 
 	cmd.AddCommand(
 		newPKIWCCEServerAliveCmd(cfg),
-		newPKIWCCEPingCmd(cfg),
-		newPKIWCCEPing2Cmd(cfg),
+		newPKIWCCEPingSubcmd(cfg, "ping", "Call ICertRequestD::Ping", "ICertRequestD::Ping", func(ctx context.Context, s *pki.WCCESession) error { return s.Ping(ctx) }),
+		newPKIWCCEPingSubcmd(cfg, "ping2", "Call ICertRequestD2::Ping2", "ICertRequestD2::Ping2", func(ctx context.Context, s *pki.WCCESession) error { return s.Ping2(ctx) }),
 		newPKIWCCECAInfoCmd(cfg),
 		newPKIWCCECACertCmd(cfg),
 		newPKIWCCECACertsCmd(cfg),
@@ -34,8 +36,8 @@ func newPKIWCCECmd(cfg *pkiConfig) *cobra.Command {
 		newPKIWCCECAPropCmd(cfg),
 		newPKIWCCECAPropInfoCmd(cfg),
 		newPKIWCCETemplatesCmd(cfg),
-		newPKIWCCERequestCmd(cfg),
-		newPKIWCCERequest2Cmd(cfg),
+		newPKIWCCERequestSubcmd(cfg, false),
+		newPKIWCCERequestSubcmd(cfg, true),
 		newPKIWCCERetrieveCmd(cfg),
 		newPKIWCCEEnrollCmd(cfg),
 		newPKIWCCEProbeCmd(cfg),
@@ -82,10 +84,10 @@ func newPKIWCCEServerAliveCmd(cfg *pkiConfig) *cobra.Command {
 	}
 }
 
-func newPKIWCCEPingCmd(cfg *pkiConfig) *cobra.Command {
+func newPKIWCCEPingSubcmd(cfg *pkiConfig, use, short, label string, call func(context.Context, *pki.WCCESession) error) *cobra.Command {
 	return &cobra.Command{
-		Use:   "ping",
-		Short: "Call ICertRequestD::Ping",
+		Use:   use,
+		Short: short,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			sess, err := openPKIWCCESession(ctx, cfg, false)
@@ -94,31 +96,10 @@ func newPKIWCCEPingCmd(cfg *pkiConfig) *cobra.Command {
 			}
 			defer sess.Close(ctx)
 
-			if err := sess.Ping(ctx); err != nil {
-				return fmt.Errorf("WCCE ping: %w", err)
+			if err := call(ctx, sess); err != nil {
+				return fmt.Errorf("WCCE %s: %w", use, err)
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "ICertRequestD::Ping OK (authority=%q)\n", sess.CA())
-			return nil
-		},
-	}
-}
-
-func newPKIWCCEPing2Cmd(cfg *pkiConfig) *cobra.Command {
-	return &cobra.Command{
-		Use:   "ping2",
-		Short: "Call ICertRequestD2::Ping2",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			sess, err := openPKIWCCESession(ctx, cfg, false)
-			if err != nil {
-				return err
-			}
-			defer sess.Close(ctx)
-
-			if err := sess.Ping2(ctx); err != nil {
-				return fmt.Errorf("WCCE ping2: %w", err)
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "ICertRequestD2::Ping2 OK (authority=%q)\n", sess.CA())
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s OK (authority=%q)\n", label, sess.CA())
 			return nil
 		},
 	}
@@ -301,7 +282,7 @@ func buildPKICAInfoRows(ctx context.Context, sess *pki.WCCESession, info pki.CAI
 	addRow("KRA Certs", fmt.Sprintf("%d available (%d used)", info.KRACertCount, info.KRACertUsedCount))
 	addRow("Max PropID", fmt.Sprintf("%d (0x%02x)", info.PropIDMax, info.PropIDMax))
 
-	for idx := range info.ExitModuleCount {
+	for idx := range min(info.ExitModuleCount, maxPKIExitModules) {
 		i := int32(idx)
 		if desc, err := sess.GetCAPropertyString(ctx, pki.CRPropExitDescription, i); err == nil && desc != "" {
 			addRow(fmt.Sprintf("Exit Module [%d]", i), desc)
@@ -604,8 +585,19 @@ func buildPKITemplateRow(tmpl pki.CATemplate, adByName, adByOID map[string]pki.A
 		keyText = strconv.Itoa(int(info.MinKeySize))
 	}
 	ekuText := strings.Join(info.EKUs, ", ")
-	notesCell := buildPKITemplateNotesCell(info)
-	desc := templateDescription(tmpl.Name, info)
+	var notesCell any = tblx.Cell{Text: "-", Tone: tblx.ToneMuted}
+	if len(info.Notes) > 0 {
+		text := strings.Join(info.Notes, ", ")
+		if info.HasSupplySubj {
+			notesCell = tblx.Cell{Text: text, Tone: tblx.ToneWarning}
+		} else {
+			notesCell = text
+		}
+	}
+	desc := info.Description
+	if desc == "" && info.DisplayName != "" && !strings.EqualFold(info.DisplayName, tmpl.Name) {
+		desc = info.DisplayName
+	}
 	oid := tmpl.OID
 	if oid == "" {
 		oid = info.OID
@@ -624,72 +616,19 @@ func buildPKITemplateRow(tmpl pki.CATemplate, adByName, adByOID map[string]pki.A
 	}
 }
 
-func buildPKITemplateNotesCell(info pki.ADTemplateInfo) any {
-	if len(info.Notes) == 0 {
-		return tblx.Cell{Text: "-", Tone: tblx.ToneMuted}
-	}
-	text := strings.Join(info.Notes, ", ")
-	if info.HasSupplySubj {
-		return tblx.Cell{Text: text, Tone: tblx.ToneWarning}
-	}
-	return text
-}
-
-func templateDescription(tmplName string, info pki.ADTemplateInfo) string {
-	if info.Description != "" {
-		return info.Description
-	}
-	if info.DisplayName != "" && !strings.EqualFold(info.DisplayName, tmplName) {
-		return info.DisplayName
-	}
-	return ""
-}
-
-func newPKIWCCERequestCmd(cfg *pkiConfig) *cobra.Command {
-	var csrPath, template, outPath string
-	var attrs []string
-	var flags, requestID uint32
-
-	cmd := &cobra.Command{
-		Use:   "request",
-		Short: "Call ICertRequestD::Request",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			csrBytes, err := pki.LoadCSRBytes(csrPath)
-			if err != nil {
-				return fmt.Errorf("load CSR: %w", err)
-			}
-			ctx := cmd.Context()
-			sess, err := openPKIWCCESession(ctx, cfg, true)
-			if err != nil {
-				return err
-			}
-			defer sess.Close(ctx)
-
-			res, err := sess.Request(ctx, flags, requestID, pki.BuildAttributesString(template, attrs), csrBytes)
-			if err != nil {
-				return fmt.Errorf("WCCE request: %w", err)
-			}
-			return writePKIEnrollResult(cmd.OutOrStdout(), res, outPath)
-		},
-	}
-
-	cmd.Flags().StringVar(&csrPath, "csr", "", "Path to PKCS#10 CSR file (PEM or DER)")
-	cmd.Flags().StringVarP(&template, "template", "t", "", "Certificate template name")
-	cmd.Flags().StringArrayVar(&attrs, "attr", nil, "Additional request attribute (Name:Value), repeatable")
-	cmd.Flags().Uint32Var(&flags, "flags", pki.CRInPKCS10|pki.CRInBinary, "dwFlags value")
-	cmd.Flags().Uint32Var(&requestID, "request-id", 0, "Existing request ID (0 for new request)")
-	cmd.Flags().StringVarP(&outPath, "out", "O", "", "Write issued certificate PEM to file")
-	return cmd
-}
-
-func newPKIWCCERequest2Cmd(cfg *pkiConfig) *cobra.Command {
+func newPKIWCCERequestSubcmd(cfg *pkiConfig, v2 bool) *cobra.Command {
 	var csrPath, template, serial, outPath string
 	var attrs []string
 	var flags, requestID uint32
 
+	use, short := "request", "Call ICertRequestD::Request"
+	if v2 {
+		use, short = "request2", "Call ICertRequestD2::Request2"
+	}
+
 	cmd := &cobra.Command{
-		Use:   "request2",
-		Short: "Call ICertRequestD2::Request2",
+		Use:   use,
+		Short: short,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			csrBytes, err := pki.LoadCSRBytes(csrPath)
 			if err != nil {
@@ -702,9 +641,15 @@ func newPKIWCCERequest2Cmd(cfg *pkiConfig) *cobra.Command {
 			}
 			defer sess.Close(ctx)
 
-			res, err := sess.Request2(ctx, flags, requestID, serial, pki.BuildAttributesString(template, attrs), csrBytes)
+			attrStr := pki.BuildAttributesString(template, attrs)
+			var res pki.EnrollResult
+			if v2 {
+				res, err = sess.Request2(ctx, flags, requestID, serial, attrStr, csrBytes)
+			} else {
+				res, err = sess.Request(ctx, flags, requestID, attrStr, csrBytes)
+			}
 			if err != nil {
-				return fmt.Errorf("WCCE request2: %w", err)
+				return fmt.Errorf("WCCE %s: %w", use, err)
 			}
 			return writePKIEnrollResult(cmd.OutOrStdout(), res, outPath)
 		},
@@ -713,7 +658,9 @@ func newPKIWCCERequest2Cmd(cfg *pkiConfig) *cobra.Command {
 	cmd.Flags().StringVar(&csrPath, "csr", "", "Path to PKCS#10 CSR file (PEM or DER)")
 	cmd.Flags().StringVarP(&template, "template", "t", "", "Certificate template name")
 	cmd.Flags().StringArrayVar(&attrs, "attr", nil, "Additional request attribute (Name:Value), repeatable")
-	cmd.Flags().StringVar(&serial, "serial", "", "Certificate serial number (hex)")
+	if v2 {
+		cmd.Flags().StringVar(&serial, "serial", "", "Certificate serial number (hex)")
+	}
 	cmd.Flags().Uint32Var(&flags, "flags", pki.CRInPKCS10|pki.CRInBinary, "dwFlags value")
 	cmd.Flags().Uint32Var(&requestID, "request-id", 0, "Existing request ID (0 for new request)")
 	cmd.Flags().StringVarP(&outPath, "out", "O", "", "Write issued certificate PEM to file")
