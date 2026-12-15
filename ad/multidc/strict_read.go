@@ -29,7 +29,12 @@ func StrictRead[T any](
 		workers = 1
 	}
 	outcomes := make([]ReadOutcome[T], len(replicas))
+	started := make([]bool, len(replicas))
+	for i, replica := range replicas {
+		outcomes[i].Replica = replica
+	}
 	FanOut(ctx, len(replicas), workers, func(i int) {
+		started[i] = true
 		attempt, stop := context.WithTimeout(ctx, perDC)
 		defer stop()
 		val, err := read(attempt, replicas[i])
@@ -39,5 +44,12 @@ func StrictRead[T any](
 			Err:     err,
 		}
 	})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		for i := range outcomes {
+			if !started[i] {
+				outcomes[i].Err = ctxErr
+			}
+		}
+	}
 	return outcomes
 }

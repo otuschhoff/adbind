@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/keytabfile"
 	"github.com/otuschhoff/adbind/ad/kerberos/gssapi"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 )
 
 // AcceptorOptions configures a server-side Kerberos GSSAPI [Acceptor].
@@ -83,15 +84,31 @@ func (a *Acceptor) NewSession(ctx context.Context, _ *tls.ConnectionState) (Acce
 		return nil, fmt.Errorf("new GSSAPI acceptor session: %w", ctx.Err())
 	}
 	a.mu.RLock()
-	defer a.mu.RUnlock()
 	if a.closed || a.keytab == nil {
+		a.mu.RUnlock()
 		return nil, ErrClosed
 	}
-	session, err := gssapi.NewAcceptor(a.keytab, a.servicePrincipal, a.clockSkew)
+	spn := a.servicePrincipal
+	skew := a.clockSkew
+	a.mu.RUnlock()
+
+	session, err := gssapi.NewAcceptorWithDecryptor(a.decryptTicket, spn, skew)
 	if err != nil {
 		return nil, fmt.Errorf("new GSSAPI acceptor session: %w", err)
 	}
 	return session, nil
+}
+
+func (a *Acceptor) decryptTicket(ticket *messages.Ticket) error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.closed || a.keytab == nil {
+		return ErrClosed
+	}
+	if err := ticket.DecryptEncPart(a.keytab, nil); err != nil {
+		return fmt.Errorf("decrypt ticket with acceptor keytab: %w", err)
+	}
+	return nil
 }
 
 // Close erases the loaded keytab key material and rejects future NewSession calls.

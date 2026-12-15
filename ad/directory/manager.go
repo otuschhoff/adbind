@@ -3,20 +3,19 @@ package directory
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/ad/secdesc"
+	"github.com/otuschhoff/adbind/ad/syntax"
 )
 
 const (
-	uacAccountDisable uint32 = 0x0002
-	attrDisplayName          = "displayName"
-	attrCN                   = "cn"
-	attrUIDNumber            = "uidNumber"
-	attrGIDNumber            = "gidNumber"
+	attrDisplayName = "displayName"
+	attrCN          = "cn"
+	attrUIDNumber   = "uidNumber"
+	attrGIDNumber   = "gidNumber"
 )
 
 // ManagerInfo describes a resolved same-domain managedBy principal (user or
@@ -165,12 +164,7 @@ func decodeMemberDetail(row *adldap.Entry, dn string) MemberDetail {
 	}
 	var enabled *bool
 	if kind == PrincipalUser || kind == PrincipalComputer {
-		if raw := row.Text(schema.AttrUserAccountControl); raw != "" {
-			if uac, err := strconv.ParseUint(raw, decimalBase, uint32BitSize); err == nil {
-				v := uint32(uac)&uacAccountDisable == 0
-				enabled = &v
-			}
-		}
+		enabled = entryAccountEnabled(row)
 	}
 	sidStr := ""
 	if sid, ok := row.SID(); ok {
@@ -186,4 +180,17 @@ func decodeMemberDetail(row *adldap.Entry, dn string) MemberDetail {
 		Enabled:     enabled,
 		HasPOSIX:    row.Text(attrUIDNumber) != "" && row.Text(attrGIDNumber) != "",
 	}
+}
+
+func entryAccountEnabled(row *adldap.Entry) *bool {
+	raw := row.Text(schema.AttrUserAccountControl)
+	if raw == "" {
+		return nil
+	}
+	uac, err := syntax.ParseUserAccountControl(raw)
+	if err != nil {
+		return nil
+	}
+	v := uac.Enabled()
+	return &v
 }

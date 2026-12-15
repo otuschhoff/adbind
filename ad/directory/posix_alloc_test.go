@@ -2,6 +2,7 @@ package directory_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -22,5 +23,14 @@ func TestAllocatePOSIXID(t *testing.T) {
 	}
 	if _, owner, err := directory.AllocatePOSIXID("", 5001, 5000, "alice", used); !errors.Is(err, directory.ErrPOSIXIDTaken) || owner != "bob" {
 		t.Fatalf("conflict = (%q, %v), want bob + ErrPOSIXIDTaken", owner, err)
+	}
+	if _, _, err := directory.AllocatePOSIXID("", -1, 5000, "alice", used); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("negative requested err = %v, want ErrMalformed", err)
+	}
+	if _, _, err := directory.AllocatePOSIXID("", 0, -5, "alice", used); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("negative minID err = %v, want ErrMalformed", err)
+	}
+	if _, _, err := directory.AllocatePOSIXID("", 0, math.MaxInt32, "alice", map[int]string{math.MaxInt32: "bob"}); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("exhausted range err = %v, want ErrMalformed", err)
 	}
 }

@@ -195,3 +195,28 @@ func TestValidWritableRoster(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictReadCanceledContext(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	replicas := []multidc.Replica{
+		{Host: "dc1.example.test", Role: multidc.RoleWritable},
+		{Host: "dc2.example.test", Role: multidc.RoleWritable},
+	}
+	outcomes := multidc.StrictRead(ctx, replicas, 2, time.Second, func(callCtx context.Context, _ multidc.Replica) (int, error) {
+		return 0, callCtx.Err()
+	})
+	if len(outcomes) != len(replicas) {
+		t.Fatalf("len(outcomes) = %d, want %d", len(outcomes), len(replicas))
+	}
+	for i, outcome := range outcomes {
+		if outcome.Replica.Host != replicas[i].Host {
+			t.Fatalf("outcome[%d].Replica = %+v, want %+v", i, outcome.Replica, replicas[i])
+		}
+		if !errors.Is(outcome.Err, context.Canceled) {
+			t.Fatalf("outcome[%d].Err = %v, want context.Canceled", i, outcome.Err)
+		}
+	}
+}

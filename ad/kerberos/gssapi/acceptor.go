@@ -5,12 +5,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/otuschhoff/gokrb5/v9/crypto"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/iana/etypeid"
 	"github.com/otuschhoff/gokrb5/v9/iana/keyusage"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 	"github.com/otuschhoff/gokrb5/v9/messages"
@@ -26,14 +28,20 @@ const (
 	acceptorStateNegotiated  = uint8(3)
 	acceptorStateClosed      = uint8(4)
 	gssFlagSentByAcceptor    = byte(1)
+	bitsPerByte              = 8
+	saslPayloadHeaderLen     = 4
 )
 
 // Acceptor verifies incoming Kerberos GSSAPI AP-REQ tokens against a service
 // keytab, emits mutual-authentication AP-REP replies, and completes RFC 4752
 // SASL security-layer negotiation (layer none, for use over TLS).
+//
+// Acceptor is single-use per connection and does not maintain a cross-session
+// AP-REQ replay cache; callers should pair it with TLS or external replay
+// protection.
 type Acceptor struct {
 	mu               sync.Mutex
-	keytab           *keytab.Keytab
+	decryptTicket    func(*messages.Ticket) error
 	servicePrincipal string
 	clockSkew        time.Duration
 	now              func() time.Time
@@ -53,11 +61,27 @@ func NewAcceptor(kt *keytab.Keytab, servicePrincipal string, clockSkew time.Dura
 	if kt == nil {
 		return nil, errors.New("GSSAPI acceptor requires a non-nil keytab")
 	}
+	return NewAcceptorWithDecryptor(func(ticket *messages.Ticket) error {
+		return ticket.DecryptEncPart(kt, nil)
+	}, servicePrincipal, clockSkew)
+}
+
+// NewAcceptorWithDecryptor constructs a single-use server-side GSSAPI acceptor
+// that delegates service-ticket decryption to decryptTicket (allowing callers
+// to synchronize keytab lifetime and erasure across concurrent sessions).
+func NewAcceptorWithDecryptor(
+	decryptTicket func(*messages.Ticket) error,
+	servicePrincipal string,
+	clockSkew time.Duration,
+) (*Acceptor, error) {
+	if decryptTicket == nil {
+		return nil, errors.New("GSSAPI acceptor requires a non-nil ticket decryptor")
+	}
 	if clockSkew <= 0 {
 		clockSkew = defaultAcceptorClockSkew
 	}
 	return &Acceptor{
-		keytab:           kt,
+		decryptTicket:    decryptTicket,
 		servicePrincipal: strings.TrimSpace(servicePrincipal),
 		clockSkew:        clockSkew,
 		now:              time.Now,
@@ -96,14 +120,14 @@ func (a *Acceptor) Accept(input []byte) ([]byte, bool, error) {
 }
 
 func (a *Acceptor) decryptAndVerifyAPReqLocked(req *messages.APReq) error {
-	if err := req.Ticket.DecryptEncPart(a.keytab, nil); err != nil {
+	if err := a.decryptTicket(&req.Ticket); err != nil {
 		return fmt.Errorf("GSSAPI acceptor: decrypt service ticket: %w", err)
 	}
 	if err := a.verifyTargetSPN(req.Ticket); err != nil {
 		return err
 	}
 	ticketPart := req.Ticket.DecryptedEncPart
-	if ticketPart.Key.KeyType != 17 && ticketPart.Key.KeyType != 18 {
+	if !isSupportedAcceptorEnctype(ticketPart.Key.KeyType) {
 		return errors.New("GSSAPI acceptor: unsupported ticket session key enctype")
 	}
 	if err := req.DecryptAuthenticator(ticketPart.Key); err != nil {
@@ -116,12 +140,15 @@ func (a *Acceptor) decryptAndVerifyAPReqLocked(req *messages.APReq) error {
 		req.Authenticator.CName.PrincipalNameString() != ticketPart.CName.PrincipalNameString() {
 		return errors.New("GSSAPI acceptor: authenticator principal does not match ticket")
 	}
+	if req.Authenticator.SeqNumber < 0 || req.Authenticator.SeqNumber > math.MaxUint32 {
+		return errors.New("GSSAPI acceptor: invalid authenticator sequence number")
+	}
 	a.ekey = types.EncryptionKey{
 		KeyType:  ticketPart.Key.KeyType,
 		KeyValue: append([]byte(nil), ticketPart.Key.KeyValue...),
 	}
 	if len(req.Authenticator.SubKey.KeyValue) > 0 {
-		if req.Authenticator.SubKey.KeyType != 17 && req.Authenticator.SubKey.KeyType != 18 {
+		if !isSupportedAcceptorEnctype(req.Authenticator.SubKey.KeyType) {
 			return errors.New("GSSAPI acceptor: unsupported authenticator subkey enctype")
 		}
 		a.saslKey = types.EncryptionKey{
@@ -136,8 +163,12 @@ func (a *Acceptor) decryptAndVerifyAPReqLocked(req *messages.APReq) error {
 	}
 	a.realm = ticketPart.CRealm
 	a.principal = ticketPart.CName.PrincipalNameString() + "@" + ticketPart.CRealm
-	a.receiverSeq = uint64(max(0, req.Authenticator.SeqNumber))
+	a.receiverSeq = uint64(req.Authenticator.SeqNumber)
 	return nil
+}
+
+func isSupportedAcceptorEnctype(keyType int32) bool {
+	return keyType == etypeid.AES128_CTS_HMAC_SHA1_96 || keyType == etypeid.AES256_CTS_HMAC_SHA1_96
 }
 
 func (a *Acceptor) verifyTargetSPN(ticket messages.Ticket) error {
@@ -173,7 +204,7 @@ func (a *Acceptor) buildAPRepLocked(auth types.Authenticator) ([]byte, error) {
 	if _, err := rand.Read(seqBytes[:]); err != nil {
 		return nil, fmt.Errorf("GSSAPI acceptor: generate sequence number: %w", err)
 	}
-	seq := int64(binary.BigEndian.Uint32(seqBytes[:]) & 0x7fffffff)
+	seq := int64(binary.BigEndian.Uint32(seqBytes[:]) & math.MaxInt32)
 	a.senderSeq = uint64(seq)
 	reply, err := messages.NewAPRepFromAuthenticator(auth, a.ekey, types.EncryptionKey{}, seq)
 	if err != nil {
@@ -228,8 +259,8 @@ func (a *Acceptor) buildSASLOfferLocked() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("GSSAPI acceptor: resolve enctype: %w", err)
 	}
-	checksumBytes := etype.GetHMACBitLength() / 8
-	if checksumBytes <= 0 || checksumBytes > 0xffff {
+	checksumBytes := etype.GetHMACBitLength() / bitsPerByte
+	if checksumBytes <= 0 || checksumBytes > math.MaxUint16 {
 		return nil, errors.New("GSSAPI acceptor: invalid checksum length")
 	}
 	token := krb5gssapi.WrapToken{
@@ -254,17 +285,27 @@ func (a *Acceptor) verifySASLResponseLocked(input []byte) error {
 	}
 	var token krb5gssapi.WrapToken
 	if err := unmarshalWrapToken(&token, input, false); err != nil {
-		return errors.New("GSSAPI acceptor: invalid SASL wrap token")
+		return fmt.Errorf("GSSAPI acceptor: invalid SASL wrap token: %w", err)
 	}
 	etype, err := crypto.GetEtype(a.saslKey.KeyType)
-	if err != nil || int(token.EC) != etype.GetHMACBitLength()/8 || token.SndSeqNum != a.receiverSeq {
-		return errors.New("GSSAPI acceptor: invalid SASL checksum or sequence number")
+	if err != nil {
+		return fmt.Errorf("GSSAPI acceptor: resolve SASL enctype: %w", err)
 	}
-	if ok, verifyErr := token.Verify(a.saslKey, keyusage.GSSAPI_INITIATOR_SEAL); verifyErr != nil || !ok {
+	if int(token.EC) != etype.GetHMACBitLength()/bitsPerByte {
+		return errors.New("GSSAPI acceptor: invalid SASL checksum length")
+	}
+	if token.SndSeqNum != a.receiverSeq {
+		return errors.New("GSSAPI acceptor: SASL sequence number mismatch")
+	}
+	if ok, verifyErr := token.Verify(a.saslKey, keyusage.GSSAPI_INITIATOR_SEAL); verifyErr != nil {
+		return fmt.Errorf("GSSAPI acceptor: SASL integrity verification failed: %w", verifyErr)
+	} else if !ok {
 		return errors.New("GSSAPI acceptor: SASL integrity verification failed")
 	}
-	if len(token.Payload) < 4 || token.Payload[0] != saslLayerNone {
-		return errors.New("GSSAPI acceptor: unsupported client SASL security layer")
+	if len(token.Payload) != saslPayloadHeaderLen ||
+		token.Payload[0] != saslLayerNone ||
+		token.Payload[1] != 0 || token.Payload[2] != 0 || token.Payload[3] != 0 {
+		return errors.New("GSSAPI acceptor: unsupported client SASL security layer or authzid")
 	}
 	return nil
 }
@@ -282,5 +323,6 @@ func (a *Acceptor) disposeLocked() {
 	a.ekey = types.EncryptionKey{}
 	clear(a.saslKey.KeyValue)
 	a.saslKey = types.EncryptionKey{}
+	a.decryptTicket = nil
 	a.state = acceptorStateClosed
 }
