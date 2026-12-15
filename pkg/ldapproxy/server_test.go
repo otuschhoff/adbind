@@ -13,10 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func prepare(t *testing.T, address string, trusted bool) *Server {

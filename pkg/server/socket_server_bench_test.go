@@ -13,13 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func BenchmarkWinbindCachedLookup(b *testing.B) {

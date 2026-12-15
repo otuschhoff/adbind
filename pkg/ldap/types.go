@@ -6,9 +6,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Searcher handles basic LDAP search operations on a borrowed connection.

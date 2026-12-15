@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"fmt"
 
-	ndr "github.com/otuschhoff/adbind/pki/internal/ndr"
-
 	dtyp "github.com/otuschhoff/adbind/pki/internal/msrpc/dtyp"
+	ndr "github.com/otuschhoff/adbind/pki/internal/ndr"
 )
 
 const ErrorStringSignature uint32 = 0xFFFFFFFF
@@ -42,7 +41,6 @@ func (o *Extensions) ParseWithDataRepresentation(array *ORPCExtentArray, drep nd
 
 // Parse parses the ORPCExtentArray.
 func (o *Extensions) Parse(array *ORPCExtentArray) error {
-
 	for i := range array.Extent {
 		if array.Extent[i] == nil {
 			continue
@@ -71,7 +69,6 @@ func (o *Extensions) Parse(array *ORPCExtentArray) error {
 
 // ORPCExtentArray function marshals the extensions list to ORPCExtentArray.
 func (o *Extensions) ORPCExtentArray() (*ORPCExtentArray, error) {
-
 	ret := make([]*ORPCExtent, 0)
 
 	for i := range o.Entries {
@@ -110,7 +107,6 @@ func (ErrorExtension) ExtensionID() *ClassID {
 }
 
 func (o *ErrorExtension) Data(_ ...any) ([]byte, error) {
-
 	ref, err := o.ObjectReference()
 	if err != nil {
 		return nil, fmt.Errorf("object reference error: %w", err)
@@ -125,7 +121,6 @@ func (o *ErrorExtension) Data(_ ...any) ([]byte, error) {
 }
 
 func (o *ErrorExtension) Parse(b []byte, _ ...any) error {
-
 	var obj ObjectReference
 
 	if err := ndr.Unmarshal(b, &obj); err != nil {
@@ -149,7 +144,6 @@ func (o *ErrorExtension) Parse(b []byte, _ ...any) error {
 }
 
 func (o *ErrorExtension) ObjectReference() (*ObjectReference, error) {
-
 	blob, err := o.Marshal()
 	if err != nil {
 		return nil, fmt.Errorf("marshal error object: %w", err)
@@ -169,11 +163,9 @@ func (o *ErrorExtension) ObjectReference() (*ObjectReference, error) {
 			},
 		},
 	}, nil
-
 }
 
 func (o *ErrorExtension) Marshal() ([]byte, error) {
-
 	obj := &ErrorObjectData{
 		HelpContext: o.HelpContext,
 		IID:         o.IID,
@@ -212,7 +204,6 @@ func (o *ErrorExtension) Marshal() ([]byte, error) {
 }
 
 func (o *ErrorExtension) Unmarshal(b []byte) error {
-
 	var obj ErrorObjectData
 
 	if err := ndr.Unmarshal(b, &obj, ndr.Opaque); err != nil {
@@ -256,7 +247,6 @@ func (ContextExtension) ExtensionID() *ClassID {
 }
 
 func (o *ContextExtension) Data(opts ...any) ([]byte, error) {
-
 	ctx := &ContextORPCExtension{
 		Signature:     ([]byte)(ContextORPCExtensionSignature),
 		Version:       0x00010000,
@@ -301,7 +291,6 @@ func (o *ContextExtension) Data(opts ...any) ([]byte, error) {
 }
 
 func (o *ContextExtension) Parse(b []byte, opts ...any) error {
-
 	var ctx ContextORPCExtension
 
 	if err := ndr.Unmarshal(b, &ctx, opts...); err != nil {
@@ -314,7 +303,7 @@ func (o *ContextExtension) Parse(b []byte, opts ...any) error {
 
 	for i1 := range ctx.EntryHeader {
 
-		eOft, eLen := int(ctx.EntryHeader[i1].Length)-(hdrSize), int(ctx.EntryHeader[i1].BufferLength)
+		eOft, eLen := int(ctx.EntryHeader[i1].Length)-hdrSize, int(ctx.EntryHeader[i1].BufferLength)
 
 		if eOft <= 0 || eOft+eLen > len(ctx.PolicyData) {
 			return fmt.Errorf("entry data is invalid")

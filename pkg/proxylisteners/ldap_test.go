@@ -9,11 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func enableLDAP(cfg *config.Config, port int) {

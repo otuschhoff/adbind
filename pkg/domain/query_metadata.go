@@ -6,14 +6,13 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func queryMetadataEntry(client *ldapclient.ADClient, base string, attributes []string) (*ldap.Entry, error) {

@@ -5,10 +5,15 @@ run:
   modules-download-mode: readonly
 
 formatters:
-  enable: [gofumpt, gci]
+  enable:
+    - gofumpt
+    - gci
   settings:
     gci:
-      sections: [standard, default, prefix(github.com/otuschhoff)]
+      sections:
+        - standard
+        - default
+        - prefix(github.com/otuschhoff)
 
 linters:
   default: none
@@ -53,7 +58,8 @@ linters:
   settings:
     govet:
       enable-all: true
-      disable: [fieldalignment]
+      disable:
+        - fieldalignment
     gocognit:
       min-complexity: 15
     nestif:
@@ -84,7 +90,8 @@ linters:
             - pkg: "math/rand$"
               desc: "Use math/rand/v2 or crypto/rand"
         domain_isolation:
-          files: ["**/internal/domain/**"]
+          files:
+            - "**/internal/domain/**"
           deny:
             - pkg: "net/http"
               desc: "Domain layer must remain independent of HTTP transport"
@@ -100,9 +107,17 @@ linters:
           group-error-messages: "false"
           exclude-test-files: "false"
   exclusions:
+    paths:
+      - '(^|/)internal/(dcerpc|midl|msrpc|ndr|smb2|spn|text)/'
     rules:
-      - path: '^(go\.mod|integration/library-consumers/(ad-dns|combined)/go\.mod)$'
-        linters: [gomoddirectives]
-        text: '^local replacement are not allowed: github\.com/otuschhoff/adbind/ad$'
+      - path: '^(go\.mod|pki/go\.mod|integration/library-consumers/(ad-dns|combined)/go\.mod)$'
+        linters:
+          - gomoddirectives
+        text: '^local replacement are not allowed: github\.com/otuschhoff/adbind/(ad|pki)$'
       - path: _test\.go
-        linters: [gocognit, gochecknoglobals, wrapcheck, exhaustruct_v5, forbidigo]
+        linters:
+          - gocognit
+          - gochecknoglobals
+          - wrapcheck
+          - exhaustruct_v5
+          - forbidigo

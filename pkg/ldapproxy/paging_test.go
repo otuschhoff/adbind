@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func fixturePagingControl(controls []ldap.Control) (*ldap.ControlPaging, error) {

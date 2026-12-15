@@ -10,8 +10,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/otuschhoff/adbind/pki/internal/midl/uuid"
 	"gopkg.in/yaml.v3"
+
+	"github.com/otuschhoff/adbind/pki/internal/midl/uuid"
 )
 
 var (
@@ -28,21 +29,21 @@ func init() {
 }
 
 type YAMLEntry struct {
-	UUID        string   `yaml:"uuid"`
-	Domain      string   `yaml:"domain"`
-	Annotation  string   `yaml:"annotation"`
-	IfName      string   `yaml:"if_name"`
-	IfVersions  []string `yaml:"if_versions"`
-	Endpoints   []string `yaml:"endpoints"`
-	Keywords    []string `yaml:"keywords"`
+	UUID       string   `yaml:"uuid"`
+	Domain     string   `yaml:"domain"`
+	Annotation string   `yaml:"annotation"`
+	IfName     string   `yaml:"if_name"`
+	IfVersions []string `yaml:"if_versions"`
+	Endpoints  []string `yaml:"endpoints"`
+	Keywords   []string `yaml:"keywords"`
 }
 
 type Descriptor struct {
-	UUID      uuid.UUID
-	Domain    string
+	UUID       uuid.UUID
+	Domain     string
 	Annotation string
-	Name      string
-	Endpoints []string
+	Name       string
+	Endpoints  []string
 }
 
 func (d Descriptor) UUIDName() string {
@@ -57,7 +58,6 @@ func (d Descriptor) UUIDName() string {
 }
 
 func main() {
-
 	data, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -145,7 +145,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	out_f, err := os.OpenFile(out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
+	out_f, err := os.OpenFile(out, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "open:", err)
 		os.Exit(1)

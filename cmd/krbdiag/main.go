@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"github.com/spf13/cobra"
 
 	sdkkerberos "github.com/otuschhoff/adbind/ad/kerberos"
@@ -28,6 +27,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/client"
 	"github.com/otuschhoff/gokrb5/v9/messages"
 	"github.com/otuschhoff/gokrb5/v9/types"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 var errDiagnosticDNSSocketClose = errors.New("close diagnostic DNS socket")

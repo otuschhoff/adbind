@@ -36,7 +36,6 @@ func Unmarshal64(b []byte, d Unmarshaler, opts ...any) error {
 // WriteAlign function writes the alignment required for the data
 // of size `sz`.
 func (w *ndr64) WriteAlign(sz int) error {
-
 	if w.err != nil || sz < 2 {
 		return w.err
 	}
@@ -60,7 +59,6 @@ func (w *ndr64) WriteUnionAlign(sz int) error {
 // ReadAlign function read the alignment required for the data
 // of size `sz`.
 func (w *ndr64) ReadAlign(sz int) error {
-
 	if w.err != nil || sz < 2 {
 		return w.err
 	}
@@ -83,7 +81,6 @@ func (w *ndr64) ReadUnionAlign(sz int) error {
 
 // ReadSize function reads the size value from the buffer.
 func (w *ndr64) ReadSize(sz *uint64) error {
-
 	if w.err != nil || w.opaque {
 		*sz = 0 // clear size_info.
 		return w.err
@@ -94,7 +91,6 @@ func (w *ndr64) ReadSize(sz *uint64) error {
 
 // ReadSwitch function reads the switch value from the buffer.
 func (w *ndr64) ReadSwitch(sw any) error {
-
 	if w.err != nil || w.opaque {
 		return w.err
 	}
@@ -108,7 +104,6 @@ func (w *ndr64) ReadSwitch(sw any) error {
 
 // ReadEnum function reads the enumeration value from the buffer.
 func (w *ndr64) ReadEnum(enum any) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -137,7 +132,6 @@ func (w *ndr64) ReadEnum(enum any) error {
 
 // WriteSize function writes the size value to the buffer.
 func (w *ndr64) WriteSize(sz uint64) error {
-
 	if w.err != nil || w.opaque {
 		return w.err
 	}
@@ -147,7 +141,6 @@ func (w *ndr64) WriteSize(sz uint64) error {
 
 // WriteSwitch function writes the switch value to the buffer.
 func (w *ndr64) WriteSwitch(sw any) error {
-
 	if w.err != nil || w.opaque {
 		return w.err
 	}
@@ -161,7 +154,6 @@ func (w *ndr64) WriteSwitch(sw any) error {
 
 // WriteEnum function writes the enumeration value to the buffer.
 func (w *ndr64) WriteEnum(enum any) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -195,7 +187,6 @@ func (w *ndr64) ReadPointer(ptr Pointer, setter func(any), mrs ...Unmarshaler) e
 // until the ReadDeferred is called. The `hook` value is used in case of the
 // pointer aliasing or null-pointers.
 func (w *ndr64) ReadPointerWithHook(ptr Pointer, hook PointerHook, mrs ...Unmarshaler) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -239,7 +230,6 @@ func (w *ndr64) ReadPointerWithHook(ptr Pointer, hook PointerHook, mrs ...Unmars
 // WritePointer function writes the pointer to the data and defers the
 // actual data write until the WriteDeferred is called.
 func (w *ndr64) WritePointer(ptr Pointer, mrs ...Marshaler) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -269,7 +259,6 @@ func (w *ndr64) WritePointer(ptr Pointer, mrs ...Marshaler) error {
 
 // WriteDeferred function writes the deferred pointer values.
 func (w *ndr64) WriteDeferred() error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -286,7 +275,6 @@ func (w *ndr64) WriteDeferred() error {
 
 // ReadDeferred function reads and decodes pointer values.
 func (w *ndr64) ReadDeferred() error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -304,7 +292,6 @@ func (w *ndr64) ReadDeferred() error {
 // Marshal function marshals the `mrs` into the buffer and returns the
 // array of bytes.
 func (w *ndr64) Marshal(ctx context.Context, mrs Marshaler) ([]byte, error) {
-
 	if w.err != nil || w.noop {
 		return nil, w.err
 	}
@@ -322,7 +309,6 @@ func (w *ndr64) Marshal(ctx context.Context, mrs Marshaler) ([]byte, error) {
 
 // Unmarshal function unmarshals the `mrs` from the buffer.
 func (w *ndr64) Unmarshal(ctx context.Context, mrs Unmarshaler) error {
-
 	if w.err != nil || w.noop {
 		return w.err
 	}
@@ -335,7 +321,7 @@ func (w *ndr64) Unmarshal(ctx context.Context, mrs Unmarshaler) error {
 		return w.SetErr(err)
 	}
 
-	if hook, ok := (any)(mrs).(AfterUnmarshalNDR); ok && hook != nil {
+	if hook, ok := any(mrs).(AfterUnmarshalNDR); ok && hook != nil {
 		if err := hook.AfterUnmarshalNDR(ctx); err != nil {
 			return w.SetErr(err)
 		}

@@ -7,9 +7,8 @@ import (
 	"net"
 	"net/url"
 
-	ldapwire "github.com/go-ldap/ldap/v3"
-
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 type (

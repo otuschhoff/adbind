@@ -6,6 +6,28 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.21.1 / SDK 0.62.1 / PKI 0.1.1 - 2026-12-15
+
+Tags: `v0.21.1` (application), `ad/v0.62.1` (AD SDK), and `pki/v0.1.1` (PKI module).
+
+CLI development defaults advance to `v0.21.1+dev`; release builds inject `v0.21.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.62.1` and
+`github.com/otuschhoff/adbind/pki v0.1.1`.
+
+- **Switch LDAP dependency to `github.com/otuschhoff/ldap/v3 v3.5.1`**:
+  - Replaced `github.com/go-ldap/ldap/v3` across the root application, `ad` SDK,
+    `pki` module, and library consumer fixtures.
+  - Dropped indirect `github.com/Azure/go-ntlmssp` and `github.com/google/uuid`
+    dependencies from all module graphs (`ad/go.mod` now has zero indirect
+    dependencies).
+  - Updated library contract provenance gates (`internal/librarycontract`) to
+    require `github.com/otuschhoff/ldap/v3 v3.5.1` and forbid
+    `github.com/go-ldap/ldap`.
+- **CI quality gate fixes**:
+  - Guarded `pki-*` targets in `Makefile` with single-shell directory checks so
+    quality-gate fixtures without a `pki/` directory pass cleanly, and aligned
+    `internal/qualitygate/testdata/blocking-policy.yml` with `.golangci.yml`.
+
 ## 0.21.0 / SDK 0.62.0 / PKI 0.1.0 - 2026-12-15
 
 Tags: `v0.21.0` (application), `ad/v0.62.0` (AD SDK), and `pki/v0.1.0` (PKI module).

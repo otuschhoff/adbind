@@ -22,7 +22,6 @@ func (g *GUID) MarshalJSON() ([]byte, error) {
 }
 
 func GUIDFromBytes(b []byte) (*GUID, error) {
-
 	u := &uuid.UUID{}
 	if err := u.DecodeBinary(b); err != nil {
 		return nil, err
@@ -41,7 +40,6 @@ func GUIDFromUUID(u *uuid.UUID) *GUID {
 }
 
 func (o *GUID) UUID() *uuid.UUID {
-
 	data4 := o.Data4
 	if len(data4) < 8 {
 		data4 = make([]byte, 8)
@@ -58,7 +56,6 @@ func (o *GUID) UUID() *uuid.UUID {
 }
 
 func (o *GUID) IsZero() bool {
-
 	if o == nil {
 		return true
 	}
@@ -77,7 +74,6 @@ func (o *GUID) IsZero() bool {
 }
 
 func (o *GUID) Equal(other *GUID) bool {
-
 	if o == nil != (other == nil) {
 		return false
 	}

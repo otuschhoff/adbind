@@ -794,7 +794,7 @@ var (
 type UUID uuid.UUID
 
 func (u UUID) Describe() string {
-	switch (uuid.UUID)(u) {
+	switch uuid.UUID(u) {
 	case Null:
 		return ": Null: Null"
 	case MCCCFGIClusCfgAsyncEvictCleanup:
@@ -2368,7 +2368,7 @@ func (u UUID) Describe() string {
 }
 
 func (u UUID) WellKnownEndpoint() []string {
-	switch (uuid.UUID)(u) {
+	switch uuid.UUID(u) {
 	case MSBKRPBackupKey:
 		return []string{"ncacn_np:protected_storage", "ncacn_np:ntsvcs"}
 	case MSBRWSABrowser:
@@ -2488,8 +2488,9 @@ func (u UUID) WellKnownEndpoint() []string {
 	}
 	return nil
 }
+
 func (u UUID) Name() string {
-	switch (uuid.UUID)(u) {
+	switch uuid.UUID(u) {
 	case Null:
 		return "Null"
 	case MCCCFGIClusCfgAsyncEvictCleanup:

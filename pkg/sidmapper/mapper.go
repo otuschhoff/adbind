@@ -5,10 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Searcher executes LDAP requests used to verify identity mappings.

@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func databaseService(t *testing.T, scopes ...Scope) *Service {

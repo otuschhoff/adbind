@@ -4,9 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestCacheColdLeaderAdmissionRefusalDoesNotSearchOrFill(t *testing.T) {

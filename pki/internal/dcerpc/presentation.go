@@ -29,7 +29,6 @@ func (c *Presentation) TransferEncoding() func([]byte, ...any) ndr.NDR {
 }
 
 func (c *transport) PresentationFromContextList(ps []*Presentation, results []*Result) *Feature {
-
 	for i := 0; i < len(ps) && i < len(results); i++ {
 
 		// if ps[i].TransferSyntax != nil {
@@ -56,11 +55,9 @@ func (c *transport) PresentationFromContextList(ps []*Presentation, results []*R
 }
 
 func (c *transport) PresentationsToContextList(ps []*Presentation, transferSyntaxes []*SyntaxID) []*Context {
-
 	ret := []*Context{}
 
 	for _, p := range ps {
-
 		// if p.TransferSyntax != nil {
 		// this context has already been negotiated.
 		//	continue

@@ -5,10 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	goLDAP "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	goLDAP "github.com/otuschhoff/ldap/v3"
 )
 
 func closeFixtureStore(t testing.TB, stores *persist.Owner) {

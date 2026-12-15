@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -17,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const defaultConfigPath = "config.yaml"

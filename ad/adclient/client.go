@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -31,6 +29,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/ldap/gssapi"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // ErrClosed indicates that the client no longer accepts operations.

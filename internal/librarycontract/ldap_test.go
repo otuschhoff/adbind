@@ -11,9 +11,9 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
@@ -52,7 +52,7 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 			if pkg.Module != nil && forbiddenModule(pkg.Module.Path) {
 				t.Fatal("LDAP consumer imported daemon module", pkg.Module)
 			}
-			if pkg.Module != nil && pkg.Module.Path == "github.com/go-ldap/ldap/v3" {
+			if pkg.Module != nil && pkg.Module.Path == "github.com/otuschhoff/ldap/v3" {
 				if pkg.Module.Version != canonicalLDAPVersion || pkg.Module.Replace != nil {
 					t.Fatal("consumer required copied LDAP replacement", pkg.Module)
 				}

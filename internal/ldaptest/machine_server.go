@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
 	krbgss "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func startMachineServer(appLogger *logging.Logger, t testing.TB, m *Machine, host string, handler func(*ber.Packet, string) []byte) *Server {

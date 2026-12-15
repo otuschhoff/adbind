@@ -10,13 +10,13 @@ require (
 	github.com/fatih/color v1.19.0
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/go-asn1-ber/asn1-ber v1.5.8
-	github.com/go-ldap/ldap/v3 v3.4.13-0.20260212000640-570560be831a
 	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jcmturner/gofork v1.7.6
-	github.com/otuschhoff/adbind/ad v0.62.0
-	github.com/otuschhoff/adbind/pki v0.1.0
+	github.com/otuschhoff/adbind/ad v0.62.1
+	github.com/otuschhoff/adbind/pki v0.1.1
 	github.com/otuschhoff/gokrb5/v9 v9.2.0
+	github.com/otuschhoff/ldap/v3 v3.5.1
 	github.com/otuschhoff/tblx v0.4.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
@@ -29,9 +29,7 @@ require (
 )
 
 require (
-	github.com/Azure/go-ntlmssp v0.1.1 // indirect
 	github.com/geoffgarside/ber v1.1.0 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jedib0t/go-pretty/v6 v6.6.6 // indirect
 	github.com/kr/pretty v0.3.1 // indirect

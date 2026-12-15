@@ -20,10 +20,10 @@ import (
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const availabilityBudget = 5 * time.Second

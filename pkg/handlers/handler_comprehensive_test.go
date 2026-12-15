@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	goLDAP "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
 	dom "github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
@@ -18,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/testutil"
+	goLDAP "github.com/otuschhoff/ldap/v3"
 )
 
 func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapClient ldap.Client) *Handler {

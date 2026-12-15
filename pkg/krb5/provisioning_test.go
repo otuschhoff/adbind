@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
 	"github.com/jcmturner/gofork/encoding/asn1"
 
 	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v9/iana/patype"
 	"github.com/otuschhoff/gokrb5/v9/messages"
 	"github.com/otuschhoff/gokrb5/v9/types"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func hintForTest(t *testing.T, entries types.ETypeInfo2) *messages.KRBError {

@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Searcher interface abstracts LDAP search operations for dependency injection.

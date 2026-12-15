@@ -32,9 +32,7 @@ func (ms *MapperStore) NewError(ctx context.Context, value any) error {
 	return &Error{Value: value}
 }
 
-var (
-	errorMapperStore = new(MapperStore)
-)
+var errorMapperStore = new(MapperStore)
 
 func AddMapper(m Mapper) {
 	errorMapperStore.AddMapper(m)

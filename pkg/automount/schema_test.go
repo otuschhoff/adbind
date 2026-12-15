@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const fixtureBase = "OU=Linux,OU=Automount,DC=example,DC=test"

@@ -6,14 +6,13 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/sssdquery"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestProductionSSSDQueriesUseClosedOriginalProjection(t *testing.T) {

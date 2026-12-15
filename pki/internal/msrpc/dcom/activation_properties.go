@@ -181,7 +181,6 @@ func (o *ActivationProperties) SecurityInfoData() *SecurityInfoData {
 
 func (o *ActivationProperties) SCMReplyInfoData() *SCMReplyInfoData {
 	for i := range o.Properties {
-
 		if v, ok := o.Properties[i].(*SCMReplyInfoData); ok {
 			return v
 		}
@@ -210,7 +209,6 @@ func (o *ActivationProperties) ActivationPropertiesOut() (*InterfacePointer, err
 
 // InterfacePointerWithClassID function creates InterfacePointer with specified class id.
 func (o *ActivationProperties) InterfacePointerWithClassID(cls *ClassID) (*InterfacePointer, error) {
-
 	if !cls.Equal(ActivationPropertiesInClassID) && !cls.Equal(ActivationPropertiesOutClassID) {
 		return nil, fmt.Errorf("interface_pointer: invalid class id")
 	}
@@ -245,7 +243,6 @@ func (o *ActivationProperties) InterfacePointerWithClassID(cls *ClassID) (*Inter
 
 // Parse function parses ActivationProperties object from InterfacePointer.
 func (o *ActivationProperties) Parse(in *InterfacePointer) error {
-
 	ref := in.GetCustomObjectReference()
 
 	if ref == nil {
@@ -269,7 +266,6 @@ func (o *ActivationProperties) Parse(in *InterfacePointer) error {
 
 // Marshal function marshals ActivationProperties object into Activation Properties BLOB.
 func (o *ActivationProperties) Marshal() ([]byte, error) {
-
 	w := bytes.NewBuffer(nil)
 
 	header := &CustomHeader{
@@ -315,7 +311,6 @@ func (o *ActivationProperties) Marshal() ([]byte, error) {
 
 // Unmarshal function unmarshals Activation Properties BLOB into ActivationProperties object.
 func (o *ActivationProperties) Unmarshal(b []byte) error {
-
 	blob := &ActivationPropertiesBlob{}
 
 	if err := ndr.Unmarshal(b, blob, ndr.Opaque); err != nil {

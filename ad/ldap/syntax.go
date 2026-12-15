@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	ldapwire "github.com/go-ldap/ldap/v3"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 // DN is a parsed LDAP distinguished name. Its zero value is the empty DN.

@@ -13,13 +13,13 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	goLDAP "github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	goLDAP "github.com/otuschhoff/ldap/v3"
 )
 
 func TestSearchMatchingDNWithoutLDAPSession(t *testing.T) {

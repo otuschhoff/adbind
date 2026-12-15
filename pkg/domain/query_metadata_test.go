@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	bolterrors "go.etcd.io/bbolt/errors"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestWinbindMetadataAdmissionKeepsCancellationCause(t *testing.T) {

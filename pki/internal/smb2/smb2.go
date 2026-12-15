@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oiweiwei/go-smb2.fork"
+
 	"github.com/otuschhoff/gokrb5/v9/client"
 	"github.com/otuschhoff/gokrb5/v9/spnego"
 )
@@ -115,7 +116,6 @@ func (pipe *NamedPipe) dial(ctx context.Context, addr string) (net.Conn, error) 
 }
 
 func (pipe *NamedPipe) Connect(ctx context.Context) error {
-
 	addr := net.JoinHostPort(pipe.Address, strconv.Itoa(pipe.Port))
 
 	conn, err := pipe.dial(ctx, addr)
@@ -134,7 +134,7 @@ func (pipe *NamedPipe) Connect(ctx context.Context) error {
 	}
 
 	for {
-		pipe.File, err = pipe.Share.OpenFile(pipe.Name, os.O_RDWR, 0666)
+		pipe.File, err = pipe.Share.OpenFile(pipe.Name, os.O_RDWR, 0o666)
 		if err != nil {
 			if strings.Contains(err.Error(), ErrNotActive) {
 				if pipe.Logger != nil {
@@ -151,7 +151,6 @@ func (pipe *NamedPipe) Connect(ctx context.Context) error {
 }
 
 func (pipe *NamedPipe) Close() error {
-
 	var errs []error
 
 	if pipe.File != nil {

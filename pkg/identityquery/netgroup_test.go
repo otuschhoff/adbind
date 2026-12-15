@@ -6,10 +6,9 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func netgroupService(t *testing.T, providers ...func(context.Context, string) ([]netgroup.Triple, error)) *Service {

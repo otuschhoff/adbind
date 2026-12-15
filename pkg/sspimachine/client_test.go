@@ -12,13 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	krbgss "github.com/otuschhoff/gokrb5/v9/gssapi"
 	"github.com/otuschhoff/gokrb5/v9/iana/flags"
 	"github.com/otuschhoff/gokrb5/v9/types"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 type fakeProvider struct {

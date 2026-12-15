@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestSafeSourceAndServerDiagnostics(t *testing.T) {

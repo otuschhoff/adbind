@@ -9,9 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func (a *authenticator) race(ctx context.Context, password []byte, candidates []bindCandidate, release func()) bindDecision {

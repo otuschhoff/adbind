@@ -8,7 +8,6 @@ import (
 )
 
 func (o *UnicodeString) BeforePreparePayload(ctx context.Context) error {
-
 	// XXX: skip over setting parameters if they are already set, skip empty strings.
 	if o.Length != 0 || o.MaximumLength != 0 || o.Buffer == "" {
 		return nil

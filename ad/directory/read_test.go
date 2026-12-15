@@ -7,9 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 type searchFunc func(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error)

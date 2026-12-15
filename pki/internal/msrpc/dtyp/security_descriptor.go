@@ -7,7 +7,6 @@ import (
 )
 
 func (o *SecurityDescriptor) Parse(b []byte) error {
-
 	r := ndr.NDR20(b, ndr.Opaque)
 
 	r.ReadData(&o.Revision)

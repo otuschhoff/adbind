@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func compilerFixture(t *testing.T, schema string, verifier CredentialsVerifier) (*Compiler, *ldap.Entry, []*ldap.Entry) {

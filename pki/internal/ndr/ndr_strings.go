@@ -48,7 +48,6 @@ func CharLen(s string) uint64 {
 }
 
 func CharNLen(s string) uint64 {
-
 	l := 0
 	for _, b := range []byte(s) {
 		if b == 0x0 {
@@ -60,7 +59,6 @@ func CharNLen(s string) uint64 {
 }
 
 func WriteCharNString(ctx context.Context, w Writer, s string) error {
-
 	l := CharNLen(s)
 
 	if err := w.WriteSize(l); err != nil {
@@ -84,7 +82,6 @@ func WriteCharNString(ctx context.Context, w Writer, s string) error {
 
 // ReadUTF16NString ...
 func ReadCharNString(ctx context.Context, r Reader, s *string) error {
-
 	sz := uint64(0)
 
 	// max_count.
@@ -104,7 +101,7 @@ func ReadCharNString(ctx context.Context, r Reader, s *string) error {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
-	var buf = make([]byte, sz)
+	buf := make([]byte, sz)
 
 	for i := range buf {
 		if err := r.ReadData(&buf[i]); err != nil {
@@ -118,7 +115,6 @@ func ReadCharNString(ctx context.Context, r Reader, s *string) error {
 }
 
 func WriteCharString(ctx context.Context, w Writer, s string) error {
-
 	l := CharLen(s)
 
 	if err := w.WriteSize(l); err != nil {
@@ -142,7 +138,6 @@ func WriteCharString(ctx context.Context, w Writer, s string) error {
 
 // ReadCharString ...
 func ReadCharString(ctx context.Context, r Reader, s *string) error {
-
 	sz := uint64(0)
 
 	// max_count.
@@ -162,7 +157,7 @@ func ReadCharString(ctx context.Context, r Reader, s *string) error {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
-	var buf = make([]byte, sz)
+	buf := make([]byte, sz)
 
 	for i := range buf {
 		if err := r.ReadData(&buf[i]); err != nil {
@@ -176,7 +171,6 @@ func ReadCharString(ctx context.Context, r Reader, s *string) error {
 }
 
 func WriteUTF16String(ctx context.Context, w Writer, s string) error {
-
 	l := UTF16Len(s)
 
 	if err := w.WriteSize(l); err != nil {
@@ -200,7 +194,6 @@ func WriteUTF16String(ctx context.Context, w Writer, s string) error {
 
 // ReadUTF16NString ...
 func ReadUTF16String(ctx context.Context, r Reader, s *string) error {
-
 	sz := uint64(0)
 
 	// max_count.
@@ -220,7 +213,7 @@ func ReadUTF16String(ctx context.Context, r Reader, s *string) error {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
-	var buf = make([]uint16, sz)
+	buf := make([]uint16, sz)
 
 	for i := range buf {
 		if err := r.ReadData(&buf[i]); err != nil {
@@ -235,7 +228,6 @@ func ReadUTF16String(ctx context.Context, r Reader, s *string) error {
 
 // WriteUTF16NString function ...
 func WriteUTF16NString(ctx context.Context, w Writer, s string) error {
-
 	l := UTF16NLen(s)
 
 	if err := w.WriteSize(l); err != nil {
@@ -260,7 +252,6 @@ func WriteUTF16NString(ctx context.Context, w Writer, s string) error {
 
 // ReadUTF16NString ...
 func ReadUTF16NString(ctx context.Context, r Reader, s *string) error {
-
 	sz := uint64(0)
 
 	// max_count.
@@ -280,7 +271,7 @@ func ReadUTF16NString(ctx context.Context, r Reader, s *string) error {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
-	var buf = make([]uint16, sz)
+	buf := make([]uint16, sz)
 
 	for i := range buf {
 		if err := r.ReadData(&buf[i]); err != nil {
@@ -294,8 +285,7 @@ func ReadUTF16NString(ctx context.Context, r Reader, s *string) error {
 }
 
 func ReadUTF16NStringNoSize(ctx context.Context, r Reader, s *string) error {
-
-	var buf = make([]uint16, 0)
+	buf := make([]uint16, 0)
 	for {
 		var chr uint16
 		if err := r.ReadData(&chr); err != nil {

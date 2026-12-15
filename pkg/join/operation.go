@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/serviceport"
@@ -18,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const joinOperationBudget = 2 * time.Minute

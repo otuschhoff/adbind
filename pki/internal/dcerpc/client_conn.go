@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	dcerpc_errors "github.com/otuschhoff/adbind/pki/internal/dcerpc/errors"
-
 	"github.com/otuschhoff/adbind/pki/internal/midl/uuid"
 )
 
@@ -59,7 +58,6 @@ type SubConn interface {
 
 // SubConn function returns the client connection established for the abstract syntax.
 func (c *clientConn) SubConn(ctx context.Context, abstractSyntax *SyntaxID) (Conn, error) {
-
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -96,7 +94,6 @@ func (c *clientConn) Bind(ctx context.Context, opts ...Option) (Conn, error) {
 
 // AlterContext function negotiates the new security context for the client connection.
 func (c *clientConn) AlterContext(ctx context.Context, opts ...Option) error {
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -127,7 +124,6 @@ func (c *clientConn) Context() context.Context {
 
 // Invoke function invokes the operation.
 func (c *clientConn) Invoke(ctx context.Context, op Operation, opts ...CallOption) error {
-
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -140,7 +136,6 @@ func (c *clientConn) Invoke(ctx context.Context, op Operation, opts ...CallOptio
 
 // InvokeObject function invokes the operation with ObjectUUID.
 func (c *clientConn) InvokeObject(ctx context.Context, obj *uuid.UUID, op Operation, opts ...CallOption) error {
-
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -170,7 +165,6 @@ func (c *clientConn) BodyWriter(ctx context.Context, op Operation) *Body {
 
 // invoke.
 func (c *clientConn) invoke(ctx context.Context, op Operation, opts ...CallOption) error {
-
 	if c.isClosed() {
 		return ErrConnClosed
 	}
@@ -235,7 +229,6 @@ func (c *clientConn) invoke(ctx context.Context, op Operation, opts ...CallOptio
 
 // Wrap function wraps the raw bytes with security service.
 func (c *clientConn) Wrap(ctx context.Context, hdr Header, raw []byte, call Call) error {
-
 	pkt := &Packet{Header: hdr, raw: raw[:hdr.FragLength]}
 
 	if pkt.start = RequestSize; pkt.Header.PacketFlags&PacketFlagObjectUUID != 0 {
@@ -257,7 +250,6 @@ func (c *clientConn) Wrap(ctx context.Context, hdr Header, raw []byte, call Call
 
 // Unwrap function unwraps the encrypted/signed raw bytes.
 func (c *clientConn) Unwrap(ctx context.Context, hdr Header, raw []byte, call Call) error {
-
 	// indicate ready when security context will be locked.
 	// XXX: set the ready flag once we acquire the security context lock.
 	// (see afterLock parameter in Unwrap function).
@@ -282,7 +274,6 @@ func (c *clientConn) Unwrap(ctx context.Context, hdr Header, raw []byte, call Ca
 	}
 
 	return nil
-
 }
 
 // WritePacket function encodes, encrypts/signs and sends the packet to the server.
@@ -299,7 +290,6 @@ func (c *clientConn) WritePacket(ctx context.Context, call Call, pkt *Packet) er
 }
 
 func (c *clientConn) writePacket(ctx context.Context, call Call, pkt *Packet) error {
-
 	pkt.Header.CallID = call.ID()
 
 	c.logger.Debug("writing packet", "header", pkt.Header, "pdu", pkt.PDU)
@@ -327,7 +317,6 @@ func (c *clientConn) writePacket(ctx context.Context, call Call, pkt *Packet) er
 // ReadPacket function reads, decrypts/verifies signature, and decodes the
 // packet retrieved from the server.
 func (c *clientConn) ReadPacket(ctx context.Context, call Call, pkt *Packet) (*Packet, error) {
-
 	pkt, err := c.readPacket(ctx, call, pkt)
 	if err != nil {
 		if terr := c.transport.HasErr(); terr != nil {
@@ -343,7 +332,6 @@ func (c *clientConn) ReadPacket(ctx context.Context, call Call, pkt *Packet) (*P
 
 // readPacket.
 func (c *clientConn) readPacket(ctx context.Context, call Call, pkt *Packet) (*Packet, error) {
-
 	ctx, cancel := context.WithTimeout(ctx, c.transport.settings.Timeout)
 	defer cancel()
 
@@ -374,7 +362,6 @@ func (c *clientConn) isClosed() bool {
 
 // Close function closes the client connection and underlying transport.
 func (c *clientConn) Close(ctx context.Context) error {
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

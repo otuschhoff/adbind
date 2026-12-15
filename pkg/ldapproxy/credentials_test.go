@@ -10,10 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func credentialFixture(t *testing.T) (*Backend, *authenticator, *cacheClock, *atomic.Int32) {

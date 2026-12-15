@@ -110,7 +110,6 @@ func (c *call) WriteBuffer(ctx context.Context, hdr Header, p []byte) error {
 
 // WriteBuffer function writes the data `p` to the wire.
 func (c *transport) WriteBuffer(ctx context.Context, hdr Header, p []byte) error {
-
 	if int(hdr.FragLength) > c.settings.MaxXmitFrag {
 		if hdr.PacketType != PacketTypeAlterContext {
 			// XXX: allow exceeding capacity for alter-context requests (as they may contain large krb tickets)
@@ -134,7 +133,6 @@ func (c *transport) WriteBuffer(ctx context.Context, hdr Header, p []byte) error
 
 // ReadBuffer function reads the bytes from the wire into the buffer `p`.
 func (c *transport) ReadBuffer(ctx context.Context, p []byte) (Header, error) {
-
 	var hdr Header
 
 	if len(p) < c.settings.MaxXmitFrag {
@@ -183,7 +181,6 @@ func (c *transport) ReadBuffer(ctx context.Context, p []byte) (Header, error) {
 
 // recvLoop.
 func (t *transport) recvLoop(ctx context.Context) error {
-
 	t.logger.Debug("started receiver routine")
 
 	for {
@@ -202,7 +199,6 @@ func (t *transport) recvLoop(ctx context.Context) error {
 
 // recv.
 func (t *transport) recv(ctx context.Context, call *call) error {
-
 	if t.settings.Multiplexing {
 		defer close(call.done)
 	}
@@ -262,7 +258,6 @@ func (t *transport) recv(ctx context.Context, call *call) error {
 
 // sendLoop.
 func (t *transport) sendLoop(ctx context.Context) error {
-
 	t.logger.Debug("started sender routine")
 
 	for {
@@ -270,7 +265,6 @@ func (t *transport) sendLoop(ctx context.Context) error {
 		case call := <-t.txQ:
 			t.logger.Debug("serving call", "call_id", call.ID())
 			if err := t.send(ctx, call); err != nil {
-
 				t.logger.Error("serving call error", "call_id", call.ID(), "err", err)
 			}
 		case <-ctx.Done():
@@ -282,7 +276,6 @@ func (t *transport) sendLoop(ctx context.Context) error {
 
 // send.
 func (t *transport) send(ctx context.Context, call *call) error {
-
 	var deadline *time.Timer
 	defer clearTimer(&deadline)
 
@@ -349,7 +342,7 @@ func newTimer(t **time.Timer, dur time.Duration) {
 		return
 	}
 	if !(*t).Stop() {
-		<-((*t).C)
+		<-(*t).C
 	}
 	(*t).Reset(dur)
 }
@@ -357,13 +350,12 @@ func newTimer(t **time.Timer, dur time.Duration) {
 // clearTimer.
 func clearTimer(t **time.Timer) {
 	if *t != nil && !(*t).Stop() {
-		<-((*t).C)
+		<-(*t).C
 	}
 }
 
 // doWithTimeout.
 func doWithTimeout(ctx context.Context, timeout time.Duration, f func() error) error {
-
 	done := make(chan error, 1)
 	go func() {
 		done <- f()

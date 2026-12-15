@@ -14,7 +14,6 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/kdctest"
 	"github.com/otuschhoff/adbind/internal/nettest"
@@ -26,6 +25,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/messages"
 	"github.com/otuschhoff/gokrb5/v9/spnego"
 	"github.com/otuschhoff/gokrb5/v9/types"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Machine is a loopback-only synthetic KDC/LDAP peer for shipped-daemon tests.

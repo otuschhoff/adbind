@@ -7,11 +7,10 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Errors returned for search requests or responses rejected by read policy.

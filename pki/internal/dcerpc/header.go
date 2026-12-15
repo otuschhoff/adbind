@@ -69,7 +69,6 @@ func (f PacketFlag) IsSet(ff PacketFlag) bool {
 }
 
 func (f PacketFlag) String() string {
-
 	ret, sep := "", ""
 	if f.IsSet(PacketFlagFirstFrag) {
 		ret, sep = ret+sep+"first", "|"
@@ -160,8 +159,8 @@ func (h Header) LogValue() slog.Value {
 func (h *Header) WriteTo(ctx context.Context, w ndr.Writer) error {
 	w.WriteData(h.RPCVersion)
 	w.WriteData(h.RPCVersionMinor)
-	w.WriteData((uint8)(h.PacketType))
-	w.WriteData((uint8)(h.PacketFlags))
+	w.WriteData(uint8(h.PacketType))
+	w.WriteData(uint8(h.PacketFlags))
 	w.WriteData(h.PacketDRep)
 	w.WriteData(h.FragLength)
 	w.WriteData(h.AuthLength)

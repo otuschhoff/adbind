@@ -25,7 +25,7 @@ LINT_REPORT_GOOS ?= $(shell $(GO) env GOOS)
 
 check: check-core lint-report
 
-check-core: quality resources query-support build test vet race shuffle sdk-check-core pki-check-core sdk-dns-consumer-check sdk-combined-consumer-check
+check-core: quality resources query-support build test vet race shuffle sdk-check-core sdk-dns-consumer-check sdk-combined-consumer-check pki-check-core
 
 quality: format tidy lint golangci sdk-quality pki-quality
 
@@ -146,33 +146,42 @@ pki-check-core: pki-quality pki-build pki-test pki-vet pki-race pki-shuffle
 pki-quality: pki-format pki-tidy pki-lint pki-golangci
 
 pki-format:
-	@files="$$(find pki -maxdepth 1 -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
+	@if [ ! -d pki ]; then exit 0; fi; \
+	files="$$(find pki -maxdepth 1 -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
 	if [ -n "$$files" ]; then printf 'Unformatted PKI Go files:\n%s\n' "$$files"; exit 1; fi
 
 pki-tidy:
+	@if [ ! -d pki ]; then exit 0; fi; \
 	GOPROXY=off $(PKI_GO) mod tidy -diff
 
 pki-lint:
-	@test -x "$(STATICCHECK)" || { echo "Missing pinned Staticcheck; run make lint-tools (network installation)."; exit 1; }
-	@version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }
+	@if [ ! -d pki ]; then exit 0; fi; \
+	test -x "$(STATICCHECK)" || { echo "Missing pinned Staticcheck; run make lint-tools (network installation)."; exit 1; }; \
+	version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }; \
 	cd pki && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' .
 
 pki-golangci: lint-plugin-tool-check
+	@if [ ! -d pki ]; then exit 0; fi; \
 	cd pki && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_REPORT)" run --config=../.golangci.yml .
 
 pki-build:
+	@if [ ! -d pki ]; then exit 0; fi; \
 	$(PKI_GO) build ./...
 
 pki-test:
+	@if [ ! -d pki ]; then exit 0; fi; \
 	$(PKI_GO) test -short -count=1 -timeout=120s ./...
 
 pki-vet:
+	@if [ ! -d pki ]; then exit 0; fi; \
 	$(PKI_GO) vet ./...
 
 pki-race:
+	@if [ ! -d pki ]; then exit 0; fi; \
 	$(PKI_GO) test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./...
 
 pki-shuffle:
+	@if [ ! -d pki ]; then exit 0; fi; \
 	$(PKI_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
 
 

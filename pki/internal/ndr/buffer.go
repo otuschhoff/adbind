@@ -219,7 +219,7 @@ func (c *chunk) ReadRepresentation(drep *DataRepresentation) error {
 	if n, err := c.Read(p); err != nil || n < 4 {
 		return io.ErrUnexpectedEOF
 	}
-	c.drep = (DataRepresentation)(binary.LittleEndian.Uint32(p))
+	c.drep = DataRepresentation(binary.LittleEndian.Uint32(p))
 	*drep = c.drep
 	return nil
 }
@@ -274,7 +274,6 @@ func (c *WaitChunk) Wait(b []byte, frmt DataRepresentation, maxLen int) int {
 
 // Write function implements the io.Writer interface.
 func (c *WaitChunk) Write(p []byte) (int, error) {
-
 	var ok bool
 
 	if c.bAndFormat == nil {
@@ -309,7 +308,6 @@ func (c *WaitChunk) Done() {
 
 // Read function implements the io.Reader interface.
 func (c *WaitChunk) Read(p []byte) (int, error) {
-
 	var ok bool
 
 	if c.bAndFormat == nil {
@@ -337,7 +335,6 @@ func (c *WaitChunk) Read(p []byte) (int, error) {
 
 // Order function returns the byte order for the buffer chunk.
 func (c *WaitChunk) Order() binary.ByteOrder {
-
 	var ok bool
 
 	if c.bAndFormat == nil {
@@ -351,7 +348,6 @@ func (c *WaitChunk) Order() binary.ByteOrder {
 
 // Float function return the floating-point format for the buffer chunk.
 func (c *WaitChunk) Float() math.FloatFormat {
-
 	var ok bool
 
 	if c.bAndFormat == nil {
@@ -383,7 +379,6 @@ func (c *WaitChunk) WriteRepresentation(drep DataRepresentation) error {
 
 // Len function returns the current WaitChunk remaining data. (used for sanity check).
 func (c *WaitChunk) Len() int {
-
 	var ok bool
 
 	if c.bAndFormat == nil {

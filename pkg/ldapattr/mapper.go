@@ -7,10 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/internal/homepath"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // UserInfo represents POSIX user information from Active Directory.

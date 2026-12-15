@@ -7,11 +7,10 @@ import (
 	"net"
 	"syscall"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // ClassifyError categorizes an operation error for routing and health decisions.

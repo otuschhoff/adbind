@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
@@ -29,6 +27,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func privateFixtureDirectory(t testing.TB) string {

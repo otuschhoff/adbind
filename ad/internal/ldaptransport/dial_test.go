@@ -11,7 +11,8 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
+
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func result(id interface{}, tag ber.Tag, code int64, paging ...bool) []byte {

@@ -83,7 +83,6 @@ func (t *transport) WithErr(err error) error {
 type noCopy struct{}
 
 func (t *transport) MakeCall(ctx context.Context, opts ...any) (Call, error) {
-
 	t.callMu.RLock()
 	defer t.callMu.RUnlock()
 
@@ -92,7 +91,6 @@ func (t *transport) MakeCall(ctx context.Context, opts ...any) (Call, error) {
 
 // makeCall function acquires the read/write access for the transport.
 func (t *transport) makeCall(ctx context.Context, opts ...any) (Call, error) {
-
 	if err := t.HasErr(); err != nil {
 		return nil, err
 	}
@@ -131,7 +129,6 @@ func (c *transport) CallID() uint32 {
 
 // AlterContext function establishes new presentation or security (or both) context(s).
 func (c *transport) AlterContext(ctx context.Context, opts ...Option) (Conn, error) {
-
 	if err := c.HasErr(); err != nil {
 		return nil, fmt.Errorf("alter context: %w", err)
 	}
@@ -251,7 +248,6 @@ func (c *transport) AlterContext(ctx context.Context, opts ...Option) (Conn, err
 
 // makeVerify function constructs the verification trailer for the connection.
 func (c *transport) makeVerify(i int, o *option) *VerificationTrailer {
-
 	out := make([]*VerificationCommand, 0, len(o.Verify))
 
 	for _, verify := range o.Verify {
@@ -291,7 +287,6 @@ func (c *transport) makeVerify(i int, o *option) *VerificationTrailer {
 // connection as a client connection. The rest client connections
 // can be accessed via SubConns method.
 func (c *transport) makeConn(o *option) *clientConn {
-
 	conns, mu := make([]*clientConn, len(o.Presentations)), new(sync.RWMutex)
 
 	for i := range conns {
@@ -312,7 +307,6 @@ func (c *transport) makeConn(o *option) *clientConn {
 }
 
 func (c *transport) Bind(ctx context.Context, opts ...Option) (Conn, error) {
-
 	if err := c.HasErr(); err != nil {
 		return nil, fmt.Errorf("bind: %w", err)
 	}
@@ -505,7 +499,6 @@ func (c *transport) Bind(ctx context.Context, opts ...Option) (Conn, error) {
 
 // WritePacket function encodes and writes packet to the connection.
 func (t *transport) WritePacket(ctx context.Context, call Call, pkt *Packet) error {
-
 	if err := t.writePacket(ctx, call, pkt); err != nil {
 		return t.asyncClose(ctx, err)
 	}
@@ -515,7 +508,6 @@ func (t *transport) WritePacket(ctx context.Context, call Call, pkt *Packet) err
 
 // writePacket.
 func (t *transport) writePacket(ctx context.Context, call Call, pkt *Packet) error {
-
 	pkt.Header.CallID = call.ID()
 
 	// encode the packet to the buffer.
@@ -542,7 +534,6 @@ func (t *transport) writePacket(ctx context.Context, call Call, pkt *Packet) err
 
 // ReadPacket function reads and decodes the packet from the connection.
 func (t *transport) ReadPacket(ctx context.Context, call Call, pkt *Packet) (*Packet, error) {
-
 	var err error
 
 	pkt, err = t.readPacket(ctx, call, pkt)
@@ -555,7 +546,6 @@ func (t *transport) ReadPacket(ctx context.Context, call Call, pkt *Packet) (*Pa
 
 // readPacket.
 func (t *transport) readPacket(ctx context.Context, call Call, pkt *Packet) (*Packet, error) {
-
 	var err error
 
 	if t.IsBinded() {
@@ -583,7 +573,6 @@ func (t *transport) readPacket(ctx context.Context, call Call, pkt *Packet) (*Pa
 }
 
 func (t *transport) shutdown(ctx context.Context) error {
-
 	if !t.IsBinded() {
 		return nil
 	}
@@ -622,7 +611,6 @@ func (t *transport) asyncClose(ctx context.Context, err error) error {
 // Close function closes the transport's underlying connection and removes
 // the transport from the conn's active transports.
 func (t *transport) Close(ctx context.Context) error {
-
 	if err := t.HasErr(); err != nil && err == ErrClosed {
 		return err
 	}

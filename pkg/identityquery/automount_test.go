@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/automountmap"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func automountScope() Scope {

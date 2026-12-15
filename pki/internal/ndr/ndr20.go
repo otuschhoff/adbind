@@ -26,7 +26,6 @@ var NoLayout noLayout
 
 // NDR20 function returns the NDR2.0 Marshaler/Unmarshaler.
 func NDR20(buf []byte, opts ...any) NDR {
-
 	ndr := &ndr20{
 		ptrs: make(map[uint64]Pointer),
 		drep: DefaultDataRepresentation,
@@ -150,7 +149,6 @@ func (w *ndr20) makeAlign(sz int) int {
 // WriteAlign function writes the alignment required for the data
 // of size `sz`.
 func (w *ndr20) WriteAlign(sz int) error {
-
 	if w.err != nil || sz < 2 {
 		return w.err
 	}
@@ -175,7 +173,6 @@ func (w *ndr20) WriteTrailingGap(sz int) error {
 // ReadAlign function read the alignment required for the data
 // of size `sz`.
 func (w *ndr20) ReadAlign(sz int) error {
-
 	if w.err != nil || sz < 2 {
 		return w.err
 	}
@@ -200,7 +197,6 @@ func (w *ndr20) ReadTrailingGap(sz int) error {
 // ReadSize function reads the size label information (length, size, offset)
 // from the buffer.
 func (w *ndr20) ReadSize(sz *uint64) error {
-
 	if w.err != nil || w.opaque {
 		*sz = 0 // clear size_info.
 		return w.err
@@ -219,7 +215,6 @@ func (w *ndr20) ReadSize(sz *uint64) error {
 // ReadSwitch function reads the non-encapsulated NDR switch
 // value from the buffer.
 func (w *ndr20) ReadSwitch(sw any) error {
-
 	if w.err != nil || w.opaque {
 		return w.err
 	}
@@ -233,7 +228,6 @@ func (w *ndr20) ReadSwitch(sw any) error {
 
 // ReadEnum function reads the enumeration value from the buffer.
 func (w *ndr20) ReadEnum(enum any) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -250,7 +244,6 @@ func (w *ndr20) Bytes() []byte { return w.buf.Bytes() }
 // WriteSize function writes the NDR size information (length, size, offset)
 // to the buffer.
 func (w *ndr20) WriteSize(sz uint64) error {
-
 	if w.err != nil || w.opaque {
 		return w.err
 	}
@@ -261,7 +254,6 @@ func (w *ndr20) WriteSize(sz uint64) error {
 // WriteSwitch function writes the non-encapsulated NDR
 // switch value to the buffer.
 func (w *ndr20) WriteSwitch(sw any) error {
-
 	if w.err != nil || w.opaque {
 		return w.err
 	}
@@ -275,7 +267,6 @@ func (w *ndr20) WriteSwitch(sw any) error {
 
 // WriteEnum function writes the enumeration value to the buffer.
 func (w *ndr20) WriteEnum(enum any) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -286,7 +277,6 @@ func (w *ndr20) WriteEnum(enum any) error {
 // SetErr function sets and returns the error `err`. Any method call
 // will not be executed and the first error captured will be returned.
 func (w *ndr20) SetErr(err error) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -300,7 +290,6 @@ func (w *ndr20) SetErr(err error) error {
 
 // DataSize function returns the data size for the given value `d`.
 func DataSize(d any) int {
-
 	switch d.(type) {
 	case bool, *bool, uint8, *uint8, int8, *int8:
 		return 1
@@ -319,7 +308,6 @@ func DataSize(d any) int {
 
 // ReadData function reads the data `d` from the buffer.
 func (w *ndr20) ReadData(d any) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -378,7 +366,6 @@ func (w *ndr20) ReadData(d any) error {
 
 // Write function implements the io.Writer interface.
 func (w *ndr20) Write(b []byte) (n int, err error) {
-
 	if w.err != nil {
 		return 0, w.err
 	}
@@ -392,7 +379,6 @@ func (w *ndr20) Write(b []byte) (n int, err error) {
 
 // Read function implements the io.Reader interface.
 func (w *ndr20) Read(p []byte) (n int, err error) {
-
 	if w.err != nil {
 		return 0, w.err
 	}
@@ -406,7 +392,6 @@ func (w *ndr20) Read(p []byte) (n int, err error) {
 
 // WriteData function writes the data type into buffer.
 func (w *ndr20) WriteData(d any) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -478,7 +463,6 @@ type PointerHook struct {
 // until the ReadDeferred is called. The `hook` value is used in case of the
 // pointer aliasing or null-pointers.
 func (w *ndr20) ReadPointerWithHook(ptr Pointer, hook PointerHook, mrs ...Unmarshaler) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -513,7 +497,7 @@ func (w *ndr20) ReadPointerWithHook(ptr Pointer, hook PointerHook, mrs ...Unmars
 
 	if ptr, ok := w.ptrs[uint64(pptr)]; ok {
 		if hook.OnSet != nil {
-			hook.OnSet((any)(ptr))
+			hook.OnSet(any(ptr))
 		}
 		return nil
 	}
@@ -532,7 +516,6 @@ func (w *ndr20) ReadPointer(ptr Pointer, setter func(interface{}), mrs ...Unmars
 // WritePointer function writes the pointer to the data and defers the
 // actual data write until the WriteDeferred is called.
 func (w *ndr20) WritePointer(ptr Pointer, mrs ...Marshaler) error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -562,7 +545,6 @@ func (w *ndr20) WritePointer(ptr Pointer, mrs ...Marshaler) error {
 
 // WriteDeferred function writes the deferred pointer values.
 func (w *ndr20) WriteDeferred() error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -579,7 +561,6 @@ func (w *ndr20) WriteDeferred() error {
 
 // ReadDeferred function reads and decodes pointer values.
 func (w *ndr20) ReadDeferred() error {
-
 	if w.err != nil {
 		return w.err
 	}
@@ -597,7 +578,6 @@ func (w *ndr20) ReadDeferred() error {
 // Marshal function marshals the `mrs` into the buffer and returns the
 // array of bytes.
 func (w *ndr20) Marshal(ctx context.Context, mrs Marshaler) ([]byte, error) {
-
 	if w.err != nil || w.noop {
 		return nil, w.err
 	}
@@ -615,7 +595,6 @@ func (w *ndr20) Marshal(ctx context.Context, mrs Marshaler) ([]byte, error) {
 
 // Unmarshal function unmarshals the `mrs` from the buffer.
 func (w *ndr20) Unmarshal(ctx context.Context, mrs Unmarshaler) error {
-
 	if w.err != nil || w.noop {
 		return w.err
 	}
@@ -628,7 +607,7 @@ func (w *ndr20) Unmarshal(ctx context.Context, mrs Unmarshaler) error {
 		return w.SetErr(err)
 	}
 
-	if hook, ok := (any)(mrs).(AfterUnmarshalNDR); ok && hook != nil {
+	if hook, ok := any(mrs).(AfterUnmarshalNDR); ok && hook != nil {
 		if err := hook.AfterUnmarshalNDR(ctx); err != nil {
 			return w.SetErr(err)
 		}

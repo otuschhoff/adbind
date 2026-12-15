@@ -10,11 +10,11 @@ import (
 	"unicode/utf8"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	ldapwire "github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/internal/conn"
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 	"github.com/otuschhoff/adbind/ad/observe"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 var (

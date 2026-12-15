@@ -233,7 +233,7 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 					t.Fatal("combined consumer pulled unrelated schema/daemon adapter", pkg.ImportPath)
 				}
 			}
-			if pkg.Module != nil && pkg.Module.Path == "github.com/go-ldap/ldap/v3" && (pkg.Module.Replace != nil || pkg.Module.Version != canonicalLDAPVersion) {
+			if pkg.Module != nil && pkg.Module.Path == "github.com/otuschhoff/ldap/v3" && (pkg.Module.Replace != nil || pkg.Module.Version != canonicalLDAPVersion) {
 				t.Fatal("copied LDAP replacement/version required")
 			}
 		}
