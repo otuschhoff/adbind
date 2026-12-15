@@ -1,0 +1,160 @@
+package pki
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/pki/internal/dcerpc"
+	"github.com/otuschhoff/adbind/pki/internal/msrpc/dcom/wcce"
+	"github.com/otuschhoff/adbind/pki/internal/msrpc/epm/epm/v3"
+	"github.com/otuschhoff/adbind/pki/internal/msrpc/icpr/icertpassage/v0"
+	"github.com/otuschhoff/adbind/pki/internal/smb2"
+)
+
+// DefaultICPREndpoint is the standard named-pipe binding for MS-ICPR.
+const DefaultICPREndpoint = `ncacn_np:[\pipe\cert]`
+
+// HRESULTInvalidArg is E_INVALIDARG (0x80070057), the expected disposition when
+// probing ICertPassage::CertServerRequest with an empty CSR.
+const HRESULTInvalidArg uint32 = 0x80070057
+
+// ICPRSession is an active MS-ICPR RPC session (ICertPassage::CertServerRequest).
+type ICPRSession struct {
+	host   string
+	ca     string
+	client icertpassage.CertPassageClient
+	conn   dcerpc.Conn
+}
+
+// OpenICPR dials and binds ICertPassage over SMB2 named pipe (default) or EPM.
+func OpenICPR(ctx context.Context, opts Options, endpoint, smbSPN string) (*ICPRSession, error) {
+	host := strings.TrimSpace(opts.Host)
+	if host == "" {
+		return nil, errors.New("target host is required")
+	}
+	if strings.TrimSpace(endpoint) == "" {
+		endpoint = DefaultICPREndpoint
+	}
+
+	secOpts, err := opts.rpcSecurityOptions("HOST", host)
+	if err != nil {
+		return nil, err
+	}
+
+	timeout := opts.effectiveTimeout()
+	dialOpts := buildICPRDialOptions(ctx, host, endpoint, smbSPN, timeout, opts)
+
+	conn, err := dcerpc.Dial(ctx, host, dialOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("dial ICPR host %q: %w", host, err)
+	}
+
+	cli, err := icertpassage.NewCertPassageClient(ctx, conn, secOpts...)
+	if err != nil {
+		_ = conn.Close(ctx)
+		return nil, fmt.Errorf("bind ICertPassage: %w", err)
+	}
+
+	return &ICPRSession{
+		host:   host,
+		ca:     strings.TrimSpace(opts.CA),
+		client: cli,
+		conn:   conn,
+	}, nil
+}
+
+// Close closes the underlying RPC connection.
+func (s *ICPRSession) Close(ctx context.Context) {
+	if s != nil && s.conn != nil {
+		_ = s.conn.Close(ctx)
+	}
+}
+
+// Host returns the target CA server hostname.
+func (s *ICPRSession) Host() string { return s.host }
+
+// CA returns the configured CA authority name.
+func (s *ICPRSession) CA() string { return s.ca }
+
+func buildICPRDialOptions(ctx context.Context, host, endpoint, smbSPN string, timeout time.Duration, opts Options) []dcerpc.Option {
+	dialOpts := []dcerpc.Option{dcerpc.WithTimeout(timeout)}
+	if strings.EqualFold(strings.TrimSpace(endpoint), "epm") {
+		return append(dialOpts, epm.EndpointMapper(ctx, host, dcerpc.WithTimeout(timeout)))
+	}
+	dialOpts = append(dialOpts, dcerpc.WithEndpoint(endpoint))
+	if !strings.HasPrefix(strings.ToLower(endpoint), "ncacn_np:") {
+		return dialOpts
+	}
+	cifsSPN := strings.TrimSpace(smbSPN)
+	if cifsSPN == "" {
+		cifsSPN = "cifs/" + host
+	}
+	return append(dialOpts, dcerpc.WithSMBDialer(
+		smb2.NewDialer(smb2.WithKerberos(opts.Kerberos, cifsSPN)),
+	))
+}
+
+// ICPRProbeResult holds the response of a read-only ICPR empty-CSR probe.
+type ICPRProbeResult struct {
+	RequestID          uint32
+	Disposition        uint32
+	DispositionMessage string
+	ReturnCode         uint32
+	CallErr            error
+}
+
+// IsExpectedEmptyCSRRejection reports whether the CA accepted the authenticated
+// RPC and returned the expected E_INVALIDARG disposition for an empty CSR.
+func (r *ICPRProbeResult) IsExpectedEmptyCSRRejection() bool {
+	return r != nil && r.ReturnCode == 0 && r.Disposition == HRESULTInvalidArg
+}
+
+// Probe sends an authenticated empty-CSR CertServerRequest to verify transport and authority.
+func (s *ICPRSession) Probe(ctx context.Context) (*ICPRProbeResult, error) {
+	attrBlob, err := encodeUTF16LEBlob("")
+	if err != nil {
+		return nil, err
+	}
+	resp, callErr := s.client.CertServerRequest(ctx, &icertpassage.CertServerRequestRequest{
+		Flags:      CRInEncodeAny,
+		Authority:  s.ca,
+		RequestID:  0,
+		Attributes: attrBlob,
+		Request:    &wcce.CertTransportBlob{},
+	})
+	if resp == nil && callErr != nil {
+		return nil, fmt.Errorf("ICertPassage::CertServerRequest probe: %w", callErr)
+	}
+	out := &ICPRProbeResult{CallErr: callErr}
+	if resp != nil {
+		out.RequestID = resp.RequestID
+		out.Disposition = resp.Disposition
+		if resp.DispositionMessage != nil {
+			out.DispositionMessage = decodeUTF16LEBytes(resp.DispositionMessage.Buffer)
+		}
+		out.ReturnCode = resp.Return
+	}
+	return out, nil
+}
+
+// Request calls ICertPassage::CertServerRequest.
+func (s *ICPRSession) Request(ctx context.Context, flags, requestID uint32, attributes string, csrDER []byte) (EnrollResult, error) {
+	attrBlob, err := encodeUTF16LEBlob(attributes)
+	if err != nil {
+		return EnrollResult{}, err
+	}
+	resp, err := s.client.CertServerRequest(ctx, &icertpassage.CertServerRequestRequest{
+		Flags:      flags,
+		Authority:  s.ca,
+		RequestID:  requestID,
+		Attributes: attrBlob,
+		Request:    &wcce.CertTransportBlob{Length: uint32(len(csrDER)), Buffer: csrDER}, //nolint:gosec // PKCS#10 CSR DER size fits comfortably in uint32.
+	})
+	if err != nil {
+		return EnrollResult{}, fmt.Errorf("ICertPassage::CertServerRequest: %w", err)
+	}
+	return enrollResultFromBlobs(resp.RequestID, resp.Disposition, resp.DispositionMessage, resp.EncodedCert), nil
+}
