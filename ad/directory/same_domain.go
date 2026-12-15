@@ -177,11 +177,12 @@ func selectSameDomainMembers(
 	users := make([]SameDomainIdentity, 0, len(keys))
 	seen := make(map[string]bool, len(keys))
 	for _, key := range keys {
-		user, ok := candidates[strings.ToLower(key)]
+		lowerKey := strings.ToLower(key)
+		user, ok := candidates[lowerKey]
 		if !ok {
 			return nil, ErrNotFound
 		}
-		if !sameDomainKeyMatches(user, key, byGUID) {
+		if (byGUID && user.GUID != lowerKey) || (!byGUID && !strings.EqualFold(user.Account, key)) {
 			return nil, ErrMalformed
 		}
 		if !seen[user.GUID] {
@@ -218,13 +219,6 @@ func indexSameDomainCandidates(
 		candidates[k] = id
 	}
 	return candidates, nil
-}
-
-func sameDomainKeyMatches(user SameDomainIdentity, key string, byGUID bool) bool {
-	if byGUID {
-		return user.GUID == strings.ToLower(key)
-	}
-	return strings.EqualFold(user.Account, key)
 }
 
 func validSameDomainText(s string) bool {

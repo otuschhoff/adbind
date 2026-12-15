@@ -3,6 +3,7 @@ package directory
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // DomainInspection aggregates best-effort RootDSE, domainDNS/NetBIOS metadata,
@@ -31,7 +32,7 @@ func FormatFunctionalLevel(raw string) string {
 	if name == "" || name == raw {
 		return raw
 	}
-	if len(name) >= len("Unknown (") && name[:len("Unknown (")] == "Unknown (" {
+	if strings.HasPrefix(name, "Unknown (") {
 		return name
 	}
 	return fmt.Sprintf("%s (%s)", name, raw)

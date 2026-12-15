@@ -97,7 +97,11 @@ func ListEffectiveGroupMemberMatrix(
 		return result, nil
 	}
 
-	users := map[string]*matrixUserAccum{}
+	hint := maxMatrixPreallocHint
+	if opts.MaxObjects > 0 && opts.MaxObjects < hint {
+		hint = opts.MaxObjects
+	}
+	users := make(map[string]*matrixUserAccum, hint)
 	for i := range matched {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return result, fmt.Errorf("list effective group member matrix: %w", ctxErr)
@@ -313,7 +317,7 @@ func recordMatrixGroupUserRow(
 				GUID:        guidStr,
 				Account:     account,
 				DisplayName: display,
-				Enabled:     matrixAccountEnabled(row),
+				Enabled:     entryAccountEnabled(row),
 			},
 			groups: map[string]bool{},
 		}
@@ -391,7 +395,7 @@ func parseMatrixUserRow(row *adldap.Entry, baseDN *adldap.DN) (matrixUserMatch, 
 			DN:          dn.String(),
 			Account:     account,
 			DisplayName: display,
-			Enabled:     matrixAccountEnabled(row),
+			Enabled:     entryAccountEnabled(row),
 		},
 		sid:          sid,
 		primaryGroup: primaryRID,
@@ -477,19 +481,6 @@ func recordMatrixUserGroupRow(
 	}
 	entry.users[userAccount] = true
 	return nil
-}
-
-func matrixAccountEnabled(row *adldap.Entry) *bool {
-	rawUAC := row.Text(schema.AttrUserAccountControl)
-	if rawUAC == "" {
-		return nil
-	}
-	uac, err := strconv.ParseUint(rawUAC, decimalBase, uint32BitSize)
-	if err != nil {
-		return nil
-	}
-	v := uint32(uac)&uacAccountDisable == 0
-	return &v
 }
 
 func matrixMatchesFilter(needle, a, b, c string) bool {

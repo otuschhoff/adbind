@@ -59,14 +59,30 @@ func TestPreparedTrustVerifyClientAndServerTLSConfig(t *testing.T) {
 		t.Fatalf("expected ErrCAPolicyRejected, got %v", denyErr)
 	}
 
-	// ServerTLSConfig enforces TLS 1.2+ floor and ClientAuth mode.
+	// ServerTLSConfig enforces TLS 1.2+ floor, ClientAuth mode, and CA policy via VerifyConnection.
 	cfg, err := adtls.ServerTLSConfig(serverLeaf, trust, adtls.ServerConfigOptions{RequireClientCert: true})
-	if err != nil || cfg.MinVersion != tls.VersionTLS12 || cfg.ClientAuth != tls.RequireAndVerifyClientCert || cfg.ClientCAs == nil {
+	if err != nil || cfg.MinVersion != tls.VersionTLS12 || cfg.ClientAuth != tls.RequireAndVerifyClientCert || cfg.ClientCAs == nil || cfg.VerifyConnection == nil {
 		t.Fatalf("ServerTLSConfig(require) = (%+v, %v)", cfg, err)
+	}
+	if vcErr := cfg.VerifyConnection(tls.ConnectionState{PeerCertificates: []*x509.Certificate{clientLeaf.Leaf}}); vcErr != nil {
+		t.Fatalf("VerifyConnection(allowed) = %v", vcErr)
+	}
+	denyCfg, err := adtls.ServerTLSConfig(serverLeaf, denyTrust, adtls.ServerConfigOptions{RequireClientCert: true})
+	if err != nil || denyCfg.VerifyConnection == nil {
+		t.Fatalf("ServerTLSConfig(deny) = (%+v, %v)", denyCfg, err)
+	}
+	if vcErr := denyCfg.VerifyConnection(tls.ConnectionState{PeerCertificates: []*x509.Certificate{clientLeaf.Leaf}}); !errors.Is(vcErr, adtls.ErrCAPolicyRejected) {
+		t.Fatalf("VerifyConnection(denied) = %v, want ErrCAPolicyRejected", vcErr)
 	}
 	optCfg, err := adtls.ServerTLSConfig(serverLeaf, trust, adtls.ServerConfigOptions{})
 	if err != nil || optCfg.ClientAuth != tls.VerifyClientCertIfGiven {
 		t.Fatalf("ServerTLSConfig(if-given) = (%+v, %v)", optCfg, err)
+	}
+	if vcErr := optCfg.VerifyConnection(tls.ConnectionState{}); vcErr != nil {
+		t.Fatalf("VerifyConnection(no client cert) = %v", vcErr)
+	}
+	if _, noKeyErr := adtls.ServerTLSConfig(&tls.Certificate{Certificate: serverLeaf.Certificate}, trust, adtls.ServerConfigOptions{}); noKeyErr == nil {
+		t.Fatal("expected missing PrivateKey to be rejected")
 	}
 	if _, lowErr := adtls.ServerTLSConfig(serverLeaf, trust, adtls.ServerConfigOptions{MinVersion: tls.VersionTLS10}); lowErr == nil {
 		t.Fatal("expected TLS 1.0 MinVersion to be rejected")

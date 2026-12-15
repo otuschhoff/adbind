@@ -81,25 +81,8 @@ func PublicKeyStrength(pub crypto.PublicKey) (string, int) {
 }
 
 func publicKeyStrengthBits(pub crypto.PublicKey) int {
-	switch k := pub.(type) {
-	case *rsa.PublicKey:
-		if k == nil || k.N == nil {
-			return 0
-		}
-		return rsaClassicalStrength(k.N.BitLen())
-	case *ecdsa.PublicKey:
-		if k == nil || k.Curve == nil {
-			return 0
-		}
-		return ecdsaClassicalStrength(k.Params().BitSize)
-	case ed25519.PublicKey:
-		if len(k) != ed25519.PublicKeySize {
-			return 0
-		}
-		return strengthBits128
-	default:
-		return 0
-	}
+	_, bits := PublicKeyStrength(pub)
+	return bits
 }
 
 func rsaClassicalStrength(modBits int) int {
@@ -222,7 +205,14 @@ func KeyExchangeStrength(state tls.ConnectionState) (string, int) {
 }
 
 func rsaKeyExchangeStrength(state tls.ConnectionState) (string, int) {
-	if !isRSAKeyExchangeCipher(state.CipherSuite) {
+	switch state.CipherSuite {
+	case tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+		tls.TLS_RSA_WITH_AES_128_CBC_SHA256,
+		tls.TLS_RSA_WITH_AES_128_CBC_SHA,
+		tls.TLS_RSA_WITH_AES_256_CBC_SHA,
+		tls.TLS_RSA_WITH_3DES_EDE_CBC_SHA:
+	default:
 		return "", 0
 	}
 	if len(state.PeerCertificates) == 0 || state.PeerCertificates[0] == nil {
@@ -234,20 +224,6 @@ func rsaKeyExchangeStrength(state tls.ConnectionState) (string, int) {
 	}
 	desc, bits := PublicKeyStrength(rsaPub)
 	return desc, bits
-}
-
-func isRSAKeyExchangeCipher(suite uint16) bool {
-	switch suite {
-	case tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
-		tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
-		tls.TLS_RSA_WITH_AES_128_CBC_SHA256,
-		tls.TLS_RSA_WITH_AES_128_CBC_SHA,
-		tls.TLS_RSA_WITH_AES_256_CBC_SHA,
-		tls.TLS_RSA_WITH_3DES_EDE_CBC_SHA:
-		return true
-	default:
-		return false
-	}
 }
 
 // AssessTLSStrength computes the overall NIST SP 800-57 Part 1 Rev. 5 classical

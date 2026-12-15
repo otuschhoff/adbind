@@ -14,7 +14,18 @@ import (
 	"github.com/otuschhoff/adbind/ad/secdesc"
 )
 
-const maxBaselineLinkBytes = 1024
+const (
+	// maxBaselineLinkBytes caps a single returned member DN string to guard
+	// against malformed or oversized LDAP attribute values.
+	maxBaselineLinkBytes = 1024
+	// minBinarySIDBytes is the minimum wire length of an AD binary SID with at
+	// least one 32-bit sub-authority (8-byte header + 4-byte sub-authority).
+	minBinarySIDBytes = 12
+
+	attrSAMAccountType = "sAMAccountType"
+	attrAdminCount     = "adminCount"
+	attrCriticalSystem = "isCriticalSystemObject"
+)
 
 // DesiredStateBaselineOptions configures [ReadDesiredStateBaseline].
 type DesiredStateBaselineOptions struct {
@@ -48,9 +59,9 @@ func ReadDesiredStateBaseline(
 		return ReadVersionedMembersWithOptions(ctx, q, group.DN, opts.MaxLinks, expectedUSN, VersionedMemberOptions{
 			Filter: groupFilter,
 			Attributes: []string{
-				schema.AttrObjectGUID, schema.AttrObjectSID, "objectClass",
-				schema.AttrSAMAccountName, "sAMAccountType", "adminCount",
-				"isCriticalSystemObject", attrUSNChanged,
+				schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrObjectClass,
+				schema.AttrSAMAccountName, attrSAMAccountType, attrAdminCount,
+				attrCriticalSystem, attrUSNChanged,
 			},
 			RequireNonEmpty: true,
 			VerifyRow: func(entry *adldap.Entry) error {
@@ -91,20 +102,20 @@ func parseDesiredStateBaselineConfig(
 ) (*adldap.DN, *adldap.DN, string, error) {
 	domainBase, err := adldap.ParseDN(opts.DomainBaseDN)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("parse domain base DN: %w", directory.ErrMalformed)
+		return nil, nil, "", fmt.Errorf("parse domain base DN: %w: %w", directory.ErrMalformed, err)
 	}
 	groupBase := domainBase
 	if opts.GroupBaseDN != "" {
 		groupBase, err = adldap.ParseDN(opts.GroupBaseDN)
 		if err != nil {
-			return nil, nil, "", fmt.Errorf("parse group base DN: %w", directory.ErrMalformed)
+			return nil, nil, "", fmt.Errorf("parse group base DN: %w: %w", directory.ErrMalformed, err)
 		}
 	}
 	parsedGUID, err := secdesc.ParseGUID(group.GUID)
 	if err != nil || parsedGUID == (secdesc.GUID{}) {
 		return nil, nil, "", fmt.Errorf("invalid group GUID: %w", directory.ErrMalformed)
 	}
-	return domainBase, groupBase, "(&(objectClass=group)" + directory.FilterObjectGUID(parsedGUID) + ")", nil
+	return domainBase, groupBase, directory.FilterAnd(directory.FilterGroups(), directory.FilterObjectGUID(parsedGUID)), nil
 }
 
 func classifyDesiredStateLinks(
@@ -168,8 +179,8 @@ func classifyBaselineLink(
 		DerefAliases: adldap.NeverDerefAliases,
 		Filter:       "(objectClass=*)",
 		Attributes: []string{
-			schema.AttrObjectGUID, schema.AttrObjectSID, "objectClass",
-			schema.AttrSAMAccountName, "sAMAccountType",
+			schema.AttrObjectGUID, schema.AttrObjectSID, schema.AttrObjectClass,
+			schema.AttrSAMAccountName, attrSAMAccountType,
 		},
 	})
 	if err != nil {
@@ -194,12 +205,12 @@ func ClassifyDesiredStateLink(entry *adldap.Entry, domainBase *adldap.DN, localS
 	}
 	guid, guidOK := entry.GUID()
 	sidRaw, sidOK := optionalScalarBytes(entry, schema.AttrObjectSID)
-	typeRaw, typeOK := optionalScalarBytes(entry, "sAMAccountType")
+	typeRaw, typeOK := optionalScalarBytes(entry, attrSAMAccountType)
 	if !guidOK || !sidOK || !typeOK {
 		return Identity{}, false, false
 	}
 	var sidStr string
-	if len(sidRaw) >= 12 {
+	if len(sidRaw) >= minBinarySIDBytes {
 		if sid, consumed, err := secdesc.DecodeSID(sidRaw); err == nil && consumed == len(sidRaw) {
 			sidStr = sid.String()
 		}

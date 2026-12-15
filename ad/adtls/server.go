@@ -100,14 +100,16 @@ type ServerConfigOptions struct {
 }
 
 // ServerTLSConfig builds a hardened server [*tls.Config] with TLS 1.2+ floor.
-// When clientTrust is non-nil, ClientCAs and ClientAuth are configured from it.
+// When clientTrust is non-nil, ClientCAs, ClientAuth, and VerifyConnection are
+// configured from it so CA Allow/Deny selectors and leaf constraints are
+// enforced during the handshake whenever a client certificate is presented.
 func ServerTLSConfig(
 	serverCert *tls.Certificate,
 	clientTrust *PreparedTrust,
 	opts ServerConfigOptions,
 ) (*tls.Config, error) {
-	if serverCert == nil || len(serverCert.Certificate) == 0 {
-		return nil, errors.New("server TLS certificate is required")
+	if serverCert == nil || len(serverCert.Certificate) == 0 || serverCert.PrivateKey == nil {
+		return nil, errors.New("server TLS certificate and private key are required")
 	}
 	minVersion := opts.MinVersion
 	if minVersion == 0 {
@@ -127,6 +129,13 @@ func ServerTLSConfig(
 			cfg.ClientAuth = tls.RequireAndVerifyClientCert
 		} else {
 			cfg.ClientAuth = tls.VerifyClientCertIfGiven
+		}
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return nil
+			}
+			_, err := clientTrust.VerifyClient(cs.PeerCertificates, time.Time{}, ClientVerifyOptions{})
+			return err
 		}
 	}
 	return cfg, nil
@@ -162,7 +171,7 @@ func ExtractClientPrincipal(cert *x509.Certificate) (string, error) {
 // ChainCertificates returns the deduplicated certificates from
 // state.PeerCertificates followed by state.VerifiedChains in presentation order.
 func ChainCertificates(state tls.ConnectionState) []*x509.Certificate {
-	var out []*x509.Certificate
+	out := make([]*x509.Certificate, 0, len(state.PeerCertificates))
 	add := func(cert *x509.Certificate) {
 		if cert == nil {
 			return

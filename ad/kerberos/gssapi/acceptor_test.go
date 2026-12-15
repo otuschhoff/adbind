@@ -97,4 +97,35 @@ func TestGSSAPIAcceptorInitiatorRoundTrip(t *testing.T) {
 	if _, _, mismatchErr := wrongSPN.Accept(apReq); mismatchErr == nil {
 		t.Fatal("expected SPN mismatch to fail Accept")
 	}
+
+	// Non-empty authzid in SASL response is rejected.
+	init2 := NewInitiator(krbClient, ticket, sessionKey, nil)
+	t.Cleanup(func() { _ = init2.DeleteSecContext() })
+	acc2, err := NewAcceptor(kt, "smtp/mail.example.test", 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = acc2.Close() })
+	apReq2, _, err := init2.InitSecContext("smtp/mail.example.test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apRep2, _, err := acc2.Accept(apReq2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, initErr := init2.InitSecContext("smtp/mail.example.test", apRep2); initErr != nil {
+		t.Fatal(initErr)
+	}
+	offer2, _, _, err := acc2.NegotiateSASL(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authzResp, err := init2.NegotiateSaslAuth(offer2, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, authzErr := acc2.NegotiateSASL(authzResp); authzErr == nil {
+		t.Fatal("expected non-empty SASL authzid to be rejected")
+	}
 }

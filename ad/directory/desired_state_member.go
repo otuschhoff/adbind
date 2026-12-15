@@ -133,6 +133,9 @@ func PlanMemberDesiredState(
 	specs []MemberDesiredStateSpec,
 	allowGroupGUIDs map[string]bool,
 ) ([]MemberDesiredStateEntry, bool) {
+	if ctx == nil || isNilInterface(q) {
+		return nil, false
+	}
 	if subjectKind == "" {
 		subjectKind = ObjectKindUser
 	}
