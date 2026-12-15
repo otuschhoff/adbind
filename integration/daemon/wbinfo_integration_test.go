@@ -22,12 +22,13 @@ import (
 )
 
 const (
-	wbinfoRequestLen = 2136
-	wbinfoFlagsNSS   = 0x800
-	wbinfoUser       = "wbinfo"
-	wbinfoSocketPath = "/run/samba/winbindd/pipe"
-	wbinfoBinPath    = "test/samba-4.22.6/bin/wbinfo"
-	wbinfoLibPath    = "test/samba-4.22.6/lib"
+	wbinfoInterfaceVersion = 33
+	wbinfoRequestLen       = 2136
+	wbinfoFlagsNSS         = 0x800
+	wbinfoUser             = "wbinfo"
+	wbinfoSocketPath       = "/run/samba/winbindd/pipe"
+	wbinfoBinPath          = "test/samba-4.22.6/bin/wbinfo"
+	wbinfoLibPath          = "test/samba-4.22.6/lib"
 )
 
 func TestMockWbinfoPingSequence(t *testing.T) {
@@ -48,14 +49,14 @@ func TestMockWbinfoPingSequence(t *testing.T) {
 		t.Fatalf("failed to send ping request: %v", err)
 	}
 	resp := readResponse(t, conn)
-	if resp.result != protocol.WINBINDD_INTERFACE_VERSION {
-		t.Fatalf("unexpected ping result: got %d want %d", resp.result, protocol.WINBINDD_INTERFACE_VERSION)
+	if resp.result != protocol.WinbindResultOK {
+		t.Fatalf("unexpected ping result: got %d want %d", resp.result, protocol.WinbindResultOK)
 	}
 	if resp.length != 4008 {
 		t.Fatalf("unexpected response length: got %d want 4008", resp.length)
 	}
 
-	if err := writeWbinfoRequest(conn, protocol.WinbindCmdInterfaceVersionQuery, pid, 0); err != nil {
+	if err := writeWbinfoRequest(conn, protocol.WinbindCmdInterfaceVersion, pid, 0); err != nil {
 		t.Fatalf("failed to send interface version request: %v", err)
 	}
 	resp = readResponse(t, conn)
@@ -65,8 +66,8 @@ func TestMockWbinfoPingSequence(t *testing.T) {
 	if len(resp.data) < 4 {
 		t.Fatalf("unexpected interface version data length: %d", len(resp.data))
 	}
-	if got := binary.LittleEndian.Uint32(resp.data[0:4]); got != protocol.WINBINDD_INTERFACE_VERSION {
-		t.Fatalf("unexpected interface version data: got %d want %d", got, protocol.WINBINDD_INTERFACE_VERSION)
+	if got := binary.LittleEndian.Uint32(resp.data[0:4]); got != wbinfoInterfaceVersion {
+		t.Fatalf("unexpected interface version data: got %d want %d", got, wbinfoInterfaceVersion)
 	}
 }
 
@@ -155,7 +156,7 @@ func startServerWithListener(t *testing.T, socketPath string) *server.Server {
 		t.Fatalf("failed to chmod socket: %v", err)
 	}
 
-	handler := handlers.NewHandler(nil, nil, "TEST", "test.local", protocol.WINBINDD_INTERFACE_VERSION)
+	handler := handlers.NewHandler(nil, nil, "TEST", "test.local", wbinfoInterfaceVersion, nil)
 	srv, err := server.NewServerWithListener(nil, socketPath, handler, listener)
 	if err != nil {
 		listener.Close()
