@@ -166,7 +166,7 @@ func buildPKIXCEPPolicyTable(resp *pki.XCEPResponse, showOID bool) tblx.Table {
 			validity,
 			keyLen,
 			perm,
-			pkiMutedOrText(pol.OID, pol.OID != ""),
+			pkiMutedOrText(pol.OID),
 		})
 	}
 	return tblx.Table{

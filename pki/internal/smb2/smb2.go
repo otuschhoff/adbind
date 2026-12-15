@@ -90,64 +90,108 @@ type NamedPipe struct {
 }
 
 func (pipe *NamedPipe) Dialect() Dialect {
+	if pipe == nil {
+		return 0
+	}
 	if pipe.Session != nil {
 		if dialect := pipe.Session.NegotiatedDialect(); dialect != 0 {
 			return Dialect(dialect)
 		}
 	}
+	if pipe.Dialer == nil {
+		return 0
+	}
 	return Dialect(pipe.Dialer.Negotiator.SpecifiedDialect)
 }
 
 func (pipe *NamedPipe) SessionKey() []byte {
+	if pipe == nil || pipe.Dialer == nil || pipe.Dialer.Initiator == nil {
+		return nil
+	}
 	return pipe.Dialer.Initiator.SessionKey()
 }
 
 func (pipe *NamedPipe) ApplicationKey() []byte {
+	if pipe == nil || pipe.Share == nil {
+		return nil
+	}
 	return pipe.Share.ApplicationKey()
 }
 
-const ErrNotActive = "An instance of a named pipe cannot be found in the listening state"
+const (
+	ErrNotActive        = "An instance of a named pipe cannot be found in the listening state"
+	pipeOpenMode        = 0o666
+	maxPipeOpenAttempts = 10
+	pipeOpenRetryDelay  = 100 * time.Millisecond
+)
 
 func (pipe *NamedPipe) dial(ctx context.Context, addr string) (net.Conn, error) {
 	if pipe.NetworkDialFunc != nil {
 		return pipe.NetworkDialFunc(ctx, "tcp", addr)
 	}
-	return net.DialTimeout("tcp", addr, pipe.Timeout)
+	d := &net.Dialer{Timeout: pipe.Timeout}
+	return d.DialContext(ctx, "tcp", addr)
 }
 
 func (pipe *NamedPipe) Connect(ctx context.Context) error {
-	addr := net.JoinHostPort(pipe.Address, strconv.Itoa(pipe.Port))
+	if pipe.Dialer == nil {
+		return errors.New("smb2: dialer is nil")
+	}
+	if init, ok := pipe.Dialer.Initiator.(*Initiator); ok && init != nil {
+		init.ctx = ctx
+	}
 
+	addr := net.JoinHostPort(pipe.Address, strconv.Itoa(pipe.Port))
 	conn, err := pipe.dial(ctx, addr)
 	if err != nil {
 		return fmt.Errorf("dial smb server: %s: %w", addr, err)
 	}
 
-	pipe.Session, err = pipe.Dialer.DialContext(ctx, conn)
+	session, err := pipe.Dialer.DialContext(ctx, conn)
 	if err != nil {
+		_ = conn.Close()
 		return fmt.Errorf("open smb session: %w", err)
 	}
+	pipe.Session = session
 
-	pipe.Share, err = pipe.Session.Mount(pipe.ShareName)
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = pipe.Close()
+		}
+	}()
+
+	share, err := pipe.Session.Mount(pipe.ShareName)
 	if err != nil {
 		return fmt.Errorf("mount share: %w", err)
 	}
+	pipe.Share = share
 
-	for {
-		pipe.File, err = pipe.Share.OpenFile(pipe.Name, os.O_RDWR, 0o666)
-		if err != nil {
-			if strings.Contains(err.Error(), ErrNotActive) {
-				if pipe.Logger != nil {
-					pipe.Logger.Warn("open share file retrying", "pipe", pipe.Name, "err", err)
-				}
-				continue
-			}
+	for attempt := 1; attempt <= maxPipeOpenAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("open file: %w", err)
 		}
-		break
+		pipe.File, err = pipe.Share.OpenFile(pipe.Name, os.O_RDWR, pipeOpenMode)
+		if err == nil {
+			cleanup = false
+			return nil
+		}
+		if !strings.Contains(err.Error(), ErrNotActive) || attempt == maxPipeOpenAttempts {
+			return fmt.Errorf("open file: %w", err)
+		}
+		if pipe.Logger != nil {
+			pipe.Logger.Warn("open share file retrying", "pipe", pipe.Name, "attempt", attempt, "err", err)
+		}
+		timer := time.NewTimer(pipeOpenRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("open file: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
 
-	return err
+	return fmt.Errorf("open file: %w", err)
 }
 
 func (pipe *NamedPipe) Close() error {

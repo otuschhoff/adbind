@@ -30,8 +30,19 @@ const (
 	nsXCEP       = "http://schemas.microsoft.com/windows/pki/2009/01/enrollmentpolicy"
 	nsXSI        = "http://www.w3.org/2001/XMLSchema-instance"
 
-	maxResponseBytes = 16 << 20
-	defaultTimeout   = 15 * time.Second
+	soapContentType    = "application/soap+xml; charset=utf-8"
+	maxResponseBytes   = 16 << 20
+	maxErrorSnippetLen = 512
+	envelopeInitCap    = 1024
+	defaultTimeout     = 15 * time.Second
+)
+
+// MS-XCEP clientAuthentication values (section 3.1.4.1.3.16).
+const (
+	ClientAuthAnonymous        = 1
+	ClientAuthKerberos         = 2
+	ClientAuthUsernamePassword = 4
+	ClientAuthCertificate      = 8
 )
 
 // Client calls MS-XCEP GetPolicies over SOAP 1.2 / HTTPS.
@@ -59,6 +70,15 @@ func WithSPN(spn string) Option {
 	}
 }
 
+func cloneDefaultTransport() *http.Transport {
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok && tr != nil {
+		return tr.Clone()
+	}
+	return &http.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+}
+
 // WithTLSConfig configures TLS on the default HTTP transport.
 func WithTLSConfig(cfg *tls.Config) Option {
 	return func(c *Client) {
@@ -67,10 +87,14 @@ func WithTLSConfig(cfg *tls.Config) Option {
 		}
 		tr, ok := c.httpClient.Transport.(*http.Transport)
 		if !ok || tr == nil {
-			tr = http.DefaultTransport.(*http.Transport).Clone()
+			tr = cloneDefaultTransport()
 			c.httpClient.Transport = tr
 		}
-		tr.TLSClientConfig = cfg
+		if cfg != nil {
+			tr.TLSClientConfig = cfg.Clone()
+		} else {
+			tr.TLSClientConfig = nil
+		}
 	}
 }
 
@@ -84,17 +108,33 @@ func WithTimeout(d time.Duration) Option {
 	}
 }
 
-// NewClient creates an MS-XCEP client for endpoint. If krbClient is non-nil,
-// requests authenticate with HTTP Negotiate (Kerberos SPNEGO) via gokrb5/v9.
+// NewClient creates an MS-XCEP client for an HTTPS endpoint. If krbClient is
+// non-nil, requests authenticate with HTTP Negotiate (Kerberos SPNEGO) via gokrb5/v9.
 func NewClient(endpoint string, krbClient *client.Client, opts ...Option) (*Client, error) {
 	u, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("xcep: invalid endpoint URL %q", endpoint)
 	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return nil, fmt.Errorf("xcep: endpoint URL %q must use https scheme", endpoint)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("xcep: endpoint URL %q must not contain userinfo", endpoint)
+	}
+	tr := cloneDefaultTransport()
+	if tr.TLSClientConfig == nil {
+		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	} else if tr.TLSClientConfig.MinVersion == 0 {
+		tr.TLSClientConfig = tr.TLSClientConfig.Clone()
+		tr.TLSClientConfig.MinVersion = tls.VersionTLS12
+	}
 	c := &Client{
-		endpoint:   u.String(),
-		krbClient:  krbClient,
-		httpClient: &http.Client{Timeout: defaultTimeout},
+		endpoint:  u.String(),
+		krbClient: krbClient,
+		httpClient: &http.Client{
+			Timeout:   defaultTimeout,
+			Transport: tr,
+		},
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -142,11 +182,14 @@ type CA struct {
 
 // CertificateDER decodes the base64-encoded CA certificate.
 func (ca CA) CertificateDER() ([]byte, error) {
-	cleaned := strings.Join(strings.Fields(ca.CertificateBase64), "")
-	if cleaned == "" {
+	trimmed := strings.TrimSpace(ca.CertificateBase64)
+	if trimmed == "" {
 		return nil, nil
 	}
-	return base64.StdEncoding.DecodeString(cleaned)
+	if strings.ContainsAny(trimmed, " \t") {
+		trimmed = strings.Join(strings.Fields(trimmed), "")
+	}
+	return base64.StdEncoding.DecodeString(trimmed)
 }
 
 // CAURI describes an enrollment endpoint URI advertised for a CA.
@@ -160,13 +203,13 @@ type CAURI struct {
 // ClientAuthName returns a human-readable MS-XCEP clientAuthentication name.
 func (u CAURI) ClientAuthName() string {
 	switch u.ClientAuthentication {
-	case 1:
+	case ClientAuthAnonymous:
 		return "Anonymous"
-	case 2:
+	case ClientAuthKerberos:
 		return "Kerberos"
-	case 4:
+	case ClientAuthUsernamePassword:
 		return "UsernamePassword"
-	case 8:
+	case ClientAuthCertificate:
 		return "Certificate"
 	default:
 		return fmt.Sprintf("0x%x", u.ClientAuthentication)
@@ -260,7 +303,7 @@ func (c *Client) GetPolicies(ctx context.Context, req GetPoliciesRequest) (*GetP
 	if err != nil {
 		return nil, fmt.Errorf("xcep: build HTTP request: %w", err)
 	}
-	httpReq.Header.Set("Content-Type", "application/soap+xml; charset=utf-8")
+	httpReq.Header.Set("Content-Type", soapContentType)
 
 	var resp *http.Response
 	if c.krbClient != nil {
@@ -286,10 +329,23 @@ func (c *Client) GetPolicies(ctx context.Context, req GetPoliciesRequest) (*GetP
 		if faultErr := parseSOAPFault(raw); faultErr != nil {
 			return nil, fmt.Errorf("xcep: HTTP %d: %w", resp.StatusCode, faultErr)
 		}
-		return nil, fmt.Errorf("xcep: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		snippet := strings.TrimSpace(string(raw))
+		if len(snippet) > maxErrorSnippetLen {
+			snippet = snippet[:maxErrorSnippetLen] + "...(truncated)"
+		}
+		return nil, fmt.Errorf("xcep: HTTP %d: %s", resp.StatusCode, snippet)
 	}
 
 	return ParseGetPoliciesResponse(raw)
+}
+
+func writeEscapedElement(buf *bytes.Buffer, openTag, closeTag, text string) error {
+	buf.WriteString(openTag)
+	if err := xml.EscapeText(buf, []byte(text)); err != nil {
+		return err
+	}
+	buf.WriteString(closeTag)
+	return nil
 }
 
 // BuildGetPoliciesEnvelope builds the SOAP 1.2 XML request for MS-XCEP GetPolicies.
@@ -300,27 +356,24 @@ func BuildGetPoliciesEnvelope(endpoint string, req GetPoliciesRequest) ([]byte, 
 	}
 
 	var buf bytes.Buffer
+	buf.Grow(envelopeInitCap)
 	buf.WriteString(`<?xml version="1.0" encoding="utf-8"?>`)
 	buf.WriteString(`<s:Envelope xmlns:s="` + nsSOAP + `" xmlns:a="` + nsAddressing + `" xmlns:xsi="` + nsXSI + `">`)
 	buf.WriteString(`<s:Header>`)
 	buf.WriteString(`<a:Action s:mustUnderstand="1">` + ActionGetPolicies + `</a:Action>`)
 	buf.WriteString(`<a:MessageID>` + msgID + `</a:MessageID>`)
-	buf.WriteString(`<a:To s:mustUnderstand="1">`)
-	if err := xml.EscapeText(&buf, []byte(endpoint)); err != nil {
+	if err := writeEscapedElement(&buf, `<a:To s:mustUnderstand="1">`, `</a:To>`, endpoint); err != nil {
 		return nil, err
 	}
-	buf.WriteString(`</a:To>`)
 	buf.WriteString(`</s:Header>`)
 	buf.WriteString(`<s:Body>`)
 	buf.WriteString(`<GetPolicies xmlns="` + nsXCEP + `">`)
 	buf.WriteString(`<client>`)
 	buf.WriteString(`<lastUpdate xsi:nil="true"/>`)
 	if strings.TrimSpace(req.PreferredLanguage) != "" {
-		buf.WriteString(`<preferredLanguage>`)
-		if err := xml.EscapeText(&buf, []byte(req.PreferredLanguage)); err != nil {
+		if err := writeEscapedElement(&buf, `<preferredLanguage>`, `</preferredLanguage>`, req.PreferredLanguage); err != nil {
 			return nil, err
 		}
-		buf.WriteString(`</preferredLanguage>`)
 	} else {
 		buf.WriteString(`<preferredLanguage xsi:nil="true"/>`)
 	}
@@ -333,11 +386,9 @@ func BuildGetPoliciesEnvelope(endpoint string, req GetPoliciesRequest) ([]byte, 
 		if len(req.PolicyOIDs) > 0 {
 			buf.WriteString(`<policyOIDs>`)
 			for _, oid := range req.PolicyOIDs {
-				buf.WriteString(`<oid>`)
-				if err := xml.EscapeText(&buf, []byte(oid)); err != nil {
+				if err := writeEscapedElement(&buf, `<oid>`, `</oid>`, oid); err != nil {
 					return nil, err
 				}
-				buf.WriteString(`</oid>`)
 			}
 			buf.WriteString(`</policyOIDs>`)
 		} else {
@@ -394,12 +445,10 @@ type wirePoliciesResult struct {
 	OIDs []OID `xml:"oIDs>oID"`
 }
 
-func parseSOAPFault(raw []byte) error {
-	var env soapResponseEnvelope
-	if err := xml.Unmarshal(raw, &env); err != nil || env.Body.Fault == nil {
+func formatSOAPFault(f *soapFault) error {
+	if f == nil {
 		return nil
 	}
-	f := env.Body.Fault
 	code := strings.TrimSpace(f.Code.Value)
 	if sub := strings.TrimSpace(f.Code.Subcode.Value); sub != "" {
 		code += "/" + sub
@@ -411,6 +460,14 @@ func parseSOAPFault(raw []byte) error {
 	return fmt.Errorf("SOAP fault (%s): %s", code, reason)
 }
 
+func parseSOAPFault(raw []byte) error {
+	var env soapResponseEnvelope
+	if err := xml.Unmarshal(raw, &env); err != nil {
+		return nil
+	}
+	return formatSOAPFault(env.Body.Fault)
+}
+
 // ParseGetPoliciesResponse parses a SOAP 1.2 MS-XCEP GetPoliciesResponse XML document.
 func ParseGetPoliciesResponse(raw []byte) (*GetPoliciesResponse, error) {
 	var env soapResponseEnvelope
@@ -418,7 +475,7 @@ func ParseGetPoliciesResponse(raw []byte) (*GetPoliciesResponse, error) {
 		return nil, fmt.Errorf("xcep: decode SOAP XML: %w", err)
 	}
 	if env.Body.Fault != nil {
-		return nil, parseSOAPFault(raw)
+		return nil, formatSOAPFault(env.Body.Fault)
 	}
 	if env.Body.GetPoliciesResponse == nil {
 		return nil, errors.New("xcep: missing GetPoliciesResponse in SOAP body")

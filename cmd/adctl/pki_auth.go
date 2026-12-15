@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,14 +33,8 @@ const (
 	defaultCCacheTemplate = "/tmp/krb5cc_%d"
 	krbTGTServiceName     = "krbtgt"
 	adProtectionGSSSeal   = "gss_seal"
+	adClientCloseTimeout  = 3 * time.Second
 )
-
-func (c *pkiConfig) trackKerberosClient(cl *krbclient.Client) *krbclient.Client {
-	if cl != nil {
-		c.ownedKrbClients = append(c.ownedKrbClients, cl)
-	}
-	return cl
-}
 
 func (c *pkiConfig) newKerberosClient(ctx context.Context) (*krbclient.Client, error) {
 	krbConfPath := cmp.Or(c.krb5Conf, os.Getenv("KRB5_CONFIG"), defaultKRB5ConfPath)
@@ -60,7 +55,10 @@ func (c *pkiConfig) newKerberosClient(ctx context.Context) (*krbclient.Client, e
 	if err != nil {
 		return nil, err
 	}
-	return c.trackKerberosClient(cl), nil
+	if cl != nil && !slices.Contains(c.ownedKrbClients, cl) {
+		c.ownedKrbClients = append(c.ownedKrbClients, cl)
+	}
+	return cl, nil
 }
 
 func (c *pkiConfig) loginKeytab(krbCfg *config.Config) (*krbclient.Client, error) {
@@ -451,21 +449,33 @@ func (c *pkiConfig) adCCacheOrPromptOptions(ctx context.Context, realm string) (
 	}, effRealm, nil
 }
 
-func (c *pkiConfig) discoverEnrollmentServices(ctx context.Context, realmHint string) ([]directory.EnrollmentService, error) {
+func (c *pkiConfig) withADClient(ctx context.Context, realmHint string, fn func(context.Context, *adclient.Client) error) error {
 	adCli, err := c.openADClient(ctx, realmHint)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer func() { _ = adCli.Close(context.Background()) }()
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
+		defer cancel()
+		_ = adCli.Close(closeCtx)
+	}()
 
 	queryCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+	return fn(queryCtx, adCli)
+}
 
-	services, err := directory.ListEnrollmentServices(queryCtx, adCli, "")
-	if err != nil {
-		return nil, fmt.Errorf("list AD enrollment services: %w", err)
-	}
-	return services, nil
+func (c *pkiConfig) discoverEnrollmentServices(ctx context.Context, realmHint string) ([]directory.EnrollmentService, error) {
+	var services []directory.EnrollmentService
+	err := c.withADClient(ctx, realmHint, func(qCtx context.Context, adCli *adclient.Client) error {
+		var listErr error
+		services, listErr = directory.ListEnrollmentServices(qCtx, adCli, "")
+		if listErr != nil {
+			return fmt.Errorf("list AD enrollment services: %w", listErr)
+		}
+		return nil
+	})
+	return services, err
 }
 
 func (c *pkiConfig) resolveHostAndCA(ctx context.Context, krb *krbclient.Client, needCA bool) (string, string, error) {
@@ -494,20 +504,16 @@ func (c *pkiConfig) resolveHostAndCA(ctx context.Context, krb *krbclient.Client,
 }
 
 func (c *pkiConfig) fetchADTemplates(ctx context.Context) (map[string]pki.ADTemplateInfo, map[string]pki.ADTemplateInfo, error) {
-	adCli, err := c.openADClient(ctx, "")
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = adCli.Close(context.Background()) }()
-
-	queryCtx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-
-	byName, byOID, err := pki.FetchADTemplates(queryCtx, adCli)
-	if err != nil {
-		return nil, nil, fmt.Errorf("fetch AD templates: %w", err)
-	}
-	return byName, byOID, nil
+	var byName, byOID map[string]pki.ADTemplateInfo
+	err := c.withADClient(ctx, "", func(qCtx context.Context, adCli *adclient.Client) error {
+		var fetchErr error
+		byName, byOID, fetchErr = pki.FetchADTemplates(qCtx, adCli)
+		if fetchErr != nil {
+			return fmt.Errorf("fetch AD templates: %w", fetchErr)
+		}
+		return nil
+	})
+	return byName, byOID, err
 }
 
 func (c *pkiConfig) inferADDomain(caHost string) string {

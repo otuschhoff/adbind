@@ -85,7 +85,7 @@ const sampleXCEPResponse = `<?xml version="1.0" encoding="utf-8"?>
 </s:Envelope>`
 
 func TestBuildAndParseGetPolicies(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
@@ -96,6 +96,13 @@ func TestBuildAndParseGetPolicies(t *testing.T) {
 		_, _ = w.Write([]byte(sampleXCEPResponse))
 	}))
 	defer srv.Close()
+
+	if _, err := NewClient("http://ca.example.com/CEP", nil); err == nil {
+		t.Fatal("expected NewClient to reject plaintext http:// endpoint")
+	}
+	if _, err := NewClient("https://user:pass@ca.example.com/CEP", nil); err == nil {
+		t.Fatal("expected NewClient to reject endpoint with userinfo")
+	}
 
 	cli, err := NewClient(srv.URL, nil, WithHTTPClient(srv.Client()))
 	if err != nil {

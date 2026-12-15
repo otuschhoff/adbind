@@ -123,7 +123,7 @@ func buildICPRDialOptions(ctx context.Context, host, endpoint, smbSPN string, ti
 		cifsSPN = icprDefaultSMBService + host
 	}
 	return append(dialOpts, dcerpc.WithSMBDialer(
-		smb2.NewDialer(smb2.WithKerberos(opts.Kerberos, cifsSPN)),
+		smb2.NewDialer(smb2.WithSign(), smb2.WithKerberos(opts.Kerberos, cifsSPN)),
 	))
 }
 
