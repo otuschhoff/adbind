@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-15
+
+Tag: `v0.22.0` (application; AD SDK remains `ad/v0.62.2` and PKI module remains `pki/v0.1.3`).
+
+CLI development defaults advance to `v0.22.0+dev`; release builds inject `v0.22.0`.
+
+- **Migrated `krbdiag` and `dnsdiag` into `adctl` subcommands**:
+  - Replaced standalone `cmd/krbdiag` and `cmd/dnsdiag` binaries with internal
+    packages (`internal/krbdiag`, `internal/dnsdiag`) wired into `adctl` as
+    `adctl krbdiag` (`legacy-discovery`, `tgs <spn>`, `ccache`) and
+    `adctl dnsdiag` (`live-test`).
+  - Unified `adctl` signal handling on `internal/diagsignal.Run` so all `adctl`
+    subcommands support graceful `SIGINT`/`SIGTERM` cancellation with signal
+    restoration on first interrupt.
+  - Updated `README.md`, `DNSDIAG.md`, and `.gitignore` to reflect the unified
+    `adctl` CLI surface.
+
 ## 0.21.3 / PKI 0.1.3 - 2026-12-15
 
 Tags: `v0.21.3` (application) and `pki/v0.1.3` (PKI module; AD SDK remains `ad/v0.62.2`).

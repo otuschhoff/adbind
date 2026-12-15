@@ -1,4 +1,4 @@
-package main
+package dnsdiag
 
 import (
 	"bytes"
@@ -14,8 +14,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/otuschhoff/adbind/internal/diagoutput"
 )
+
+func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		diagoutput.PrintError(ctx, cmd.ErrOrStderr(), err)
+		return 1
+	}
+	return 0
+}
 
 func diagnosticFixtureConfig(domain string) string {
 	body := "domain:\n  dns_domain: " + domain + "\n"

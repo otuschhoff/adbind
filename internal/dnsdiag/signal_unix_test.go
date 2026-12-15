@@ -1,6 +1,6 @@
 //go:build unix
 
-package main
+package dnsdiag
 
 import (
 	"bytes"
@@ -16,8 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/internal/diagsignal"
 	"github.com/otuschhoff/adbind/internal/nettest"
 )
+
+func runSignalDiagnostic(cmd *cobra.Command) int {
+	return diagsignal.Run(func(ctx context.Context) int { return diagnosticExitCode(ctx, cmd) })
+}
 
 func TestDNSDiagnosticSignalHelper(t *testing.T) {
 	if os.Getenv("DNSDIAG_SIGNAL_HELPER") != "1" {

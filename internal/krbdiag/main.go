@@ -1,5 +1,6 @@
-// Command krbdiag diagnoses Kerberos ticket acquisition and protected LDAP binds.
-package main
+// Package krbdiag provides the adctl krbdiag subcommand for diagnosing Kerberos
+// ticket acquisition and protected LDAP binds.
+package krbdiag
 
 import (
 	"context"
@@ -20,7 +21,6 @@ import (
 	sdkkerberos "github.com/otuschhoff/adbind/ad/kerberos"
 	sdkgssapi "github.com/otuschhoff/adbind/ad/kerberos/gssapi"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
-	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -32,22 +32,9 @@ import (
 
 var errDiagnosticDNSSocketClose = errors.New("close diagnostic DNS socket")
 
-func main() {
-	os.Exit(krbMain())
-}
-
-func krbMain() int {
-	logger := logging.NewStartupLogger(false)
-	defer logger.DrainStartup()
-	return runSignalDiagnostic(newDiagnosticCommand(logger, runLegacyDiscovery, runTGS))
-}
-
-func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
-	if err := cmd.ExecuteContext(ctx); err != nil {
-		diagoutput.PrintError(ctx, cmd.ErrOrStderr(), err)
-		return 1
-	}
-	return 0
+// NewCommand constructs the `adctl krbdiag` subcommand.
+func NewCommand(logger *logging.Logger) *cobra.Command {
+	return newDiagnosticCommand(logger, runLegacyDiscovery, runTGS)
 }
 
 func newDiagnosticCommand(

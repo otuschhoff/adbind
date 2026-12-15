@@ -1,4 +1,4 @@
-package main
+package krbdiag
 
 import (
 	"bytes"
@@ -10,8 +10,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/internal/diagoutput"
 	"github.com/otuschhoff/gokrb5/v9/messages"
 )
+
+func diagnosticExitCode(ctx context.Context, cmd *cobra.Command) int {
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		diagoutput.PrintError(ctx, cmd.ErrOrStderr(), err)
+		return 1
+	}
+	return 0
+}
 
 type reportWriterFunc func([]byte) (int, error)
 
