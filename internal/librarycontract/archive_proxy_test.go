@@ -19,8 +19,10 @@ import (
 
 const (
 	candidateSDKVersion = "v0.1.0-rc.1"
+	candidatePKIVersion = "v0.1.0-rc.1"
 	candidateAppVersion = "v0.0.0-library-rc.1"
 	appModule           = "github.com/otuschhoff/adbind"
+	pkiModule           = "github.com/otuschhoff/adbind/pki"
 )
 
 type archiveProxy struct {
@@ -84,10 +86,11 @@ func validateArchiveCommand(args []string) error {
 }
 
 func validArchiveModuleEdit(arg string) bool {
-	if arg == "-dropreplace="+sdkModule || arg == "-require="+sdkModule+"@"+candidateSDKVersion {
+	if arg == "-dropreplace="+sdkModule || arg == "-require="+sdkModule+"@"+candidateSDKVersion ||
+		arg == "-dropreplace="+pkiModule || arg == "-require="+pkiModule+"@"+candidatePKIVersion {
 		return true
 	}
-	for _, module := range []string{sdkModule, appModule} {
+	for _, module := range []string{sdkModule, pkiModule, appModule} {
 		if path, ok := strings.CutPrefix(arg, "-replace="+module+"="); ok {
 			return filepath.IsAbs(filepath.FromSlash(path))
 		}
@@ -165,7 +168,7 @@ func writeRootedArchiveFile(t *testing.T, root *os.Root, name string, body []byt
 	}
 }
 
-func candidateSources(t *testing.T, root string, sdk bool) map[string][]byte {
+func candidateSources(t *testing.T, root, subdir string) map[string][]byte {
 	t.Helper()
 	command := exec.CommandContext(t.Context(), "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	command.Dir = root
@@ -174,7 +177,7 @@ func candidateSources(t *testing.T, root string, sdk bool) map[string][]byte {
 		t.Fatal("candidate source enumeration", err)
 	}
 	names := strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00")
-	nested := []string{"ad", "test"}
+	nested := []string{"ad", "pki", "test"}
 	for _, name := range names {
 		if strings.HasSuffix(name, "/go.mod") {
 			nested = append(nested, strings.TrimSuffix(name, "/go.mod"))
@@ -184,11 +187,12 @@ func candidateSources(t *testing.T, root string, sdk bool) map[string][]byte {
 	tree := openFixtureRoot(t, root)
 	for _, name := range names {
 		source := name
-		if sdk {
-			if !strings.HasPrefix(name, "ad/") {
+		if subdir != "" {
+			prefix := subdir + "/"
+			if !strings.HasPrefix(name, prefix) {
 				continue
 			}
-			name = strings.TrimPrefix(name, "ad/")
+			name = strings.TrimPrefix(name, prefix)
 		} else if slices.ContainsFunc(nested, func(prefix string) bool { return strings.HasPrefix(name, prefix+"/") }) ||
 			strings.HasPrefix(name, ".git") || strings.HasPrefix(name, "vendor/") {
 			continue
@@ -257,8 +261,32 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 	}
 	outputs, cache := archivePrerequisites(t, root, true)
 	seedArchiveProxy(t, proxy.proxy, cache, outputs)
-	createCandidateArchive(t, proxy.proxy, sdkModule, candidateSDKVersion, candidateSources(t, root, true))
-	app := candidateSources(t, root, false)
+	createCandidateArchive(t, proxy.proxy, sdkModule, candidateSDKVersion, candidateSources(t, root, "ad"))
+	pki := candidateSources(t, root, "pki")
+	pkiManifest := filepath.Join(directory, "pki-manifest")
+	if err := os.Mkdir(pkiManifest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pkiManifestRoot := openFixtureRoot(t, pkiManifest)
+	for name, body := range pki {
+		writeRootedArchiveFile(t, pkiManifestRoot, filepath.FromSlash(name), body)
+	}
+	archiveCommand(t, pkiManifest, proxy.environment("linux"), "mod", "edit",
+		"-dropreplace="+sdkModule, "-require="+sdkModule+"@"+candidateSDKVersion)
+	archiveCommand(t, pkiManifest, proxy.environment("linux"), "mod", "tidy")
+	for _, name := range []string{"go.mod", "go.sum"} {
+		body, err := pkiManifestRoot.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pki[name] = body
+	}
+	var pkiSpec struct{ Replace []json.RawMessage }
+	if err := json.Unmarshal(archiveCommand(t, pkiManifest, proxy.environment("linux"), "mod", "edit", "-json"), &pkiSpec); err != nil || len(pkiSpec.Replace) != 0 {
+		t.Fatal("PKI candidate retains replacement", err, pkiSpec)
+	}
+	createCandidateArchive(t, proxy.proxy, pkiModule, candidatePKIVersion, pki)
+	app := candidateSources(t, root, "")
 	manifest := filepath.Join(directory, "app-manifest")
 	if err := os.Mkdir(manifest, 0o700); err != nil {
 		t.Fatal(err)
@@ -268,7 +296,8 @@ func prepareArchiveProxy(t *testing.T) archiveProxy {
 		writeRootedArchiveFile(t, manifestRoot, filepath.FromSlash(name), body)
 	}
 	archiveCommand(t, manifest, proxy.environment("linux"), "mod", "edit",
-		"-dropreplace="+sdkModule, "-require="+sdkModule+"@"+candidateSDKVersion)
+		"-dropreplace="+sdkModule, "-require="+sdkModule+"@"+candidateSDKVersion,
+		"-dropreplace="+pkiModule, "-require="+pkiModule+"@"+candidatePKIVersion)
 	archiveCommand(t, manifest, proxy.environment("linux"), "mod", "tidy")
 	for _, name := range []string{"go.mod", "go.sum"} {
 		body, err := manifestRoot.ReadFile(name)
@@ -304,7 +333,7 @@ func seedArchiveProxy(t *testing.T, directory, cache string, outputs [][]byte) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if (module.Path == sdkModule || module.Path == appModule) && module.Error == "" {
+			if (module.Path == sdkModule || module.Path == pkiModule || module.Path == appModule) && module.Error == "" {
 				continue
 			}
 			if module.Error != "" {
@@ -361,7 +390,7 @@ func archivePrerequisites(t *testing.T, root string, offline bool) ([][]byte, st
 	}
 	cache := strings.TrimSpace(string(archiveCommand(t, root, environment, "env", "GOMODCACHE")))
 	var outputs [][]byte
-	for _, cwd := range []string{root, filepath.Join(root, "ad")} {
+	for _, cwd := range []string{root, filepath.Join(root, "ad"), filepath.Join(root, "pki")} {
 		manifest := t.TempDir()
 		source := openFixtureRoot(t, cwd)
 		destination := openFixtureRoot(t, manifest)
@@ -372,9 +401,16 @@ func archivePrerequisites(t *testing.T, root string, offline bool) ([][]byte, st
 			}
 			writeRootedArchiveFile(t, destination, name, body)
 		}
-		if cwd == root {
+		switch cwd {
+		case root:
 			archiveCommand(t, manifest, environment,
-				"mod", "edit", "-replace="+sdkModule+"="+filepath.ToSlash(filepath.Join(root, "ad")))
+				"mod", "edit",
+				"-replace="+sdkModule+"="+filepath.ToSlash(filepath.Join(root, "ad")),
+				"-replace="+pkiModule+"="+filepath.ToSlash(filepath.Join(root, "pki")))
+		case filepath.Join(root, "pki"):
+			archiveCommand(t, manifest, environment,
+				"mod", "edit",
+				"-replace="+sdkModule+"="+filepath.ToSlash(filepath.Join(root, "ad")))
 		}
 		outputs = append(outputs, archiveGraphPrerequisites(t, manifest, environment))
 	}
@@ -394,7 +430,9 @@ func archivePrerequisites(t *testing.T, root string, offline bool) ([][]byte, st
 		// consumers independently require archives from a private file proxy.
 		args := []string{"mod", "edit", "-replace=" + sdkModule + "=" + filepath.ToSlash(filepath.Join(root, "ad"))}
 		if leaf == "application" {
-			args = append(args, "-replace="+appModule+"="+filepath.ToSlash(root))
+			args = append(args,
+				"-replace="+pkiModule+"="+filepath.ToSlash(filepath.Join(root, "pki")),
+				"-replace="+appModule+"="+filepath.ToSlash(root))
 		}
 		archiveCommand(t, manifest, environment, args...)
 		archiveCommand(t, manifest, environment, "mod", "tidy")
@@ -436,7 +474,7 @@ func archiveGraphModules(graph []byte) ([]string, error) {
 			if !versioned || name == "" || version == "" || strings.Contains(version, "@") {
 				return nil, fmt.Errorf("invalid prerequisite graph module %q", node)
 			}
-			if name != appModule && name != sdkModule && name != "go" && name != "toolchain" {
+			if name != appModule && name != sdkModule && name != pkiModule && name != "go" && name != "toolchain" {
 				if strings.HasPrefix(name, "-") || !strings.HasPrefix(version, "v") {
 					return nil, fmt.Errorf("invalid prerequisite graph module operand %q", node)
 				}

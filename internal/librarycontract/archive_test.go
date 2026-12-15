@@ -363,12 +363,12 @@ func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
 	if err != nil || !bytes.Equal(rootLicense, sdkLicense) || !strings.Contains(string(sdkLicense), "MIT License") {
 		t.Fatal("SDK archive lost the approved license", err)
 	}
-	for _, sdk := range []bool{false, true} {
-		sources := candidateSources(t, root, sdk)
+	for _, subdir := range []string{"", "ad", "pki"} {
+		sources := candidateSources(t, root, subdir)
 		for name := range sources {
-			if strings.HasPrefix(name, "test/") || strings.HasPrefix(name, "ad/") ||
+			if strings.HasPrefix(name, "test/") || strings.HasPrefix(name, "ad/") || strings.HasPrefix(name, "pki/") ||
 				strings.Contains(name, "/vendor/") || strings.HasSuffix(name, ".keytab") {
-				t.Fatal("candidate module boundary contains excluded source", name, sdk)
+				t.Fatal("candidate module boundary contains excluded source", name, subdir)
 			}
 		}
 	}
