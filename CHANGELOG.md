@@ -6,6 +6,37 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.21.3 / PKI 0.1.3 - 2026-12-15
+
+Tags: `v0.21.3` (application) and `pki/v0.1.3` (PKI module; AD SDK remains `ad/v0.62.2`).
+
+CLI development defaults advance to `v0.21.3+dev`; release builds inject `v0.21.3`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.1.3`.
+
+- **PKI transport & internal hardening (`pki/v0.1.3`)**:
+  - `pki/internal/smb2` & `pki/icpr`: enabled `smb2.WithSign()` for MS-ICPR
+    named-pipe connections, bounded `ErrNotActive` pipe-open retries with
+    context cancellation and backoff, fixed connection/session/share leaks on
+    partial `Connect` failures, switched TCP dial to `DialContext`, propagated
+    `ctx` to Kerberos SPN fallback, cloned returned session keys, and added nil
+    guards on `NamedPipe` accessors.
+  - `pki/internal/msrpc/xcep`: restricted `NewClient` to `https://` URLs without
+    userinfo, enforced `MinVersion: tls.VersionTLS12` on cloned transports,
+    cloned `*tls.Config` in `WithTLSConfig`, removed unchecked
+    `http.DefaultTransport` type assertion, truncated non-200 HTTP error
+    snippets, eliminated double XML unmarshal on SOAP faults, and pre-sized
+    SOAP envelope buffers.
+  - `pki/enroll` & `pki/internal/spn` & `pki/internal/text/encoding/utf16le`:
+    unified `WritePrivateKeyFile`, `WriteCertOutput`, and `WriteCRLOutput` on
+    atomic symlink-refusing `0600` writes, capped CNAME fallback candidates with
+    `ctx.Err()` checks, checked `bufio.Scanner.Err()` in `parseResolvConf`, and
+    removed per-call `UTF16LECodec` wrapper allocations.
+- **`cmd/adctl` PKI cleanup (`v0.21.3`)**:
+  - Deduplicated `ownedKrbClients` tracking to prevent double `Destroy()` on
+    cached interactive Kerberos clients, extracted `withADClient` with bounded
+    `context.WithoutCancel` close timeouts, simplified `pkiMutedOrText`, and
+    collapsed `csra approve`/`deny` subcommand wiring.
+
 ## 0.21.2 / SDK 0.62.2 / PKI 0.1.2 - 2026-12-15
 
 Tags: `v0.21.2` (application), `ad/v0.62.2` (AD SDK), and `pki/v0.1.2` (PKI module).

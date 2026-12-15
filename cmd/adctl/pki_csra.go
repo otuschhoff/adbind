@@ -24,8 +24,8 @@ func newPKICSRACmd(cfg *pkiConfig) *cobra.Command {
 		newPKICSRARolesCmd(cfg),
 		newPKICSRAColumnsCmd(cfg),
 		newPKICSRAListCmd(cfg),
-		newPKICSRAApproveCmd(cfg),
-		newPKICSRADenyCmd(cfg),
+		newPKICSRARequestActionCmd(cfg, true),
+		newPKICSRARequestActionCmd(cfg, false),
 		newPKICSRARevokeCmd(cfg),
 		newPKICSRAPublishCRLCmd(cfg),
 	)
@@ -97,7 +97,7 @@ func newPKICSRAColumnsCmd(cfg *pkiConfig) *cobra.Command {
 					col.Name,
 					col.DisplayName,
 					pki.CSRAColumnTypeName(col.Type),
-					pkiMutedOrText(indexed, indexed != ""),
+					pkiMutedOrText(indexed),
 				})
 			}
 
@@ -311,43 +311,17 @@ func formatPKICSRAInt32(colName string, v int32) any {
 	}
 }
 
-func newPKICSRAApproveCmd(cfg *pkiConfig) *cobra.Command {
+func newPKICSRARequestActionCmd(cfg *pkiConfig, approve bool) *cobra.Command {
 	var requestID uint32
 
-	cmd := &cobra.Command{
-		Use:   "approve",
-		Short: "Approve/resubmit a pending certificate request (ICertAdminD::ResubmitRequest)",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			if requestID == 0 {
-				return errors.New("--request-id is required")
-			}
-			ctx := cmd.Context()
-			sess, err := openPKICSRASession(ctx, cfg)
-			if err != nil {
-				return err
-			}
-			defer sess.Close(ctx)
-
-			disp, err := sess.ApproveRequest(ctx, requestID)
-			if err != nil {
-				return fmt.Errorf("CSRA approve: %w", err)
-			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "ResubmitRequest(%d) OK: disposition=%s (0x%08x)\n",
-				requestID, pki.DispositionName(disp), disp)
-			return nil
-		},
+	use, short, flagHelp := "deny", "Deny a pending certificate request (ICertAdminD::DenyRequest)", "Pending request ID to deny (required)"
+	if approve {
+		use, short, flagHelp = "approve", "Approve/resubmit a pending certificate request (ICertAdminD::ResubmitRequest)", "Pending request ID to approve (required)"
 	}
 
-	cmd.Flags().Uint32Var(&requestID, "request-id", 0, "Pending request ID to approve (required)")
-	return cmd
-}
-
-func newPKICSRADenyCmd(cfg *pkiConfig) *cobra.Command {
-	var requestID uint32
-
 	cmd := &cobra.Command{
-		Use:   "deny",
-		Short: "Deny a pending certificate request (ICertAdminD::DenyRequest)",
+		Use:   use,
+		Short: short,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if requestID == 0 {
 				return errors.New("--request-id is required")
@@ -359,6 +333,15 @@ func newPKICSRADenyCmd(cfg *pkiConfig) *cobra.Command {
 			}
 			defer sess.Close(ctx)
 
+			if approve {
+				disp, err := sess.ApproveRequest(ctx, requestID)
+				if err != nil {
+					return fmt.Errorf("CSRA approve: %w", err)
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "ResubmitRequest(%d) OK: disposition=%s (0x%08x)\n",
+					requestID, pki.DispositionName(disp), disp)
+				return nil
+			}
 			if err := sess.DenyRequest(ctx, requestID); err != nil {
 				return fmt.Errorf("CSRA deny: %w", err)
 			}
@@ -367,7 +350,7 @@ func newPKICSRADenyCmd(cfg *pkiConfig) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().Uint32Var(&requestID, "request-id", 0, "Pending request ID to deny (required)")
+	cmd.Flags().Uint32Var(&requestID, "request-id", 0, flagHelp)
 	return cmd
 }
 

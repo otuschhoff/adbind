@@ -21,7 +21,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
 )
 
-var version = "v0.21.2+dev"
+var version = "v0.21.3+dev"
 
 func main() {
 	os.Exit(windowsMain())

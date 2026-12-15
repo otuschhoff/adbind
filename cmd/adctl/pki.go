@@ -182,8 +182,8 @@ func renderPKITable(out io.Writer, table tblx.Table, plain bool) error {
 	return nil
 }
 
-func pkiMutedOrText(s string, ok bool) any {
-	if !ok || s == "" {
+func pkiMutedOrText(s string) any {
+	if s == "" {
 		return tblx.Cell{Text: "-", Tone: tblx.ToneMuted}
 	}
 	return s

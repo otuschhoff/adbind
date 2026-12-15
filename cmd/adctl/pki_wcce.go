@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -251,7 +250,7 @@ func newPKIWCCECAInfoCmd(cfg *pkiConfig) *cobra.Command {
 func buildPKICAInfoRows(ctx context.Context, sess *pki.WCCESession, info pki.CAInfo) []tblx.Row {
 	rows := make([]tblx.Row, 0, 24)
 	addRow := func(k, v string) {
-		rows = append(rows, tblx.Row{k, pkiMutedOrText(v, v != "")})
+		rows = append(rows, tblx.Row{k, pkiMutedOrText(v)})
 	}
 
 	for _, item := range []struct {
@@ -377,8 +376,8 @@ func buildPKICACertRows(entries []pki.CACertEntry, outDir string) ([]tblx.Row, e
 		cert, parseErr := x509.ParseCertificate(e.DER)
 		if parseErr != nil {
 			rows = append(rows, tblx.Row{
-				e.Kind, e.Index, pkiMutedOrText(e.State, e.State != ""),
-				fmt.Sprintf("<parse error: %v>", parseErr), "-", "-", "-", pkiMutedOrText(e.Status, e.Status != ""),
+				e.Kind, e.Index, pkiMutedOrText(e.State),
+				fmt.Sprintf("<parse error: %v>", parseErr), "-", "-", "-", pkiMutedOrText(e.Status),
 			})
 			continue
 		}
@@ -390,7 +389,7 @@ func buildPKICACertRows(entries []pki.CACertEntry, outDir string) ([]tblx.Row, e
 			strings.ToUpper(cert.SerialNumber.Text(16)),
 			cert.NotBefore.UTC().Format(pkiDateLayout),
 			cert.NotAfter.UTC().Format(pkiDateLayout),
-			pkiMutedOrText(e.Status, e.Status != ""),
+			pkiMutedOrText(e.Status),
 		})
 		if outDir != "" {
 			fname := fmt.Sprintf("%s_%d.pem", strings.ToLower(e.Kind), e.Index)
@@ -447,7 +446,10 @@ func newPKIWCCECRLCmd(cfg *pkiConfig) *cobra.Command {
 			if err := renderPKITable(cmd.OutOrStdout(), table, plain); err != nil {
 				return err
 			}
-			return writePKICRLPEM(outPath, exportedDER)
+			if err := pki.WriteCRLOutput(outPath, exportedDER); err != nil {
+				return fmt.Errorf("write CRL: %w", err)
+			}
+			return nil
 		},
 	}
 
@@ -485,21 +487,10 @@ func buildPKICRLRows(entries []pki.CRLEntry) ([]tblx.Row, []byte) {
 			crl.ThisUpdate.UTC().Format(pkiDateTimeLayout),
 			crl.NextUpdate.UTC().Format(pkiDateTimeLayout),
 			len(crl.RevokedCertificateEntries),
-			pkiMutedOrText(e.PublishStatus, e.PublishStatus != ""),
+			pkiMutedOrText(e.PublishStatus),
 		})
 	}
 	return rows, exportedDER
-}
-
-func writePKICRLPEM(outPath string, der []byte) error {
-	if outPath == "" || len(der) == 0 {
-		return nil
-	}
-	payload := pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})
-	if err := os.WriteFile(outPath, payload, 0o600); err != nil {
-		return fmt.Errorf("write CRL %q: %w", outPath, err)
-	}
-	return nil
 }
 
 func newPKIWCCETemplatesCmd(cfg *pkiConfig) *cobra.Command {
@@ -568,14 +559,14 @@ func buildPKITemplateRow(tmpl pki.CATemplate, adByName, adByOID map[string]pki.A
 	if !ok {
 		return tblx.Row{
 			tmpl.Name,
-			pkiMutedOrText("", false),
-			pkiMutedOrText("", false),
-			pkiMutedOrText("", false),
-			pkiMutedOrText("", false),
-			pkiMutedOrText("", false),
-			pkiMutedOrText("", false),
-			pkiMutedOrText("", false),
-			pkiMutedOrText(tmpl.OID, tmpl.OID != ""),
+			pkiMutedOrText(""),
+			pkiMutedOrText(""),
+			pkiMutedOrText(""),
+			pkiMutedOrText(""),
+			pkiMutedOrText(""),
+			pkiMutedOrText(""),
+			pkiMutedOrText(""),
+			pkiMutedOrText(tmpl.OID),
 		}
 	}
 
@@ -605,14 +596,14 @@ func buildPKITemplateRow(tmpl pki.CATemplate, adByName, adByOID map[string]pki.A
 
 	return tblx.Row{
 		tmpl.Name,
-		pkiMutedOrText(info.Type, info.Type != ""),
-		pkiMutedOrText(verText, verText != ""),
-		pkiMutedOrText(info.Validity, info.Validity != ""),
-		pkiMutedOrText(keyText, keyText != ""),
-		pkiMutedOrText(ekuText, ekuText != ""),
+		pkiMutedOrText(info.Type),
+		pkiMutedOrText(verText),
+		pkiMutedOrText(info.Validity),
+		pkiMutedOrText(keyText),
+		pkiMutedOrText(ekuText),
 		notesCell,
-		pkiMutedOrText(desc, desc != ""),
-		pkiMutedOrText(oid, oid != ""),
+		pkiMutedOrText(desc),
+		pkiMutedOrText(oid),
 	}
 }
 

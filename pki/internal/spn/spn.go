@@ -22,7 +22,11 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/spnego"
 )
 
-const dnsTimeout = 2 * time.Second
+const (
+	dnsTimeout         = 2 * time.Second
+	resolvConfPath     = "/etc/resolv.conf"
+	maxCNAMECandidates = 16
+)
 
 // InitSPNEGO initializes a gokrb5 SPNEGO/Kerberos initiator for targetSPN.
 // If the KDC rejects targetSPN with KDC_ERR_S_PRINCIPAL_UNKNOWN, it resolves
@@ -64,9 +68,16 @@ func initSPNEGOWithResolver(
 	if len(candidates) == 0 {
 		return nil, nil, targetSPN, err
 	}
+	if len(candidates) > maxCNAMECandidates {
+		candidates = candidates[:maxCNAMECandidates]
+	}
 
-	tried := []string{targetSPN}
+	tried := make([]string, 1, 1+len(candidates))
+	tried[0] = targetSPN
 	for _, candHost := range candidates {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, nil, targetSPN, fmt.Errorf("%w (canceled while trying SPN fallbacks: %w)", err, ctxErr)
+		}
 		candSPN := formatSPN(service, candHost, port)
 		tried = append(tried, candSPN)
 
@@ -112,7 +123,7 @@ func formatSPN(service, host, port string) string {
 // intermediate CNAME target through the final A-record owner name, in order,
 // excluding the original host.
 func ResolveCNAMEChain(ctx context.Context, host string) []string {
-	servers, search := parseResolvConf("/etc/resolv.conf")
+	servers, search := parseResolvConf(resolvConfPath)
 	return resolveCNAMEChainWithServers(ctx, host, servers, search, net.DefaultResolver)
 }
 
@@ -242,6 +253,9 @@ func parseResolvConf(path string) (servers []string, search []string) {
 		case "domain":
 			search = append(search, fields[1])
 		}
+	}
+	if sc.Err() != nil {
+		return nil, nil
 	}
 	return servers, search
 }

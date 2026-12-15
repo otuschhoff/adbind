@@ -325,17 +325,43 @@ func BuildAttributesString(template string, attrs []string) string {
 // refusing to follow an existing symlink and enforcing 0600 even when replacing
 // a pre-existing file with broader permissions.
 func WritePrivateKeyFile(outPath string, keyPEM []byte) error {
-	if outPath == "" || len(keyPEM) == 0 {
+	return writeFileAtomic(outPath, keyPEM, "private key")
+}
+
+// WriteCertOutput atomically writes der to outPath (mode 0600, refusing symlinks),
+// PEM-encoding it when it parses as an X.509 certificate.
+func WriteCertOutput(outPath string, der []byte) error {
+	if outPath == "" || len(der) == 0 {
+		return nil
+	}
+	payload := der
+	if _, err := x509.ParseCertificate(der); err == nil {
+		payload = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	}
+	return writeFileAtomic(outPath, payload, "certificate output")
+}
+
+// WriteCRLOutput atomically writes a DER-encoded CRL to outPath as PEM (mode 0600, refusing symlinks).
+func WriteCRLOutput(outPath string, der []byte) error {
+	if outPath == "" || len(der) == 0 {
+		return nil
+	}
+	payload := pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})
+	return writeFileAtomic(outPath, payload, "CRL output")
+}
+
+func writeFileAtomic(outPath string, payload []byte, kind string) error {
+	if outPath == "" || len(payload) == 0 {
 		return nil
 	}
 	if info, err := os.Lstat(outPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing to write private key through symlink %q", outPath)
+		return fmt.Errorf("refusing to write %s through symlink %q", kind, outPath)
 	}
 
 	dir := filepath.Dir(outPath)
-	tmp, err := os.CreateTemp(dir, ".adbind-key-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".adbind-pki-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temp key file in %q: %w", dir, err)
+		return fmt.Errorf("create temp %s file in %q: %w", kind, dir, err)
 	}
 	tmpPath := tmp.Name()
 	cleanup := true
@@ -347,39 +373,22 @@ func WritePrivateKeyFile(outPath string, keyPEM []byte) error {
 
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("chmod temp key file: %w", err)
+		return fmt.Errorf("chmod temp %s file: %w", kind, err)
 	}
-	if _, err := tmp.Write(keyPEM); err != nil {
+	if _, err := tmp.Write(payload); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write temp key file: %w", err)
+		return fmt.Errorf("write temp %s file: %w", kind, err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("sync temp key file: %w", err)
+		return fmt.Errorf("sync temp %s file: %w", kind, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp key file: %w", err)
+		return fmt.Errorf("close temp %s file: %w", kind, err)
 	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
-		return fmt.Errorf("rename private key %q: %w", outPath, err)
+		return fmt.Errorf("rename %s %q: %w", kind, outPath, err)
 	}
 	cleanup = false
-	return nil
-}
-
-// WriteCertOutput writes der to outPath, PEM-encoding it when it parses as an X.509 certificate.
-func WriteCertOutput(outPath string, der []byte) error {
-	if outPath == "" || len(der) == 0 {
-		return nil
-	}
-	var payload []byte
-	if _, err := x509.ParseCertificate(der); err == nil {
-		payload = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	} else {
-		payload = der
-	}
-	if err := os.WriteFile(outPath, payload, 0o600); err != nil {
-		return fmt.Errorf("write output %q: %w", outPath, err)
-	}
 	return nil
 }

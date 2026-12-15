@@ -27,7 +27,10 @@ func KerberosInitiator(cl *client.Client, spn string, opts ...spnego.KRB5TokenAP
 	}
 }
 
+const smb2SessionKeyLen = 16
+
 type Initiator struct {
+	ctx    context.Context
 	client *client.Client
 	spn    string
 	opts   spnego.KRB5TokenAPREQOptions
@@ -57,7 +60,11 @@ func (i *Initiator) InitSecContext() ([]byte, error) {
 		gssapi.ContextFlagDCEStyle,
 	)
 
-	spnCtx, tok, resolvedSPN, err := spn.InitSPNEGO(context.Background(), i.client, i.spn, opts)
+	ctx := i.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	spnCtx, tok, resolvedSPN, err := spn.InitSPNEGO(ctx, i.client, i.spn, opts)
 	if err != nil {
 		return nil, fmt.Errorf("smb2: init kerberos context: %w", err)
 	}
@@ -114,10 +121,11 @@ func (i *Initiator) SessionKey() []byte {
 	if !ok {
 		return nil
 	}
-	if len(key.KeyValue) > 16 {
-		return key.KeyValue[:16]
+	raw := key.KeyValue
+	if len(raw) > smb2SessionKeyLen {
+		raw = raw[:smb2SessionKeyLen]
 	}
-	return key.KeyValue
+	return slices.Clone(raw)
 }
 
 func appendUniqueFlags(existing []int, add ...int) []int {
