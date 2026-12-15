@@ -19,8 +19,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/internal/serviceport"
@@ -33,6 +31,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const (

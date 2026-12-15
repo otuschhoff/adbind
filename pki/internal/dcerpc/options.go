@@ -68,17 +68,16 @@ func (o *option) TargetBinding() string {
 // HasObjectUUID function returns `true` if set of options
 // contains the ObjectUUID option.
 func HasObjectUUID(opts any) (*uuid.UUID, bool) {
-
 	switch opts := opts.(type) {
 	case []CallOption:
 		for i := range opts {
-			if opt, ok := (any)(opts[i]).(ObjectUUIDOption); ok {
+			if opt, ok := any(opts[i]).(ObjectUUIDOption); ok {
 				return opt(), true
 			}
 		}
 	case []Option:
 		for i := range opts {
-			if opt, ok := (any)(opts[i]).(ObjectUUIDOption); ok {
+			if opt, ok := any(opts[i]).(ObjectUUIDOption); ok {
 				return opt(), true
 			}
 		}
@@ -106,7 +105,7 @@ func HasNoBind(opts any) (Conn, bool) {
 	switch opts := opts.(type) {
 	case []Option:
 		for i := range opts {
-			if opt, ok := (any)(opts[i]).(NoBindOption); ok {
+			if opt, ok := any(opts[i]).(NoBindOption); ok {
 				return opt.Conn, true
 			}
 		}
@@ -415,11 +414,10 @@ func WithErrorMapper(mapper ...errors.Mapper) BindOption {
 // the provided options set and returns a SecurityContextOption that applies
 // them to an option struct.
 func ExtractSecurityOptions(ctx context.Context, opts ...Option) SecurityContextOption {
-
 	var secOpts []SecurityOption
 
 	for i := range opts {
-		if o, ok := (opts[i]).(SecurityOption); ok {
+		if o, ok := opts[i].(SecurityOption); ok {
 			secOpts = append(secOpts, o)
 		}
 	}
@@ -439,12 +437,11 @@ func ExtractSecurityOptions(ctx context.Context, opts ...Option) SecurityContext
 // ParseSecurityOptions function parses the security context options from the provided
 // options set and returns an option struct with the SecurityOptions field populated.
 func ParseSecurityOptions(ctx context.Context, opts ...Option) *option {
-
 	option := &option{}
 
 	for i := range opts {
 		// first collect all security context options.
-		if o, ok := (opts[i]).(SecurityContextOption); ok {
+		if o, ok := opts[i].(SecurityContextOption); ok {
 			o(option)
 		}
 	}
@@ -453,12 +450,11 @@ func ParseSecurityOptions(ctx context.Context, opts ...Option) *option {
 }
 
 func ParseOptions(ctx context.Context, opts ...Option) (*option, error) {
-
 	option := ParseSecurityOptions(ctx, opts...)
 	option.Logger = discardLogger
 
 	for i := range opts {
-		switch o := (any)(opts[i]).(type) {
+		switch o := any(opts[i]).(type) {
 		case SecurityOption:
 			if option.Security == nil {
 				option.Security, option.IsNewSecurity = NewSecurity(), true

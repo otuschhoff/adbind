@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
@@ -19,6 +17,7 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/readrace"
 	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Errors reported when race options, capacity, or topology prevent a read.

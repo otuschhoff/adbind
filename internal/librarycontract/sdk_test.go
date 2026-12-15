@@ -22,7 +22,7 @@ func forbiddenModule(path string) bool {
 		"github.com/otuschhoff/adbind", "github.com/spf13/cobra", "github.com/spf13/pflag",
 		"go.etcd.io/bbolt", "github.com/godbus/dbus", "github.com/coreos/go-systemd",
 		"github.com/kardianos/service", "gopkg.in/yaml.v2", "gopkg.in/yaml.v3", "go.yaml.in/yaml",
-		"github.com/otuschhoff/ldap",
+		"github.com/go-ldap/ldap",
 	} {
 		if within(path, prefix) && !within(path, sdkModule) {
 			return true
@@ -127,12 +127,12 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 			t.Fatal("boundary rejection control failed", test, err)
 		}
 	}
-	for _, path := range []string{"github.com/otuschhoff/adbind", "go.etcd.io/bbolt", "github.com/spf13/cobra", "github.com/otuschhoff/ldap/v3", "github.com/godbus/dbus/v5", "gopkg.in/yaml.v3", "github.com/coreos/go-systemd/v22"} {
+	for _, path := range []string{"github.com/otuschhoff/adbind", "go.etcd.io/bbolt", "github.com/spf13/cobra", "github.com/go-ldap/ldap/v3", "github.com/godbus/dbus/v5", "gopkg.in/yaml.v3", "github.com/coreos/go-systemd/v22"} {
 		if !forbiddenModule(path) {
 			t.Fatal("forbidden SDK module accepted", path)
 		}
 	}
-	for _, path := range []string{sdkModule, "golang.org/x/sys", "github.com/go-ldap/ldap/v3"} {
+	for _, path := range []string{sdkModule, "golang.org/x/sys", "github.com/otuschhoff/ldap/v3"} {
 		if forbiddenModule(path) {
 			t.Fatal("permitted SDK module rejected", path)
 		}

@@ -15,7 +15,6 @@ import (
 type ProtocolSequence int
 
 func (p ProtocolSequence) String() string {
-
 	switch p {
 	case ProtocolSequenceIPTCP:
 		return "ncacn_ip_tcp"
@@ -119,7 +118,6 @@ func (s StringBinding) MarshalJSON() ([]byte, error) {
 // URLWithSyntax function returns the URL with syntax interface identifier
 // and version.
 func (s StringBinding) URLWithSyntax(syntax SyntaxID, uConvs ...ConvertUUID) *url.URL {
-
 	u := s.URL()
 
 	uConv := DefaultConvertUUID
@@ -165,7 +163,6 @@ func (s StringBinding) NamedPipe() string {
 }
 
 func (s StringBinding) URL() *url.URL {
-
 	u := url.URL{}
 
 	switch s.ProtocolSequence {
@@ -194,7 +191,6 @@ func (s StringBinding) URL() *url.URL {
 }
 
 func (s StringBinding) String() string {
-
 	var ret string
 
 	if s.ObjectUUID != nil {
@@ -230,7 +226,6 @@ func ProtocolSequenceFromString(s string) ProtocolSequence {
 }
 
 func ParseSyntaxID(s string) (*SyntaxID, error) {
-
 	var (
 		id  SyntaxID
 		err error
@@ -261,7 +256,6 @@ func ParseSyntaxID(s string) (*SyntaxID, error) {
 }
 
 func ParseBindingURL(s string) (*Binding, error) {
-
 	u, err := url.Parse(s)
 	if err != nil {
 		return nil, fmt.Errorf("parse string binding url: %w", err)
@@ -350,7 +344,6 @@ func ParseBindingURL(s string) (*Binding, error) {
 // [ NetworkAddress ] ':' Port
 // [ 'Username' '%' 'Password' '@' ] ProtocolSequence ':' 'ComputerName' '[' Endpoint ']'
 func ParseStringBinding(s string) (*StringBinding, error) {
-
 	var (
 		url StringBinding
 		err error

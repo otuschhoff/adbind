@@ -17,7 +17,6 @@ func EndpointMapper() dcerpc.Option {
 
 // Map function maps the provided syntax identifier to the string binding.
 func (m *WellKnownMapper) Map(ctx context.Context, in *dcerpc.Binding) ([]dcerpc.StringBinding, error) {
-
 	var ret []dcerpc.StringBinding
 
 	for _, binding := range (*UUID)(in.SyntaxID.IfUUID).WellKnownEndpoint() {
@@ -41,7 +40,5 @@ func (m *WellKnownMapper) Map(ctx context.Context, in *dcerpc.Binding) ([]dcerpc
 	return ret, nil
 }
 
-var (
-	// XXX: interface guard.
-	_ dcerpc.EndpointMapper = (*WellKnownMapper)(nil)
-)
+// XXX: interface guard.
+var _ dcerpc.EndpointMapper = (*WellKnownMapper)(nil)

@@ -8,10 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // MaxPOSIXID excludes the reserved all-ones UID or GID.

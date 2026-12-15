@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Searcher interface abstracts LDAP search operations for dependency injection.

@@ -5,9 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	ldapwire "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/observe"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 func TestLDAPObserveErrorRedactsAndClassifies(t *testing.T) {

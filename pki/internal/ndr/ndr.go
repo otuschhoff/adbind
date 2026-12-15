@@ -70,7 +70,6 @@ type NDR interface {
 }
 
 type Reader interface {
-
 	// Reader is a generic I/O writer interface.
 	io.Reader
 
@@ -128,7 +127,6 @@ type Reader interface {
 
 // Writer interface ...
 type Writer interface {
-
 	// Writer is a generic I/O writer interface.
 	io.Writer
 
@@ -194,18 +192,14 @@ func (f UnmarshalNDRFunc) UnmarshalNDR(ctx context.Context, w Reader) error {
 	return f(ctx, w)
 }
 
-var (
-	// ZeroString represents the empty null-termination string.
-	ZeroString = string([]byte{0})
-)
+// ZeroString represents the empty null-termination string.
+var ZeroString = string([]byte{0})
 
 // SizeInfoCtx is a context key type for the size information.
 type SizeInfoCtx struct{}
 
-var (
-	// SizeInfoCtx is a context type for the size information.
-	SizeInfo = SizeInfoCtx{}
-)
+// SizeInfoCtx is a context type for the size information.
+var SizeInfo = SizeInfoCtx{}
 
 // Pointer interface represents the generic pointer.
 type Pointer any

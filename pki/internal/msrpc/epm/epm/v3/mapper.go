@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/otuschhoff/adbind/pki/internal/dcerpc"
-
 	"github.com/otuschhoff/adbind/pki/internal/msrpc/dcetypes"
 	"github.com/otuschhoff/adbind/pki/internal/msrpc/dtyp"
 	"github.com/otuschhoff/adbind/pki/internal/msrpc/well_known"
@@ -16,7 +15,6 @@ func EndpointMapper(ctx context.Context, addr string, opts ...dcerpc.Option) dce
 }
 
 func NewMapper(ctx context.Context, addr string, opts ...dcerpc.Option) dcerpc.EndpointMapper {
-
 	m := &Mapper{}
 
 	binding, err := dcerpc.ParseStringBinding(addr)
@@ -86,7 +84,6 @@ func (m *Mapper) WithErr(err error) *Mapper {
 }
 
 func (m *Mapper) Map(ctx context.Context, in *dcerpc.Binding) ([]dcerpc.StringBinding, error) {
-
 	var ret []dcerpc.StringBinding
 
 	if m.err != nil {
@@ -107,7 +104,6 @@ func (m *Mapper) Map(ctx context.Context, in *dcerpc.Binding) ([]dcerpc.StringBi
 		},
 		MaxEntries: 500,
 	})
-
 	if err != nil {
 		return nil, fmt.Errorf("endpoint mapper: lookup: %w", err)
 	}

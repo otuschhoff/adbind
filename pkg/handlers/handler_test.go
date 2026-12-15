@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	goLDAP "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
@@ -19,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	goLDAP "github.com/otuschhoff/ldap/v3"
 )
 
 const testProtocolVersion = 32

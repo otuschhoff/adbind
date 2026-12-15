@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // SearchBounded bypasses projection caches and joins the asynchronous response

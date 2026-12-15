@@ -16,14 +16,12 @@ var VerificationTrailerSignature = [...]byte{0x8A, 0xE3, 0x13, 0x71, 0x02, 0xF4,
 // MUST be present in the PDU header for the bind PDU on this connection.
 type VerifyBitMask uint32
 
-var (
-	// If this bit is set, the PFC_SUPPORT_HEADER_SIGN bit, MUST be present
-	// in the PDU header for the bind PDU on this connection.
-	VerifyBitMaskSupportHeaderSign VerifyBitMask = 0x00000001
-)
+// If this bit is set, the PFC_SUPPORT_HEADER_SIGN bit, MUST be present
+// in the PDU header for the bind PDU on this connection.
+var VerifyBitMaskSupportHeaderSign VerifyBitMask = 0x00000001
 
 func (o VerifyBitMask) WriteTo(ctx context.Context, w ndr.Writer) error {
-	return w.WriteData((uint32)(o))
+	return w.WriteData(uint32(o))
 }
 
 func (o *VerifyBitMask) ReadFrom(ctx context.Context, r ndr.Reader) error {
@@ -48,7 +46,7 @@ type VerifyHeader2 struct {
 }
 
 func (o *VerifyHeader2) WriteTo(ctx context.Context, w ndr.Writer) error {
-	w.WriteData((uint8)(o.PacketType))
+	w.WriteData(uint8(o.PacketType))
 	w.WriteData(uint8(0))
 	w.WriteData(uint16(0))
 	w.WriteData(o.PacketDRep)
@@ -111,7 +109,6 @@ type VerificationTrailer struct {
 }
 
 func (o *VerificationTrailer) VerificationTrailer() VerificationTrailer {
-
 	if o == nil {
 		return VerificationTrailer{}
 	}
@@ -122,7 +119,6 @@ func (o *VerificationTrailer) VerificationTrailer() VerificationTrailer {
 }
 
 func (o *VerificationTrailer) Size() int {
-
 	if len(o.Commands) == 0 {
 		return 0
 	}
@@ -146,7 +142,6 @@ func (o *VerificationTrailer) Size() int {
 }
 
 func (o *VerificationTrailer) WriteTo(ctx context.Context, w ndr.Writer) error {
-
 	w.Write(VerificationTrailerSignature[:])
 
 	for i := range o.Commands {
@@ -159,20 +154,20 @@ func (o *VerificationTrailer) WriteTo(ctx context.Context, w ndr.Writer) error {
 		}
 		switch cmd := o.Commands[i].Command.(type) {
 		case VerifyBitMask:
-			w.WriteData((uint16)(command | CommandTypeBitMask))
+			w.WriteData(uint16(command | CommandTypeBitMask))
 			w.WriteData(uint16(0x0004))
 			cmd.WriteTo(ctx, w)
 		case *VerifyHeader2:
-			w.WriteData((uint16)(command | CommandTypeHeader2))
+			w.WriteData(uint16(command | CommandTypeHeader2))
 			w.WriteData(uint16(0x0010))
 			cmd.WriteTo(ctx, w)
 		case *VerifyPresentation:
-			w.WriteData((uint16)(command | CommandTypePresentation))
+			w.WriteData(uint16(command | CommandTypePresentation))
 			w.WriteData(uint16(0x0028))
 			cmd.WriteTo(ctx, w)
 		case []byte:
-			w.WriteData((uint16)(command | o.Commands[i].CommandType))
-			w.WriteData((uint16)(len(cmd)))
+			w.WriteData(uint16(command | o.Commands[i].CommandType))
+			w.WriteData(uint16(len(cmd)))
 			w.Write(cmd)
 		}
 	}
@@ -181,7 +176,6 @@ func (o *VerificationTrailer) WriteTo(ctx context.Context, w ndr.Writer) error {
 }
 
 func (o *VerificationTrailer) ReadFrom(ctx context.Context, r ndr.Reader) error {
-
 	sgn := make([]byte, 8)
 	r.Read(sgn)
 
@@ -237,7 +231,6 @@ type VerificationCommand struct {
 }
 
 func (o VerificationCommand) Type() CommandType {
-
 	switch o.Command.(type) {
 	case VerifyBitMask:
 		return CommandTypeBitMask

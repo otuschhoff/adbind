@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const machineBase = "DC=example,DC=test"

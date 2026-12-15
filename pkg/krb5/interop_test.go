@@ -19,14 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v9/client"
 	"github.com/otuschhoff/gokrb5/v9/credentials"
 	"github.com/otuschhoff/gokrb5/v9/iana/flags"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestLiveADReadOnlyInterop(t *testing.T) {

@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	gldap "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
@@ -22,6 +20,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	gldap "github.com/otuschhoff/ldap/v3"
 )
 
 // Handler implements the RequestHandler interface and processes winbindd commands.

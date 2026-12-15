@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
@@ -20,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // ErrConditionalCleanupUnavailable indicates that compensation cannot prove an atomic conditional delete.

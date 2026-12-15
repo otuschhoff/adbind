@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Code classifies a query outcome independently of its backend error.

@@ -14,8 +14,8 @@ import (
 
 const (
 	baselineLDAPVersion  = "v3.4.6"
-	canonicalLDAPVersion = "v3.4.13-0.20260212000640-570560be831a"
-	forkLDAPVersion      = "v3.0.0-20260212000640-570560be831a"
+	canonicalLDAPVersion = "v3.5.1"
+	forkLDAPVersion      = "v3.5.1"
 )
 
 func libraryRoot(t *testing.T) string {
@@ -56,12 +56,14 @@ func TestExternalConsumerLDAPSelection(t *testing.T) {
 	}
 	root, directory := libraryRoot(t), t.TempDir()
 	module := "module example.test/adbind-consumer\n\ngo 1.26.0\n\n" +
-		"require (\n github.com/otuschhoff/adbind v0.0.0\n github.com/go-ldap/ldap/v3 " + version + "\n)\n\n" +
+		"require (\n github.com/otuschhoff/adbind v0.0.0\n github.com/otuschhoff/ldap/v3 " + version + "\n)\n\n" +
 		"replace github.com/otuschhoff/adbind => " + strconv.Quote(filepath.ToSlash(root)) + "\n" +
 		"replace github.com/otuschhoff/adbind/ad => " + strconv.Quote(filepath.ToSlash(filepath.Join(root, "ad"))) + "\n"
+	selectedLDAPModule := "github.com/otuschhoff/ldap/v3"
 	if expect == "missing-ap-options" {
 		// Freeze the original unsupported vendor API independently of later
 		// application/SDK requirements that now select the corrected version.
+		selectedLDAPModule = "github.com/go-ldap/ldap/v3"
 		module = "module example.test/adbind-consumer\n\ngo 1.26.0\n\nrequire github.com/go-ldap/ldap/v3 " + version + "\n"
 	}
 	destination := openFixtureRoot(t, directory)
@@ -93,13 +95,13 @@ func TestExternalConsumerLDAPSelection(t *testing.T) {
 		"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off",
 	})
 	list := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-m", "-f",
-		"{{.Path}} {{.Version}} {{if .Replace}}replace={{.Replace.Path}}{{end}}", "github.com/go-ldap/ldap/v3")
+		"{{.Path}} {{.Version}} {{if .Replace}}replace={{.Replace.Path}}{{end}}", selectedLDAPModule)
 	list.Dir, list.Env = directory, environment
 	selection, err := list.CombinedOutput()
 	if err != nil {
 		t.Fatalf("consumer module selection failed (not contract evidence): %v\n%s", err, selection)
 	}
-	if strings.TrimSpace(string(selection)) != "github.com/go-ldap/ldap/v3 "+version {
+	if strings.TrimSpace(string(selection)) != selectedLDAPModule+" "+version {
 		t.Fatalf("consumer inherited an unexpected replacement/version: %s", selection)
 	}
 	t.Logf("consumer selected %s", strings.TrimSpace(string(selection)))

@@ -5,11 +5,10 @@ import (
 	"math"
 	"strconv"
 
-	goaldap "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	goaldap "github.com/otuschhoff/ldap/v3"
 )
 
 // UserBuilder helps construct test users

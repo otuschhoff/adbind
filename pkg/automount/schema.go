@@ -14,12 +14,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Snapshot limits bound the number of directory objects and the bytes accepted

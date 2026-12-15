@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/automount"
@@ -32,6 +30,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/proxygeneration"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func runtimeTopology(routing *dcrouter.Owner) any {

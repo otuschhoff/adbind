@@ -5,10 +5,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // OriginalIdentity is a public, single-valued projection, not a raw LDAP/cache

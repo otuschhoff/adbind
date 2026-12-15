@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func validateLiveJoinedHost(identity keytabutil.JoinIdentity, hostname, mode string) error {

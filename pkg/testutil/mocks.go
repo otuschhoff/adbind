@@ -8,11 +8,10 @@ import (
 	"sync"
 	"time"
 
-	goaldap "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	gokrb5 "github.com/otuschhoff/gokrb5/v9/client"
+	goaldap "github.com/otuschhoff/ldap/v3"
 )
 
 // MockDNSResolver implements dns.Resolver for testing

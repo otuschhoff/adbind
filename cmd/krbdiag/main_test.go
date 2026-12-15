@@ -20,13 +20,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/net/dns/dnsmessage"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/gokrb5/v9/messages"
 	"github.com/otuschhoff/gokrb5/v9/types"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestDiagnosticCommand(t *testing.T) {

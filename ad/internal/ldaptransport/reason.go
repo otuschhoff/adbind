@@ -4,9 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	ldapwire "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/observe"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 // ObserveError annotates err with a redacted LDAP result code or transport

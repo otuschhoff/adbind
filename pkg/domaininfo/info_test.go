@@ -5,9 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 type searchFunc func(*ldap.SearchRequest) (*ldap.SearchResult, error)

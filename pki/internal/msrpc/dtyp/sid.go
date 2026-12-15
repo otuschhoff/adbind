@@ -29,7 +29,6 @@ func ParseSID(s string) (*SID, error) {
 }
 
 func (o *SID) Parse(s string) error {
-
 	if s == "S-1-0-0" || s == "" || o == nil {
 		return nil
 	}
@@ -78,7 +77,6 @@ func (o *SID) Parse(s string) error {
 
 // String ...
 func (o *SID) String() string {
-
 	if o == nil || o.IDAuthority == nil || len(o.IDAuthority.Value) < 6 {
 		return "S-1-0-0"
 	}
@@ -108,7 +106,6 @@ func (o *SID) DecodeBinary(b []byte) error {
 }
 
 func (o *SID) decodeBinary(b []byte, order binary.ByteOrder) error {
-
 	r := bytes.NewReader(b)
 
 	if err := binary.Read(r, order, &o.Revision); err != nil {

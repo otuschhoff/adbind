@@ -8,7 +8,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // PageRequest contains a bounded LDAP paging size and continuation cookie.

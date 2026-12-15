@@ -65,8 +65,8 @@ func checkArchiveModules(t *testing.T, proxy archiveProxy, directory string, app
 		if module.Replace != nil || (!application && module.Path == appModule) {
 			t.Fatal("archive consumer inherited forbidden module/replacement", module)
 		}
-		if module.Path == "github.com/go-ldap/ldap/v3" && module.Version != canonicalLDAPVersion ||
-			within(module.Path, "github.com/otuschhoff/ldap") {
+		if module.Path == "github.com/otuschhoff/ldap/v3" && module.Version != canonicalLDAPVersion ||
+			within(module.Path, "github.com/go-ldap/ldap") {
 			t.Fatal("archive consumer changed the canonical LDAP provenance", module)
 		}
 		foundSDK = foundSDK || module.Path == sdkModule && module.Version == candidateSDKVersion

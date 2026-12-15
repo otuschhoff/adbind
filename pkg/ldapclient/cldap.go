@@ -7,11 +7,10 @@ import (
 	"net"
 	"net/netip"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/discovery/netlogon"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // NetlogonResponse describes the MS-ADTS NETLOGON_SAM_LOGON_RESPONSE_EX profile.

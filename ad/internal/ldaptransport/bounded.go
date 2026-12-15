@@ -7,9 +7,9 @@ import (
 	"net"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/internal/berwire"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // ProxyFrameLimit is the default maximum size of a bounded LDAP frame.

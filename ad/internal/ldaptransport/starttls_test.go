@@ -8,7 +8,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestStartTLSResponseParserIsStrictAndBounded(t *testing.T) {

@@ -313,7 +313,6 @@ type BindNak struct {
 func (pdu *BindNak) LogValue() slog.Value { return slog.GroupValue() }
 
 func (pdu *BindNak) Error() string {
-
 	switch pdu.ProviderRejectReason {
 	case AbstractSyntaxNotSupported:
 		return "bind: abstract syntax is not supported"
@@ -333,7 +332,7 @@ func (pdu *BindNak) Error() string {
 }
 
 func (pdu *BindNak) WriteTo(ctx context.Context, w ndr.Writer) error {
-	w.WriteData((uint16)(pdu.ProviderRejectReason))
+	w.WriteData(uint16(pdu.ProviderRejectReason))
 	_versions := &VersionList{NProtocols: uint8(len(pdu.VersionList)), Versions: pdu.VersionList}
 	_versions.WriteTo(ctx, w)
 	return w.Err()
@@ -511,7 +510,7 @@ func (pdu *Response) WriteTo(ctx context.Context, w ndr.Writer) error {
 	w.WriteData(pdu.AllocHint)
 	w.WriteData(pdu.ContextID)
 	w.WriteData(pdu.CancelCount)
-	w.WriteData((uint8)(0)) // pad.
+	w.WriteData(uint8(0)) // pad.
 	return w.Err()
 }
 

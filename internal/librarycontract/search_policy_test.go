@@ -13,7 +13,6 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
@@ -23,6 +22,7 @@ import (
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const domainScopeControl = "1.2.840.113556.1.4.1339"

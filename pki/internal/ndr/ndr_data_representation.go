@@ -9,15 +9,13 @@ import (
 // The NDR data representation.
 type DataRepresentation uint32
 
-var (
-	// The default data representation (ASCII, FloatIEEE, LittleEndian).
-	DefaultDataRepresentation = DataRepresentation(CharASCII | FloatingPointIEEE | ByteOrderLittleEndian)
-)
+// The default data representation (ASCII, FloatIEEE, LittleEndian).
+var DefaultDataRepresentation = DataRepresentation(CharASCII | FloatingPointIEEE | ByteOrderLittleEndian)
 
 // ByteOrder function returns the byte order for the data
 // representation.
 func (d DataRepresentation) ByteOrder() binary.ByteOrder {
-	switch (uint32)(d) & ByteOrderMask {
+	switch uint32(d) & ByteOrderMask {
 	case ByteOrderLittleEndian:
 		return binary.LittleEndian
 	}
@@ -27,7 +25,7 @@ func (d DataRepresentation) ByteOrder() binary.ByteOrder {
 // FloatFormat function returns the floating-point format for
 // the data representation.
 func (d DataRepresentation) FloatFormat() math.FloatFormat {
-	switch (uint32)(d) & FloatingPointMask {
+	switch uint32(d) & FloatingPointMask {
 	case FloatingPointVAX:
 		return math.Vax
 	case FloatingPointCray:

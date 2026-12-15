@@ -15,14 +15,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	ldapwire "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/observe"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 var (

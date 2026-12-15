@@ -7,11 +7,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestReadRangedValuesMultiPageAndEdgeCases(t *testing.T) {

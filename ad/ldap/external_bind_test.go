@@ -6,11 +6,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	ldapwire "github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/adtest"
 	"github.com/otuschhoff/adbind/ad/internal/testpki"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 func TestLDAPExternalBindOverLDAPS(t *testing.T) {

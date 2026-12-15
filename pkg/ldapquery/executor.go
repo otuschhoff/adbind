@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	sdkldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -18,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/stats"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Searcher defines the interface for LDAP search operations.

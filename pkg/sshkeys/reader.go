@@ -7,12 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const publicKeyOID = "1.3.6.1.4.1.24552.500.1.1.1.13"

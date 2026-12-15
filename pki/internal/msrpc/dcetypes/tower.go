@@ -105,7 +105,6 @@ func (f *Floor) String() string {
 }
 
 func FloorsToTower(floors []*Floor) *Tower {
-
 	buf := bytes.NewBuffer(nil)
 	binary.Write(buf, binary.LittleEndian, uint16(len(floors)))
 
@@ -137,7 +136,6 @@ func (o *Tower) MarshalJSON() ([]byte, error) {
 
 // Binding function returns the binding representation of the tower.
 func (o *Tower) Binding() *dcerpc.Binding {
-
 	var b dcerpc.Binding
 
 	for i, floor := range o.Floors() {
@@ -192,7 +190,6 @@ func (o *Tower) Binding() *dcerpc.Binding {
 
 // Floors function returns the decoded tower floors.
 func (o *Tower) Floors() []*Floor {
-
 	buf := bytes.NewBuffer(o.TowerOctetString)
 
 	var l uint16

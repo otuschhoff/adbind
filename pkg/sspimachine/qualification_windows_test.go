@@ -22,7 +22,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
@@ -32,6 +31,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const qualificationConsent = "temporary-service-and-read-only-ad"

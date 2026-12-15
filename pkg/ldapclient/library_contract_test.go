@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestLibraryMailReadWithoutPOSIXMapping(t *testing.T) {

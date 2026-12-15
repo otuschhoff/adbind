@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -22,6 +20,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/gokrb5/v9/client"
 	"github.com/otuschhoff/gokrb5/v9/credentials"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc string) (string, []byte) {

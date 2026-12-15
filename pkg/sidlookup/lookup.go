@@ -8,12 +8,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Searcher defines the interface for LDAP search operations.

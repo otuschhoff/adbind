@@ -53,7 +53,6 @@ var (
 )
 
 func FaultFromCode(code uint32) error {
-
 	switch code {
 	case 0x1C000002:
 		return NCAAddrError

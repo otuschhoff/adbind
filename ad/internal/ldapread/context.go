@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // OperationTimeout is the default search response budget.

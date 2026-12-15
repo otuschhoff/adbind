@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestQueryCacheRecencyExpiryAndRevision(t *testing.T) {

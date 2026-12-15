@@ -10,10 +10,10 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	ldapwire "github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/internal/testldap"
 	"github.com/otuschhoff/adbind/ad/observe"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 // Ensure fixture exchanges span a Windows clock tick without changing production timing.

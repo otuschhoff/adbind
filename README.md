@@ -2,7 +2,7 @@
 
 A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
-Current release: **v0.21.0**; AD SDK: **ad/v0.62.0**; PKI module: **pki/v0.1.0**.
+Current release: **v0.21.1**; AD SDK: **ad/v0.62.1**; PKI module: **pki/v0.1.1**.
 See [CHANGELOG.md](CHANGELOG.md) for release notes, SDK migration guidance and
 qualification boundaries.
 
@@ -2061,7 +2061,7 @@ other SDK features; stricter feature-module isolation is a separate decision.
 - **Pure Go**: Built with `CGO_ENABLED=0` for static binaries without C dependencies
 - **Concurrency**: Each Unix socket connection handled in separate goroutine
 - **Protocol**: Binary protocol compatible with Samba's winbindd
-- **LDAP Library**: Uses `github.com/go-ldap/ldap/v3` (replaced with `github.com/otuschhoff/ldap/v3` for enhanced GSSAPI support) for AD queries
+- **LDAP Library**: Uses `github.com/otuschhoff/ldap/v3` for AD queries and enhanced GSSAPI support
 - **UID/GID Mapping**: Requires explicit AD `uidNumber` / `gidNumber` in
   **1–4294967294**; rejects missing, malformed, multi-valued and ambiguous
   mappings. No RID fallback or automatic allocation. See

@@ -12,9 +12,9 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const linuxCachePolicy = "{cache_enabled: true, negative_ttl: 250ms, allowed_attributes: [cn, objectClass, member, memberOf, sAMAccountName, whenChanged, objectSid], auth: {caller_rate_per_second: 1000, account_rate_per_second: 1000}}"

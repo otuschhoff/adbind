@@ -75,7 +75,6 @@ func (p *PrivateHeaderV1) MarshalNDR(ctx context.Context, w Writer) error {
 }
 
 func UnmarshalWithTypeSerializationV1(b []byte, d Unmarshaler, opts ...any) error {
-
 	ctx := context.Background()
 
 	r := NDR20(b, d, Opaque)
@@ -98,7 +97,6 @@ func UnmarshalWithTypeSerializationV1(b []byte, d Unmarshaler, opts ...any) erro
 }
 
 func MarshalWithTypeSerializationV1(d Marshaler, opts ...any) ([]byte, error) {
-
 	ctx := context.Background()
 
 	c := CommonHeaderV1{

@@ -5,9 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	sdkldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 type responseSource func(context.Context) ldap.Response

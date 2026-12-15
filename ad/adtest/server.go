@@ -25,10 +25,10 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	ldapwire "github.com/go-ldap/ldap/v3"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 const (

@@ -14,11 +14,11 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/otuschhoff/adbind/ad/discovery/netlogon"
 	"github.com/otuschhoff/adbind/pkg/sitequery"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func cldapEXFixture(t testing.TB) []byte {

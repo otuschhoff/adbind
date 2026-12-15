@@ -3,9 +3,8 @@ package domain
 import (
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // UpsertObjectRecord stores a cached LDAP object record and updates the in-memory index.

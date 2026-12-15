@@ -13,9 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 type sessionFixture struct {

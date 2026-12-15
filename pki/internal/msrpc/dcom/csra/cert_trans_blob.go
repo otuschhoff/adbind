@@ -20,9 +20,7 @@ var (
 
 type ColumnFlag uint32
 
-var (
-	ColumnFlagIndexed ColumnFlag = 0x0001
-)
+var ColumnFlagIndexed ColumnFlag = 0x0001
 
 type Column struct {
 	Type        ColumnType `json:"type"`
@@ -65,7 +63,6 @@ func parseColumnValue(colType ColumnType, raw []byte) (any, error) {
 }
 
 func (o *CertTransportBlob) Columns(count int) ([]*Column, error) {
-
 	var ret []*Column
 
 	for i, r := 0, ndr.NDR20(o.Buffer, ndr.Opaque); i < count; i++ {
@@ -109,11 +106,10 @@ type Row struct {
 }
 
 func (o *CertTransportBlob) Rows() ([]*Row, bool, error) {
-
 	b := o.Buffer
 
 	var rows []*Row
-	var more = true
+	more := true
 
 	for len(b) >= 8 {
 

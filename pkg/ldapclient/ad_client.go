@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -34,6 +32,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sitequery"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.

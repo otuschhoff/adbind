@@ -10,10 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Dial is wired to the release-gated constructor, never a keytab/NTLM fallback.

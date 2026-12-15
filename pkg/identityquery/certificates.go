@@ -6,10 +6,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/certmapping"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func certificateFailure(err error) error {

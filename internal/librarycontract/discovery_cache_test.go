@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
@@ -19,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestSDKADCompositionDiscoveryCacheMeasuredWireWork(t *testing.T) {

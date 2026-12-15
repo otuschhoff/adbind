@@ -4,9 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func logLDAPSearchRequest(appLogger *logging.Logger, debug bool, serverHost string, req *ldap.SearchRequest) {

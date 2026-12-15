@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // domainForDNFast extracts the lowercase dot-joined DC labels from simple,

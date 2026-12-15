@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	ldapwire "github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/ldap"
+	ldapwire "github.com/otuschhoff/ldap/v3"
 )
 
 func TestShowDeletedControl(t *testing.T) {

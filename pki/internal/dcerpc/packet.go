@@ -136,7 +136,6 @@ func (body *Body) IsDone() bool {
 // NewBody function returns the new stub reader (when marshal is `false`), or
 // writer, (when marshal is `true`).
 func NewBody(ctx context.Context, op Operation, p *Presentation, marshal bool) *Body {
-
 	chnk := ndr.NewWaitChunk()
 	body := &Body{chnk: chnk, ndr: p.TransferEncoding()(nil, chnk)}
 
@@ -159,7 +158,6 @@ func NewBody(ctx context.Context, op Operation, p *Presentation, marshal bool) *
 // DecodeFrom function performs the blocking read from the buffer `b`
 // to unmarshaller.
 func (body *Body) DecodeFrom(b []byte, frmt ndr.DataRepresentation, maxLen int) (int, error) {
-
 	if body.IsDone() {
 		return 0, io.EOF
 	}
@@ -185,7 +183,6 @@ func (body *Body) Close() {
 // WriteTo function performs the blocking write from the marshaler to
 // buffer `b`.
 func (body *Body) EncodeTo(b []byte, frmt ndr.DataRepresentation, maxLen int) (int, error) {
-
 	if body.IsDone() {
 		return 0, io.EOF
 	}
@@ -218,7 +215,6 @@ func (c *transport) IsSecurePacket(ctx context.Context, pkt *Packet) bool {
 // DecodeFragmentFromBuffer function decodes the fragment in buffer `raw`, unwraps the contents
 // of the stub and returns the packet.
 func (c *transport) DecodePacket(ctx context.Context, pkt *Packet, raw []byte) (*Packet, error) {
-
 	raw = raw[:c.settings.MaxRecvFrag]
 
 	r := c.Codec(raw, c.settings.DataRepresentation)
@@ -340,7 +336,6 @@ var zeroPad = [16]byte{}
 
 // EncodeFragmentToBuffer function encodes the packet to the buffer `raw`.
 func (c *transport) EncodePacket(ctx context.Context, pkt *Packet, raw []byte) error {
-
 	raw = raw[:c.settings.MaxXmitFrag]
 
 	// set initial buffer settings.

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"gopkg.in/yaml.v3"
 
 	"github.com/otuschhoff/adbind/ad/schema"
@@ -21,6 +20,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Runtime profiles select configuration policy; host support is checked separately.

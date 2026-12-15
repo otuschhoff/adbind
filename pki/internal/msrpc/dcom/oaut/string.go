@@ -15,7 +15,6 @@ func EmptyString() *String {
 // Canonical returns the BSTR canonical representation. All trimmed NULL-s are
 // added to the data buffer, BytesCount is populated to respective value.
 func (o *String) Canonical() *String {
-
 	if o == nil || o.BytesCount == 0xFFFFFFFF {
 		return &String{BytesCount: 0xFFFFFFFF}
 	}

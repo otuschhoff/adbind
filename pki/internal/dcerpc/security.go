@@ -13,17 +13,15 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/otuschhoff/adbind/pki/internal/spn"
 	"github.com/otuschhoff/adbind/pki/internal/ndr"
+	"github.com/otuschhoff/adbind/pki/internal/spn"
 	"github.com/otuschhoff/gokrb5/v9/client"
 	"github.com/otuschhoff/gokrb5/v9/gssapi"
 	"github.com/otuschhoff/gokrb5/v9/spnego"
 )
 
-var (
-	// the security context id generator.
-	sContextID = new(atomic.Uint32)
-)
+// the security context id generator.
+var sContextID = new(atomic.Uint32)
 
 func init() {
 	val := uint32(0)
@@ -113,8 +111,8 @@ func (st *SecurityTrailer) ReadFrom(ctx context.Context, r ndr.Reader) error {
 }
 
 func (st *SecurityTrailer) WriteTo(ctx context.Context, w ndr.Writer) error {
-	w.WriteData((uint8)(st.AuthType))
-	w.WriteData((uint8)(st.AuthLevel))
+	w.WriteData(uint8(st.AuthType))
+	w.WriteData(uint8(st.AuthLevel))
 	w.WriteData(st.AuthPadLength)
 	w.WriteData(uint8(0))
 	w.WriteData(st.AuthContextID)
@@ -225,7 +223,6 @@ func (cc *Security) SecurityTrailer() SecurityTrailer {
 // Established function returns `true` if the security context was established
 // and can be used for Wrap/Unwrap functions.
 func (cc *Security) Established() bool {
-
 	if cc == nil {
 		return false
 	}
@@ -238,7 +235,6 @@ func (cc *Security) Established() bool {
 
 // Init advances the Kerberos/SPNEGO security context establishment.
 func (cc *Security) Init(ctx context.Context, b []byte) ([]byte, error) {
-
 	if cc == nil {
 		return []byte{}, nil
 	}
@@ -323,7 +319,6 @@ func (cc *Security) Init(ctx context.Context, b []byte) ([]byte, error) {
 // AuthLength function returns the expected length for the authentication
 // trailer.
 func (cc *Security) AuthLength(ctx context.Context, pkt *Packet) int {
-
 	if !cc.Established() {
 		return 0
 	}
@@ -374,7 +369,6 @@ func (cc *Security) CanWrap(ctx context.Context, pkt *Packet) bool {
 // Wrap function depending on the security level encrypts and computes the
 // checksum for the packet.
 func (cc *Security) Wrap(ctx context.Context, pkt *Packet) error {
-
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 
@@ -430,7 +424,6 @@ func (cc *Security) Wrap(ctx context.Context, pkt *Packet) error {
 // is to ensure that any lock that must be released, will be released once the Security lock
 // will be acquired.
 func (cc *Security) Unwrap(ctx context.Context, pkt *Packet, afterLock func(context.Context)) error {
-
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
 

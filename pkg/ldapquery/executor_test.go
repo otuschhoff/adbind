@@ -5,9 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 type contextProbeSearcher struct{ ctx context.Context }

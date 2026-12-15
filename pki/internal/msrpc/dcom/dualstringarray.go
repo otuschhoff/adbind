@@ -15,7 +15,6 @@ type StringBinding struct {
 }
 
 func (o *StringBinding) String() string {
-
 	switch int(o.TowerID) {
 	case dcetypes.ProtocolTCP:
 		return "ncacn_ip_tcp:" + o.NetworkAddr
@@ -47,7 +46,6 @@ func (o *DualStringArray) MarshalJSON() ([]byte, error) {
 }
 
 func (o *DualStringArray) GetSecurityBindings() []*SecurityBinding {
-
 	if o == nil {
 		return nil
 	}
@@ -71,7 +69,6 @@ func (o *DualStringArray) GetSecurityBindings() []*SecurityBinding {
 
 // Endpoints function returns the string bindings as DCE/RPC client options.
 func (o *DualStringArray) Endpoints() []dcerpc.Option {
-
 	eps := []dcerpc.Option{}
 
 	for _, binding := range o.GetStringBindings() {
@@ -84,7 +81,6 @@ func (o *DualStringArray) Endpoints() []dcerpc.Option {
 // GetProtocolSequences function returns the set of protocol sequences allowed
 // for the binding.
 func (o *DualStringArray) GetProtocolSequences() []uint16 {
-
 	seen, ret := make(map[uint16]struct{}), []uint16{}
 
 	for _, binding := range o.GetStringBindings() {
@@ -100,7 +96,6 @@ func (o *DualStringArray) GetProtocolSequences() []uint16 {
 // GetStringBindings function returns the string bindings encoded in the
 // dual string array structure.
 func (o *DualStringArray) GetStringBindings() []*StringBinding {
-
 	if o == nil {
 		return nil
 	}
@@ -124,7 +119,6 @@ func (o *DualStringArray) GetStringBindings() []*StringBinding {
 // EndpointsByTowerID function returns the string bindings as DCE/RPC client options
 // filtered by the tower identifier.
 func (o *DualStringArray) EndpointsByTowerID(tower int) []dcerpc.Option {
-
 	eps := []dcerpc.Option{}
 
 	for _, binding := range o.GetStringBindings() {
@@ -139,7 +133,6 @@ func (o *DualStringArray) EndpointsByTowerID(tower int) []dcerpc.Option {
 // EndpointsByProtocol function returns the string bindings as DCE/RPC client options
 // filtered by human-readable protocol sequence name.
 func (o *DualStringArray) EndpointsByProtocol(protocol string) []dcerpc.Option {
-
 	var tower int
 
 	switch protocol {

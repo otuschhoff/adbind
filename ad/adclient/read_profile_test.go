@@ -11,10 +11,10 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func profileClient(t *testing.T, profile adclient.ReadProfile, protection string,

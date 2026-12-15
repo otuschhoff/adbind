@@ -100,8 +100,8 @@ func (c *Context) Size() int {
 // marshal function ...
 func (c *Context) WriteTo(ctx context.Context, w ndr.Writer) error {
 	w.WriteData(c.ContextID)
-	w.WriteData((uint8)(len(c.TransferSyntaxes)))
-	w.WriteData((uint8)(0))
+	w.WriteData(uint8(len(c.TransferSyntaxes)))
+	w.WriteData(uint8(0))
 	if c.AbstractSyntax != nil {
 		c.AbstractSyntax.WriteTo(ctx, w)
 	} else {
@@ -174,7 +174,6 @@ func (result *Result) HasError() bool {
 }
 
 func (result *Result) Error() string {
-
 	def := ""
 	switch result.DefResult {
 	case UserRejection:
@@ -198,8 +197,8 @@ func (result *Result) Error() string {
 }
 
 func (result *Result) WriteTo(ctx context.Context, w ndr.Writer) error {
-	w.WriteData((uint16)(result.DefResult))
-	w.WriteData((uint16)(result.ProviderReason))
+	w.WriteData(uint16(result.DefResult))
+	w.WriteData(uint16(result.ProviderReason))
 	result.TransferSyntax.WriteTo(ctx, w)
 	return w.Err()
 }
@@ -304,10 +303,10 @@ type PortAny struct {
 
 func (pa *PortAny) WriteTo(ctx context.Context, w ndr.Writer) error {
 	if len(pa.PortSpec) != 0 {
-		w.WriteData((uint16)(len(pa.PortSpec) + 1))
+		w.WriteData(uint16(len(pa.PortSpec) + 1))
 		w.Write(append([]byte(pa.PortSpec), 0))
 	} else {
-		w.WriteData((uint16)(0))
+		w.WriteData(uint16(0))
 	}
 	return w.Err()
 }

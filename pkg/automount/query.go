@@ -5,11 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // QuerySession is a protected session that can enforce a response byte cap

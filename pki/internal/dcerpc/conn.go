@@ -43,7 +43,6 @@ func NewBufferedConn(cc RawConn, sz int) *BufferedConn {
 // Read function reads the data into buffer `b` and optionally fetches
 // the next data block.
 func (conn *BufferedConn) Read(b []byte) (int, error) {
-
 	want := len(b)
 
 	if len(b) <= len(conn.cur) {
@@ -163,7 +162,6 @@ func ParseServerAddrWithDNSLookup(addr string, doLookup bool) (net.IP, string, *
 }
 
 func parseServerAddrWithDNSLookup(ctx context.Context, addr string, resolver DNSResolver) (net.IP, string, *StringBinding, error) {
-
 	if ip := net.ParseIP(addr); ip != nil {
 		// this is an ip address.
 		return ip, "", nil, nil
@@ -223,7 +221,6 @@ func (t *conn) InvokeObject(_ context.Context, _ *uuid.UUID, _ Operation, _ ...C
 
 // Close.
 func (t *conn) Close(ctx context.Context) error {
-
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -245,7 +242,6 @@ func (t *conn) RegisterServer(_ ServerHandle, _ ...Option) {
 }
 
 func (t *conn) Bind(ctx context.Context, opts ...Option) (Conn, error) {
-
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -379,7 +375,6 @@ func (t *conn) Bind(ctx context.Context, opts ...Option) (Conn, error) {
 }
 
 func (t *conn) dial(ctx context.Context, binding StringBinding) ([]*transport, error) {
-
 	conn, err := t.dialConn(ctx, binding)
 	if err != nil {
 		return nil, err
@@ -401,7 +396,6 @@ func (t *conn) dial(ctx context.Context, binding StringBinding) ([]*transport, e
 }
 
 func (t *conn) dialConn(ctx context.Context, binding StringBinding) (RawConn, error) {
-
 	switch binding.ProtocolSequence {
 	case ProtocolSequenceIPTCP:
 
@@ -532,7 +526,6 @@ func (t *conn) dialConn(ctx context.Context, binding StringBinding) (RawConn, er
 }
 
 func (c *conn) closeTransport(ctx context.Context, tr *transport) error {
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

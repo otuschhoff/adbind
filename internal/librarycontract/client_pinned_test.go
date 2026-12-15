@@ -5,10 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func TestSDKPinnedCredentialOwnerUsesExactProtectedEndpoint(t *testing.T) {

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -25,6 +24,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func cleanupCombined(t *testing.T, shutdown func(context.Context) error) {

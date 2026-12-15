@@ -8,11 +8,10 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func credentialOutage(err error) bool {

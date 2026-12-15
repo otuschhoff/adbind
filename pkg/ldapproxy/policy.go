@@ -8,9 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // Query is a validated, bounded LDAP search request.

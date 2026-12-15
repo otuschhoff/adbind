@@ -11,12 +11,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 func beginSPNTransaction(ctx context.Context, operation string, resolved *joinedHostConfig) (*joinTransaction, error) {

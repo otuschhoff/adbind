@@ -10,9 +10,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/go-ldap/ldap/v3"
-
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // QueryRevision fences proxy snapshots when existing directory storage observes

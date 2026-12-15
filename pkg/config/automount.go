@@ -10,10 +10,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-ldap/ldap/v3"
 	"gopkg.in/yaml.v3"
 
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 // AutomountDuration accepts Go duration strings and bare YAML zero, never

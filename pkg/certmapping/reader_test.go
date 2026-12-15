@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 const sourceBase = "OU=CertificateUsers,DC=example,DC=test"

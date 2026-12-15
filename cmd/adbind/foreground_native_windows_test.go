@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"golang.org/x/sys/windows"
 
 	"github.com/otuschhoff/adbind/internal/winfixture"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
+	"github.com/otuschhoff/ldap/v3"
 )
 
 var (

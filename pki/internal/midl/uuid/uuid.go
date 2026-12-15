@@ -31,8 +31,10 @@ func (u *UUID) Equals(ou *UUID) bool {
 }
 
 func New(low uint32, mid, hiAndVers uint16, clockSeqHi, clockSeqLow uint8, node [6]byte) *UUID {
-	return &UUID{TimeLow: low, TimeMid: mid, TimeHiAndVersion: hiAndVers,
-		ClockSeqHiAndReserved: clockSeqHi, ClockSeqLow: clockSeqLow, Node: node}
+	return &UUID{
+		TimeLow: low, TimeMid: mid, TimeHiAndVersion: hiAndVers,
+		ClockSeqHiAndReserved: clockSeqHi, ClockSeqLow: clockSeqLow, Node: node,
+	}
 }
 
 func (u *UUID) Read(r io.Reader) error {
@@ -64,7 +66,6 @@ func (u *UUID) DecodeBinary(b []byte) error {
 }
 
 func (u *UUID) EncodeBinary() []byte {
-
 	b := make([]byte, 16)
 	if u == nil {
 		return b
@@ -79,10 +80,7 @@ func (u *UUID) EncodeBinary() []byte {
 }
 
 func (u *UUID) String() string {
-
-	var (
-		buf = bytes.NewBuffer(nil)
-	)
+	buf := bytes.NewBuffer(nil)
 
 	binary.Write(buf, binary.BigEndian, u)
 	ustr := hex.EncodeToString(buf.Bytes())
@@ -96,7 +94,6 @@ func (u *UUID) String() string {
 }
 
 func (u *UUID) MarshalJSON() ([]byte, error) {
-
 	if u == nil {
 		return []byte("null"), nil
 	}
@@ -121,7 +118,6 @@ func MustParse(in string) *UUID {
 }
 
 func Unmarshal(in string) (*UUID, error) {
-
 	var (
 		s   []string
 		b   []byte
@@ -150,7 +146,7 @@ func Unmarshal(in string) (*UUID, error) {
 		return nil, fmt.Errorf("uuid: invalid uuid literal: invalid hex string: %s", strings.Join(s, "-"))
 	}
 
-	var ret = new(UUID)
+	ret := new(UUID)
 
 	if err = binary.Read(bytes.NewBuffer(b), binary.BigEndian, ret); err != nil {
 		return nil, fmt.Errorf("uuid: invalid uuid literal: invalid binary: %s", strings.Join(s, "-"))
