@@ -1,12 +1,12 @@
 # DNS subsystem diagnostic
 
-`dnsdiag live-test` checks how the DNS resolver's routes change as domain
+`adctl dnsdiag live-test` checks how the DNS resolver's routes change as domain
 controllers are configured. It makes live SRV queries, but does not bind to
 LDAP, acquire Kerberos tickets, or write to Active Directory.
 
 ```bash
-go build -o bin/dnsdiag ./cmd/dnsdiag
-./bin/dnsdiag live-test \
+go build -o bin/adctl ./cmd/adctl
+./bin/adctl dnsdiag live-test \
   --config config.yaml \
   --all-dc 192.0.2.10,192.0.2.11
 ```
@@ -74,7 +74,7 @@ signal can terminate a stuck command if the previous disposition allows it.
 
 ## Offline regression tests
 
-Run `go test ./cmd/dnsdiag` without a directory or upstream DNS server. The
+Run `go test ./internal/dnsdiag` without a directory or upstream DNS server. The
 command tests use temporary configuration files, an injected system DNS list,
 and private loopback peers. They check the exit code and output as well as which
 peers receive queries. These tests do not qualify live DNS routes or native

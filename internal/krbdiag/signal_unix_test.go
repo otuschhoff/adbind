@@ -1,6 +1,6 @@
 //go:build unix
 
-package main
+package krbdiag
 
 import (
 	"bufio"
@@ -14,7 +14,15 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/adbind/internal/diagsignal"
 )
+
+func runSignalDiagnostic(cmd *cobra.Command) int {
+	return diagsignal.Run(func(ctx context.Context) int { return diagnosticExitCode(ctx, cmd) })
+}
 
 const signalChildEnv = "ADBIND_KRBDIAG_SIGNAL_TEST_CHILD"
 

@@ -2,7 +2,7 @@
 
 A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
-Current release: **v0.21.3**; AD SDK: **ad/v0.62.2**; PKI module: **pki/v0.1.3**.
+Current release: **v0.22.0**; AD SDK: **ad/v0.62.2**; PKI module: **pki/v0.1.3**.
 See [CHANGELOG.md](CHANGELOG.md) for release notes, SDK migration guidance and
 qualification boundaries.
 
@@ -2106,16 +2106,15 @@ VERSION="v0.16.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/strace-decode cmd/strace-decode/main.go
 ```
 
-## build-krbdiag
-Build the Kerberos diagnostic helper without CGO.
+## Kerberos and DNS diagnostics (`adctl krbdiag` / `adctl dnsdiag`)
+Kerberos and DNS subsystem diagnostics are built into `adctl` as subcommands:
 
-```bash
-mkdir -p bin
-VERSION="v0.16.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
-CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/krbdiag ./cmd/krbdiag
-```
+- `adctl krbdiag legacy-discovery`
+- `adctl krbdiag tgs <spn>`
+- `adctl krbdiag ccache`
+- `adctl dnsdiag live-test` (see [DNSDIAG.md](DNSDIAG.md))
 
-`krbdiag legacy-discovery` and `krbdiag tgs <spn>` send progress and final
+`adctl krbdiag legacy-discovery` and `adctl krbdiag tgs <spn>` send progress and final
 reports to stderr. On Linux, an interrupt or `SIGTERM` can cancel diagnostic
 progress (including the Kerberos client's log), final reports, and command
 errors blocked on an anonymous byte-stream pipe. If the command is already
@@ -2125,19 +2124,10 @@ exits nonzero. This requires `/proc/self/fd`. Terminals, named FIFOs, other
 writers and non-Linux sinks still write synchronously. Shared library
 warnings and Cobra help output are unchanged.
 
-Run `go test ./cmd/krbdiag` for offline regression checks. The command
-entrypoint tests use temporary configuration and keytab fixtures with
-injected KDC discovery. They verify failure status and cleanup without
+Run `go test ./internal/krbdiag ./internal/dnsdiag` for offline regression checks.
+The command entrypoint tests use temporary configuration and keytab fixtures with
+injected KDC/DNS discovery. They verify failure status and cleanup without
 contacting a KDC or LDAP server.
-
-## build-dnsdiag
-Build the DNS subsystem diagnostic helper without CGO.
-
-```bash
-mkdir -p bin
-VERSION="v0.16.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
-CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/dnsdiag ./cmd/dnsdiag
-```
 
 ## build-adctl
 Build the AD control helper without CGO.
