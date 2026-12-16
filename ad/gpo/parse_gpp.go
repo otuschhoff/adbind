@@ -1,0 +1,388 @@
+package gpo
+
+import (
+	"encoding/xml"
+	"fmt"
+	"strings"
+)
+
+type gppFilters struct {
+	FilterGroup []gppFilterGroup `xml:"FilterGroup"`
+}
+
+type gppFilterGroup struct {
+	Name string `xml:"name,attr"`
+	Bool string `xml:"bool,attr"`
+	Not  string `xml:"not,attr"`
+}
+
+func joinFilterGroups(filters gppFilters) string {
+	var groups []string
+	for _, fg := range filters.FilterGroup {
+		if fg.Name != "" {
+			groups = append(groups, fg.Name)
+		}
+	}
+	return strings.Join(groups, ", ")
+}
+
+type gppDrivesXML struct {
+	XMLName xml.Name      `xml:"Drives"`
+	Drives  []gppDriveXML `xml:"Drive"`
+}
+
+type gppDriveXML struct {
+	Clsid      string             `xml:"clsid,attr"`
+	Name       string             `xml:"name,attr"`
+	Status     string             `xml:"status,attr"`
+	Image      string             `xml:"image,attr"`
+	Changed    string             `xml:"changed,attr"`
+	UID        string             `xml:"uid,attr"`
+	Disabled   string             `xml:"disabled,attr"`
+	Properties gppDriveProperties `xml:"Properties"`
+	Filters    gppFilters         `xml:"Filters"`
+}
+
+type gppDriveProperties struct {
+	Action      string `xml:"action,attr"`
+	ThisDrive   string `xml:"thisDrive,attr"`
+	AllDrives   string `xml:"allDrives,attr"`
+	Path        string `xml:"path,attr"`
+	Label       string `xml:"label,attr"`
+	Persistent  string `xml:"persistent,attr"`
+	UseLetter   string `xml:"useLetter,attr"`
+	Letter      string `xml:"letter,attr"`
+	Hide        string `xml:"hide,attr"`
+	HideAll     string `xml:"hideAll,attr"`
+	StopOnError string `xml:"stopOnError,attr"`
+}
+
+// ParseDrivesXML decodes raw XML bytes from Drives.xml or DriveMaps.xml.
+func ParseDrivesXML(data []byte, scope string) ([]DriveMap, error) {
+	var root gppDrivesXML
+	if err := xml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse Drives XML: %w", err)
+	}
+	maps := make([]DriveMap, 0, len(root.Drives))
+	for _, drive := range root.Drives {
+		letter := firstNonEmpty(drive.Properties.Letter, drive.Properties.ThisDrive)
+		if letter != "" && !strings.HasSuffix(letter, ":") {
+			letter += ":"
+		}
+		name := firstNonEmpty(drive.Properties.Label, drive.Name, letter, drive.Properties.Path)
+		maps = append(maps, DriveMap{
+			Name:        name,
+			Letter:      letter,
+			RemotePath:  drive.Properties.Path,
+			Action:      drive.Properties.Action,
+			Label:       drive.Properties.Label,
+			Persistent:  drive.Properties.Persistent,
+			UseLetter:   drive.Properties.UseLetter,
+			Hide:        drive.Properties.Hide,
+			Disabled:    drive.Disabled == "1",
+			Scope:       scope,
+			FilterGroup: joinFilterGroups(drive.Filters),
+		})
+	}
+	return maps, nil
+}
+
+type gppPrintersXML struct {
+	XMLName        xml.Name              `xml:"Printers"`
+	SharedPrinters []gppSharedPrinterXML `xml:"SharedPrinter"`
+}
+
+type gppSharedPrinterXML struct {
+	Name       string                `xml:"name,attr"`
+	Disabled   string                `xml:"disabled,attr"`
+	Properties gppSharedPrinterProps `xml:"Properties"`
+	Filters    gppFilters            `xml:"Filters"`
+}
+
+type gppSharedPrinterProps struct {
+	Action      string `xml:"action,attr"`
+	Comment     string `xml:"comment,attr"`
+	Default     string `xml:"default,attr"`
+	IPAddress   string `xml:"ipAddress,attr"`
+	Path        string `xml:"path,attr"`
+	PrinterName string `xml:"printerName,attr"`
+}
+
+// ParsePrintersXML decodes raw XML bytes from Printers.xml.
+func ParsePrintersXML(data []byte, scope string) ([]Printer, error) {
+	var root gppPrintersXML
+	if err := xml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse Printers XML: %w", err)
+	}
+	printers := make([]Printer, 0, len(root.SharedPrinters))
+	for _, p := range root.SharedPrinters {
+		printers = append(printers, Printer{
+			Name:        firstNonEmpty(p.Name, p.Properties.PrinterName, p.Properties.Path),
+			PrinterName: p.Properties.PrinterName,
+			Path:        p.Properties.Path,
+			Action:      p.Properties.Action,
+			Default:     p.Properties.Default == "1",
+			Comment:     p.Properties.Comment,
+			IPAddress:   p.Properties.IPAddress,
+			Scope:       scope,
+			Disabled:    p.Disabled == "1",
+			FilterGroup: joinFilterGroups(p.Filters),
+		})
+	}
+	return printers, nil
+}
+
+type gppShortcutsXML struct {
+	XMLName   xml.Name         `xml:"Shortcuts"`
+	Shortcuts []gppShortcutXML `xml:"Shortcut"`
+}
+
+type gppShortcutXML struct {
+	Name       string           `xml:"name,attr"`
+	Disabled   string           `xml:"disabled,attr"`
+	Properties gppShortcutProps `xml:"Properties"`
+	Filters    gppFilters       `xml:"Filters"`
+}
+
+type gppShortcutProps struct {
+	Action       string `xml:"action,attr"`
+	Comment      string `xml:"comment,attr"`
+	TargetPath   string `xml:"targetPath,attr"`
+	ShortcutPath string `xml:"shortcutPath,attr"`
+	Arguments    string `xml:"arguments,attr"`
+	IconPath     string `xml:"iconPath,attr"`
+}
+
+// ParseShortcutsXML decodes raw XML bytes from Shortcuts.xml.
+func ParseShortcutsXML(data []byte, scope string) ([]Shortcut, error) {
+	var root gppShortcutsXML
+	if err := xml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse Shortcuts XML: %w", err)
+	}
+	shortcuts := make([]Shortcut, 0, len(root.Shortcuts))
+	for _, sc := range root.Shortcuts {
+		shortcuts = append(shortcuts, Shortcut{
+			Name:         sc.Name,
+			TargetPath:   sc.Properties.TargetPath,
+			ShortcutPath: sc.Properties.ShortcutPath,
+			Arguments:    sc.Properties.Arguments,
+			Action:       sc.Properties.Action,
+			IconPath:     sc.Properties.IconPath,
+			Scope:        scope,
+			Disabled:     sc.Disabled == "1",
+			FilterGroup:  joinFilterGroups(sc.Filters),
+		})
+	}
+	return shortcuts, nil
+}
+
+type gppRegistryXML struct {
+	XMLName  xml.Name          `xml:"RegistrySettings"`
+	Settings []gppRegistryItem `xml:"Registry"`
+}
+
+type gppRegistryItem struct {
+	Name       string           `xml:"name,attr"`
+	Disabled   string           `xml:"disabled,attr"`
+	Properties gppRegistryProps `xml:"Properties"`
+	Filters    gppFilters       `xml:"Filters"`
+}
+
+type gppRegistryProps struct {
+	Action    string `xml:"action,attr"`
+	Hive      string `xml:"hive,attr"`
+	Key       string `xml:"key,attr"`
+	ValueName string `xml:"name,attr"`
+	Type      string `xml:"type,attr"`
+	Value     string `xml:"value,attr"`
+}
+
+// ParseRegistryXML decodes raw XML bytes from Registry.xml.
+func ParseRegistryXML(data []byte, scope string) ([]RegistrySetting, error) {
+	var root gppRegistryXML
+	if err := xml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse Registry XML: %w", err)
+	}
+	settings := make([]RegistrySetting, 0, len(root.Settings))
+	for _, item := range root.Settings {
+		hive := item.Properties.Hive
+		if hive == "" {
+			hive = defaultHiveForScope(scope)
+		}
+		settings = append(settings, RegistrySetting{
+			Key:         item.Properties.Key,
+			ValueName:   item.Properties.ValueName,
+			ValueData:   item.Properties.Value,
+			Type:        item.Properties.Type,
+			Hive:        hive,
+			Action:      item.Properties.Action,
+			Scope:       scope,
+			Disabled:    item.Disabled == "1",
+			FilterGroup: joinFilterGroups(item.Filters),
+		})
+	}
+	return settings, nil
+}
+
+type gppEnvVarsXML struct {
+	XMLName xml.Name       `xml:"EnvironmentVariables"`
+	Vars    []gppEnvVarXML `xml:"EnvironmentVariable"`
+}
+
+type gppEnvVarXML struct {
+	Name       string         `xml:"name,attr"`
+	Disabled   string         `xml:"disabled,attr"`
+	Properties gppEnvVarProps `xml:"Properties"`
+	Filters    gppFilters     `xml:"Filters"`
+}
+
+type gppEnvVarProps struct {
+	Action string `xml:"action,attr"`
+	Name   string `xml:"name,attr"`
+	Value  string `xml:"value,attr"`
+	User   string `xml:"user,attr"`
+}
+
+// ParseEnvironmentVarsXML decodes raw XML bytes from EnvironmentVariables.xml.
+func ParseEnvironmentVarsXML(data []byte, scope string) ([]EnvVar, error) {
+	var root gppEnvVarsXML
+	if err := xml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse EnvironmentVariables XML: %w", err)
+	}
+	vars := make([]EnvVar, 0, len(root.Vars))
+	for _, v := range root.Vars {
+		vars = append(vars, EnvVar{
+			Name:        v.Properties.Name,
+			Value:       v.Properties.Value,
+			Action:      v.Properties.Action,
+			User:        v.Properties.User,
+			Scope:       scope,
+			Disabled:    v.Disabled == "1",
+			FilterGroup: joinFilterGroups(v.Filters),
+		})
+	}
+	return vars, nil
+}
+
+type gppTasksXML struct {
+	XMLName xml.Name     `xml:"ScheduledTasks"`
+	Tasks   []gppTaskXML `xml:"Task"`
+	TasksV2 []gppTaskXML `xml:"TaskV2"`
+}
+
+type gppTaskXML struct {
+	Name       string       `xml:"name,attr"`
+	Disabled   string       `xml:"disabled,attr"`
+	Properties gppTaskProps `xml:"Properties"`
+	Filters    gppFilters   `xml:"Filters"`
+}
+
+type gppTaskProps struct {
+	Action  string `xml:"action,attr"`
+	Name    string `xml:"name,attr"`
+	AppName string `xml:"appName,attr"`
+	Args    string `xml:"args,attr"`
+	RunAs   string `xml:"runAs,attr"`
+}
+
+// ParseScheduledTasksXML decodes raw XML bytes from ScheduledTasks.xml.
+func ParseScheduledTasksXML(data []byte, scope string) ([]ScheduledTask, error) {
+	var root gppTasksXML
+	if err := xml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse ScheduledTasks XML: %w", err)
+	}
+	all := make([]gppTaskXML, 0, len(root.Tasks)+len(root.TasksV2))
+	all = append(all, root.Tasks...)
+	all = append(all, root.TasksV2...)
+	tasks := make([]ScheduledTask, 0, len(all))
+	for _, t := range all {
+		tasks = append(tasks, ScheduledTask{
+			Name:        firstNonEmpty(t.Name, t.Properties.Name),
+			Action:      t.Properties.Action,
+			AppName:     t.Properties.AppName,
+			Arguments:   t.Properties.Args,
+			RunAs:       t.Properties.RunAs,
+			Scope:       scope,
+			Disabled:    t.Disabled == "1",
+			FilterGroup: joinFilterGroups(t.Filters),
+		})
+	}
+	return tasks, nil
+}
+
+type gppGroupsXML struct {
+	XMLName xml.Name      `xml:"Groups"`
+	Groups  []gppGroupXML `xml:"Group"`
+	Users   []gppGroupXML `xml:"User"`
+}
+
+type gppGroupXML struct {
+	Name       string        `xml:"name,attr"`
+	Disabled   string        `xml:"disabled,attr"`
+	Properties gppGroupProps `xml:"Properties"`
+	Filters    gppFilters    `xml:"Filters"`
+}
+
+type gppGroupProps struct {
+	Action    string          `xml:"action,attr"`
+	GroupName string          `xml:"groupName,attr"`
+	UserName  string          `xml:"userName,attr"`
+	NewName   string          `xml:"newName,attr"`
+	Members   gppGroupMembers `xml:"Members"`
+}
+
+type gppGroupMembers struct {
+	Members []gppGroupMember `xml:"Member"`
+}
+
+type gppGroupMember struct {
+	Name   string `xml:"name,attr"`
+	Action string `xml:"action,attr"`
+}
+
+// ParseLocalUsersGroupsXML decodes raw XML bytes from Groups.xml.
+func ParseLocalUsersGroupsXML(data []byte, scope string) ([]LocalGroup, error) {
+	var root gppGroupsXML
+	if err := xml.Unmarshal(data, &root); err != nil {
+		return nil, fmt.Errorf("parse LocalUsersGroups XML: %w", err)
+	}
+	all := make([]gppGroupXML, 0, len(root.Groups)+len(root.Users))
+	all = append(all, root.Groups...)
+	all = append(all, root.Users...)
+	items := make([]LocalGroup, 0, len(all))
+	for _, g := range all {
+		var memberNames []string
+		for _, m := range g.Properties.Members.Members {
+			if m.Name != "" {
+				memberNames = append(memberNames, m.Name)
+			}
+		}
+		items = append(items, LocalGroup{
+			Name:        firstNonEmpty(g.Name, g.Properties.GroupName, g.Properties.UserName),
+			GroupName:   g.Properties.GroupName,
+			UserName:    g.Properties.UserName,
+			Action:      g.Properties.Action,
+			Members:     strings.Join(memberNames, ", "),
+			Scope:       scope,
+			Disabled:    g.Disabled == "1",
+			FilterGroup: joinFilterGroups(g.Filters),
+		})
+	}
+	return items, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func defaultHiveForScope(scope string) string {
+	if scope == ScopeComputer {
+		return "HKLM"
+	}
+	return "HKCU"
+}

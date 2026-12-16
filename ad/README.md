@@ -31,6 +31,7 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [syntax](syntax) | Pure Go AD attribute syntax codecs: Windows FILETIME, GeneralizedTime, negative 100ns durations, objectGUID, bitmask flag decoders, and UTF-16LE `unicodePwd` encoding |
 | [dnsrecord](dnsrecord) | Pure Go `[MS-DNSP]` `dnsRecord` binary encoder/decoder (A, AAAA, CNAME, PTR, SRV, TXT, MX, NS, SOA, tombstones) |
 | [secdesc](secdesc) | Pure Go `[MS-DTYP]` self-relative `nTSecurityDescriptor` binary encoder/decoder, SID/GUID parsers, access-mask formatting, and canonical DACL sorting |
+| [gpo](gpo) | Active Directory Group Policy Object (`groupPolicyContainer`) listing, linking, SYSVOL fetching/parsing (`GPT.INI`, `[MS-GPREG]` `Registry.pol` read/write, `GptTmpl.inf`, `scripts.ini`, `fdeploy.ini`, GPP XML), and LDAP/SYSVOL mutations |
 | [adtest](adtest) | In-process fake LDAP/LDAPS DC test server, synthetic `Binder`, and `Authenticator` with zero `go-ldap`/`asn1-ber` types in its public API |
 | [adtls](adtls) | Hardened X.509 client-certificate and strict CA bundle loading, server trust policy (`RootsSystem`/`RootsAppend`/`RootsReplace`, CA SHA-256/SPKI allow/deny selectors, expiry grace), and TLS handshake evidence; pure stdlib leaf |
 | [kerberos](kerberos) | Password, keytab, PKINIT (RFC 4556 / `[MS-PKCA]`), borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
