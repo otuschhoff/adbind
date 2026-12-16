@@ -1,6 +1,7 @@
 package smb
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -97,6 +98,15 @@ func WithCredentials(creds *kerberos.Credentials) ClientOption {
 	}
 }
 
+// WithContinueOnError configures [Client.ListWithSYSVOL] to record per-GPO
+// SYSVOL fetch errors in [gpo.SYSVOLDetails.Error] instead of aborting the
+// entire listing (useful for domains with orphaned or ACL-restricted GPOs).
+func WithContinueOnError(enabled bool) ClientOption {
+	return func(c *Client) {
+		c.continueOnError = enabled
+	}
+}
+
 // Client is a high-level GPO client that combines LDAP GPO discovery with
 // Kerberos-authenticated SMB2/3 SYSVOL access using minimal configuration.
 type Client struct {
@@ -111,11 +121,11 @@ type Client struct {
 	share             string
 	port              int
 	requireEncryption bool
+	continueOnError   bool
 
 	mu                 sync.Mutex
 	resolvedDomainBase string
 	resolvedDomain     string
-	resolvedHost       string
 }
 
 // NewClient constructs a high-level GPO client backed by an existing
@@ -150,7 +160,7 @@ func NewClientWithQuerier(q directory.Querier, opts ...ClientOption) *Client {
 
 // DomainBase returns the configured or RootDSE-discovered defaultNamingContext.
 func (c *Client) DomainBase(ctx context.Context) (string, error) {
-	domainBase, _, _, err := c.resolveTopology(ctx)
+	domainBase, _, err := c.resolveDomain(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -160,7 +170,7 @@ func (c *Client) DomainBase(ctx context.Context) (string, error) {
 // Domain returns the configured or auto-derived DNS domain name (for example
 // "example.com").
 func (c *Client) Domain(ctx context.Context) (string, error) {
-	_, domain, _, err := c.resolveTopology(ctx)
+	_, domain, err := c.resolveDomain(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -169,10 +179,13 @@ func (c *Client) Domain(ctx context.Context) (string, error) {
 
 // List returns all GPOs in the domain sorted by display name.
 func (c *Client) List(ctx context.Context) ([]gpo.GPO, error) {
-	if err := c.validateQuerier(ctx); err != nil {
-		return nil, err
+	if c == nil || c.querier == nil {
+		return nil, errors.New("smb: directory querier is required")
 	}
-	domainBase, _, _, err := c.resolveTopology(ctx)
+	if ctx == nil {
+		return nil, errors.New("smb: context is required")
+	}
+	domainBase, _, err := c.resolveDomain(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -185,14 +198,17 @@ func (c *Client) List(ctx context.Context) ([]gpo.GPO, error) {
 
 // Get fetches one GPO by GUID (with or without braces) or exact displayName.
 func (c *Client) Get(ctx context.Context, guidOrName string) (gpo.GPO, error) {
-	if err := c.validateQuerier(ctx); err != nil {
-		return gpo.GPO{}, err
+	if c == nil || c.querier == nil {
+		return gpo.GPO{}, errors.New("smb: directory querier is required")
+	}
+	if ctx == nil {
+		return gpo.GPO{}, errors.New("smb: context is required")
 	}
 	target := strings.TrimSpace(guidOrName)
 	if target == "" {
 		return gpo.GPO{}, fmt.Errorf("%w: GPO GUID or displayName required", gpo.ErrMalformed)
 	}
-	domainBase, _, _, err := c.resolveTopology(ctx)
+	domainBase, _, err := c.resolveDomain(ctx)
 	if err != nil {
 		return gpo.GPO{}, err
 	}
@@ -210,9 +226,9 @@ func (c *Client) Get(ctx context.Context, guidOrName string) (gpo.GPO, error) {
 	return item, nil
 }
 
-// OpenSYSVOL opens a Kerberos-authenticated SMB2/3 [*Store] against the
-// resolved Domain Controller's SYSVOL share. Callers must call [Store.Close]
-// when finished.
+// OpenSYSVOL opens a Kerberos-authenticated SMB2/3 [*Store] against a
+// currently resolved Domain Controller's SYSVOL share. Callers must call
+// [Store.Close] when finished.
 func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 	if c == nil {
 		return nil, errors.New("smb: client is nil")
@@ -220,15 +236,13 @@ func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 	if ctx == nil {
 		return nil, errors.New("smb: context is required")
 	}
-	_, domain, host, err := c.resolveTopology(ctx)
+	_, domain, err := c.resolveDomain(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if host == "" {
-		host = domain
-	}
-	if host == "" {
-		return nil, errors.New("smb: unable to determine target Domain Controller host")
+	host, err := c.resolveTargetHost(ctx, domain)
+	if err != nil {
+		return nil, err
 	}
 	return Dial(ctx, Options{
 		Host:              host,
@@ -250,7 +264,7 @@ func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDet
 	if ctx == nil {
 		return gpo.SYSVOLDetails{}, errors.New("smb: context is required")
 	}
-	_, domain, _, err := c.resolveTopology(ctx)
+	_, domain, err := c.resolveDomain(ctx)
 	if err != nil {
 		return gpo.SYSVOLDetails{}, err
 	}
@@ -283,6 +297,8 @@ func (c *Client) GetWithSYSVOL(ctx context.Context, guidOrName string) (Policy, 
 
 // ListWithSYSVOL lists all GPOs in the domain and fetches their parsed SYSVOL
 // contents over a single reused SMB2/3 session (or injected [gpo.FileStore]).
+// When [WithContinueOnError] is enabled, per-GPO SYSVOL errors are recorded in
+// [gpo.SYSVOLDetails.Error] instead of aborting the listing.
 func (c *Client) ListWithSYSVOL(ctx context.Context) ([]Policy, error) {
 	gpos, err := c.List(ctx)
 	if err != nil {
@@ -291,7 +307,7 @@ func (c *Client) ListWithSYSVOL(ctx context.Context) ([]Policy, error) {
 	if len(gpos) == 0 {
 		return nil, nil
 	}
-	_, domain, _, err := c.resolveTopology(ctx)
+	_, domain, err := c.resolveDomain(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -305,21 +321,16 @@ func (c *Client) ListWithSYSVOL(ctx context.Context) ([]Policy, error) {
 	for _, item := range gpos {
 		details, fetchErr := gpo.FetchSYSVOL(ctx, store, domain, item.GUID)
 		if fetchErr != nil {
-			return nil, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, fetchErr)
+			if !c.continueOnError {
+				return nil, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, fetchErr)
+			}
+			details.GPOGUID = item.GUID
+			details.Domain = domain
+			details.Error = fetchErr.Error()
 		}
 		policies = append(policies, Policy{GPO: item, SYSVOL: details})
 	}
 	return policies, nil
-}
-
-func (c *Client) validateQuerier(ctx context.Context) error {
-	if c == nil || c.querier == nil {
-		return errors.New("smb: directory querier is required")
-	}
-	if ctx == nil {
-		return errors.New("smb: context is required")
-	}
-	return nil
 }
 
 //nolint:ireturn // Returns caller-injected FileStore or newly opened *Store.
@@ -334,71 +345,60 @@ func (c *Client) acquireFileStore(ctx context.Context) (gpo.FileStore, func() er
 	return store, store.Close, nil
 }
 
-func (c *Client) resolveTopology(ctx context.Context) (string, string, string, error) {
-	domainBase, domain, host := c.cachedTopology()
-	if host == "" {
-		host = c.hostFromADClient()
+// resolveDomain returns the domain's defaultNamingContext and DNS domain name,
+// caching them under c.mu so concurrent cold calls issue at most one RootDSE
+// query. Target DC hosts are intentionally not cached here so failover works.
+func (c *Client) resolveDomain(ctx context.Context) (string, string, error) {
+	if c == nil {
+		return "", "", errors.New("smb: client is nil")
 	}
-	if domain == "" && domainBase != "" {
-		if derived, dErr := domainDNToDNS(domainBase); dErr == nil {
-			domain = derived
-		}
+	if ctx == nil {
+		return "", "", errors.New("smb: context is required")
 	}
 
-	needRootDSE := (domainBase == "" || domain == "" || (host == "" && c.fileStore == nil)) && c.querier != nil
-	if needRootDSE {
-		var err error
-		domainBase, domain, host, err = c.discoverRootDSETopology(ctx, domainBase, domain, host)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	domainBase := cmp.Or(c.domainBase, c.resolvedDomainBase)
+	domain := cmp.Or(c.domain, c.resolvedDomain)
+
+	if domainBase == "" && c.querier != nil {
+		meta, err := directory.ReadRootDSEQuery(ctx, c.querier)
 		if err != nil {
-			return "", "", "", err
+			return "", "", fmt.Errorf("smb: read RootDSE for GPO topology: %w", err)
 		}
-	}
-
-	c.cacheTopology(domainBase, domain, host)
-	return domainBase, domain, host, nil
-}
-
-func (c *Client) cachedTopology() (string, string, string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return firstNonEmpty(c.domainBase, c.resolvedDomainBase),
-		firstNonEmpty(c.domain, c.resolvedDomain),
-		firstNonEmpty(c.host, c.resolvedHost)
-}
-
-func (c *Client) cacheTopology(domainBase, domain, host string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.resolvedDomainBase == "" && domainBase != "" {
-		c.resolvedDomainBase = domainBase
-	}
-	if c.resolvedDomain == "" && domain != "" {
-		c.resolvedDomain = domain
-	}
-	if c.resolvedHost == "" && host != "" {
-		c.resolvedHost = host
-	}
-}
-
-func (c *Client) discoverRootDSETopology(ctx context.Context, domainBase, domain, host string) (string, string, string, error) {
-	meta, err := directory.ReadRootDSEQuery(ctx, c.querier)
-	if err != nil {
-		return "", "", "", fmt.Errorf("smb: read RootDSE for GPO topology: %w", err)
-	}
-	if domainBase == "" {
 		domainBase = strings.TrimSpace(meta.DefaultNamingContext)
 	}
 	if domain == "" && domainBase != "" {
-		derived, dErr := domainDNToDNS(domainBase)
-		if dErr != nil {
-			return "", "", "", fmt.Errorf("smb: derive DNS domain from %q: %w", domainBase, dErr)
+		derived, err := domainDNToDNS(domainBase)
+		if err != nil {
+			return "", "", fmt.Errorf("smb: derive DNS domain from %q: %w", domainBase, err)
 		}
 		domain = derived
 	}
-	if host == "" {
-		host = strings.TrimSpace(meta.DNSHostName)
+
+	c.resolvedDomainBase = cmp.Or(c.resolvedDomainBase, domainBase)
+	c.resolvedDomain = cmp.Or(c.resolvedDomain, domain)
+	return domainBase, domain, nil
+}
+
+func (c *Client) resolveTargetHost(ctx context.Context, domain string) (string, error) {
+	if host := cmp.Or(c.host, c.hostFromADClient()); host != "" {
+		return host, nil
 	}
-	return domainBase, domain, host, nil
+	if c.querier != nil {
+		meta, err := directory.ReadRootDSEQuery(ctx, c.querier)
+		if err != nil {
+			return "", fmt.Errorf("smb: read RootDSE for target DC host: %w", err)
+		}
+		if host := strings.TrimSpace(meta.DNSHostName); host != "" {
+			return host, nil
+		}
+	}
+	if domain != "" {
+		return domain, nil
+	}
+	return "", errors.New("smb: unable to determine target Domain Controller host")
 }
 
 func (c *Client) hostFromADClient() string {
@@ -435,13 +435,4 @@ func domainDNToDNS(dn string) (string, error) {
 		return "", fmt.Errorf("domain DN %q has no DC components", dn)
 	}
 	return strings.Join(labels, "."), nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }

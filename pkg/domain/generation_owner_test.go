@@ -110,7 +110,7 @@ func TestDomainCredentialVerificationHonorsCancellation(t *testing.T) {
 
 func TestDomainVerificationReusesBorrowedGenerationCredentials(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "verification-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("verification-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()

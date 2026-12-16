@@ -25,7 +25,7 @@ import (
 func writeFixtureKeytab(t *testing.T, path, password string) types.EncryptionKey {
 	t.Helper()
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", password, time.Now(), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte(password), time.Now(), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	data, err := kt.Marshal()

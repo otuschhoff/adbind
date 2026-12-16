@@ -239,7 +239,7 @@ func TestMachineKeysUseOneADHostSaltForEveryAlias(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expected, err := etype.StringToKey(options.ComputerPassword, "EXAMPLE.COMhostphysical-host.example.com", etype.GetDefaultStringToKeyParams())
+		expected, err := etype.StringToKey([]byte(options.ComputerPassword), "EXAMPLE.COMhostphysical-host.example.com", etype.GetDefaultStringToKeyParams())
 		if err != nil || !bytes.Equal(expected, entry.Key.KeyValue) || entry.KVNO != 263 {
 			t.Fatal("account/service alias salt or KVNO differs from AD machine key")
 		}

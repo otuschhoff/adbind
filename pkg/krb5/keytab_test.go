@@ -18,7 +18,7 @@ func TestLoadClientKeytabAndErase(t *testing.T) {
 
 	fixture := keytab.New()
 	if err := fixture.AddEntry(
-		"WEBHOST$", "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, 18,
+		"WEBHOST$", "EXAMPLE.TEST", []byte("synthetic-fixture-only"), time.Unix(1, 0), 1, 18,
 	); err != nil {
 		t.Fatal(err)
 	}

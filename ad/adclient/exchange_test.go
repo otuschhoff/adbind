@@ -35,7 +35,7 @@ func TestADKerberosAcquisitionWithMalformedAAAA(t *testing.T) {
 func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malformedAAAA bool) {
 	t.Helper()
 	const secret = "synthetic password"
-	key, _, keyErr := crypto.GetKeyFromPassword(secret, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
+	key, _, keyErr := crypto.GetKeyFromPassword([]byte(secret), types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
 	if keyErr != nil {
 		t.Fatal(keyErr)
 	}

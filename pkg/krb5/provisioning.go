@@ -242,7 +242,7 @@ func DeriveProvisioningKeytab(ctx context.Context, appLogger *logging.Logger, ac
 	builder.EnsureRealm(config, realm, contextKDCURL)
 	restrictContextKDCs(config)
 	transport := &provisioningTransport{transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}
-	c, err := client.NewWithPassword(account, realm, string(password), config,
+	c, err := client.NewWithPassword(account, realm, password, config,
 		client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
 	if err != nil {
 		return nil, errors.New("could not create provisioning Kerberos client")

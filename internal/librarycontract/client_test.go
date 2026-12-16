@@ -92,7 +92,7 @@ func combinedFixtureHost(t *testing.T, namingContext, host string) (adclient.Key
 func combinedFixtureSearch(t *testing.T, namingContext, host string, handler func(*ber.Packet) []byte) (adclient.KeytabOptions, *ldaptest.Machine) {
 	t.Helper()
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic combined credential", time.Now(), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("synthetic combined credential"), time.Now(), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()

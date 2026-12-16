@@ -61,12 +61,12 @@ func TestW14CurrentUserMachineTGT(t *testing.T) {
 			cleanupCancel()
 			if err != nil {
 				var protocol messages.KRBError
-				var kerberos krberror.Krberror
+				var kerberos *krberror.Error
 				switch {
 				case errors.As(err, &protocol):
 					t.Errorf("KDC protocol failure code=%d", protocol.ErrorCode)
 				case errors.As(err, &kerberos):
-					t.Errorf("Kerberos failure root=%s depth=%d", kerberos.RootCause, len(kerberos.EText))
+					t.Errorf("Kerberos failure kind=%v", kerberos.Kind)
 				default:
 					t.Errorf("machine TGT failure type=%T", err)
 				}

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/ad/gpo"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	krbclient "github.com/otuschhoff/gokrb5/v9/client"
-	"github.com/otuschhoff/gokrb5/v9/gssapi"
 )
 
 func TestNormalizeSMBPath(t *testing.T) {
@@ -48,24 +48,6 @@ func TestNormalizeSMBPath(t *testing.T) {
 	for _, in := range invalid {
 		if got, err := normalizeSMBPath(in); err == nil {
 			t.Fatalf("normalizeSMBPath(%q) = %q, want error", in, got)
-		}
-	}
-}
-
-func TestSMBParentDir(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{`example.com\Policies\{GUID}\GPT.INI`, `example.com\Policies\{GUID}`},
-		{`GPT.INI`, ""},
-		{`\GPT.INI`, ""},
-	}
-	for _, tc := range cases {
-		if got := smbParentDir(tc.in); got != tc.want {
-			t.Fatalf("smbParentDir(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
@@ -127,30 +109,8 @@ func TestStoreClosedAndNilGuards(t *testing.T) {
 	if _, err := s.ReadDir(canceled, "example.com"); err == nil || !strings.Contains(err.Error(), "context canceled") {
 		t.Fatalf("expected context canceled error, got %v", err)
 	}
-}
-
-func TestRawKerberosInitiatorGuards(t *testing.T) {
-	t.Parallel()
-
-	init := newRawKerberosInitiator(context.Background(), nil, "cifs/dc01.example.com")
-	if !init.OID().Equal(gssapi.OIDSPNEGO.OID()) {
-		t.Fatalf("OID() = %v, want %v", init.OID(), gssapi.OIDSPNEGO.OID())
-	}
-	if _, err := init.InitSecContext(); err == nil {
-		t.Fatal("expected error for nil kerberos client")
-	}
-	if _, err := init.AcceptSecContext([]byte{1, 2, 3}); err == nil {
-		t.Fatal("expected error for AcceptSecContext before InitSecContext")
-	}
-	if got := init.Sum([]byte("test")); got != nil {
-		t.Fatalf("Sum() = %x, want nil", got)
-	}
-	if got := init.SessionKey(); got != nil {
-		t.Fatalf("SessionKey() = %x, want nil", got)
-	}
-
-	emptySPN := newRawKerberosInitiator(context.Background(), &krbclient.Client{}, "")
-	if _, err := emptySPN.InitSecContext(); err == nil {
-		t.Fatal("expected error for empty SPN")
+	oversized := make([]byte, gpo.MaxSYSVOLFileBytes+1)
+	if err := s.WriteFile(ctx, "example.com/GPT.INI", oversized); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("expected oversized WriteFile error, got %v", err)
 	}
 }

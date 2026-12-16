@@ -17,7 +17,7 @@ import (
 func writeWindowsTestKeytab(t *testing.T, path, account, password string) {
 	t.Helper()
 	kt := keytab.New()
-	if err := kt.AddEntry(account, "EXAMPLE.TEST", password, time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry(account, "EXAMPLE.TEST", []byte(password), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()
@@ -201,7 +201,7 @@ func TestWindowsFileSourceRejectsUnsafeKeytabIdentity(t *testing.T) {
 			path, file := filepath.Join(root, "config.yaml"), filepath.Join(root, "fixture.keytab")
 			kt := keytab.New()
 			for _, account := range test.accounts {
-				if err := kt.AddEntry(account, "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, test.enctype); err != nil {
+				if err := kt.AddEntry(account, "EXAMPLE.TEST", []byte("synthetic-fixture-only"), time.Unix(1, 0), 1, test.enctype); err != nil {
 					t.Fatal(err)
 				}
 			}

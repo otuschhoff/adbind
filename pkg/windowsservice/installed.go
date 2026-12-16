@@ -342,21 +342,19 @@ func credentialFailureCode(err error) string {
 			return pair.code
 		}
 	}
-	if kerberos, ok := errors.AsType[krberror.Krberror](err); ok {
-		switch kerberos.RootCause {
-		case krberror.NetworkingError:
-			return "kerberos_networking_failed"
-		case krberror.DecryptingError:
-			return "kerberos_decryption_failed"
-		case krberror.EncryptingError:
-			return "kerberos_encryption_failed"
-		case krberror.ConfigError:
-			return "kerberos_configuration_failed"
-		case krberror.KDCError:
-			return "kerberos_kdc_failed"
-		case krberror.KRBMsgError:
-			return "kerberos_message_failed"
-		}
+	switch {
+	case errors.Is(err, krberror.ErrNetworking):
+		return "kerberos_networking_failed"
+	case errors.Is(err, krberror.ErrDecrypting):
+		return "kerberos_decryption_failed"
+	case errors.Is(err, krberror.ErrEncrypting):
+		return "kerberos_encryption_failed"
+	case errors.Is(err, krberror.ErrConfig):
+		return "kerberos_configuration_failed"
+	case errors.Is(err, krberror.ErrKDC):
+		return "kerberos_kdc_failed"
+	case errors.Is(err, krberror.ErrKRBMsg):
+		return "kerberos_message_failed"
 	}
 	return "unclassified"
 }

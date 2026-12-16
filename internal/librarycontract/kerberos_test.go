@@ -24,7 +24,7 @@ import (
 func consumerKDC(t *testing.T, path, realm string) string {
 	t.Helper()
 	kt := keytab.New()
-	if err := kt.AddEntry("mailer", realm, "synthetic consumer secret", time.Now(), 1, 18); err != nil {
+	if err := kt.AddEntry("mailer", realm, []byte("synthetic consumer secret"), time.Now(), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err := kt.Marshal()

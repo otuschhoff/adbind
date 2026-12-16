@@ -28,7 +28,7 @@ func recoveryFixture(t *testing.T) (*joinTransaction, []byte) {
 	path := filepath.Join(dir, "machine.keytab")
 	conf := filepath.Join(dir, "krb5.conf")
 	kt := keytab.New()
-	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", "old fixture password", time.Now(), 7, 18); err != nil {
+	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", []byte("old fixture password"), time.Now(), 7, 18); err != nil {
 		t.Fatal(err)
 	}
 	original, err := kt.Marshal()

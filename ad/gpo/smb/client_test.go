@@ -195,3 +195,45 @@ func TestDomainDNToDNS(t *testing.T) {
 		t.Fatal("expected error for malformed DN")
 	}
 }
+
+func TestClientContinueOnErrorAndInvalidDomainBase(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	querier := &stubQuerier{entries: sampleGPOEntries()}
+
+	// Only populate SYSVOL for one of the two GPOs (simulating an orphaned GPO).
+	partialFS := fstest.MapFS{
+		"example.com/Policies/{31B2F340-016D-11D2-945F-00C04FB984F9}/GPT.INI": &fstest.MapFile{
+			Data: []byte("[General]\r\nVersion=65537\r\n"),
+		},
+	}
+
+	strict := NewClientWithQuerier(querier, WithFileStore(gpo.FSStore(partialFS)))
+	if _, err := strict.ListWithSYSVOL(ctx); err == nil {
+		t.Fatal("expected strict ListWithSYSVOL to fail on missing SYSVOL directory")
+	}
+
+	resilient := NewClientWithQuerier(querier, WithFileStore(gpo.FSStore(partialFS)), WithContinueOnError(true))
+	policies, err := resilient.ListWithSYSVOL(ctx)
+	if err != nil {
+		t.Fatalf("resilient ListWithSYSVOL() error: %v", err)
+	}
+	if len(policies) != 2 {
+		t.Fatalf("len(policies) = %d, want 2", len(policies))
+	}
+	if policies[0].SYSVOL.Error == "" {
+		t.Fatal("expected orphaned GPO to record SYSVOL.Error")
+	}
+	if policies[1].SYSVOL.Error != "" || policies[1].SYSVOL.CoreEngine == nil {
+		t.Fatalf("expected healthy GPO to parse cleanly, got %+v", policies[1].SYSVOL)
+	}
+	if len(policies[1].SYSVOL.Files) != 1 || policies[1].SYSVOL.Files[0].RawXML != "" {
+		t.Fatalf("expected non-XML GPT.INI to leave RawXML empty, got %+v", policies[1].SYSVOL.Files)
+	}
+
+	badBase := NewClientWithQuerier(querier, WithDomainBase("not-a-valid-dn"))
+	if _, err := badBase.Domain(ctx); err == nil {
+		t.Fatal("expected malformed WithDomainBase to fail fast")
+	}
+}

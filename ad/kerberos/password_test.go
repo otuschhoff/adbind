@@ -70,7 +70,7 @@ func passwordFixture(t *testing.T) (*Credentials, *fixture) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, _, err := crypto.GetKeyFromPassword(password, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, hints)
+	key, _, err := crypto.GetKeyFromPassword([]byte(password), types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, hints)
 	if err != nil {
 		t.Fatal(err)
 	}

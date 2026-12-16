@@ -17,7 +17,7 @@ import (
 
 func TestPrincipalCompatibility(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("WEBHOST$", "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("WEBHOST$", "EXAMPLE.TEST", []byte("synthetic-fixture-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	defer clear(kt.Entries[0].Key.KeyValue)

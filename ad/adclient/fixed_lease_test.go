@@ -51,7 +51,7 @@ func TestFixedLeaseAuthenticatorEndToEnd(t *testing.T) {
 	t.Parallel()
 
 	const testValue = "fixed-lease-synthetic-password"
-	key, _, err := crypto.GetKeyFromPassword(testValue, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
+	key, _, err := crypto.GetKeyFromPassword([]byte(testValue), types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

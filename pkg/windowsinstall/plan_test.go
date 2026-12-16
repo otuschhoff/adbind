@@ -37,7 +37,7 @@ func planFixture(t *testing.T, extra string) (Options, windowsplatform.Paths, []
 		t.Fatal(err)
 	}
 	kt := keytab.New()
-	if err := kt.AddEntry("HOST$", "EXAMPLE.TEST", "synthetic-fixture-not-a-real-password", time.Now(), 1, 18); err != nil {
+	if err := kt.AddEntry("HOST$", "EXAMPLE.TEST", []byte("synthetic-fixture-not-a-real-password"), time.Now(), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()

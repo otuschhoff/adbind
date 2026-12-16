@@ -299,6 +299,17 @@ func BumpVersion(
 		}
 		current = uint32(parsed)
 	}
+	next, err := incrementVersion(current, bumpUser, bumpComputer, gpoDN)
+	if err != nil {
+		return 0, err
+	}
+	if err := replaceSingleAttr(ctx, m, gpoDN, schema.AttrVersionNumber, strconv.FormatUint(uint64(next), decimalBase)); err != nil {
+		return 0, err
+	}
+	return next, nil
+}
+
+func incrementVersion(current uint32, bumpUser, bumpComputer bool, gpoDN string) (uint32, error) {
 	userVer, compVer := SplitVersion(current)
 	if bumpUser {
 		if userVer == math.MaxUint16 {
@@ -312,11 +323,7 @@ func BumpVersion(
 		}
 		compVer++
 	}
-	next := CombineVersion(userVer, compVer)
-	if err := replaceSingleAttr(ctx, m, gpoDN, schema.AttrVersionNumber, strconv.FormatUint(uint64(next), decimalBase)); err != nil {
-		return 0, err
-	}
-	return next, nil
+	return CombineVersion(userVer, compVer), nil
 }
 
 // LinkToContainer adds or updates gpoDN in the gPLink attribute of containerDN

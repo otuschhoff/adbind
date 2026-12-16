@@ -493,7 +493,7 @@ func TestClientIdentityIncludesRotationAndPolicy(t *testing.T) {
 	base := clientIdentityPolicy{Principal: "machine$", Realm: "EXAMPLE.TEST", Domain: "example.test", SPN: "ldap/dc.example.test", KDC: "127.0.0.1:88", Policy: krbconfig.New()}
 	for _, kvno := range []uint32{1, 2} {
 		kt := keytab.New()
-		if err := kt.AddEntry("machine$", "EXAMPLE.TEST", "synthetic-fixture-password", time.Unix(100, 0), kvno, 18); err != nil {
+		if err := kt.AddEntry("machine$", "EXAMPLE.TEST", []byte("synthetic-fixture-password"), time.Unix(100, 0), kvno, 18); err != nil {
 			t.Fatal(err)
 		}
 		encoded, err := kt.Marshal()

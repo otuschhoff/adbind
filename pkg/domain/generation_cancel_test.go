@@ -15,7 +15,7 @@ import (
 
 func TestDomainCloseCancelsAndJoinsVerificationWithoutClosingBorrowedOwner(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "cancel-verification-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("cancel-verification-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()

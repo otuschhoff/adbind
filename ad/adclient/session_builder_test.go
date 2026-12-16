@@ -103,7 +103,7 @@ func makeSessionGSSBindHandler(t *testing.T, serviceKey types.EncryptionKey) fun
 
 func startSessionTestKDC(t *testing.T, password string) kerberos.KDCProviderFunc {
 	t.Helper()
-	key, _, err := crypto.GetKeyFromPassword(password, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
+	key, _, err := crypto.GetKeyFromPassword([]byte(password), types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

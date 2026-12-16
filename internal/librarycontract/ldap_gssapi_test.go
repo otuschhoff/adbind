@@ -23,7 +23,7 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			kt := keytab.New()
-			if addErr := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic machine credential", time.Now(), 1, 18); addErr != nil {
+			if addErr := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("synthetic machine credential"), time.Now(), 1, 18); addErr != nil {
 				t.Fatal(addErr)
 			}
 			body, marshalErr := kt.Marshal()

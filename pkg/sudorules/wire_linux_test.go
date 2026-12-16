@@ -36,7 +36,7 @@ func TestSudoRealProtectedPagedSourceWithoutIdentityCacheWrites(t *testing.T) {
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			kt := keytab.New()
-			if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic-public-sudo-source", time.Unix(1, 0), 1, 18); err != nil {
+			if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("synthetic-public-sudo-source"), time.Unix(1, 0), 1, 18); err != nil {
 				t.Fatal(err)
 			}
 			body, err := kt.Marshal()

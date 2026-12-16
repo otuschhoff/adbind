@@ -27,7 +27,7 @@ import (
 
 func TestADOptionsSingleLoggerComponentTaggingNoDuplicatesAndDNSSummaryContext(t *testing.T) {
 	const secret = "s3cr3t-password-never-log"
-	key, _, keyErr := crypto.GetKeyFromPassword(secret, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
+	key, _, keyErr := crypto.GetKeyFromPassword([]byte(secret), types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
 	if keyErr != nil {
 		t.Fatal(keyErr)
 	}

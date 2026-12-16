@@ -439,7 +439,7 @@ func TestMITKeytabBaselineLoopback(t *testing.T) {
 	}
 	source := keytab.New()
 	for _, name := range []string{"other", "MACHINE$"} {
-		if err := source.AddEntry(name, "EXAMPLE.TEST", "loopback-only", time.Unix(1, 0), 1, 18); err != nil {
+		if err := source.AddEntry(name, "EXAMPLE.TEST", []byte("loopback-only"), time.Unix(1, 0), 1, 18); err != nil {
 			t.Fatal("create synthetic client key", err)
 		}
 	}
