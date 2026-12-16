@@ -8,10 +8,9 @@ import (
 
 // ParseGptTmplINF parses an INI-formatted Security Settings template (GptTmpl.inf).
 func ParseGptTmplINF(content string) []SecuritySetting {
-	lines := strings.Split(content, "\n")
 	var settings []SecuritySetting
 	currentSection := "General"
-	for _, line := range lines {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") {
 			continue
@@ -39,12 +38,11 @@ func ParseGptTmplINF(content string) []SecuritySetting {
 
 // ParseScriptsINI parses a Group Policy scripts.ini file for the given scope.
 func ParseScriptsINI(content, scope string) []ScriptSetting {
-	lines := strings.Split(content, "\n")
 	currentSection := "Scripts"
 	cmdLines := make(map[string]string)
 	parameters := make(map[string]string)
 
-	for _, line := range lines {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, ";") {
 			continue
@@ -84,9 +82,8 @@ func ParseScriptsINI(content, scope string) []ScriptSetting {
 
 // ParseFolderRedirectionINI parses a Group Policy Folder Redirection fdeploy.ini file.
 func ParseFolderRedirectionINI(content string) []FolderRedirection {
-	lines := strings.Split(content, "\n")
 	var items []FolderRedirection
-	for _, line := range lines {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
 			continue
@@ -110,9 +107,8 @@ func ParseFolderRedirectionINI(content string) []FolderRedirection {
 
 // ParseGPTINI parses a GPO's root GPT.INI file into a [CoreEngine] summary.
 func ParseGPTINI(content string) *CoreEngine {
-	lines := strings.Split(content, "\n")
 	engine := &CoreEngine{}
-	for _, line := range lines {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
 			continue

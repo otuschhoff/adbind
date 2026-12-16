@@ -9,8 +9,10 @@ import (
 )
 
 const (
-	maxSYSVOLWalkDepth = 32
-	maxSYSVOLFiles     = 4096
+	maxSYSVOLWalkDepth  = 32
+	maxSYSVOLFiles      = 4096
+	maxSYSVOLFileBytes  = 32 << 20
+	maxSYSVOLTotalBytes = 128 << 20
 )
 
 // PolicyPath validates domain and gpoGUID and returns the canonical relative
@@ -27,8 +29,17 @@ func PolicyPath(domain, gpoGUID string) (string, error) {
 	return path.Join(domain, "Policies", normalizedGUID), nil
 }
 
+type sysvolWalkState struct {
+	basePolicyPath string
+	files          int
+	totalBytes     int64
+	details        *SYSVOLDetails
+}
+
 // FetchSYSVOL walks all policy files under "<domain>/Policies/{GUID}" in store,
 // parses each recognized file, and populates a [SYSVOLDetails] aggregate.
+// Subdirectory read failures, per-file read/parse failures, and walk budget
+// truncation are recorded in [SYSVOLDetails.Warnings] and [SYSVOLDetails.Truncated].
 func FetchSYSVOL(ctx context.Context, store FileStore, domain, gpoGUID string) (SYSVOLDetails, error) {
 	if ctx == nil || store == nil {
 		return SYSVOLDetails{}, fmt.Errorf("%w: context and file store required", ErrMalformed)
@@ -44,85 +55,78 @@ func FetchSYSVOL(ctx context.Context, store FileStore, domain, gpoGUID string) (
 		GPOGUID: gpoGUID,
 		Domain:  strings.TrimSpace(domain),
 	}
-	count := 0
-	if err := walkSYSVOL(ctx, store, policyPath, policyPath, 0, &count, &details); err != nil {
+	state := &sysvolWalkState{
+		basePolicyPath: policyPath,
+		details:        &details,
+	}
+	if err := walkSYSVOL(ctx, store, policyPath, 0, state); err != nil {
 		return details, err
 	}
 	return details, nil
 }
 
-func walkSYSVOL(
-	ctx context.Context,
-	store FileStore,
-	currentPath string,
-	basePolicyPath string,
-	depth int,
-	count *int,
-	details *SYSVOLDetails,
-) error {
+func walkSYSVOL(ctx context.Context, store FileStore, currentPath string, depth int, state *sysvolWalkState) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("walk SYSVOL %s: %w", currentPath, err)
 	}
 	if depth > maxSYSVOLWalkDepth {
+		state.details.Truncated = true
+		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("skipped %s: max directory depth %d exceeded", currentPath, maxSYSVOLWalkDepth))
 		return nil
 	}
 	entries, err := store.ReadDir(ctx, currentPath)
 	if err != nil {
-		if currentPath == basePolicyPath {
+		if currentPath == state.basePolicyPath {
 			return fmt.Errorf("read SYSVOL policy directory %s: %w", currentPath, err)
 		}
+		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("read dir %s: %v", currentPath, err))
 		return nil
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("walk SYSVOL %s: %w", currentPath, err)
 		}
-		if skipSYSVOLEntry(entry.Name) {
+		if entry.Name == "" || entry.Name == "." || entry.Name == ".." || strings.ContainsAny(entry.Name, `/\`) {
 			continue
 		}
-		if err := walkSYSVOLEntry(ctx, store, path.Join(currentPath, entry.Name), basePolicyPath, entry.IsDir, depth, count, details); err != nil {
-			return err
+		entryPath := path.Join(currentPath, entry.Name)
+		if entry.IsDir {
+			if err := walkSYSVOL(ctx, store, entryPath, depth+1, state); err != nil {
+				return err
+			}
+			continue
 		}
-		if *count >= maxSYSVOLFiles {
+		if state.files >= maxSYSVOLFiles {
+			state.details.Truncated = true
+			return nil
+		}
+		state.files++
+		loadSYSVOLFile(ctx, store, entryPath, state)
+		if state.details.Truncated {
 			return nil
 		}
 	}
 	return nil
 }
 
-func walkSYSVOLEntry(
-	ctx context.Context,
-	store FileStore,
-	entryPath string,
-	basePolicyPath string,
-	isDir bool,
-	depth int,
-	count *int,
-	details *SYSVOLDetails,
-) error {
-	if isDir {
-		return walkSYSVOL(ctx, store, entryPath, basePolicyPath, depth+1, count, details)
-	}
-	if *count >= maxSYSVOLFiles {
-		return nil
-	}
-	*count++
-	readAndParseSYSVOLFile(ctx, store, entryPath, basePolicyPath, details)
-	return nil
-}
-
-func skipSYSVOLEntry(name string) bool {
-	return name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`)
-}
-
-func readAndParseSYSVOLFile(ctx context.Context, store FileStore, entryPath, basePolicyPath string, details *SYSVOLDetails) {
-	data, readErr := store.ReadFile(ctx, entryPath)
-	if readErr != nil {
+func loadSYSVOLFile(ctx context.Context, store FileStore, entryPath string, state *sysvolWalkState) {
+	relPath := strings.TrimPrefix(entryPath, state.basePolicyPath+"/")
+	data, err := store.ReadFile(ctx, entryPath)
+	if err != nil {
+		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("read %s: %v", relPath, err))
 		return
 	}
-	relPath := strings.TrimPrefix(entryPath, basePolicyPath+"/")
-	prefFile, _ := ParseFile(relPath, data, details)
-	details.Files = append(details.Files, prefFile)
+	if len(data) > maxSYSVOLFileBytes || state.totalBytes+int64(len(data)) > maxSYSVOLTotalBytes {
+		state.details.Truncated = true
+		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("skipped %s: SYSVOL size budget exceeded", relPath))
+		return
+	}
+	state.totalBytes += int64(len(data))
+	prefFile, parseErr := ParseFile(relPath, data, state.details)
+	if parseErr != nil {
+		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("parse %s: %v", relPath, parseErr))
+	}
+	state.details.Files = append(state.details.Files, prefFile)
 }
 
 // ParseFile categorizes and parses a single SYSVOL policy file into details,
@@ -132,19 +136,43 @@ func ParseFile(relPath string, data []byte, details *SYSVOLDetails) (PolicyFile,
 	baseName := path.Base(relPath)
 	lowerBase := strings.ToLower(baseName)
 
+	// Handle binary policy formats first without converting raw bytes into RawXML.
+	if lowerBase == "registry.pol" {
+		if reg := ParseRegistryPOL(data, scope); len(reg) > 0 && details != nil {
+			details.RegistrySettings = append(details.RegistrySettings, reg...)
+		}
+		return PolicyFile{
+			Path:      relPath,
+			Scope:     scope,
+			Extension: "Administrative Templates (Registry)",
+			Format:    FormatPOL,
+			Content:   fmt.Sprintf("[Binary Registry Policy File (%d bytes)]", len(data)),
+		}, nil
+	}
+	if strings.HasSuffix(lowerBase, ".aas") {
+		return PolicyFile{
+			Path:      relPath,
+			Scope:     scope,
+			Extension: "Software Installation",
+			Format:    FormatBinary,
+			Content:   fmt.Sprintf("[Software Installation Script (%d bytes)]", len(data)),
+		}, nil
+	}
+
+	text := string(data)
 	file := PolicyFile{
 		Path:      relPath,
 		Scope:     scope,
 		Extension: baseName,
-		Format:    "Text",
-		Content:   string(data),
-		RawXML:    string(data),
+		Format:    FormatText,
+		Content:   text,
+		RawXML:    text,
 	}
 
-	if handled := parseNonXMLSYSVOLFile(lowerBase, scope, data, &file, details); handled {
+	if parseTextSYSVOLFile(lowerBase, scope, text, &file, details) {
 		return file, nil
 	}
-	return parseXMLSYSVOLFile(baseName, lowerBase, scope, data, file, details)
+	return parseXMLSYSVOLFile(baseName, lowerBase, scope, data, text, file, details)
 }
 
 func scopeFromRelativePath(relPath string) string {
@@ -158,200 +186,141 @@ func scopeFromRelativePath(relPath string) string {
 	return ScopeRoot
 }
 
-func parseNonXMLSYSVOLFile(lowerBase, scope string, data []byte, file *PolicyFile, details *SYSVOLDetails) bool {
-	if strings.HasSuffix(lowerBase, ".aas") {
-		file.Extension = "Software Installation"
-		file.Format = "Binary"
-		file.Content = fmt.Sprintf("[Software Installation Script (%d bytes)]", len(data))
-		return true
-	}
+func parseTextSYSVOLFile(lowerBase, scope, text string, file *PolicyFile, details *SYSVOLDetails) bool {
 	switch lowerBase {
 	case "gpt.ini":
-		applyGPTINI(data, file, details)
-	case "registry.pol":
-		applyRegistryPOL(scope, data, file, details)
+		file.Extension, file.Format = "Core Group Policy Engine", FormatINI
+		if core := ParseGPTINI(text); core != nil && details != nil {
+			details.CoreEngine = core
+		}
 	case "gpttmpl.inf":
-		applyGptTmplINF(data, file, details)
+		file.Extension, file.Format = "Security Settings", FormatINF
+		if sec := ParseGptTmplINF(text); len(sec) > 0 && details != nil {
+			details.SecuritySettings = append(details.SecuritySettings, sec...)
+		}
 	case "scripts.ini":
-		applyScriptsINI(scope, data, file, details)
+		file.Extension, file.Format = "Scripts (Logon/Startup)", FormatINI
+		if sc := ParseScriptsINI(text, scope); len(sc) > 0 && details != nil {
+			details.Scripts = append(details.Scripts, sc...)
+		}
 	case "fdeploy.ini":
-		applyFDeployINI(data, file, details)
+		file.Extension, file.Format = "Folder Redirection", FormatINI
+		if fr := ParseFolderRedirectionINI(text); len(fr) > 0 && details != nil {
+			details.FolderRedirections = append(details.FolderRedirections, fr...)
+		}
 	default:
 		return false
 	}
 	return true
 }
 
-func applyGPTINI(data []byte, file *PolicyFile, details *SYSVOLDetails) {
-	file.Extension = "Core Group Policy Engine"
-	file.Format = "INI"
-	if core := ParseGPTINI(string(data)); core != nil && details != nil {
-		details.CoreEngine = core
+func detectXMLKind(lowerBase, text string) string {
+	switch lowerBase {
+	case "drives.xml", "drivemaps.xml":
+		return "drives"
+	case "printers.xml":
+		return "printers"
+	case "shortcuts.xml":
+		return "shortcuts"
+	case "registry.xml":
+		return "registry"
+	case "environmentvariables.xml":
+		return "envvars"
+	case "scheduledtasks.xml":
+		return "tasks"
+	case "groups.xml":
+		return "groups"
+	}
+	switch {
+	case strings.Contains(text, "<Drives"):
+		return "drives"
+	case strings.Contains(text, "<Printers"):
+		return "printers"
+	case strings.Contains(text, "<Shortcuts"):
+		return "shortcuts"
+	case strings.Contains(text, "<Registry"):
+		return "registry"
+	case strings.Contains(text, "<EnvironmentVariables"):
+		return "envvars"
+	case strings.Contains(text, "<ScheduledTasks"):
+		return "tasks"
+	case strings.Contains(text, "<Groups"):
+		return "groups"
+	default:
+		return ""
 	}
 }
 
-func applyRegistryPOL(scope string, data []byte, file *PolicyFile, details *SYSVOLDetails) {
-	file.Extension = "Administrative Templates (Registry)"
-	file.Format = "POL"
-	file.Content = fmt.Sprintf("[Binary Registry Policy File (%d bytes)]", len(data))
-	if reg := ParseRegistryPOL(data, scope); len(reg) > 0 && details != nil {
-		details.RegistrySettings = append(details.RegistrySettings, reg...)
-	}
-}
-
-func applyGptTmplINF(data []byte, file *PolicyFile, details *SYSVOLDetails) {
-	file.Extension = "Security Settings"
-	file.Format = "INF"
-	if sec := ParseGptTmplINF(string(data)); len(sec) > 0 && details != nil {
-		details.SecuritySettings = append(details.SecuritySettings, sec...)
-	}
-}
-
-func applyScriptsINI(scope string, data []byte, file *PolicyFile, details *SYSVOLDetails) {
-	file.Extension = "Scripts (Logon/Startup)"
-	file.Format = "INI"
-	if sc := ParseScriptsINI(string(data), scope); len(sc) > 0 && details != nil {
-		details.Scripts = append(details.Scripts, sc...)
-	}
-}
-
-func applyFDeployINI(data []byte, file *PolicyFile, details *SYSVOLDetails) {
-	file.Extension = "Folder Redirection"
-	file.Format = "INI"
-	if fr := ParseFolderRedirectionINI(string(data)); len(fr) > 0 && details != nil {
-		details.FolderRedirections = append(details.FolderRedirections, fr...)
-	}
-}
-
-type xmlSYSVOLHandler struct {
-	extension string
-	files     []string
-	tag       string
-	apply     func(data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error
-}
-
-func (h xmlSYSVOLHandler) matches(lowerBase, text string) bool {
-	for _, f := range h.files {
-		if lowerBase == f {
-			return true
+func parseXMLSYSVOLFile(baseName, lowerBase, scope string, data []byte, text string, file PolicyFile, details *SYSVOLDetails) (PolicyFile, error) {
+	kind := detectXMLKind(lowerBase, text)
+	if kind == "" {
+		if strings.HasSuffix(lowerBase, ".xml") {
+			file.Extension = "GPP Preferences (" + baseName + ")"
+			file.Format = FormatXML
 		}
+		return file, nil
 	}
-	return strings.Contains(text, h.tag)
-}
-
-func applyDrivesXML(data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error {
-	dm, err := ParseDrivesXML(data, scope)
-	if err != nil {
-		return err
-	}
-	file.DriveMaps = dm
-	if details != nil {
-		details.DriveMaps = append(details.DriveMaps, dm...)
-	}
-	return nil
-}
-
-func applyPrintersXML(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
-	pr, err := ParsePrintersXML(data, scope)
-	if err != nil {
-		return err
-	}
-	if details != nil {
-		details.Printers = append(details.Printers, pr...)
-	}
-	return nil
-}
-
-func applyShortcutsXML(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
-	sc, err := ParseShortcutsXML(data, scope)
-	if err != nil {
-		return err
-	}
-	if details != nil {
-		details.Shortcuts = append(details.Shortcuts, sc...)
-	}
-	return nil
-}
-
-func applyRegistryXML(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
-	reg, err := ParseRegistryXML(data, scope)
-	if err != nil {
-		return err
-	}
-	if details != nil {
-		details.RegistrySettings = append(details.RegistrySettings, reg...)
-	}
-	return nil
-}
-
-func applyEnvVarsXML(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
-	env, err := ParseEnvironmentVarsXML(data, scope)
-	if err != nil {
-		return err
-	}
-	if details != nil {
-		details.EnvironmentVars = append(details.EnvironmentVars, env...)
-	}
-	return nil
-}
-
-func applyTasksXML(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
-	st, err := ParseScheduledTasksXML(data, scope)
-	if err != nil {
-		return err
-	}
-	if details != nil {
-		details.ScheduledTasks = append(details.ScheduledTasks, st...)
-	}
-	return nil
-}
-
-func applyGroupsXML(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
-	lg, err := ParseLocalUsersGroupsXML(data, scope)
-	if err != nil {
-		return err
-	}
-	if details != nil {
-		details.LocalUsersGroups = append(details.LocalUsersGroups, lg...)
-	}
-	return nil
-}
-
-func xmlSYSVOLHandlers() []xmlSYSVOLHandler {
-	return []xmlSYSVOLHandler{
-		{extension: "Drive Maps (GPP)", files: []string{"drives.xml", "drivemaps.xml"}, tag: "<Drives", apply: applyDrivesXML},
-		{extension: "Printers (GPP)", files: []string{"printers.xml"}, tag: "<Printers", apply: applyPrintersXML},
-		{extension: "Shortcuts (GPP)", files: []string{"shortcuts.xml"}, tag: "<Shortcuts", apply: applyShortcutsXML},
-		{extension: "Registry Settings (GPP)", files: []string{"registry.xml"}, tag: "<Registry", apply: applyRegistryXML},
-		{extension: "Environment Variables (GPP)", files: []string{"environmentvariables.xml"}, tag: "<EnvironmentVariables", apply: applyEnvVarsXML},
-		{extension: "Scheduled Tasks (GPP)", files: []string{"scheduledtasks.xml"}, tag: "<ScheduledTasks", apply: applyTasksXML},
-		{extension: "Local Users & Groups (GPP)", files: []string{"groups.xml"}, tag: "<Groups", apply: applyGroupsXML},
-	}
-}
-
-func parseXMLSYSVOLFile(baseName, lowerBase, scope string, data []byte, file PolicyFile, details *SYSVOLDetails) (PolicyFile, error) {
-	text := string(data)
-	for _, handler := range xmlSYSVOLHandlers() {
-		if handler.matches(lowerBase, text) {
-			file.Extension = handler.extension
-			file.Format = "XML"
-			if err := handler.apply(data, scope, &file, details); err != nil {
-				return file, err
+	file.Format = FormatXML
+	var err error
+	switch kind {
+	case "drives":
+		file.Extension = "Drive Maps (GPP)"
+		var dm []DriveMap
+		dm, err = ParseDrivesXML(data, scope)
+		if err == nil {
+			file.DriveMaps = dm
+			if details != nil {
+				details.DriveMaps = append(details.DriveMaps, dm...)
 			}
-			return file, nil
+		}
+	case "printers":
+		file.Extension = "Printers (GPP)"
+		var pr []Printer
+		pr, err = ParsePrintersXML(data, scope)
+		if err == nil && details != nil {
+			details.Printers = append(details.Printers, pr...)
+		}
+	case "shortcuts":
+		file.Extension = "Shortcuts (GPP)"
+		var sc []Shortcut
+		sc, err = ParseShortcutsXML(data, scope)
+		if err == nil && details != nil {
+			details.Shortcuts = append(details.Shortcuts, sc...)
+		}
+	case "registry":
+		file.Extension = "Registry Settings (GPP)"
+		var reg []RegistrySetting
+		reg, err = ParseRegistryXML(data, scope)
+		if err == nil && details != nil {
+			details.RegistrySettings = append(details.RegistrySettings, reg...)
+		}
+	case "envvars":
+		file.Extension = "Environment Variables (GPP)"
+		var env []EnvVar
+		env, err = ParseEnvironmentVarsXML(data, scope)
+		if err == nil && details != nil {
+			details.EnvironmentVars = append(details.EnvironmentVars, env...)
+		}
+	case "tasks":
+		file.Extension = "Scheduled Tasks (GPP)"
+		var st []ScheduledTask
+		st, err = ParseScheduledTasksXML(data, scope)
+		if err == nil && details != nil {
+			details.ScheduledTasks = append(details.ScheduledTasks, st...)
+		}
+	case "groups":
+		file.Extension = "Local Users & Groups (GPP)"
+		var lg []LocalGroup
+		lg, err = ParseLocalUsersGroupsXML(data, scope)
+		if err == nil && details != nil {
+			details.LocalUsersGroups = append(details.LocalUsersGroups, lg...)
 		}
 	}
-	if strings.HasSuffix(lowerBase, ".xml") {
-		file.Extension = "GPP Preferences (" + baseName + ")"
-		file.Format = "XML"
-	}
-	return file, nil
+	return file, err
 }
 
 // FSStore wraps an [io/fs.FS] (such as [os.DirFS] or [testing/fstest.MapFS])
 // as a read-only [FileStore].
-//
-//nolint:ireturn // Preserve the published adapter returning FileStore.
 func FSStore(fsys fs.FS) FileStore {
 	return fsFileStore{fsys: fsys}
 }

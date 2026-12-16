@@ -13,6 +13,7 @@ import (
 
 const (
 	targetListHeaderBytes = 2
+	targetListVersion2    = 0x02
 	maxUTF16ProbeOffset   = 8
 	utf16UnitBytes        = 2
 	uncMinParts           = 2
@@ -26,13 +27,61 @@ func DecodeTargetList(raw []byte) []Target {
 	if len(raw) == 0 {
 		return nil
 	}
-	texts := candidateTargetTexts(raw)
 	var out []Target
 	seen := make(map[string]struct{})
-	for _, text := range texts {
-		collectTargetsFromText(text, &out, seen)
+
+	// Fast path: plain UTF-8 UNC path or UTF-8 XML without UTF-16LE decoding.
+	trimmed := strings.Trim(string(raw), "\x00 \t\r\n")
+	if strings.HasPrefix(trimmed, `\\`) {
+		appendUniqueTarget(&out, seen, newTarget(trimmed, "", "", 0))
+		return out
+	}
+	if start := strings.IndexByte(trimmed, '<'); start >= 0 && !containsNUL(raw[start:]) {
+		decodeTargetXML(trimmed[start:], &out, seen)
+		if len(out) > 0 {
+			return out
+		}
+	}
+
+	// UTF-16LE path: locate the first '<' (0x3c, 0x00) at an even header offset
+	// instead of decoding the entire buffer 5 times.
+	if offset, ok := findUTF16LEXMLOffset(raw); ok {
+		decodeTargetXML(decodeUTF16LE(raw[offset:]), &out, seen)
 	}
 	return out
+}
+
+func containsNUL(b []byte) bool {
+	for _, c := range b {
+		if c == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func findUTF16LEXMLOffset(raw []byte) (int, bool) {
+	limit := min(maxUTF16ProbeOffset, len(raw)-utf16UnitBytes)
+	for offset := 0; offset <= limit; offset += utf16UnitBytes {
+		for idx := offset; idx+1 < len(raw); idx += utf16UnitBytes {
+			if raw[idx] == '<' && raw[idx+1] == 0 {
+				return idx, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func decodeUTF16LE(raw []byte) string {
+	words := make([]uint16, 0, len(raw)/utf16UnitBytes)
+	for i := 0; i+1 < len(raw); i += utf16UnitBytes {
+		w := binary.LittleEndian.Uint16(raw[i : i+utf16UnitBytes])
+		if w == 0 {
+			continue
+		}
+		words = append(words, w)
+	}
+	return string(utf16.Decode(words))
 }
 
 // DecodeTargetPaths decodes an msDFS-TargetListv2 or remoteServerName value
@@ -47,31 +96,6 @@ func DecodeTargetPaths(raw []byte) []string {
 		paths[i] = target.Path
 	}
 	return paths
-}
-
-func candidateTargetTexts(raw []byte) []string {
-	texts := make([]string, 0, 1+(maxUTF16ProbeOffset/utf16UnitBytes)+1)
-	texts = append(texts, string(raw))
-	for offset := 0; offset <= maxUTF16ProbeOffset && offset+1 < len(raw); offset += utf16UnitBytes {
-		words := make([]uint16, 0, (len(raw)-offset)/utf16UnitBytes)
-		for index := offset; index+1 < len(raw); index += utf16UnitBytes {
-			words = append(words, binary.LittleEndian.Uint16(raw[index:index+utf16UnitBytes]))
-		}
-		texts = append(texts, string(utf16.Decode(words)))
-	}
-	return texts
-}
-
-func collectTargetsFromText(text string, out *[]Target, seen map[string]struct{}) {
-	trimmed := strings.Trim(text, "\x00 \t\r\n")
-	if strings.HasPrefix(trimmed, `\\`) {
-		appendUniqueTarget(out, seen, newTarget(trimmed, "", "", 0))
-	}
-	start := strings.IndexByte(trimmed, '<')
-	if start < 0 {
-		return
-	}
-	decodeTargetXML(trimmed[start:], out, seen)
 }
 
 func decodeTargetXML(xmlText string, out *[]Target, seen map[string]struct{}) {
@@ -179,7 +203,7 @@ func EncodeTargetList(targets []Target) ([]byte, error) {
 	}
 	words := utf16.Encode([]rune(string(xmlBytes)))
 	out := make([]byte, targetListHeaderBytes+len(words)*utf16UnitBytes)
-	out[0] = 0x02
+	out[0] = targetListVersion2
 	for i, w := range words {
 		binary.LittleEndian.PutUint16(out[targetListHeaderBytes+i*utf16UnitBytes:], w)
 	}

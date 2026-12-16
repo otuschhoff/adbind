@@ -78,7 +78,7 @@ func ExtensionName(guid string) string {
 	if err != nil {
 		return ""
 	}
-	return wellKnownExtensionNames()[normalized]
+	return lookupExtensionName(normalized)
 }
 
 // ParseExtensionNames decodes an LDAP gPCMachineExtensionNames or
@@ -87,7 +87,6 @@ func ExtensionName(guid string) string {
 func ParseExtensionNames(raw string) []Extension {
 	var items []Extension
 	seen := make(map[string]struct{})
-	names := wellKnownExtensionNames()
 
 	for i := 0; i < len(raw); i++ {
 		if raw[i] != '[' || i+1 >= len(raw) || raw[i+1] != '{' {
@@ -105,7 +104,7 @@ func ParseExtensionNames(raw string) []Extension {
 			continue
 		}
 		seen[guid] = struct{}{}
-		name := names[guid]
+		name := lookupExtensionName(guid)
 		if name == "" {
 			name = guid
 		}
@@ -196,12 +195,13 @@ func ParseGPLink(raw string) []Link {
 }
 
 // FormatGPLink serializes ordered [Link] entries back into Active Directory's
-// "[LDAP://<dn>;<options>]" gPLink attribute syntax.
+// "[LDAP://<dn>;<options>]" gPLink attribute syntax. Entries with empty DNs or
+// unsafe framing characters (';', ']', or control characters) are skipped.
 func FormatGPLink(links []Link) string {
 	var b strings.Builder
 	for _, link := range links {
 		dn := strings.TrimSpace(link.DN)
-		if dn == "" {
+		if !isSafeGPLinkDN(dn) {
 			continue
 		}
 		opts := link.Options
@@ -222,57 +222,90 @@ func FormatGPLink(links []Link) string {
 	return b.String()
 }
 
-func wellKnownExtensionNames() map[string]string {
-	return map[string]string{
-		"{00000000-0000-0000-0000-000000000000}": "Core Group Policy Engine",
-		"{35378EAC-683F-11D2-A89A-00C04FBBCFA2}": "Administrative Templates (Registry)",
-		"{827D3111-A66E-11D2-A4EA-00C04FBBCFA2}": "Security Settings",
-		"{827D319E-6EAC-11D2-A4EA-00C04F79F83A}": "Security Settings",
-		"{C6DC54FE-E10D-11D2-8441-00C04FBBCFA2}": "Software Installation",
-		"{C6310782-440F-11D3-91A4-00C04F69E8A1}": "Software Installation",
-		"{25537BA6-77A7-11D1-AA27-00C04FBBCFA2}": "Folder Redirection",
-		"{25537BA6-77A8-11D2-9B6C-0000F8080861}": "Folder Redirection",
-		"{42B5CAE8-0388-11D1-A18B-00C04FBBCFA2}": "Scripts (Logon / Logoff / Startup / Shutdown)",
-		"{42B5AEBF-CD1C-48C2-B300-8A640161EC12}": "Scripts (Startup / Shutdown)",
-		"{40B6664F-4972-11D1-A7CA-00A0C9062DA7}": "Scripts (Logon / Logoff)",
-		"{A2DE670D-6DE9-11D2-A70F-00C04F91A7CE}": "Internet Explorer Branding",
-		"{E43703CA-CE7D-11D2-A724-00C04F91A7CE}": "Internet Explorer Maintenance",
-		"{B1BE8D72-6EAC-11D2-A4EA-00C04F79F83A}": "IP Security",
-		"{361065E0-2C29-11D2-8B58-00C04F8EF6B7}": "Disk Quota",
-		"{0F6B957D-DE0E-4F70-B0D3-EBE88F55C9A7}": "Central Access Policies",
-		"{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}": "Wireless Policy",
-		"{C2106338-7748-4670-B23B-F65557906A9C}": "Wired Network (802.3) Policies",
-		"{FBF6C521-58B5-430F-920B-169FB26B377D}": "Deployed Printer Connections",
-		"{23A86326-6202-4A6B-9E85-24249172084C}": "Drive Maps (GPP)",
-		"{B087BE9D-ED37-454F-AF9C-04291E351180}": "Drive Maps (GPP)",
-		"{BCFD6179-8431-41A3-9328-026C1622008C}": "Printers (GPP)",
-		"{91FBB303-0A95-4724-B42C-5E1C1901935E}": "Printers (GPP)",
-		"{C41A4DAE-43D0-456A-B0AF-70D0D5782A0C}": "Shortcuts (GPP)",
-		"{CDE67D43-4903-4C91-92B3-03B5218731ED}": "Shortcuts (GPP)",
-		"{B087BE9D-ED37-454F-AF9C-04291E351182}": "Registry Settings (GPP)",
-		"{0E390BF4-4396-4A72-84F4-AE2C00235613}": "Registry Settings (GPP)",
-		"{17D8911B-4CD9-49D2-A2C6-3098E0729C4D}": "Local Users and Groups (GPP)",
-		"{1CA2F538-8004-43F3-BCAC-98721FB0E3F3}": "Local Users and Groups (GPP)",
-		"{AADCED64-746E-4633-A97C-D61349046527}": "Scheduled Tasks (GPP)",
-		"{A8E53BE3-CE04-4B39-8473-A3B43C3A6487}": "Scheduled Tasks (GPP)",
-		"{91FBB303-0CD5-4055-BF42-E512A681B325}": "Services (GPP)",
-		"{728EE579-11BB-472B-A449-767B20E50030}": "Services (GPP)",
-		"{7150F9BF-8DF0-475B-B560-15893C5E45C9}": "Files (GPP)",
-		"{BACF5C8A-A3C7-411E-9E8F-70C0D76B1347}": "Files (GPP)",
-		"{6A4C88C6-C502-4F70-8F6A-49636F38281A}": "Folders (GPP)",
-		"{79E0EDD1-209F-4327-AE82-3D0000000000}": "Folders (GPP)",
-		"{0E588C3E-C36A-4126-B192-351A5A9DE02A}": "Environment Variables (GPP)",
-		"{A3DC7511-0F86-485B-972C-5F16AE0E2911}": "Environment Variables (GPP)",
-		"{182A090A-335B-4B6A-9143-42C44B15C8F2}": "Network Shares (GPP)",
-		"{6A4C88C6-C502-4F74-8F60-2CE23EAE24C8}": "Network Shares (GPP)",
-		"{022204E9-4C07-42A9-B101-AD7290A8C103}": "Ini Files (GPP)",
-		"{C3411440-C272-4B6C-81B3-4A5964EA88B8}": "Data Sources (GPP)",
-		"{E47248C6-5552-494E-80A4-177B134E9E64}": "Data Sources (GPP)",
-		"{E47248BA-605B-4EBA-8B90-D02F26C218B1}": "Power Options (GPP)",
-		"{17D89FEC-5C44-4972-B12D-241CA0387C70}": "Power Options (GPP)",
-		"{74EE6C44-7B7E-4E7A-885D-73BB08A4D661}": "Network Options (GPP)",
-		"{5794DAFD-BE60-433F-88A2-149E9B850281}": "Regional Options (GPP)",
-		"{8A28E2C5-6306-42B9-AC16-E7E197937A43}": "Start Menu (GPP)",
-		"{7810C0B0-7C00-4822-B101-7BC9AE58EE7E}": "Internet Settings (GPP)",
+func isSafeGPLinkDN(dn string) bool {
+	if dn == "" {
+		return false
+	}
+	for i := range len(dn) {
+		ch := dn[i]
+		if ch < 0x20 || ch == 0x7f || ch == ';' || ch == ']' {
+			return false
+		}
+	}
+	return true
+}
+
+func lookupExtensionName(guid string) string {
+	switch guid {
+	case "{00000000-0000-0000-0000-000000000000}":
+		return "Core Group Policy Engine"
+	case "{35378EAC-683F-11D2-A89A-00C04FBBCFA2}":
+		return "Administrative Templates (Registry)"
+	case "{827D3111-A66E-11D2-A4EA-00C04FBBCFA2}", "{827D319E-6EAC-11D2-A4EA-00C04F79F83A}":
+		return "Security Settings"
+	case "{C6DC54FE-E10D-11D2-8441-00C04FBBCFA2}", "{C6310782-440F-11D3-91A4-00C04F69E8A1}":
+		return "Software Installation"
+	case "{25537BA6-77A7-11D1-AA27-00C04FBBCFA2}", "{25537BA6-77A8-11D2-9B6C-0000F8080861}":
+		return "Folder Redirection"
+	case "{42B5CAE8-0388-11D1-A18B-00C04FBBCFA2}":
+		return "Scripts (Logon / Logoff / Startup / Shutdown)"
+	case "{42B5AEBF-CD1C-48C2-B300-8A640161EC12}":
+		return "Scripts (Startup / Shutdown)"
+	case "{40B6664F-4972-11D1-A7CA-00A0C9062DA7}":
+		return "Scripts (Logon / Logoff)"
+	case "{A2DE670D-6DE9-11D2-A70F-00C04F91A7CE}":
+		return "Internet Explorer Branding"
+	case "{E43703CA-CE7D-11D2-A724-00C04F91A7CE}":
+		return "Internet Explorer Maintenance"
+	case "{B1BE8D72-6EAC-11D2-A4EA-00C04F79F83A}":
+		return "IP Security"
+	case "{361065E0-2C29-11D2-8B58-00C04F8EF6B7}":
+		return "Disk Quota"
+	case "{0F6B957D-DE0E-4F70-B0D3-EBE88F55C9A7}":
+		return "Central Access Policies"
+	case "{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}":
+		return "Wireless Policy"
+	case "{C2106338-7748-4670-B23B-F65557906A9C}":
+		return "Wired Network (802.3) Policies"
+	case "{FBF6C521-58B5-430F-920B-169FB26B377D}":
+		return "Deployed Printer Connections"
+	case "{23A86326-6202-4A6B-9E85-24249172084C}", "{B087BE9D-ED37-454F-AF9C-04291E351180}":
+		return "Drive Maps (GPP)"
+	case "{BCFD6179-8431-41A3-9328-026C1622008C}", "{91FBB303-0A95-4724-B42C-5E1C1901935E}":
+		return "Printers (GPP)"
+	case "{C41A4DAE-43D0-456A-B0AF-70D0D5782A0C}", "{CDE67D43-4903-4C91-92B3-03B5218731ED}":
+		return "Shortcuts (GPP)"
+	case "{B087BE9D-ED37-454F-AF9C-04291E351182}", "{0E390BF4-4396-4A72-84F4-AE2C00235613}":
+		return "Registry Settings (GPP)"
+	case "{17D8911B-4CD9-49D2-A2C6-3098E0729C4D}", "{1CA2F538-8004-43F3-BCAC-98721FB0E3F3}":
+		return "Local Users and Groups (GPP)"
+	case "{AADCED64-746E-4633-A97C-D61349046527}", "{A8E53BE3-CE04-4B39-8473-A3B43C3A6487}":
+		return "Scheduled Tasks (GPP)"
+	case "{91FBB303-0CD5-4055-BF42-E512A681B325}", "{728EE579-11BB-472B-A449-767B20E50030}":
+		return "Services (GPP)"
+	case "{7150F9BF-8DF0-475B-B560-15893C5E45C9}", "{BACF5C8A-A3C7-411E-9E8F-70C0D76B1347}":
+		return "Files (GPP)"
+	case "{6A4C88C6-C502-4F70-8F6A-49636F38281A}", "{79E0EDD1-209F-4327-AE82-3D0000000000}":
+		return "Folders (GPP)"
+	case "{0E588C3E-C36A-4126-B192-351A5A9DE02A}", "{A3DC7511-0F86-485B-972C-5F16AE0E2911}":
+		return "Environment Variables (GPP)"
+	case "{182A090A-335B-4B6A-9143-42C44B15C8F2}", "{6A4C88C6-C502-4F74-8F60-2CE23EAE24C8}":
+		return "Network Shares (GPP)"
+	case "{022204E9-4C07-42A9-B101-AD7290A8C103}":
+		return "Ini Files (GPP)"
+	case "{C3411440-C272-4B6C-81B3-4A5964EA88B8}", "{E47248C6-5552-494E-80A4-177B134E9E64}":
+		return "Data Sources (GPP)"
+	case "{E47248BA-605B-4EBA-8B90-D02F26C218B1}", "{17D89FEC-5C44-4972-B12D-241CA0387C70}":
+		return "Power Options (GPP)"
+	case "{74EE6C44-7B7E-4E7A-885D-73BB08A4D661}":
+		return "Network Options (GPP)"
+	case "{5794DAFD-BE60-433F-88A2-149E9B850281}":
+		return "Regional Options (GPP)"
+	case "{8A28E2C5-6306-42B9-AC16-E7E197937A43}":
+		return "Start Menu (GPP)"
+	case "{7810C0B0-7C00-4822-B101-7BC9AE58EE7E}":
+		return "Internet Settings (GPP)"
+	default:
+		return ""
 	}
 }

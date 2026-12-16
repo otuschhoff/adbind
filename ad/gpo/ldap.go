@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -238,8 +240,8 @@ func SetDisplayName(ctx context.Context, m directory.Mutator, gpoDN, displayName
 		return fmt.Errorf("%w: context and mutator required", ErrMalformed)
 	}
 	displayName = strings.TrimSpace(displayName)
-	if displayName == "" {
-		return fmt.Errorf("%w: displayName required", ErrMalformed)
+	if displayName == "" || strings.ContainsFunc(displayName, unicode.IsControl) {
+		return fmt.Errorf("%w: displayName must be non-empty without control characters", ErrMalformed)
 	}
 	return replaceSingleAttr(ctx, m, gpoDN, schema.AttrDisplayName, displayName)
 }
@@ -299,9 +301,15 @@ func BumpVersion(
 	}
 	userVer, compVer := SplitVersion(current)
 	if bumpUser {
+		if userVer == math.MaxUint16 {
+			return 0, fmt.Errorf("%w: user GPO version counter overflow on %s", ErrMalformed, gpoDN)
+		}
 		userVer++
 	}
 	if bumpComputer {
+		if compVer == math.MaxUint16 {
+			return 0, fmt.Errorf("%w: computer GPO version counter overflow on %s", ErrMalformed, gpoDN)
+		}
 		compVer++
 	}
 	next := CombineVersion(userVer, compVer)
@@ -326,7 +334,7 @@ func LinkToContainer(
 		return nil, fmt.Errorf("%w: context, querier, and mutator required", ErrMalformed)
 	}
 	gpoDN = strings.TrimSpace(gpoDN)
-	if _, err := adldap.ParseDN(gpoDN); err != nil || gpoDN == "" {
+	if _, err := adldap.ParseDN(gpoDN); err != nil || !isSafeGPLinkDN(gpoDN) {
 		return nil, fmt.Errorf("%w: invalid GPO DN %q", ErrMalformed, gpoDN)
 	}
 	links, _, err := ReadLinks(ctx, q, containerDN)

@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+const (
+	xmlBoolTrue = "1"
+	hiveHKLM    = "HKLM"
+	hiveHKCU    = "HKCU"
+)
+
 type gppFilters struct {
 	FilterGroup []gppFilterGroup `xml:"FilterGroup"`
 }
@@ -79,7 +85,7 @@ func ParseDrivesXML(data []byte, scope string) ([]DriveMap, error) {
 			Persistent:  drive.Properties.Persistent,
 			UseLetter:   drive.Properties.UseLetter,
 			Hide:        drive.Properties.Hide,
-			Disabled:    drive.Disabled == "1",
+			Disabled:    drive.Disabled == xmlBoolTrue,
 			Scope:       scope,
 			FilterGroup: joinFilterGroups(drive.Filters),
 		})
@@ -121,11 +127,11 @@ func ParsePrintersXML(data []byte, scope string) ([]Printer, error) {
 			PrinterName: p.Properties.PrinterName,
 			Path:        p.Properties.Path,
 			Action:      p.Properties.Action,
-			Default:     p.Properties.Default == "1",
+			Default:     p.Properties.Default == xmlBoolTrue,
 			Comment:     p.Properties.Comment,
 			IPAddress:   p.Properties.IPAddress,
 			Scope:       scope,
-			Disabled:    p.Disabled == "1",
+			Disabled:    p.Disabled == xmlBoolTrue,
 			FilterGroup: joinFilterGroups(p.Filters),
 		})
 	}
@@ -169,7 +175,7 @@ func ParseShortcutsXML(data []byte, scope string) ([]Shortcut, error) {
 			Action:       sc.Properties.Action,
 			IconPath:     sc.Properties.IconPath,
 			Scope:        scope,
-			Disabled:     sc.Disabled == "1",
+			Disabled:     sc.Disabled == xmlBoolTrue,
 			FilterGroup:  joinFilterGroups(sc.Filters),
 		})
 	}
@@ -217,7 +223,7 @@ func ParseRegistryXML(data []byte, scope string) ([]RegistrySetting, error) {
 			Hive:        hive,
 			Action:      item.Properties.Action,
 			Scope:       scope,
-			Disabled:    item.Disabled == "1",
+			Disabled:    item.Disabled == xmlBoolTrue,
 			FilterGroup: joinFilterGroups(item.Filters),
 		})
 	}
@@ -257,7 +263,7 @@ func ParseEnvironmentVarsXML(data []byte, scope string) ([]EnvVar, error) {
 			Action:      v.Properties.Action,
 			User:        v.Properties.User,
 			Scope:       scope,
-			Disabled:    v.Disabled == "1",
+			Disabled:    v.Disabled == xmlBoolTrue,
 			FilterGroup: joinFilterGroups(v.Filters),
 		})
 	}
@@ -303,7 +309,7 @@ func ParseScheduledTasksXML(data []byte, scope string) ([]ScheduledTask, error) 
 			Arguments:   t.Properties.Args,
 			RunAs:       t.Properties.RunAs,
 			Scope:       scope,
-			Disabled:    t.Disabled == "1",
+			Disabled:    t.Disabled == xmlBoolTrue,
 			FilterGroup: joinFilterGroups(t.Filters),
 		})
 	}
@@ -364,7 +370,7 @@ func ParseLocalUsersGroupsXML(data []byte, scope string) ([]LocalGroup, error) {
 			Action:      g.Properties.Action,
 			Members:     strings.Join(memberNames, ", "),
 			Scope:       scope,
-			Disabled:    g.Disabled == "1",
+			Disabled:    g.Disabled == xmlBoolTrue,
 			FilterGroup: joinFilterGroups(g.Filters),
 		})
 	}
@@ -382,7 +388,7 @@ func firstNonEmpty(values ...string) string {
 
 func defaultHiveForScope(scope string) string {
 	if scope == ScopeComputer {
-		return "HKLM"
+		return hiveHKLM
 	}
-	return "HKCU"
+	return hiveHKCU
 }
