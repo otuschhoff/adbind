@@ -16,7 +16,7 @@ func TestGSSAPIAcceptorInitiatorRoundTrip(t *testing.T) {
 
 	now := time.Now().UTC()
 	kt := keytab.New()
-	if err := kt.AddEntry("smtp/mail.example.test", "EXAMPLE.TEST", "service-secret-fixture", now, 1, 18); err != nil {
+	if err := kt.AddEntry("smtp/mail.example.test", "EXAMPLE.TEST", []byte("service-secret-fixture"), now, 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {

@@ -16,7 +16,7 @@ func TestLoadAndErase(t *testing.T) {
 		t.Skip("Unix permission fixture; Windows ACL validation is platform-specific")
 	}
 	fixture := keytab.New()
-	if err := fixture.AddEntry("WEBHOST$", "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := fixture.AddEntry("WEBHOST$", "EXAMPLE.TEST", []byte("synthetic-fixture-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	defer Erase(fixture)

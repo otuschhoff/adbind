@@ -255,7 +255,7 @@ func TestKeytabPrincipalDiscoveryAndApplicationSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if addErr := kt.AddEntry("OTHER", "EXAMPLE.TEST", "synthetic other", time.Now(), 1, 18); addErr != nil {
+		if addErr := kt.AddEntry("OTHER", "EXAMPLE.TEST", []byte("synthetic other"), time.Now(), 1, 18); addErr != nil {
 			t.Fatal(addErr)
 		}
 		body, err := kt.Marshal()

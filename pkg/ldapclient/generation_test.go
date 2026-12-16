@@ -17,7 +17,7 @@ import (
 
 func TestGenerationLDAPBindingsBorrowOneOwnerAcrossTLSAndSealing(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "generation-ldap-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("generation-ldap-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()

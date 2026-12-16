@@ -3,15 +3,19 @@ package gpo
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"strings"
 )
 
 const (
+	// MaxSYSVOLFileBytes is the maximum size of a single SYSVOL file read or
+	// written by this package and its transport subpackages (32 MiB).
+	MaxSYSVOLFileBytes = 32 << 20
+
 	maxSYSVOLWalkDepth  = 32
 	maxSYSVOLFiles      = 4096
-	maxSYSVOLFileBytes  = 32 << 20
 	maxSYSVOLTotalBytes = 128 << 20
 )
 
@@ -66,6 +70,9 @@ func FetchSYSVOL(ctx context.Context, store FileStore, domain, gpoGUID string) (
 }
 
 func walkSYSVOL(ctx context.Context, store FileStore, currentPath string, depth int, state *sysvolWalkState) error {
+	if state.details.Truncated {
+		return nil
+	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("walk SYSVOL %s: %w", currentPath, err)
 	}
@@ -83,29 +90,33 @@ func walkSYSVOL(ctx context.Context, store FileStore, currentPath string, depth 
 		return nil
 	}
 	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("walk SYSVOL %s: %w", currentPath, err)
+		if err := walkSYSVOLEntry(ctx, store, currentPath, entry, depth, state); err != nil {
+			return err
 		}
-		if entry.Name == "" || entry.Name == "." || entry.Name == ".." || strings.ContainsAny(entry.Name, `/\`) {
-			continue
-		}
-		entryPath := path.Join(currentPath, entry.Name)
-		if entry.IsDir {
-			if err := walkSYSVOL(ctx, store, entryPath, depth+1, state); err != nil {
-				return err
-			}
-			continue
-		}
-		if state.files >= maxSYSVOLFiles {
-			state.details.Truncated = true
-			return nil
-		}
-		state.files++
-		loadSYSVOLFile(ctx, store, entryPath, state)
 		if state.details.Truncated {
 			return nil
 		}
 	}
+	return nil
+}
+
+func walkSYSVOLEntry(ctx context.Context, store FileStore, currentPath string, entry DirEntry, depth int, state *sysvolWalkState) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("walk SYSVOL %s: %w", currentPath, err)
+	}
+	if entry.Name == "" || entry.Name == "." || entry.Name == ".." || strings.ContainsAny(entry.Name, `/\`) {
+		return nil
+	}
+	entryPath := path.Join(currentPath, entry.Name)
+	if entry.IsDir {
+		return walkSYSVOL(ctx, store, entryPath, depth+1, state)
+	}
+	if state.files >= maxSYSVOLFiles {
+		state.details.Truncated = true
+		return nil
+	}
+	state.files++
+	loadSYSVOLFile(ctx, store, entryPath, state)
 	return nil
 }
 
@@ -116,7 +127,7 @@ func loadSYSVOLFile(ctx context.Context, store FileStore, entryPath string, stat
 		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("read %s: %v", relPath, err))
 		return
 	}
-	if len(data) > maxSYSVOLFileBytes || state.totalBytes+int64(len(data)) > maxSYSVOLTotalBytes {
+	if len(data) > MaxSYSVOLFileBytes || state.totalBytes+int64(len(data)) > maxSYSVOLTotalBytes {
 		state.details.Truncated = true
 		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("skipped %s: SYSVOL size budget exceeded", relPath))
 		return
@@ -166,7 +177,6 @@ func ParseFile(relPath string, data []byte, details *SYSVOLDetails) (PolicyFile,
 		Extension: baseName,
 		Format:    FormatText,
 		Content:   text,
-		RawXML:    text,
 	}
 
 	if parseTextSYSVOLFile(lowerBase, scope, text, &file, details) {
@@ -214,113 +224,130 @@ func parseTextSYSVOLFile(lowerBase, scope, text string, file *PolicyFile, detail
 	return true
 }
 
-func detectXMLKind(lowerBase, text string) string {
+type xmlKind uint8
+
+const (
+	xmlKindUnknown xmlKind = iota
+	xmlKindDrives
+	xmlKindPrinters
+	xmlKindShortcuts
+	xmlKindRegistry
+	xmlKindEnvVars
+	xmlKindTasks
+	xmlKindGroups
+)
+
+func detectXMLKind(lowerBase, text string) xmlKind {
 	switch lowerBase {
 	case "drives.xml", "drivemaps.xml":
-		return "drives"
+		return xmlKindDrives
 	case "printers.xml":
-		return "printers"
+		return xmlKindPrinters
 	case "shortcuts.xml":
-		return "shortcuts"
+		return xmlKindShortcuts
 	case "registry.xml":
-		return "registry"
+		return xmlKindRegistry
 	case "environmentvariables.xml":
-		return "envvars"
+		return xmlKindEnvVars
 	case "scheduledtasks.xml":
-		return "tasks"
+		return xmlKindTasks
 	case "groups.xml":
-		return "groups"
+		return xmlKindGroups
 	}
 	switch {
 	case strings.Contains(text, "<Drives"):
-		return "drives"
+		return xmlKindDrives
 	case strings.Contains(text, "<Printers"):
-		return "printers"
+		return xmlKindPrinters
 	case strings.Contains(text, "<Shortcuts"):
-		return "shortcuts"
+		return xmlKindShortcuts
 	case strings.Contains(text, "<Registry"):
-		return "registry"
+		return xmlKindRegistry
 	case strings.Contains(text, "<EnvironmentVariables"):
-		return "envvars"
+		return xmlKindEnvVars
 	case strings.Contains(text, "<ScheduledTasks"):
-		return "tasks"
+		return xmlKindTasks
 	case strings.Contains(text, "<Groups"):
-		return "groups"
+		return xmlKindGroups
 	default:
-		return ""
+		return xmlKindUnknown
 	}
+}
+
+type xmlHandler struct {
+	extension string
+	apply     func(data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error
+}
+
+func applyXMLList[T any](
+	parse func([]byte, string) ([]T, error),
+	dest func(*SYSVOLDetails) *[]T,
+) func([]byte, string, *PolicyFile, *SYSVOLDetails) error {
+	return func(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
+		items, err := parse(data, scope)
+		if err == nil && details != nil {
+			*dest(details) = append(*dest(details), items...)
+		}
+		return err
+	}
+}
+
+func applyDrivesXML(data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error {
+	dm, err := ParseDrivesXML(data, scope)
+	if err != nil {
+		return err
+	}
+	file.DriveMaps = dm
+	if details != nil {
+		details.DriveMaps = append(details.DriveMaps, dm...)
+	}
+	return nil
+}
+
+func xmlHandlerFor(kind xmlKind) xmlHandler {
+	switch kind {
+	case xmlKindUnknown:
+		return xmlHandler{}
+	case xmlKindDrives:
+		return xmlHandler{"Drive Maps (GPP)", applyDrivesXML}
+	case xmlKindPrinters:
+		return xmlHandler{"Printers (GPP)", applyXMLList(ParsePrintersXML, func(d *SYSVOLDetails) *[]Printer { return &d.Printers })}
+	case xmlKindShortcuts:
+		return xmlHandler{"Shortcuts (GPP)", applyXMLList(ParseShortcutsXML, func(d *SYSVOLDetails) *[]Shortcut { return &d.Shortcuts })}
+	case xmlKindRegistry:
+		return xmlHandler{"Registry Settings (GPP)", applyXMLList(ParseRegistryXML, func(d *SYSVOLDetails) *[]RegistrySetting { return &d.RegistrySettings })}
+	case xmlKindEnvVars:
+		return xmlHandler{"Environment Variables (GPP)", applyXMLList(ParseEnvironmentVarsXML, func(d *SYSVOLDetails) *[]EnvVar { return &d.EnvironmentVars })}
+	case xmlKindTasks:
+		return xmlHandler{"Scheduled Tasks (GPP)", applyXMLList(ParseScheduledTasksXML, func(d *SYSVOLDetails) *[]ScheduledTask { return &d.ScheduledTasks })}
+	case xmlKindGroups:
+		return xmlHandler{"Local Users & Groups (GPP)", applyXMLList(ParseLocalUsersGroupsXML, func(d *SYSVOLDetails) *[]LocalGroup { return &d.LocalUsersGroups })}
+	}
+	return xmlHandler{}
 }
 
 func parseXMLSYSVOLFile(baseName, lowerBase, scope string, data []byte, text string, file PolicyFile, details *SYSVOLDetails) (PolicyFile, error) {
 	kind := detectXMLKind(lowerBase, text)
-	if kind == "" {
+	if kind == xmlKindUnknown {
 		if strings.HasSuffix(lowerBase, ".xml") {
 			file.Extension = "GPP Preferences (" + baseName + ")"
 			file.Format = FormatXML
+			file.RawXML = text
 		}
 		return file, nil
 	}
+	h := xmlHandlerFor(kind)
 	file.Format = FormatXML
-	var err error
-	switch kind {
-	case "drives":
-		file.Extension = "Drive Maps (GPP)"
-		var dm []DriveMap
-		dm, err = ParseDrivesXML(data, scope)
-		if err == nil {
-			file.DriveMaps = dm
-			if details != nil {
-				details.DriveMaps = append(details.DriveMaps, dm...)
-			}
-		}
-	case "printers":
-		file.Extension = "Printers (GPP)"
-		var pr []Printer
-		pr, err = ParsePrintersXML(data, scope)
-		if err == nil && details != nil {
-			details.Printers = append(details.Printers, pr...)
-		}
-	case "shortcuts":
-		file.Extension = "Shortcuts (GPP)"
-		var sc []Shortcut
-		sc, err = ParseShortcutsXML(data, scope)
-		if err == nil && details != nil {
-			details.Shortcuts = append(details.Shortcuts, sc...)
-		}
-	case "registry":
-		file.Extension = "Registry Settings (GPP)"
-		var reg []RegistrySetting
-		reg, err = ParseRegistryXML(data, scope)
-		if err == nil && details != nil {
-			details.RegistrySettings = append(details.RegistrySettings, reg...)
-		}
-	case "envvars":
-		file.Extension = "Environment Variables (GPP)"
-		var env []EnvVar
-		env, err = ParseEnvironmentVarsXML(data, scope)
-		if err == nil && details != nil {
-			details.EnvironmentVars = append(details.EnvironmentVars, env...)
-		}
-	case "tasks":
-		file.Extension = "Scheduled Tasks (GPP)"
-		var st []ScheduledTask
-		st, err = ParseScheduledTasksXML(data, scope)
-		if err == nil && details != nil {
-			details.ScheduledTasks = append(details.ScheduledTasks, st...)
-		}
-	case "groups":
-		file.Extension = "Local Users & Groups (GPP)"
-		var lg []LocalGroup
-		lg, err = ParseLocalUsersGroupsXML(data, scope)
-		if err == nil && details != nil {
-			details.LocalUsersGroups = append(details.LocalUsersGroups, lg...)
-		}
-	}
+	file.RawXML = text
+	file.Extension = h.extension
+	err := h.apply(data, scope, &file, details)
 	return file, err
 }
 
 // FSStore wraps an [io/fs.FS] (such as [os.DirFS] or [testing/fstest.MapFS])
 // as a read-only [FileStore].
+//
+//nolint:ireturn // Preserve the published adapter returning FileStore.
 func FSStore(fsys fs.FS) FileStore {
 	return fsFileStore{fsys: fsys}
 }
@@ -348,9 +375,21 @@ func (s fsFileStore) ReadFile(ctx context.Context, name string) ([]byte, error) 
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("read file %s: %w", name, err)
 	}
-	data, err := fs.ReadFile(s.fsys, strings.TrimPrefix(name, "/"))
+	f, err := s.fsys.Open(strings.TrimPrefix(name, "/"))
 	if err != nil {
 		return nil, fmt.Errorf("read file %s: %w", name, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	if info, statErr := f.Stat(); statErr == nil && info.Size() > MaxSYSVOLFileBytes {
+		return nil, fmt.Errorf("read file %s: exceeds %d-byte limit", name, MaxSYSVOLFileBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxSYSVOLFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read file %s: %w", name, err)
+	}
+	if len(data) > MaxSYSVOLFileBytes {
+		return nil, fmt.Errorf("read file %s: exceeds %d-byte limit", name, MaxSYSVOLFileBytes)
 	}
 	return data, nil
 }

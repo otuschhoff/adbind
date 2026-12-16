@@ -24,10 +24,12 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 		return nil, fmt.Errorf("load existing keytab %s: %w", opts.KeytabPath, err)
 	}
 
+	computerPassword := []byte(opts.ComputerPassword)
+	defer clear(computerPassword)
 	for _, principal := range opts.KeytabPrincipals {
 		for _, encType := range []int32{18, 17} {
 			salt := strings.ToUpper(opts.Realm) + "host" + strings.ToLower(opts.FQDN)
-			if err := merged.AddEntryWithSalt(principal, opts.Realm, opts.ComputerPassword, salt, "", time.Now().UTC(), uint32(kvno), encType); err != nil {
+			if err := merged.AddEntryWithSalt(principal, opts.Realm, computerPassword, salt, "", time.Now().UTC(), uint32(kvno), encType); err != nil {
 				return nil, fmt.Errorf("add keytab entry %s etype %d: %w", principal, encType, err)
 			}
 		}

@@ -15,7 +15,7 @@ import (
 )
 
 func TestTGTSnapshotPreservesOwnedProtocolFields(t *testing.T) {
-	login, err := client.NewWithPassword("MACHINE$", "EXAMPLE.TEST", "synthetic", krbconfig.New())
+	login, err := client.NewWithPassword("MACHINE$", "EXAMPLE.TEST", []byte("synthetic"), krbconfig.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestTGTSnapshotPreservesOwnedProtocolFields(t *testing.T) {
 
 func TestLoginSnapshotRejectsUnsupportedKeytabETypesBeforeExchange(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("synthetic"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {

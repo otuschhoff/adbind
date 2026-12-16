@@ -145,7 +145,7 @@ func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.Keyta
 	}
 	// Keep the fixture's actual machine key unchanged; an unrelated entry
 	// makes a real byte-generation replacement without changing KDC secrets.
-	if addErr := kt.AddEntry("UNUSED", options.Realm, "synthetic rotation marker", time.Now(), 1, 18); addErr != nil {
+	if addErr := kt.AddEntry("UNUSED", options.Realm, []byte("synthetic rotation marker"), time.Now(), 1, 18); addErr != nil {
 		t.Fatal(addErr)
 	}
 	replacement, marshalErr := kt.Marshal()

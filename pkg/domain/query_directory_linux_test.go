@@ -21,7 +21,7 @@ import (
 
 func TestDatabaseProtectedLDAPCheckpointAndLeaseOwnership(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic-database-fixture", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("synthetic-database-fixture"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()

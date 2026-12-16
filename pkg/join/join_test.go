@@ -64,10 +64,10 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 	keytabPath := filepath.Join(tmpDir, "krb5.keytab")
 
 	existing := keytab.New()
-	if err := existing.AddEntry("HOST1$", "EXAMPLE.COM", "oldpass", time.Unix(1000, 0).UTC(), 1, 18); err != nil {
+	if err := existing.AddEntry("HOST1$", "EXAMPLE.COM", []byte("oldpass"), time.Unix(1000, 0).UTC(), 1, 18); err != nil {
 		t.Fatalf("AddEntry existing machine: %v", err)
 	}
-	if err := existing.AddEntry("nfs/server", "EXAMPLE.COM", "servicepass", time.Unix(1000, 0).UTC(), 1, 18); err != nil {
+	if err := existing.AddEntry("nfs/server", "EXAMPLE.COM", []byte("servicepass"), time.Unix(1000, 0).UTC(), 1, 18); err != nil {
 		t.Fatalf("AddEntry existing unrelated: %v", err)
 	}
 	data, err := existing.Marshal()

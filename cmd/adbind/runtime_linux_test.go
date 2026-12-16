@@ -45,7 +45,7 @@ func privateFixtureDirectory(t testing.TB) string {
 
 var runtimeMachineKeytab = sync.OnceValues(func() ([]byte, error) {
 	kt := keytab.New()
-	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic-offline-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("synthetic-offline-fixture-only"), time.Unix(1, 0), 1, 18); err != nil {
 		return nil, err
 	}
 	return kt.Marshal()

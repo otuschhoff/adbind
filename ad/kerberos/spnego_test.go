@@ -4,7 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/otuschhoff/gokrb5/v9/client"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v9/gssapi"
+	"github.com/otuschhoff/gokrb5/v9/spnego"
 )
 
 func TestSPNEGOContextGuards(t *testing.T) {
@@ -13,6 +15,17 @@ func TestSPNEGOContextGuards(t *testing.T) {
 	var nilLease *Lease
 	if _, err := nilLease.NewSPNEGOContext(context.Background(), "cifs/dc01.example.com"); err == nil {
 		t.Fatal("expected error for nil lease")
+	}
+
+	var nilCtx context.Context
+	if _, err := NewSPNEGOContextFromClient(nilCtx, &client.Client{}, "cifs/dc01.example.com"); err == nil {
+		t.Fatal("expected error for nil context")
+	}
+	if _, err := NewSPNEGOContextFromClient(context.Background(), nil, "cifs/dc01.example.com"); err == nil {
+		t.Fatal("expected error for nil client")
+	}
+	if _, err := NewSPNEGOContextFromClient(context.Background(), &client.Client{}, "   "); err == nil {
+		t.Fatal("expected error for empty SPN")
 	}
 
 	released := 0
@@ -33,6 +46,14 @@ func TestSPNEGOContextGuards(t *testing.T) {
 	}
 	if got := ctx.SessionKey(); got != nil {
 		t.Fatalf("SessionKey() = %x, want nil", got)
+	}
+
+	bounded := &SPNEGOContext{spnego: &spnego.SPNEGO{}}
+	if _, err := bounded.AcceptSecContext(nil); err == nil {
+		t.Fatal("expected error for empty SPNEGO response token")
+	}
+	if _, err := bounded.AcceptSecContext(make([]byte, maxSPNEGOTokenBytes+1)); err == nil {
+		t.Fatal("expected error for oversized SPNEGO response token")
 	}
 
 	if err := ctx.Delete(); err != nil {

@@ -40,7 +40,7 @@ func diagnosticKDCFixture(t *testing.T, address string, preference int) (*krbcon
 	cfg.LibDefaults.UDPPreferenceLimit = preference
 	cfg.Realms = []krbconfig.Realm{{Realm: fixtureRealm, KDC: []string{address}}}
 	kt := keytab.New()
-	if err := kt.AddEntry(fixtureUser, fixtureRealm, "local-test-fixture", time.Now(), 1, 18); err != nil {
+	if err := kt.AddEntry(fixtureUser, fixtureRealm, []byte("local-test-fixture"), time.Now(), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	key, _, err := kt.GetEncryptionKey(types.NewPrincipalName(1, fixtureUser), fixtureRealm, 1, 18)

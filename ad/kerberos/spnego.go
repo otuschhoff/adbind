@@ -5,6 +5,7 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
@@ -13,7 +14,10 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/spnego"
 )
 
-const spnegoSessionKeyLen = 16
+const (
+	spnegoSessionKeyLen = 16
+	maxSPNEGOTokenBytes = 1 << 20
+)
 
 // SPNEGOContext is a scoped SPNEGO-framed DCE-style Kerberos security context
 // suitable for SMB2/3 session setup. Its method set satisfies standard SMB2
@@ -89,38 +93,66 @@ func (lease *Lease) NewSPNEGOContext(ctx context.Context, service string) (*SPNE
 	}, nil
 }
 
+// NewSPNEGOContextFromClient creates an SPNEGO-framed DCE-style Kerberos
+// context for service using a caller-owned [*client.Client]. Callers should
+// call [SPNEGOContext.Delete] once session setup completes or fails.
+func NewSPNEGOContextFromClient(ctx context.Context, cl *client.Client, service string) (*SPNEGOContext, error) {
+	if ctx == nil {
+		return nil, errors.New("context is required")
+	}
+	if cl == nil {
+		return nil, errors.New("kerberos client is nil")
+	}
+	spn := strings.TrimSpace(service)
+	if spn == "" {
+		return nil, errors.New("kerberos target SPN is empty")
+	}
+	initiator, initBytes, err := initSPNEGOFromClient(ctx, cl, spn)
+	if err != nil {
+		return nil, err
+	}
+	return &SPNEGOContext{
+		spnego:       initiator,
+		initialToken: initBytes,
+	}, nil
+}
+
 func initSPNEGOToken(ctx context.Context, held *credential.Lease, service string) (*spnego.SPNEGO, []byte, error) {
 	request, _ := credential.SplitSPNRealm(service)
 	var initiator *spnego.SPNEGO
 	var initBytes []byte
 	useErr := held.Use(ctx, func(cl *client.Client) error {
-		opts := spnego.KRB5TokenAPREQOptions{
-			SPNEGOFramedDCE: true,
-			GSSAPIFlags: []int{
-				krb5gssapi.ContextFlagMutual,
-				krb5gssapi.ContextFlagInteg,
-				krb5gssapi.ContextFlagReplay,
-				krb5gssapi.ContextFlagSequence,
-				krb5gssapi.ContextFlagDCEStyle,
-			},
-		}
-		s := spnego.NewInitiatorWithOptions(cl, request, opts)
-		tok, initErr := s.InitSecContextContext(ctx)
-		if initErr != nil {
-			return fmt.Errorf("init SPNEGO context for %s: %w", request, initErr)
-		}
-		raw, marshalErr := tok.Marshal()
-		if marshalErr != nil {
-			return fmt.Errorf("marshal SPNEGO initial token for %s: %w", request, marshalErr)
-		}
-		initiator = s
-		initBytes = raw
-		return nil
+		var err error
+		initiator, initBytes, err = initSPNEGOFromClient(ctx, cl, request)
+		return err
 	})
 	if useErr != nil {
 		return nil, nil, fmt.Errorf("acquire SPNEGO initial token for %s: %w", request, useErr)
 	}
 	return initiator, initBytes, nil
+}
+
+func initSPNEGOFromClient(ctx context.Context, cl *client.Client, spn string) (*spnego.SPNEGO, []byte, error) {
+	opts := spnego.KRB5TokenAPREQOptions{
+		SPNEGOFramedDCE: true,
+		GSSAPIFlags: []int{
+			krb5gssapi.ContextFlagMutual,
+			krb5gssapi.ContextFlagInteg,
+			krb5gssapi.ContextFlagReplay,
+			krb5gssapi.ContextFlagSequence,
+			krb5gssapi.ContextFlagDCEStyle,
+		},
+	}
+	s := spnego.NewInitiatorWithOptions(cl, spn, opts)
+	tok, err := s.InitSecContextContext(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("init SPNEGO context for %s: %w", spn, err)
+	}
+	raw, err := tok.Marshal()
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal SPNEGO initial token for %s: %w", spn, err)
+	}
+	return s, raw, nil
 }
 
 // OID returns the SPNEGO GSS-API object identifier.
@@ -146,6 +178,9 @@ func (c *SPNEGOContext) AcceptSecContext(input []byte) ([]byte, error) {
 	defer c.mu.Unlock()
 	if c.deleted || c.spnego == nil {
 		return nil, errors.New("SPNEGO context is deleted or uninitialized")
+	}
+	if len(input) == 0 || len(input) > maxSPNEGOTokenBytes {
+		return nil, fmt.Errorf("SPNEGO response token length %d out of bounds (1..%d)", len(input), maxSPNEGOTokenBytes)
 	}
 	var token spnego.SPNEGOToken
 	if err := token.Unmarshal(input); err != nil {

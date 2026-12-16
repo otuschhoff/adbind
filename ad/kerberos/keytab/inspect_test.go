@@ -15,7 +15,7 @@ func TestInspect(t *testing.T) {
 		t.Skip("Unix permission fixture")
 	}
 	fixture := vendor.New()
-	if err := fixture.AddEntry("WEBHOST$", "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := fixture.AddEntry("WEBHOST$", "EXAMPLE.TEST", []byte("synthetic-fixture-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	defer clear(fixture.Entries[0].Key.KeyValue)
@@ -54,10 +54,10 @@ func TestInspectAccountPrincipals(t *testing.T) {
 		t.Skip("Unix permission fixture")
 	}
 	fixture := vendor.New()
-	if err := fixture.AddEntry("WEBHOST$", "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := fixture.AddEntry("WEBHOST$", "EXAMPLE.TEST", []byte("synthetic-fixture-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.AddEntry("HTTP/webhost.example.test", "EXAMPLE.TEST", "synthetic-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+	if err := fixture.AddEntry("HTTP/webhost.example.test", "EXAMPLE.TEST", []byte("synthetic-fixture-only"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	for i := range fixture.Entries {

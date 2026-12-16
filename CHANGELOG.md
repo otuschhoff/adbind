@@ -6,6 +6,37 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.0 / AD SDK 0.65.0 / PKI 0.2.0 - 2026-12-16
+
+Tags: `v0.23.0` (application), `ad/v0.65.0` (AD SDK), and `pki/v0.2.0` (PKI module).
+
+CLI development defaults advance to `v0.23.0+dev`; release builds inject `v0.23.0`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.0` and
+`github.com/otuschhoff/adbind/pki v0.2.0`.
+
+- **Upgraded `github.com/otuschhoff/gokrb5/v9` from `v9.2.0` to `v9.6.0` (`ad`, `pki`, root)**:
+  - Migrated password-based Kerberos client and keytab calls to `[]byte` password
+    buffers with explicit `clear(...)` wiping across `ad/internal/credential`,
+    `cmd/adctl`, `pkg/join`, `pkg/krb5`, and test suites.
+  - Migrated `pkg/windowsservice` Kerberos failure classification to `errors.Is`
+    against `krberror.Err*` sentinel errors.
+- **GPO SMB2/3 & Kerberos SPNEGO hardening (`ad/kerberos`, `ad/gpo`, `ad/gpo/smb`)**:
+  - Exported `kerberos.NewSPNEGOContextFromClient` and removed the duplicate
+    `ad/gpo/smb/initiator.go`; bounded `SPNEGOContext.AcceptSecContext` response
+    tokens to 1 MiB.
+  - Released Kerberos leases and SPNEGO contexts immediately after `smb.Dial`
+    completes session setup rather than retaining them until `Store.Close()`.
+  - Pre-statted files in `smb.Store.ReadFile` to fail fast and preallocate
+    buffers; bounded `smb.Store.WriteFile` and `gpo.FSStore.ReadFile` to
+    exported `gpo.MaxSYSVOLFileBytes` (32 MiB).
+  - Stopped permanently caching target DC hosts in `smb.Client` so DC failover
+    works dynamically; serialized cold RootDSE domain discovery under mutex;
+    failed fast on invalid `WithDomainBase`; added `smb.WithContinueOnError` for
+    resilient `ListWithSYSVOL` across domains with orphaned GPOs.
+  - Stopped sibling directory walks in `gpo.FetchSYSVOL` once truncated,
+    omitted `PolicyFile.RawXML` for non-XML files, and replaced stringly-typed
+    XML kind dispatch with a typed `xmlKind` enum.
+
 ## 0.22.3 / AD SDK 0.63.1 / PKI 0.1.5 - 2026-12-16
 
 Tags: `v0.22.3` (application), `ad/v0.63.1` (AD SDK), and `pki/v0.1.5` (PKI module).

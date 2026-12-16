@@ -45,7 +45,9 @@ func Authenticate(username, realm string, kt *keytab.Keytab, config *krbconfig.C
 // AuthenticatePassword retains only the authenticated snapshot, not a renewal worker.
 func AuthenticatePassword(username, realm, password string, config *krbconfig.Config, transport KDCTransport) (*client.Client, *Control, error) {
 	recorded := &recordedTransport{KDCTransport: transport}
-	login, err := client.NewWithPassword(username, realm, password, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
+	pw := []byte(password)
+	defer clear(pw)
+	login, err := client.NewWithPassword(username, realm, pw, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
 	if err != nil {
 		return nil, nil, fmt.Errorf("create Kerberos password client: %w", err)
 	}

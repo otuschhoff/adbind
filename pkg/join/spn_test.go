@@ -88,13 +88,13 @@ func TestSplitPrincipal(t *testing.T) {
 
 func TestSelectMachineEntryIndexesAndContains(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 18); err != nil {
+	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 18); err != nil {
 		t.Fatalf("AddEntry machine aes256: %v", err)
 	}
-	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 17); err != nil {
+	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 17); err != nil {
 		t.Fatalf("AddEntry machine aes128: %v", err)
 	}
-	if err := kt.AddEntry("host/host1", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 18); err != nil {
+	if err := kt.AddEntry("host/host1", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 18); err != nil {
 		t.Fatalf("AddEntry service: %v", err)
 	}
 
@@ -113,13 +113,13 @@ func TestSelectMachineEntryIndexesAndContains(t *testing.T) {
 
 func TestCollectSPNPrincipals(t *testing.T) {
 	kt := keytab.New()
-	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 18); err != nil {
+	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 18); err != nil {
 		t.Fatalf("AddEntry machine: %v", err)
 	}
-	if err := kt.AddEntry("HTTP/web01.example.com", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 18); err != nil {
+	if err := kt.AddEntry("HTTP/web01.example.com", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 18); err != nil {
 		t.Fatalf("AddEntry http: %v", err)
 	}
-	if err := kt.AddEntry("host/web01.example.com", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 17); err != nil {
+	if err := kt.AddEntry("host/web01.example.com", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 17); err != nil {
 		t.Fatalf("AddEntry host: %v", err)
 	}
 
@@ -135,10 +135,10 @@ func TestRemoveSPNFromKeytab(t *testing.T) {
 	keytabPath := filepath.Join(tmpDir, "krb5.keytab")
 
 	kt := keytab.New()
-	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 18); err != nil {
+	if err := kt.AddEntry("HOST1$", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 18); err != nil {
 		t.Fatalf("AddEntry machine: %v", err)
 	}
-	if err := kt.AddEntry("HTTP/web01.example.com", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 3, 18); err != nil {
+	if err := kt.AddEntry("HTTP/web01.example.com", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 3, 18); err != nil {
 		t.Fatalf("AddEntry http: %v", err)
 	}
 	data, err := kt.Marshal()
@@ -184,7 +184,7 @@ func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
 	keytabPath := filepath.Join(t.TempDir(), "krb5.keytab")
 	original := keytab.New()
 	for _, enctype := range []int32{18, 17} {
-		if addErr := original.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 263, enctype); addErr != nil {
+		if addErr := original.AddEntry("HOST1$", "EXAMPLE.COM", []byte("pw"), time.Unix(10, 0).UTC(), 263, enctype); addErr != nil {
 			t.Fatal(addErr)
 		}
 	}

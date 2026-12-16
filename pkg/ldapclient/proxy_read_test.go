@@ -27,7 +27,7 @@ func TestProtectedBoundedReadLifecycle(t *testing.T) {
 	for _, mode := range []string{"tls", "gss_seal"} {
 		t.Run(mode, func(t *testing.T) {
 			kt := keytab.New()
-			if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "bounded-read-fixture", time.Unix(1, 0), 1, 18); err != nil {
+			if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", []byte("bounded-read-fixture"), time.Unix(1, 0), 1, 18); err != nil {
 				t.Fatal(err)
 			}
 			body, err := kt.Marshal()

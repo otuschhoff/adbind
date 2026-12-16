@@ -325,7 +325,7 @@ func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	config.LibDefaults.DefaultRealm = "EXAMPLE.COM"
 	ensureRealmKDCs(config, "EXAMPLE.COM", []string{contextKDCURL})
 	transport := &observedKDCTransport{transport: contextKDCTransport{ctx: ctx, override: listener.Addr().String()}, entered: make(chan struct{})}
-	kerberos, clientErr := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
+	kerberos, clientErr := client.NewWithPassword("user", "EXAMPLE.COM", []byte("synthetic-secret"), config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
 	if clientErr != nil {
 		t.Fatal(clientErr)
 	}
@@ -405,7 +405,7 @@ func TestProxyRejectsByteOverloadBeforeFrame(t *testing.T) {
 
 func TestContextServiceDestroysOwnedClients(t *testing.T) {
 	service := NewContextService(context.Background(), nil, Config{}, "")
-	owned, err := client.NewWithPassword("owned", "EXAMPLE.COM", "synthetic-secret", krbconfig.New())
+	owned, err := client.NewWithPassword("owned", "EXAMPLE.COM", []byte("synthetic-secret"), krbconfig.New())
 	if err != nil {
 		t.Fatal(err)
 	}

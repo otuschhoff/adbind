@@ -23,7 +23,7 @@ func TestNewAcceptorLifecycle(t *testing.T) {
 	}
 
 	fixture := vendor.New()
-	if err := fixture.AddEntry("smtp/mail.example.test", "EXAMPLE.TEST", "synthetic-secret", time.Unix(1, 0), 1, 18); err != nil {
+	if err := fixture.AddEntry("smtp/mail.example.test", "EXAMPLE.TEST", []byte("synthetic-secret"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	defer clear(fixture.Entries[0].Key.KeyValue)

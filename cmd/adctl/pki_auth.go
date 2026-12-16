@@ -144,7 +144,9 @@ func (c *pkiConfig) loginPasswordEnv(krbCfg *config.Config) (*krbclient.Client, 
 	if err != nil {
 		return nil, err
 	}
-	cl, err := krbclient.NewWithPassword(user, realm, pw, krbCfg)
+	pwBytes := []byte(pw)
+	defer clear(pwBytes)
+	cl, err := krbclient.NewWithPassword(user, realm, pwBytes, krbCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create kerberos password client: %w", err)
 	}
@@ -305,7 +307,7 @@ func tryPasswordLogin(krbCfg *config.Config, principal string, password []byte) 
 	if err != nil {
 		return nil, "", "", false, err
 	}
-	cl, err := krbclient.NewWithPassword(user, realm, string(password), krbCfg)
+	cl, err := krbclient.NewWithPassword(user, realm, password, krbCfg)
 	if err != nil {
 		return nil, "", "", false, fmt.Errorf("create kerberos password client: %w", err)
 	}
