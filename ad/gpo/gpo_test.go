@@ -1,0 +1,147 @@
+package gpo_test
+
+import (
+	"context"
+	"testing"
+	"testing/fstest"
+
+	"github.com/otuschhoff/adbind/ad/gpo"
+)
+
+func TestMetadataHelpers(t *testing.T) {
+	t.Parallel()
+
+	guid, err := gpo.NormalizeGUID("31b2f340-016d-11d2-945f-00c04fb984f9")
+	if err != nil || guid != "{31B2F340-016D-11D2-945F-00C04FB984F9}" {
+		t.Fatalf("NormalizeGUID = %q, %v", guid, err)
+	}
+	if _, err := gpo.NormalizeGUID("not-a-guid"); err == nil {
+		t.Fatal("expected error for invalid GUID")
+	}
+
+	gotDN := gpo.ExtractGUIDFromDN("CN={31b2f340-016d-11d2-945f-00c04fb984f9},CN=Policies,CN=System,DC=example,DC=com")
+	if gotDN != "{31B2F340-016D-11D2-945F-00C04FB984F9}" {
+		t.Fatalf("ExtractGUIDFromDN = %q", gotDN)
+	}
+
+	if got := gpo.ExtensionName("{35378eac-683f-11d2-a89a-00c04fbbbfa2}"); got != "" {
+		t.Fatalf("unexpected name for unknown GUID: %q", got)
+	}
+	if got := gpo.ExtensionName("{35378eac-683f-11d2-a89a-00c04fbbcfa2}"); got != "Administrative Templates (Registry)" {
+		t.Fatalf("ExtensionName = %q", got)
+	}
+
+	exts := gpo.ParseExtensionNames("[{35378EAC-683F-11D2-A89A-00C04FBBCFA2}{0F6B957E-509E-11D1-A7CC-0000F87571E3}][{23A86326-6202-4A6B-9E85-24249172084C}{00000000-0000-0000-0000-000000000000}]")
+	if len(exts) != 2 || exts[0].Name != "Administrative Templates (Registry)" || exts[1].Name != "Drive Maps (GPP)" {
+		t.Fatalf("ParseExtensionNames = %#v", exts)
+	}
+
+	ver := gpo.CombineVersion(4, 12)
+	u, c := gpo.SplitVersion(ver)
+	if u != 4 || c != 12 {
+		t.Fatalf("SplitVersion(%d) = (%d, %d)", ver, u, c)
+	}
+
+	rawLinks := "[LDAP://CN={31B2F340-016D-11D2-945F-00C04FB984F9},CN=Policies,CN=System,DC=example,DC=com;0][LDAP://CN={6AC1786C-016F-11D2-945F-00C04FB984F9},CN=Policies,CN=System,DC=example,DC=com;2]"
+	links := gpo.ParseGPLink(rawLinks)
+	if len(links) != 2 || !links[0].Enabled || links[0].Enforced || !links[1].Enabled || !links[1].Enforced || links[1].Order != 2 {
+		t.Fatalf("ParseGPLink = %#v", links)
+	}
+	if formatted := gpo.FormatGPLink(links); formatted != rawLinks {
+		t.Fatalf("FormatGPLink = %q, want %q", formatted, rawLinks)
+	}
+}
+
+func TestRegistryPOLRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	input := []gpo.RegistrySetting{
+		{Key: `Software\Policies\Example`, ValueName: "Banner", ValueData: "Welcome", Type: "REG_SZ"},
+		{Key: `Software\Policies\Example`, ValueName: "Timeout", ValueData: "300", Type: "REG_DWORD"},
+		{Key: `Software\Policies\Example`, ValueName: "Raw", ValueData: "deadbeef", Type: "REG_BINARY"},
+		{Key: `Software\Policies\Example`, ValueName: "Big", ValueData: "4294967297", Type: "REG_QWORD"},
+	}
+	encoded, err := gpo.EncodeRegistryPOL(input)
+	if err != nil {
+		t.Fatalf("EncodeRegistryPOL: %v", err)
+	}
+	got := gpo.ParseRegistryPOL(encoded, gpo.ScopeComputer)
+	if len(got) != len(input) {
+		t.Fatalf("ParseRegistryPOL len = %d, want %d", len(got), len(input))
+	}
+	for i, want := range input {
+		if got[i].Key != want.Key || got[i].ValueName != want.ValueName || got[i].ValueData != want.ValueData || got[i].Type != want.Type || got[i].Hive != "HKLM" {
+			t.Fatalf("entry %d = %#v, want %#v", i, got[i], want)
+		}
+	}
+}
+
+func TestINIParsersAndFormatGPTINI(t *testing.T) {
+	t.Parallel()
+
+	gptRaw := gpo.FormatGPTINI(gpo.CoreEngine{
+		Version:     "65538",
+		DisplayName: "Default Domain Policy",
+		Flags:       "0",
+	})
+	core := gpo.ParseGPTINI(string(gptRaw))
+	if core.Version != "65538" || core.DisplayName != "Default Domain Policy" || core.Flags != "0" {
+		t.Fatalf("ParseGPTINI = %#v", core)
+	}
+
+	sec := gpo.ParseGptTmplINF("[System Access]\nMinimumPasswordLength = 12\n; comment\n")
+	if len(sec) != 1 || sec[0].Section != "System Access" || sec[0].Key != "MinimumPasswordLength" || sec[0].Value != "12" {
+		t.Fatalf("ParseGptTmplINF = %#v", sec)
+	}
+
+	scripts := gpo.ParseScriptsINI("[Logon]\n0CmdLine=login.bat\n0Parameters=/quiet\n", gpo.ScopeUser)
+	if len(scripts) != 1 || scripts[0].Type != "Logon" || scripts[0].CmdLine != "login.bat" || scripts[0].Parameters != "/quiet" {
+		t.Fatalf("ParseScriptsINI = %#v", scripts)
+	}
+
+	fr := gpo.ParseFolderRedirectionINI("[General]\nDocuments=\\\\files\\home\\%USERNAME%\n")
+	if len(fr) != 1 || fr[0].Folder != "Documents" || fr[0].TargetPath != `\\files\home\%USERNAME%` {
+		t.Fatalf("ParseFolderRedirectionINI = %#v", fr)
+	}
+}
+
+func TestFetchSYSVOLWithFSStore(t *testing.T) {
+	t.Parallel()
+
+	guid := "{31B2F340-016D-11D2-945F-00C04FB984F9}"
+	polBytes, err := gpo.EncodeRegistryPOL([]gpo.RegistrySetting{
+		{Key: `Software\Policies\Corp`, ValueName: "Enabled", ValueData: "1", Type: "REG_DWORD"},
+	})
+	if err != nil {
+		t.Fatalf("EncodeRegistryPOL: %v", err)
+	}
+
+	fsys := fstest.MapFS{
+		"example.com/Policies/" + guid + "/GPT.INI": &fstest.MapFile{
+			Data: []byte("[General]\r\nVersion=65537\r\ndisplayName=Corp Policy\r\n"),
+		},
+		"example.com/Policies/" + guid + "/Machine/Registry.pol": &fstest.MapFile{
+			Data: polBytes,
+		},
+		"example.com/Policies/" + guid + "/User/Preferences/Drives/Drives.xml": &fstest.MapFile{
+			Data: []byte(`<?xml version="1.0" encoding="utf-8"?><Drives><Drive name="H:" disabled="0"><Properties action="U" letter="H" path="\\files.example.com\home" label="Home" persistent="1"/><Filters><FilterGroup name="EXAMPLE\Staff"/></Filters></Drive></Drives>`),
+		},
+	}
+
+	details, err := gpo.FetchSYSVOL(context.Background(), gpo.FSStore(fsys), "example.com", guid)
+	if err != nil {
+		t.Fatalf("FetchSYSVOL: %v", err)
+	}
+	if details.CoreEngine == nil || details.CoreEngine.Version != "65537" {
+		t.Fatalf("CoreEngine = %#v", details.CoreEngine)
+	}
+	if len(details.RegistrySettings) != 1 || details.RegistrySettings[0].ValueName != "Enabled" {
+		t.Fatalf("RegistrySettings = %#v", details.RegistrySettings)
+	}
+	if len(details.DriveMaps) != 1 || details.DriveMaps[0].Letter != "H:" || details.DriveMaps[0].FilterGroup != `EXAMPLE\Staff` {
+		t.Fatalf("DriveMaps = %#v", details.DriveMaps)
+	}
+	if len(details.Files) != 3 {
+		t.Fatalf("Files len = %d, want 3", len(details.Files))
+	}
+}
