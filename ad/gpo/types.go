@@ -227,6 +227,16 @@ type PolicyFile struct {
 	DriveMaps []DriveMap `json:"driveMaps,omitempty"`
 }
 
+// File format labels used in [PolicyFile.Format].
+const (
+	FormatText   = "Text"
+	FormatINI    = "INI"
+	FormatPOL    = "POL"
+	FormatINF    = "INF"
+	FormatBinary = "Binary"
+	FormatXML    = "XML"
+)
+
 // SYSVOLDetails holds all parsed settings and raw files for one GPO's SYSVOL folder.
 type SYSVOLDetails struct {
 	GPOGUID            string              `json:"gpoGuid"`
@@ -244,5 +254,7 @@ type SYSVOLDetails struct {
 	FolderRedirections []FolderRedirection `json:"folderRedirections,omitempty"`
 	GenericItems       []GenericItem       `json:"genericItems,omitempty"`
 	Files              []PolicyFile        `json:"files"`
+	Warnings           []string            `json:"warnings,omitempty"`
+	Truncated          bool                `json:"truncated,omitempty"`
 	Error              string              `json:"error,omitempty"`
 }

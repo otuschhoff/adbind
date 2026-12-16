@@ -11,14 +11,17 @@ import (
 )
 
 const (
-	polHeaderSize    = 8
-	polVersion1      = 1
-	polOpenBracket   = uint16(0x005B)
-	polCloseBracket  = uint16(0x005D)
-	polSemicolon     = uint16(0x003B)
-	polUTF16UnitSize = 2
-	polUint32Size    = 4
-	polUint64Size    = 8
+	polHeaderSize      = 8
+	polHeaderSignature = "PReg"
+	polVersion1        = 1
+	polOpenBracket     = uint16(0x005B)
+	polCloseBracket    = uint16(0x005D)
+	polSemicolon       = uint16(0x003B)
+	polUTF16UnitSize   = 2
+	polUint32Size      = 4
+	polUint64Size      = 8
+	uint64BitSize      = 64
+	polDefaultAction   = "Set"
 )
 
 // Windows Registry value type constants ([MS-GPREG] §2.2.1).
@@ -31,10 +34,20 @@ const (
 	RegQWORD    uint32 = 11
 )
 
+// Registry value type names used in [RegistrySetting.Type].
+const (
+	RegTypeSZ       = "REG_SZ"
+	RegTypeExpandSZ = "REG_EXPAND_SZ"
+	RegTypeBinary   = "REG_BINARY"
+	RegTypeDWORD    = "REG_DWORD"
+	RegTypeMultiSZ  = "REG_MULTI_SZ"
+	RegTypeQWORD    = "REG_QWORD"
+)
+
 // ParseRegistryPOL decodes a binary [MS-GPREG] Registry.pol file into
 // [RegistrySetting] entries for the given scope ([ScopeComputer] or [ScopeUser]).
 func ParseRegistryPOL(data []byte, scope string) []RegistrySetting {
-	if len(data) < polHeaderSize || string(data[:4]) != "PReg" {
+	if len(data) < polHeaderSize || string(data[:4]) != polHeaderSignature {
 		return nil
 	}
 	offset := polHeaderSize
@@ -89,7 +102,7 @@ func parsePOLRecord(data []byte, offset int, hive, scope string) (RegistrySettin
 		ValueData: valStr,
 		Type:      typeName,
 		Hive:      hive,
-		Action:    "Set",
+		Action:    polDefaultAction,
 		Scope:     scope,
 	}, offset, true
 }
@@ -118,23 +131,23 @@ func skipPOLDelimiter(data []byte, offset int, want uint16) int {
 func formatPOLValue(regType uint32, valBytes []byte) (string, string) {
 	switch regType {
 	case RegSZ:
-		return "REG_SZ", decodeUTF16LE(valBytes)
+		return RegTypeSZ, decodeUTF16LE(valBytes)
 	case RegExpandSZ:
-		return "REG_EXPAND_SZ", decodeUTF16LE(valBytes)
+		return RegTypeExpandSZ, decodeUTF16LE(valBytes)
 	case RegBinary:
-		return "REG_BINARY", fmt.Sprintf("%x", valBytes)
+		return RegTypeBinary, fmt.Sprintf("%x", valBytes)
 	case RegDWORD:
 		if len(valBytes) >= polUint32Size {
-			return "REG_DWORD", strconv.FormatUint(uint64(binary.LittleEndian.Uint32(valBytes)), decimalBase)
+			return RegTypeDWORD, strconv.FormatUint(uint64(binary.LittleEndian.Uint32(valBytes)), decimalBase)
 		}
-		return "REG_DWORD", fmt.Sprintf("%x", valBytes)
+		return RegTypeDWORD, fmt.Sprintf("%x", valBytes)
 	case RegMultiSZ:
-		return "REG_MULTI_SZ", decodeUTF16LE(valBytes)
+		return RegTypeMultiSZ, decodeUTF16LE(valBytes)
 	case RegQWORD:
 		if len(valBytes) >= polUint64Size {
-			return "REG_QWORD", strconv.FormatUint(binary.LittleEndian.Uint64(valBytes), decimalBase)
+			return RegTypeQWORD, strconv.FormatUint(binary.LittleEndian.Uint64(valBytes), decimalBase)
 		}
-		return "REG_QWORD", fmt.Sprintf("%x", valBytes)
+		return RegTypeQWORD, fmt.Sprintf("%x", valBytes)
 	default:
 		valStr := decodeUTF16LE(valBytes)
 		if valStr == "" {
@@ -148,10 +161,13 @@ func formatPOLValue(regType uint32, valBytes []byte) (string, string) {
 // [MS-GPREG] Registry.pol wire format (PReg header + UTF-16LE records).
 func EncodeRegistryPOL(settings []RegistrySetting) ([]byte, error) {
 	out := make([]byte, polHeaderSize)
-	copy(out[:4], "PReg")
+	copy(out[:4], polHeaderSignature)
 	binary.LittleEndian.PutUint32(out[4:8], polVersion1)
 
 	for _, setting := range settings {
+		if strings.ContainsRune(setting.Key, 0) || strings.ContainsRune(setting.ValueName, 0) {
+			return nil, fmt.Errorf("%w: Registry.pol key and valueName must not contain NUL", ErrMalformed)
+		}
 		regType, valBytes, err := encodePOLValue(setting.Type, setting.ValueData)
 		if err != nil {
 			return nil, fmt.Errorf("encode Registry.pol entry %q\\%q: %w", setting.Key, setting.ValueName, err)
@@ -176,26 +192,26 @@ func EncodeRegistryPOL(settings []RegistrySetting) ([]byte, error) {
 
 func encodePOLValue(typeName, valueData string) (uint32, []byte, error) {
 	switch strings.ToUpper(strings.TrimSpace(typeName)) {
-	case "", "REG_SZ":
+	case "", RegTypeSZ:
 		return RegSZ, encodeUTF16LEZ(valueData), nil
-	case "REG_EXPAND_SZ":
+	case RegTypeExpandSZ:
 		return RegExpandSZ, encodeUTF16LEZ(valueData), nil
-	case "REG_MULTI_SZ":
+	case RegTypeMultiSZ:
 		return RegMultiSZ, encodeUTF16LEZ(valueData), nil
-	case "REG_BINARY":
+	case RegTypeBinary:
 		raw, err := hex.DecodeString(strings.TrimSpace(valueData))
 		if err != nil {
 			return 0, nil, fmt.Errorf("invalid REG_BINARY hex: %w", err)
 		}
 		return RegBinary, raw, nil
-	case "REG_DWORD":
+	case RegTypeDWORD:
 		num, err := strconv.ParseUint(strings.TrimSpace(valueData), decimalBase, uint32BitSize)
 		if err != nil {
 			return 0, nil, fmt.Errorf("invalid REG_DWORD value: %w", err)
 		}
 		return RegDWORD, binary.LittleEndian.AppendUint32(nil, uint32(num)), nil
-	case "REG_QWORD":
-		num, err := strconv.ParseUint(strings.TrimSpace(valueData), decimalBase, 64)
+	case RegTypeQWORD:
+		num, err := strconv.ParseUint(strings.TrimSpace(valueData), decimalBase, uint64BitSize)
 		if err != nil {
 			return 0, nil, fmt.Errorf("invalid REG_QWORD value: %w", err)
 		}

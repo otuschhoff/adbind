@@ -83,11 +83,9 @@ func DecodeNamespace(entry *adldap.Entry, domain string) (Namespace, error) {
 		}
 	}
 	targets := extractTargetsFromEntry(entry)
-	var ttl uint32
-	if rawTTL := entry.Text(schema.AttrMSDFSTTL); rawTTL != "" {
-		if parsed, err := strconv.ParseUint(strings.TrimSpace(rawTTL), decimalBase, uint32BitSize); err == nil {
-			ttl = uint32(parsed)
-		}
+	ttl, err := parseOptionalTTL(entry)
+	if err != nil {
+		return Namespace{}, err
 	}
 	var dfsPath string
 	if domain != "" {
@@ -132,11 +130,9 @@ func DecodeLink(entry *adldap.Entry, domain string) (Link, error) {
 		}
 	}
 	targets := extractTargetsFromEntry(entry)
-	var ttl uint32
-	if rawTTL := entry.Text(schema.AttrMSDFSTTL); rawTTL != "" {
-		if parsed, err := strconv.ParseUint(strings.TrimSpace(rawTTL), decimalBase, uint32BitSize); err == nil {
-			ttl = uint32(parsed)
-		}
+	ttl, err := parseOptionalTTL(entry)
+	if err != nil {
+		return Link{}, err
 	}
 	var guid string
 	if parsedGUID, ok := entry.GUID(); ok {
@@ -153,6 +149,18 @@ func DecodeLink(entry *adldap.Entry, domain string) (Link, error) {
 		Targets:     targets,
 		TargetPaths: targetPaths(targets),
 	}, nil
+}
+
+func parseOptionalTTL(entry *adldap.Entry) (uint32, error) {
+	rawTTL := entry.Text(schema.AttrMSDFSTTL)
+	if rawTTL == "" {
+		return 0, nil
+	}
+	parsed, err := strconv.ParseUint(strings.TrimSpace(rawTTL), decimalBase, uint32BitSize)
+	if err != nil {
+		return 0, fmt.Errorf("%w: invalid %s %q: %w", ErrMalformed, schema.AttrMSDFSTTL, rawTTL, err)
+	}
+	return uint32(parsed), nil
 }
 
 func extractTargetsFromEntry(entry *adldap.Entry) []Target {
@@ -315,6 +323,9 @@ func SetLinkTargets(ctx context.Context, m directory.Mutator, linkDN string, tar
 func SetLinkComment(ctx context.Context, m directory.Mutator, linkDN, comment string) error {
 	if ctx == nil || m == nil {
 		return fmt.Errorf("%w: context and mutator required", ErrMalformed)
+	}
+	if strings.ContainsRune(comment, 0) {
+		return fmt.Errorf("%w: DFS link comment must not contain NUL", ErrMalformed)
 	}
 	return replaceAttrBytes(ctx, m, linkDN, schema.AttrMSDFSCommentV2, []byte(comment))
 }
