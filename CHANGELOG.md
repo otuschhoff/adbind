@@ -6,6 +6,35 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.22.3 / AD SDK 0.63.1 / PKI 0.1.5 - 2026-12-16
+
+Tags: `v0.22.3` (application), `ad/v0.63.1` (AD SDK), and `pki/v0.1.5` (PKI module).
+
+CLI development defaults advance to `v0.22.3+dev`; release builds inject `v0.22.3`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.63.1` and
+`github.com/otuschhoff/adbind/pki v0.1.5`.
+
+- **GPO SMB2/3 SYSVOL transport & high-level consumer client (`ad/gpo/smb`, `ad/kerberos`)**:
+  - Added `(*kerberos.Lease).NewSPNEGOContext` and `*kerberos.SPNEGOContext` in
+    `ad/kerberos/spnego.go` providing SPNEGO-framed DCE-style 3-leg Kerberos
+    session setup for SMB2/3 without importing any SMB library into `ad/kerberos`.
+  - Added `github.com/otuschhoff/adbind/ad/gpo/smb` (`Store`, `Dial`, `WrapShare`,
+    `Client`, `NewClient`, `NewClientWithQuerier`) while preserving `ad/gpo`'s
+    transport-free `FileStore` and `MutableFileStore` abstractions:
+    - `*smb.Store` implements `gpo.FileStore` and `gpo.MutableFileStore` over
+      Kerberos-authenticated SMB2/3 with signing required by default, optional
+      SMB3 encryption, strict relative path validation, and bounded reads.
+    - `*smb.Client` accepts an `*adclient.Client` (or `directory.Querier`) and
+      auto-discovers `defaultNamingContext`, DNS domain, and target Domain
+      Controller from RootDSE and discovery inventory, exposing `List`, `Get`,
+      `FetchSYSVOL`, `GetWithSYSVOL`, `ListWithSYSVOL`, and `OpenSYSVOL`.
+  - Simplified SYSVOL walk/parse helpers in `ad/gpo/sysvol.go` to keep all
+    functions within cognitive-complexity limits.
+- **SMB2 dependency security upgrade (`ad`, `pki`, root)**:
+  - Upgraded `github.com/oiweiwei/go-smb2.fork` from `v1.0.2` to `v1.1.0`,
+    picking up final `SESSION_SETUP` response signature verification when
+    signing is required.
+
 ## 0.22.2 - 2026-12-16
 
 Tag: `v0.22.2` (application; AD SDK remains `ad/v0.62.2` and PKI module remains `pki/v0.1.4`).

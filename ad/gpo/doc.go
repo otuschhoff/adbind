@@ -7,6 +7,11 @@
 // SYSVOL operations accept a caller-supplied [FileStore] (for example backed
 // by SMB, [FSStore] over an [io/fs.FS], or a Git snapshot) so this package
 // adds no third-party transport dependencies.
+//
+// For a turnkey Kerberos-authenticated SMB2/3 [FileStore] and a minimal-config
+// high-level client that discovers the domain and Domain Controller
+// automatically from an *adclient.Client, use the sibling subpackage
+// [github.com/otuschhoff/adbind/ad/gpo/smb].
 package gpo
 
 import "errors"

@@ -1,0 +1,197 @@
+package smb
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/otuschhoff/adbind/ad/gpo"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
+)
+
+type stubQuerier struct {
+	rootDSECalls int
+	entries      []adldap.Entry
+}
+
+func (q *stubQuerier) Query(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+	if req.BaseDN == "" && req.Scope == adldap.ScopeBaseObject {
+		q.rootDSECalls++
+		return []adldap.Entry{{
+			Attributes: []adldap.Attribute{
+				{Name: schema.RootDSEDefaultNamingContext, Values: [][]byte{[]byte("DC=example,DC=com")}},
+				{Name: schema.RootDSEDNSHostName, Values: [][]byte{[]byte("dc01.example.com")}},
+			},
+		}}, nil
+	}
+	if req.Scope == adldap.ScopeBaseObject {
+		for _, entry := range q.entries {
+			if strings.EqualFold(entry.DN, req.BaseDN) {
+				return []adldap.Entry{entry}, nil
+			}
+		}
+		return nil, nil
+	}
+	if strings.Contains(req.Filter, "displayName=") {
+		var matched []adldap.Entry
+		for _, entry := range q.entries {
+			name := entry.Text(schema.AttrDisplayName)
+			if strings.Contains(req.Filter, "displayName="+name+")") {
+				matched = append(matched, entry)
+			}
+		}
+		return matched, nil
+	}
+	return q.entries, nil
+}
+
+func sampleGPOEntries() []adldap.Entry {
+	return []adldap.Entry{
+		{
+			DN: "CN={31B2F340-016D-11D2-945F-00C04FB984F9},CN=Policies,CN=System,DC=example,DC=com",
+			Attributes: []adldap.Attribute{
+				{Name: schema.AttrCN, Values: [][]byte{[]byte("{31B2F340-016D-11D2-945F-00C04FB984F9}")}},
+				{Name: schema.AttrDisplayName, Values: [][]byte{[]byte("Default Domain Policy")}},
+				{Name: schema.AttrGPCFileSysPath, Values: [][]byte{[]byte(`\\example.com\sysvol\example.com\Policies\{31B2F340-016D-11D2-945F-00C04FB984F9}`)}},
+				{Name: schema.AttrVersionNumber, Values: [][]byte{[]byte("65537")}},
+				{Name: schema.AttrFlags, Values: [][]byte{[]byte("0")}},
+			},
+		},
+		{
+			DN: "CN={6AC1786C-016F-11D2-945F-00C04FB984F9},CN=Policies,CN=System,DC=example,DC=com",
+			Attributes: []adldap.Attribute{
+				{Name: schema.AttrCN, Values: [][]byte{[]byte("{6AC1786C-016F-11D2-945F-00C04FB984F9}")}},
+				{Name: schema.AttrDisplayName, Values: [][]byte{[]byte("Default Domain Controllers Policy")}},
+				{Name: schema.AttrGPCFileSysPath, Values: [][]byte{[]byte(`\\example.com\sysvol\example.com\Policies\{6AC1786C-016F-11D2-945F-00C04FB984F9}`)}},
+				{Name: schema.AttrVersionNumber, Values: [][]byte{[]byte("1")}},
+				{Name: schema.AttrFlags, Values: [][]byte{[]byte("0")}},
+			},
+		},
+	}
+}
+
+func sampleSYSVOLFS() fstest.MapFS {
+	return fstest.MapFS{
+		"example.com/Policies/{31B2F340-016D-11D2-945F-00C04FB984F9}/GPT.INI": &fstest.MapFile{
+			Data: []byte("[General]\r\nVersion=65537\r\ndisplayName=Default Domain Policy\r\n"),
+		},
+		"example.com/Policies/{31B2F340-016D-11D2-945F-00C04FB984F9}/Machine/Microsoft/Windows NT/SecEdit/GptTmpl.inf": &fstest.MapFile{
+			Data: []byte("[System Access]\r\nMinimumPasswordLength = 14\r\n"),
+		},
+		"example.com/Policies/{6AC1786C-016F-11D2-945F-00C04FB984F9}/GPT.INI": &fstest.MapFile{
+			Data: []byte("[General]\r\nVersion=1\r\ndisplayName=Default Domain Controllers Policy\r\n"),
+		},
+	}
+}
+
+func TestClientAutoDiscoveryAndOperations(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	querier := &stubQuerier{entries: sampleGPOEntries()}
+	client := NewClientWithQuerier(querier, WithFileStore(gpo.FSStore(sampleSYSVOLFS())))
+
+	domainBase, err := client.DomainBase(ctx)
+	if err != nil {
+		t.Fatalf("DomainBase() error: %v", err)
+	}
+	if domainBase != "DC=example,DC=com" {
+		t.Fatalf("DomainBase() = %q, want DC=example,DC=com", domainBase)
+	}
+	domain, err := client.Domain(ctx)
+	if err != nil {
+		t.Fatalf("Domain() error: %v", err)
+	}
+	if domain != "example.com" {
+		t.Fatalf("Domain() = %q, want example.com", domain)
+	}
+	if querier.rootDSECalls != 1 {
+		t.Fatalf("rootDSECalls = %d, want 1 (cached)", querier.rootDSECalls)
+	}
+
+	list, err := client.List(ctx)
+	if err != nil {
+		t.Fatalf("List() error: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("len(List()) = %d, want 2", len(list))
+	}
+	if list[0].DisplayName != "Default Domain Controllers Policy" {
+		t.Fatalf("list[0].DisplayName = %q, want Default Domain Controllers Policy", list[0].DisplayName)
+	}
+
+	byGUID, err := client.Get(ctx, "31b2f340-016d-11d2-945f-00c04fb984f9")
+	if err != nil {
+		t.Fatalf("Get(bare GUID) error: %v", err)
+	}
+	if byGUID.DisplayName != "Default Domain Policy" {
+		t.Fatalf("byGUID.DisplayName = %q, want Default Domain Policy", byGUID.DisplayName)
+	}
+
+	byName, err := client.Get(ctx, "Default Domain Policy")
+	if err != nil {
+		t.Fatalf("Get(name) error: %v", err)
+	}
+	if byName.GUID != "{31B2F340-016D-11D2-945F-00C04FB984F9}" {
+		t.Fatalf("byName.GUID = %q, want {31B2F340-016D-11D2-945F-00C04FB984F9}", byName.GUID)
+	}
+
+	policy, err := client.GetWithSYSVOL(ctx, "Default Domain Policy")
+	if err != nil {
+		t.Fatalf("GetWithSYSVOL() error: %v", err)
+	}
+	if policy.SYSVOL.CoreEngine == nil || policy.SYSVOL.CoreEngine.Version != "65537" {
+		t.Fatalf("unexpected CoreEngine: %+v", policy.SYSVOL.CoreEngine)
+	}
+	if len(policy.SYSVOL.SecuritySettings) != 1 || policy.SYSVOL.SecuritySettings[0].Value != "14" {
+		t.Fatalf("unexpected SecuritySettings: %+v", policy.SYSVOL.SecuritySettings)
+	}
+
+	allPolicies, err := client.ListWithSYSVOL(ctx)
+	if err != nil {
+		t.Fatalf("ListWithSYSVOL() error: %v", err)
+	}
+	if len(allPolicies) != 2 {
+		t.Fatalf("len(ListWithSYSVOL()) = %d, want 2", len(allPolicies))
+	}
+}
+
+func TestClientOverridesSkipRootDSE(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	querier := &stubQuerier{entries: sampleGPOEntries()}
+	client := NewClientWithQuerier(
+		querier,
+		WithDomainBase("DC=example,DC=com"),
+		WithDomain("example.com"),
+		WithFileStore(gpo.FSStore(sampleSYSVOLFS())),
+	)
+
+	if _, err := client.ListWithSYSVOL(ctx); err != nil {
+		t.Fatalf("ListWithSYSVOL() error: %v", err)
+	}
+	if querier.rootDSECalls != 0 {
+		t.Fatalf("rootDSECalls = %d, want 0 when overrides provided", querier.rootDSECalls)
+	}
+}
+
+func TestDomainDNToDNS(t *testing.T) {
+	t.Parallel()
+
+	got, err := domainDNToDNS("DC=Corp,DC=Example,DC=COM")
+	if err != nil {
+		t.Fatalf("domainDNToDNS() error: %v", err)
+	}
+	if got != "corp.example.com" {
+		t.Fatalf("domainDNToDNS() = %q, want corp.example.com", got)
+	}
+	if _, err := domainDNToDNS("CN=Users,OU=Org"); err == nil {
+		t.Fatal("expected error for DN without DC components")
+	}
+	if _, err := domainDNToDNS("not a valid dn"); err == nil {
+		t.Fatal("expected error for malformed DN")
+	}
+}

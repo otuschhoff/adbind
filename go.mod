@@ -13,8 +13,8 @@ require (
 	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jcmturner/gofork v1.7.6
-	github.com/otuschhoff/adbind/ad v0.62.2
-	github.com/otuschhoff/adbind/pki v0.1.4
+	github.com/otuschhoff/adbind/ad v0.63.1
+	github.com/otuschhoff/adbind/pki v0.1.5
 	github.com/otuschhoff/gokrb5/v9 v9.2.0
 	github.com/otuschhoff/ldap/v3 v3.5.1
 	github.com/otuschhoff/tblx v0.4.0
@@ -37,7 +37,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-runewidth v0.0.16 // indirect
 	github.com/oiweiwei/go-math v1.0.0 // indirect
-	github.com/oiweiwei/go-smb2.fork v1.0.2 // indirect
+	github.com/oiweiwei/go-smb2.fork v1.1.0 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/rogpeppe/go-internal v1.13.1 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
