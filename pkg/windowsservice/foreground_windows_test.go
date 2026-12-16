@@ -23,7 +23,7 @@ func TestForegroundSourcePrivateIdentityAndRejectedCredentialReplacement(t *test
 	}
 	key := filepath.Join(root, "fixture.keytab")
 	kt := keytab.New()
-	if err := kt.AddEntry("FIXTURE$", "EXAMPLE.TEST", "synthetic-fixture-not-an-AD-password", time.Unix(1, 0), 1, 18); err != nil {
+	if err := kt.AddEntry("FIXTURE$", "EXAMPLE.TEST", []byte("synthetic-fixture-not-an-AD-password"), time.Unix(1, 0), 1, 18); err != nil {
 		t.Fatal(err)
 	}
 	body, err := kt.Marshal()
