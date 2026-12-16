@@ -1,0 +1,391 @@
+package smb
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	smb2 "github.com/oiweiwei/go-smb2.fork"
+
+	"github.com/otuschhoff/adbind/ad/gpo"
+	"github.com/otuschhoff/adbind/ad/kerberos"
+	krbclient "github.com/otuschhoff/gokrb5/v9/client"
+)
+
+const (
+	// DefaultPort is the standard TCP port for SMB2/3.
+	DefaultPort = 445
+	// DefaultShare is the standard Active Directory SYSVOL share name.
+	DefaultShare = "SYSVOL"
+
+	defaultDialTimeout = 10 * time.Second
+	defaultFilePerm    = 0o644
+	defaultDirPerm     = 0o755
+	maxSYSVOLFileBytes = 32 << 20
+)
+
+// Compile-time assertions that *Store satisfies both gpo.FileStore and
+// gpo.MutableFileStore.
+var (
+	_ gpo.FileStore        = (*Store)(nil)
+	_ gpo.MutableFileStore = (*Store)(nil)
+)
+
+// Options configures a direct SMB2/3 SYSVOL connection via [Dial].
+// Exactly one of Credentials or Kerberos must be provided.
+type Options struct {
+	// Host is the target Domain Controller hostname or FQDN (required).
+	Host string
+	// Port is the SMB TCP port. Defaults to [DefaultPort] (445).
+	Port int
+	// Share is the SMB share name to mount. Defaults to [DefaultShare] ("SYSVOL").
+	Share string
+	// SPN optionally overrides the Kerberos service principal name.
+	// Defaults to "cifs/" + Host.
+	SPN string
+	// Credentials supplies an ad/kerberos credential owner (preferred, such as
+	// adClient.Credentials()). Mutually exclusive with Kerberos.
+	Credentials *kerberos.Credentials
+	// Kerberos supplies a raw gokrb5/v9 client when integrating with an
+	// external Kerberos credential manager. Mutually exclusive with Credentials.
+	Kerberos *krbclient.Client
+	// DialContext optionally overrides TCP dialing.
+	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	// RequireEncryption enables SMB3 message encryption when supported by the
+	// server. Message signing is always required.
+	RequireEncryption bool
+}
+
+// Store implements [gpo.FileStore] and [gpo.MutableFileStore] over an SMB2/3
+// share (typically SYSVOL).
+type Store struct {
+	mu      sync.Mutex
+	share   *smb2.Share
+	session *smb2.Session
+	conn    net.Conn
+	cleanup func() error
+	owned   bool
+	closed  bool
+}
+
+// WrapShare adapts an externally managed [*smb2.Share] to [gpo.FileStore] and
+// [gpo.MutableFileStore]. Calling [Store.Close] on a wrapped share is a no-op
+// because the caller retains ownership of the underlying share and session.
+func WrapShare(share *smb2.Share) *Store {
+	return &Store{share: share, owned: false}
+}
+
+// Dial connects to an SMB2/3 share using Kerberos authentication with SMB
+// signing required and returns a [*Store] implementing [gpo.FileStore] and
+// [gpo.MutableFileStore]. Callers must call [Store.Close] when finished.
+func Dial(ctx context.Context, opts Options) (*Store, error) {
+	if ctx == nil {
+		return nil, errors.New("smb: context is required")
+	}
+	host := strings.TrimSpace(opts.Host)
+	if host == "" {
+		return nil, errors.New("smb: host is required")
+	}
+	port := opts.Port
+	if port == 0 {
+		port = DefaultPort
+	}
+	if port < 1 || port > 65535 {
+		return nil, fmt.Errorf("smb: invalid port %d", port)
+	}
+	shareName := strings.TrimSpace(opts.Share)
+	if shareName == "" {
+		shareName = DefaultShare
+	}
+	spn := strings.TrimSpace(opts.SPN)
+	if spn == "" {
+		spn = "cifs/" + host
+	}
+
+	initiator, cleanup, err := buildInitiator(ctx, opts, spn)
+	if err != nil {
+		return nil, err
+	}
+
+	dialFn := opts.DialContext
+	if dialFn == nil {
+		netDialer := &net.Dialer{Timeout: defaultDialTimeout}
+		dialFn = netDialer.DialContext
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	conn, err := dialFn(ctx, "tcp", addr)
+	if err != nil {
+		_ = cleanup()
+		return nil, fmt.Errorf("smb: dial %s: %w", addr, err)
+	}
+
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+	})
+	defer stopCancel()
+
+	dialer := &smb2.Dialer{
+		Initiator: initiator,
+		Negotiator: smb2.Negotiator{
+			RequireMessageSigning: true,
+			UseMessageEncryption:  opts.RequireEncryption,
+		},
+	}
+	session, err := dialer.DialContext(ctx, conn)
+	if err != nil {
+		_ = conn.Close()
+		_ = cleanup()
+		return nil, fmt.Errorf("smb: session setup on %s: %w", host, err)
+	}
+
+	share, err := session.WithContext(ctx).Mount(shareName)
+	if err != nil {
+		_ = session.Logoff()
+		_ = conn.Close()
+		_ = cleanup()
+		return nil, fmt.Errorf("smb: mount \\\\%s\\%s: %w", host, shareName, err)
+	}
+
+	return &Store{
+		share:   share,
+		session: session,
+		conn:    conn,
+		cleanup: cleanup,
+		owned:   true,
+	}, nil
+}
+
+//nolint:ireturn // Returns concrete SMB2 initiator selected by Options.
+func buildInitiator(ctx context.Context, opts Options, spn string) (smb2.Initiator, func() error, error) {
+	if opts.Credentials != nil && opts.Kerberos != nil {
+		return nil, nil, errors.New("smb: specify either Credentials or Kerberos, not both")
+	}
+	if opts.Credentials == nil && opts.Kerberos == nil {
+		return nil, nil, errors.New("smb: either Credentials or Kerberos is required")
+	}
+	if opts.Credentials != nil {
+		lease, err := opts.Credentials.Acquire(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("smb: acquire kerberos lease: %w", err)
+		}
+		spnegoCtx, err := lease.NewSPNEGOContext(ctx, spn)
+		if err != nil {
+			lease.Release()
+			return nil, nil, fmt.Errorf("smb: create kerberos SPNEGO context for %s: %w", spn, err)
+		}
+		cleanup := func() error {
+			delErr := spnegoCtx.Delete()
+			lease.Release()
+			if delErr != nil {
+				return fmt.Errorf("smb: delete kerberos SPNEGO context: %w", delErr)
+			}
+			return nil
+		}
+		return spnegoCtx, cleanup, nil
+	}
+	return newRawKerberosInitiator(ctx, opts.Kerberos, spn), func() error { return nil }, nil
+}
+
+// Close unmounts the share, logs off the SMB session, closes the TCP
+// connection, and releases any acquired Kerberos lease. It is safe to call
+// Close multiple times.
+func (s *Store) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	owned := s.owned
+	share, session, conn, cleanup := s.share, s.session, s.conn, s.cleanup
+	s.share, s.session, s.conn, s.cleanup = nil, nil, nil, nil
+	s.mu.Unlock()
+
+	if !owned {
+		return nil
+	}
+	return closeOwnedResources(share, session, conn, cleanup)
+}
+
+func closeOwnedResources(share *smb2.Share, session *smb2.Session, conn net.Conn, cleanup func() error) error {
+	var errs []error
+	if share != nil {
+		if err := share.Umount(); err != nil {
+			errs = append(errs, fmt.Errorf("smb: unmount share: %w", err))
+		}
+	}
+	if session != nil {
+		if err := session.Logoff(); err != nil {
+			errs = append(errs, fmt.Errorf("smb: logoff session: %w", err))
+		}
+	}
+	if conn != nil {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, fmt.Errorf("smb: close connection: %w", err))
+		}
+	}
+	if cleanup != nil {
+		if err := cleanup(); err != nil {
+			errs = append(errs, fmt.Errorf("smb: release kerberos context: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Store) activeShare(ctx context.Context) (*smb2.Share, error) {
+	if s == nil {
+		return nil, errors.New("smb: store is nil")
+	}
+	if ctx == nil {
+		return nil, errors.New("smb: context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("smb: context canceled: %w", err)
+	}
+	s.mu.Lock()
+	share := s.share
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || share == nil {
+		return nil, errors.New("smb: store is closed")
+	}
+	return share.WithContext(ctx), nil
+}
+
+// ReadDir lists the immediate entries in relPath on the mounted share.
+func (s *Store) ReadDir(ctx context.Context, relPath string) ([]gpo.DirEntry, error) {
+	share, err := s.activeShare(ctx)
+	if err != nil {
+		return nil, err
+	}
+	smbPath, err := normalizeSMBPath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	infos, err := share.ReadDir(smbPath)
+	if err != nil {
+		return nil, fmt.Errorf("smb: readdir %q: %w", relPath, err)
+	}
+	entries := make([]gpo.DirEntry, 0, len(infos))
+	for _, info := range infos {
+		if info == nil {
+			continue
+		}
+		name := info.Name()
+		if name == "." || name == ".." {
+			continue
+		}
+		entries = append(entries, gpo.DirEntry{
+			Name:  name,
+			IsDir: info.IsDir(),
+		})
+	}
+	return entries, nil
+}
+
+// ReadFile reads the contents of relPath on the mounted share (bounded to
+// 32 MiB).
+func (s *Store) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
+	share, err := s.activeShare(ctx)
+	if err != nil {
+		return nil, err
+	}
+	smbPath, err := normalizeSMBPath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	file, err := share.Open(smbPath)
+	if err != nil {
+		return nil, fmt.Errorf("smb: open %q: %w", relPath, err)
+	}
+	defer func() { _ = file.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(file, maxSYSVOLFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("smb: read %q: %w", relPath, err)
+	}
+	if len(data) > maxSYSVOLFileBytes {
+		return nil, fmt.Errorf("smb: file %q exceeds %d-byte limit", relPath, maxSYSVOLFileBytes)
+	}
+	return data, nil
+}
+
+// WriteFile writes data to relPath on the mounted share, creating any missing
+// parent directories.
+func (s *Store) WriteFile(ctx context.Context, relPath string, data []byte) error {
+	share, err := s.activeShare(ctx)
+	if err != nil {
+		return err
+	}
+	smbPath, err := normalizeSMBPath(relPath)
+	if err != nil {
+		return err
+	}
+	if dir := smbParentDir(smbPath); dir != "" {
+		if err := share.MkdirAll(dir, defaultDirPerm); err != nil {
+			return fmt.Errorf("smb: mkdir %q: %w", dir, err)
+		}
+	}
+	if err := share.WriteFile(smbPath, data, defaultFilePerm); err != nil {
+		return fmt.Errorf("smb: write %q: %w", relPath, err)
+	}
+	return nil
+}
+
+// Remove deletes the file at relPath on the mounted share.
+func (s *Store) Remove(ctx context.Context, relPath string) error {
+	share, err := s.activeShare(ctx)
+	if err != nil {
+		return err
+	}
+	smbPath, err := normalizeSMBPath(relPath)
+	if err != nil {
+		return err
+	}
+	if err := share.Remove(smbPath); err != nil {
+		return fmt.Errorf("smb: remove %q: %w", relPath, err)
+	}
+	return nil
+}
+
+func normalizeSMBPath(relPath string) (string, error) {
+	if strings.ContainsRune(relPath, 0) {
+		return "", fmt.Errorf("smb: path %q contains NUL byte", relPath)
+	}
+	cleaned := strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")
+	cleaned = strings.TrimLeft(cleaned, "/")
+	if cleaned == "" || cleaned == "." {
+		return "", errors.New("smb: path is empty")
+	}
+	if strings.ContainsRune(cleaned, ':') {
+		return "", fmt.Errorf("smb: path %q must be relative without drive/stream specifier", relPath)
+	}
+	for seg := range strings.SplitSeq(cleaned, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("smb: path %q contains parent traversal", relPath)
+		}
+	}
+	norm := path.Clean(cleaned)
+	if norm == "." || norm == ".." || strings.HasPrefix(norm, "../") {
+		return "", fmt.Errorf("smb: invalid relative path %q", relPath)
+	}
+	return strings.ReplaceAll(norm, "/", "\\"), nil
+}
+
+func smbParentDir(smbPath string) string {
+	idx := strings.LastIndexByte(smbPath, '\\')
+	if idx <= 0 {
+		return ""
+	}
+	return smbPath[:idx]
+}
