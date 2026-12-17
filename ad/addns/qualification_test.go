@@ -32,8 +32,10 @@ func TestQualificationPolicyValidationAndCopy(t *testing.T) {
 		zone   string
 		valid  bool
 	}{
-		{"", "", false},
+		{"", "", true},
 		{"", "probe.example.test", true},
+		{QualificationOptimistic, "", true},
+		{QualificationNamespaceAndRecursion, "", false},
 		{QualificationNamespaceAndRecursion, "probe.example.test", true},
 		{QualificationNamespaceOnly, "", true},
 		{QualificationNamespaceOnly, "probe.example.test", true},
@@ -54,6 +56,9 @@ func TestQualificationPolicyValidationAndCopy(t *testing.T) {
 					t.Fatal(err)
 				}
 				expected := client.options.QualificationPolicy
+				if test.policy == "" && expected != QualificationOptimistic {
+					t.Fatalf("empty QualificationPolicy defaulted to %q, want %q", expected, QualificationOptimistic)
+				}
 				options.QualificationPolicy = "changed"
 				if client.options.QualificationPolicy != expected {
 					t.Fatal("client retained mutable caller policy")
@@ -69,8 +74,8 @@ func TestQualificationPolicyValidationAndCopy(t *testing.T) {
 	}
 }
 
-func TestQualificationDefaultRequiresRecursionNamespaceOnlySkipsIt(t *testing.T) {
-	for _, policy := range []QualificationPolicy{"", QualificationNamespaceAndRecursion, QualificationNamespaceOnly} {
+func TestQualificationDefaultIsOptimisticAndNamespaceAndRecursionRequiresProbe(t *testing.T) {
+	for _, policy := range []QualificationPolicy{"", QualificationOptimistic, QualificationNamespaceAndRecursion, QualificationNamespaceOnly} {
 		t.Run(string(policy), func(t *testing.T) {
 			f := d3NewFixture(t)
 			namespaceFixture(t, f, nil)
@@ -78,7 +83,7 @@ func TestQualificationDefaultRequiresRecursionNamespaceOnlySkipsIt(t *testing.T)
 			var events []dns.SummaryEvent
 			c := d3Client(t, f, func(options *Options) {
 				options.QualificationPolicy = policy
-				if policy == QualificationNamespaceOnly {
+				if policy != QualificationNamespaceAndRecursion {
 					options.RecursionProbeZone = ""
 				}
 				options.DNS.Summary = func(event dns.SummaryEvent) {
@@ -88,12 +93,12 @@ func TestQualificationDefaultRequiresRecursionNamespaceOnlySkipsIt(t *testing.T)
 				}
 			})
 			result, err := c.LookupHost(t.Context(), "MAILGW."+strings.ToUpper(d3Domain)+".")
-			if policy == QualificationNamespaceOnly {
-				if err != nil || len(result.Addresses) != 1 {
-					t.Fatal("authoritative nonrecursive domain resolution failed", result, err)
+			if policy == QualificationNamespaceAndRecursion {
+				if !errors.Is(err, ErrUnavailable) || len(result.Addresses) != 0 {
+					t.Fatal("namespace_and_recursion admitted a nonrecursive candidate", result, err)
 				}
-			} else if !errors.Is(err, ErrUnavailable) || len(result.Addresses) != 0 {
-				t.Fatal("default admitted a nonrecursive candidate", result, err)
+			} else if err != nil || len(result.Addresses) != 1 {
+				t.Fatal("authoritative domain resolution failed", result, err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -107,13 +112,16 @@ func TestQualificationDefaultRequiresRecursionNamespaceOnlySkipsIt(t *testing.T)
 					recursion++
 				}
 			}
-			if qualification != 1 || total != int(f.dials.Load()) || policy == QualificationNamespaceOnly && recursion != 0 ||
-				policy != QualificationNamespaceOnly && recursion != 1 {
+			wantRecursion := 0
+			if policy == QualificationNamespaceAndRecursion {
+				wantRecursion = 1
+			}
+			if qualification != 1 || total != int(f.dials.Load()) || recursion != wantRecursion {
 				t.Fatal("untruthful qualification observations", events, f.dials.Load())
 			}
 			for _, request := range f.trace() {
-				if policy == QualificationNamespaceOnly && strings.HasSuffix(request.name, "."+d3Probe) {
-					t.Fatal("namespace-only issued external probe", request)
+				if policy != QualificationNamespaceAndRecursion && strings.HasSuffix(request.name, "."+d3Probe) {
+					t.Fatal("non-recursion policy issued external probe", request)
 				}
 			}
 		})

@@ -169,8 +169,9 @@ func (f *d3Fixture) count(name string, kind dnsmessage.Type) int {
 
 func (f *d3Fixture) options() Options {
 	return Options{
-		Domain: d3Domain, RecursionProbeZone: d3Probe, Bootstrap: []netip.AddrPort{d3Bootstrap},
-		Cadence: 10 * time.Second, MinSpacing: time.Second, MaxStale: time.Minute,
+		Domain: d3Domain, RecursionProbeZone: d3Probe, QualificationPolicy: QualificationNamespaceAndRecursion,
+		Bootstrap: []netip.AddrPort{d3Bootstrap},
+		Cadence:   10 * time.Second, MinSpacing: time.Second, MaxStale: time.Minute,
 		RefreshTimeout: 3 * time.Second,
 		DNS: dns.Options{
 			Timeout: 4 * time.Second, AttemptTimeout: time.Second,
@@ -203,7 +204,7 @@ func d3Client(t *testing.T, f *d3Fixture, mutate func(*Options)) *Client {
 		MaxCandidates: o.MaxCandidates, MaxAddressesPerCandidate: o.MaxAddressesPerCandidate,
 		ConcurrentProbes: o.ConcurrentProbes, RefreshTimeout: o.RefreshTimeout,
 		Cadence: o.Cadence, MinSpacing: o.MinSpacing, MaxStale: o.MaxStale, Budget: c.budget,
-		SkipRecursionProbe: o.QualificationPolicy == QualificationNamespaceOnly || o.QualificationPolicy == QualificationOptimistic,
+		SkipRecursionProbe: o.QualificationPolicy != QualificationNamespaceAndRecursion,
 		RequireProbeZone:   o.Diagnostics.Enabled,
 		Now:                f.clock, Label: func() (string, error) { return fmt.Sprintf("proof-%d", f.labels.Add(1)), nil },
 	})
