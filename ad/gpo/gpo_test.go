@@ -191,4 +191,13 @@ func TestUTF16BOMAndGPLinkCaseAndMultiSZ(t *testing.T) {
 	if len(scripts) != 1 || scripts[0].Type != "Logon:Corp" || scripts[0].Parameters != "/quiet" {
 		t.Fatalf("ParseScriptsINI colon section = %#v", scripts)
 	}
+
+	// FormatGPTINI strips CR/LF and control characters to prevent INI injection.
+	formatted := string(gpo.FormatGPTINI(gpo.CoreEngine{
+		Version:     "1",
+		DisplayName: "Safe\r\n[Injected]\nKey=Val\x00",
+	}))
+	if parsed := gpo.ParseGPTINI(formatted); parsed.DisplayName != "Safe[Injected]Key=Val" {
+		t.Fatalf("FormatGPTINI sanitized DisplayName = %q", parsed.DisplayName)
+	}
 }

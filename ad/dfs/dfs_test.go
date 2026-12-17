@@ -194,4 +194,10 @@ func TestDecodeTargetListLeadingNULPrefix(t *testing.T) {
 	if ns.DFSPath != "" || ns.Domain != "" {
 		t.Fatalf("expected sanitized empty domain/DFSPath for unsafe domain, got %+v", ns)
 	}
+
+	for _, bad := range []string{`\\`, `\\hostonly`, "\\\\host\\share\x00"} {
+		if _, encErr := dfs.EncodeTargetList([]dfs.Target{{Path: bad}}); !errors.Is(encErr, dfs.ErrMalformed) {
+			t.Fatalf("EncodeTargetList(%q) = %v, want ErrMalformed", bad, encErr)
+		}
+	}
 }

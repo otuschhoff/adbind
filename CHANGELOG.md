@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.3 / AD SDK 0.65.3 - 2026-12-17
+
+Tags: `v0.23.3` (application) and `ad/v0.65.3` (AD SDK; PKI module remains `pki/v0.2.0`).
+
+CLI development defaults advance to `v0.23.3+dev`; release builds inject `v0.23.3`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.3`.
+
+- **GPO & DFS serialization hardening and SDK leaf-boundary enforcement (`ad/gpo`, `ad/dfs`, `internal/librarycontract`)**:
+  - Sanitized control characters (including CR/LF and NUL) in `gpo.FormatGPTINI`
+    to prevent INI line injection when writing `GPT.INI`.
+  - Hardened `dfs.EncodeTargetList` to require a valid `\\host\share` UNC path
+    without control characters.
+  - Added `cmp.Or(v.Properties.Name, v.Name)` fallback in
+    `gpo.ParseEnvironmentVarsXML` and added `omitempty` to `PolicyFile.RawXML`
+    and `SYSVOLDetails.DriveMaps`.
+  - Enforced transport-free SDK leaf boundaries for `ad/gpo` and `ad/dfs`
+    (forbidding `go-smb2.fork`, `ad/kerberos`, `ad/discovery`, and
+    `ad/adclient`) in `internal/librarycontract`.
+
 ## 0.23.2 / AD SDK 0.65.2 - 2026-12-17
 
 Tags: `v0.23.2` (application) and `ad/v0.65.2` (AD SDK; PKI module remains `pki/v0.2.0`).
