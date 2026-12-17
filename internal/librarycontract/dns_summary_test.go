@@ -59,7 +59,8 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 			options := adclient.ADOptions{
 				DNS: addns.Options{
 					Domain: "example.test", RecursionProbeZone: "external.test",
-					Bootstrap: []netip.AddrPort{bootstrap}, BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit},
+					QualificationPolicy: addns.QualificationNamespaceAndRecursion,
+					Bootstrap:           []netip.AddrPort{bootstrap}, BootstrapMethods: []addns.BootstrapMethod{addns.BootstrapExplicit},
 					DNS: dns.Options{
 						DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 							dials.Add(1)

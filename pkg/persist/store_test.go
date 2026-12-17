@@ -343,10 +343,15 @@ func TestPagedIterationRestartAndCorruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index := 0; index < 300; index++ {
-		if pageWriteErr := store.SetCBOR(fmt.Sprintf("page:%03d", index), index); pageWriteErr != nil {
-			t.Fatal(pageWriteErr)
+	if setupErr := store.Update(func(tx *Transaction) error {
+		for index := 0; index < 300; index++ {
+			if pageWriteErr := tx.SetCBORWithExpiry(fmt.Sprintf("page:%03d", index), index, time.Time{}); pageWriteErr != nil {
+				return pageWriteErr
+			}
 		}
+		return nil
+	}); setupErr != nil {
+		t.Fatal(setupErr)
 	}
 	if closeErr := store.Close(); closeErr != nil {
 		t.Fatal(closeErr)
@@ -357,7 +362,13 @@ func TestPagedIterationRestartAndCorruption(t *testing.T) {
 	}
 	defer closeTestStore(t, store)
 	count := 0
-	if err := store.IterateCBORPrefix("page:", func() any { return new(int) }, func(key string, _ any) error { count++; return store.SetCBOR("callback", key) }); err != nil {
+	if err := store.IterateCBORPrefix("page:", func() any { return new(int) }, func(key string, _ any) error {
+		count++
+		if count%cacheScanPageSize == 1 || count == 300 {
+			return store.SetCBOR("callback", key)
+		}
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if count != 300 {

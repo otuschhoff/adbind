@@ -164,7 +164,8 @@ func qualificationAD(fixture *qualificationFixture, spacing time.Duration) (*add
 	var client *addns.Client
 	options := addns.Options{
 		Domain: "ad.example", RecursionProbeZone: "recursion.example",
-		Bootstrap: []netip.AddrPort{fixture.bootstrap()}, MinSpacing: spacing,
+		QualificationPolicy: addns.QualificationNamespaceAndRecursion,
+		Bootstrap:           []netip.AddrPort{fixture.bootstrap()}, MinSpacing: spacing,
 		Cadence: time.Minute, MaxStale: time.Minute, RefreshTimeout: 2 * time.Second,
 		MaxCandidates: 2, MaxAddressesPerCandidate: 1, ConcurrentProbes: 2,
 		DNS: dns.Options{
