@@ -2,6 +2,8 @@ package ndr
 
 import (
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"io"
 	go_math "math"
 	"sync"
@@ -79,9 +81,14 @@ func (b *buffer) Pos() int {
 	return b.pos
 }
 
-// SkipMod function skips the reader position to align to
-// the modulo `mod`.
+// SkipMod function skips the reader position to align to `mod`.
 func (b *buffer) SkipMod(mod int) error {
+	if mod <= 1 {
+		return nil
+	}
+	if mod > len(b.tmp) || mod&(mod-1) != 0 {
+		return fmt.Errorf("ndr: invalid alignment modulus %d", mod)
+	}
 	to := ((b.pos + mod - 1) &^ (mod - 1)) - b.pos
 	if to == 0 {
 		return nil
@@ -98,6 +105,12 @@ func (b *buffer) SkipMod(mod int) error {
 
 // FillMod function fills the data with zero pad modulo `mod`.
 func (b *buffer) FillMod(mod int) error {
+	if mod <= 1 {
+		return nil
+	}
+	if mod > len(b.tmp) || mod&(mod-1) != 0 {
+		return fmt.Errorf("ndr: invalid alignment modulus %d", mod)
+	}
 	to := ((b.pos + mod - 1) &^ (mod - 1)) - b.pos
 	if to == 0 {
 		return nil
@@ -359,22 +372,12 @@ func (c *WaitChunk) Float() math.FloatFormat {
 	return c.bAndFormat.format.FloatFormat()
 }
 
-// Bytes function returns the bytes written/not-yet-read for the
-// chunk. (unsafe, use for debug only)
-func (c *WaitChunk) Bytes() []byte {
-	if c.bAndFormat != nil {
-		return c.bAndFormat.b
-	}
-	return nil
-	/* panic("wait_chunk: bytes not supported") */
+func (c *WaitChunk) ReadRepresentation(_ *DataRepresentation) error {
+	return errors.New("wait_chunk: read_representation not supported")
 }
 
-func (c *WaitChunk) ReadRepresentation(drep *DataRepresentation) error {
-	panic("wait_chunk: read_representation not supported")
-}
-
-func (c *WaitChunk) WriteRepresentation(drep DataRepresentation) error {
-	panic("wait_chunk: write_representation not supported")
+func (c *WaitChunk) WriteRepresentation(_ DataRepresentation) error {
+	return errors.New("wait_chunk: write_representation not supported")
 }
 
 // Len function returns the current WaitChunk remaining data. (used for sanity check).
@@ -395,4 +398,6 @@ func (c *WaitChunk) Len() int {
 }
 
 // EOF function indicates whether the WaitChunk is completed.
-func (c *WaitChunk) EOF() bool { panic("wait_chunk: eof not supported") }
+func (c *WaitChunk) EOF() bool {
+	return c.Len() == 0
+}

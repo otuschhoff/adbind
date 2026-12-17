@@ -6,6 +6,30 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.11 / AD SDK 0.65.10 / PKI 0.2.2 - 2026-12-17
+
+Tags: `v0.23.11` (application), `ad/v0.65.10` (AD SDK), and `pki/v0.2.2` (PKI module).
+
+CLI development defaults advance to `v0.23.11+dev`; release builds inject `v0.23.11`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.10` and
+`github.com/otuschhoff/adbind/pki v0.2.2`.
+
+- **Panic isolation, error-returning hardening, and zero-reflection codecs (`ad`, `pkg`, `pki`)**:
+  - Added panic-to-error recovery and guaranteed flight cleanup/drain in
+    `ad/internal/flight`, `pkg/netutil.Flights`, and `ad/readrace` so worker
+    panics cannot hang coalesced waiters, block `Close`, or crash the process.
+  - Added per-connection deferred `recover()` guards in
+    `pkg/server.QueryEndpoints.serve` and `pkg/server.Server.handleConnection`
+    to isolate panicking client connections without leaking `netutil.Work`
+    admission credits or crashing the daemon.
+  - Hardened `pki/internal/midl/uuid` against nil-receiver panics in `String()`
+    and replaced `bytes.Buffer`/`binary.Write`/`binary.Read` reflection with
+    stack-allocated `[16]byte`/`[36]byte` and `encoding/binary` codecs.
+  - Replaced explicit `panic(...)` calls in `pki/internal/ndr` (`DataSize`,
+    `SkipMod`/`FillMod` bounds, `WaitChunk`), `ad/adclient.Client.dialEndpoint`,
+    and `ad/ldap.SDFlagsControl` (replaced with direct minimal two's-complement
+    DER encoding) with structured error returns.
+
 ## 0.23.10 / AD SDK 0.65.9 - 2026-12-17
 
 Tags: `v0.23.10` (application) and `ad/v0.65.9` (AD SDK; PKI module remains `pki/v0.2.1`).

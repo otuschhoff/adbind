@@ -419,6 +419,12 @@ func (set *QueryEndpoints) serve(item *queryListener, conn net.Conn, bytes int64
 	defer item.work.Remove(conn)
 	defer set.work.Release(bytes)
 	defer item.work.Release(bytes)
+	defer func() {
+		if recover() != nil {
+			item.serveErrors.Add(1)
+			set.logger.Errorf("Query endpoint %s: recovered panic in connection handler", item.endpoint.Name)
+		}
+	}()
 	peer, err := queryPeer(conn)
 	if err != nil {
 		item.peerFailures.Add(1)

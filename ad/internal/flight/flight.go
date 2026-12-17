@@ -5,6 +5,7 @@ package flight
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -131,19 +132,26 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 }
 
 func (group *Group) run(ctx context.Context, current *call, fn func(context.Context) (any, error)) {
-	defer current.cancel()
 	started := time.Now()
+	defer func() {
+		current.cancel()
+		group.mu.Lock()
+		delete(group.active, current)
+		// A returned waiter must already be drainable with an expired context.
+		close(current.done)
+		if group.closed && len(group.active) == 0 {
+			close(group.drained)
+		}
+		group.mu.Unlock()
+	}()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			current.result = nil
+			current.err = fmt.Errorf("shared work worker panicked: %v", recovered)
+		}
+		group.hooks.Completed(ctx, "shared_work", started, current.err)
+	}()
 	current.result, current.err = fn(ctx)
-	group.hooks.Completed(ctx, "shared_work", started, current.err)
-	current.cancel()
-	group.mu.Lock()
-	delete(group.active, current)
-	// A returned waiter must already be drainable with an expired context.
-	close(current.done)
-	if group.closed && len(group.active) == 0 {
-		close(group.drained)
-	}
-	group.mu.Unlock()
 }
 
 // Close permanently stops admission, cancels all owned work and joins it.

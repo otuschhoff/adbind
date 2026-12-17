@@ -153,6 +153,11 @@ func (s *Server) handleConnection(conn net.Conn) {
 		return
 	}
 	defer s.work.Release(winbindConnectionBytes)
+	defer func() {
+		if recover() != nil {
+			s.logger.Error("Winbind socket server: recovered panic in connection handler")
+		}
+	}()
 	s.serveConnection(s.work.Context, conn)
 }
 

@@ -68,3 +68,16 @@ func TestFlightsCloseJoinsLastWaiterCleanup(t *testing.T) {
 		}
 	})
 }
+
+func TestFlightsWorkerPanicRecoversAndDrains(t *testing.T) {
+	var flights Flights
+	val, err, _ := flights.Do(t.Context(), "boom", func(context.Context) (any, error) {
+		panic("synthetic daemon flight panic")
+	})
+	if val != nil || err == nil {
+		t.Fatalf("expected error from panicked worker, got (%v, %v)", val, err)
+	}
+	if closeErr := flights.Close(t.Context()); closeErr != nil {
+		t.Fatalf("Close after panicked worker failed: %v", closeErr)
+	}
+}

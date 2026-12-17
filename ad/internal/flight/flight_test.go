@@ -277,3 +277,16 @@ func TestCloseTracksDepartedLastWaiterAndReplacement(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkerPanicRecoversAndDrainsCleanly(t *testing.T) {
+	var group Group
+	val, err, _ := group.Do(t.Context(), "boom", func(context.Context) (any, error) {
+		panic("synthetic worker panic")
+	})
+	if val != nil || err == nil {
+		t.Fatalf("expected error from panicked worker, got (%v, %v)", val, err)
+	}
+	if closeErr := group.Close(t.Context()); closeErr != nil {
+		t.Fatalf("Close after panicked worker failed: %v", closeErr)
+	}
+}

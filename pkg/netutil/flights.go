@@ -3,6 +3,7 @@ package netutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -100,16 +101,21 @@ func (f *Flights) Do(ctx context.Context, key string, fn func(context.Context) (
 }
 
 func (f *Flights) run(ctx context.Context, current *flightCall, fn func(context.Context) (any, error)) {
-	defer current.cancel()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			current.result = nil
+			current.err = fmt.Errorf("shared work worker panicked: %v", recovered)
+		}
+		current.cancel()
+		f.mu.Lock()
+		delete(f.active, current)
+		close(current.done)
+		if f.closed && len(f.active) == 0 {
+			close(f.drained)
+		}
+		f.mu.Unlock()
+	}()
 	current.result, current.err = fn(ctx)
-	current.cancel()
-	f.mu.Lock()
-	delete(f.active, current)
-	close(current.done)
-	if f.closed && len(f.active) == 0 {
-		close(f.drained)
-	}
-	f.mu.Unlock()
 }
 
 // Close stops admission, cancels owned producers, and waits for them to exit.

@@ -1,7 +1,6 @@
 package uuid
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -80,17 +79,28 @@ func (u *UUID) EncodeBinary() []byte {
 }
 
 func (u *UUID) String() string {
-	buf := bytes.NewBuffer(nil)
+	if u == nil {
+		return "00000000-0000-0000-0000-000000000000"
+	}
+	var raw [16]byte
+	binary.BigEndian.PutUint32(raw[0:4], u.TimeLow)
+	binary.BigEndian.PutUint16(raw[4:6], u.TimeMid)
+	binary.BigEndian.PutUint16(raw[6:8], u.TimeHiAndVersion)
+	raw[8] = u.ClockSeqHiAndReserved
+	raw[9] = u.ClockSeqLow
+	copy(raw[10:16], u.Node[:])
 
-	binary.Write(buf, binary.BigEndian, u)
-	ustr := hex.EncodeToString(buf.Bytes())
-	return strings.Join([]string{
-		ustr[:8],
-		ustr[8:12],
-		ustr[12:16],
-		ustr[16:20],
-		ustr[20:32],
-	}, "-")
+	var out [36]byte
+	hex.Encode(out[0:8], raw[0:4])
+	out[8] = '-'
+	hex.Encode(out[9:13], raw[4:6])
+	out[13] = '-'
+	hex.Encode(out[14:18], raw[6:8])
+	out[18] = '-'
+	hex.Encode(out[19:23], raw[8:10])
+	out[23] = '-'
+	hex.Encode(out[24:36], raw[10:16])
+	return string(out[:])
 }
 
 func (u *UUID) MarshalJSON() ([]byte, error) {
@@ -142,15 +152,18 @@ func Unmarshal(in string) (*UUID, error) {
 		return nil, fmt.Errorf("uuid: invalid uuid literal: invalid node: %s", s[4])
 	}
 
-	if b, err = hex.DecodeString(strings.Join(s, "")); err != nil {
+	if b, err = hex.DecodeString(strings.Join(s, "")); err != nil || len(b) != 16 {
 		return nil, fmt.Errorf("uuid: invalid uuid literal: invalid hex string: %s", strings.Join(s, "-"))
 	}
 
-	ret := new(UUID)
-
-	if err = binary.Read(bytes.NewBuffer(b), binary.BigEndian, ret); err != nil {
-		return nil, fmt.Errorf("uuid: invalid uuid literal: invalid binary: %s", strings.Join(s, "-"))
+	ret := &UUID{
+		TimeLow:               binary.BigEndian.Uint32(b[0:4]),
+		TimeMid:               binary.BigEndian.Uint16(b[4:6]),
+		TimeHiAndVersion:      binary.BigEndian.Uint16(b[6:8]),
+		ClockSeqHiAndReserved: b[8],
+		ClockSeqLow:           b[9],
 	}
+	copy(ret.Node[:], b[10:16])
 
 	return ret, nil
 }
