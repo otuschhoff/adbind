@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
@@ -286,7 +287,8 @@ func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 
 // FetchSYSVOL downloads and parses the SYSVOL policy files for gpoGUID.
 // Concurrent calls for the same (domain, GUID) coalesce into a single in-flight
-// SYSVOL read while honoring each caller's context cancellation.
+// SYSVOL read (bounded to 30s per in-flight fetch) while honoring each caller's
+// context cancellation.
 // When [WithFileStore] was configured, that store is used directly; otherwise
 // a short-lived SMB2/3 SYSVOL session is opened and closed automatically.
 func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDetails, error) {
@@ -304,10 +306,7 @@ func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDet
 	if err != nil {
 		return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, err)
 	}
-	group := c.sysvolFlight
-	if group == nil {
-		group = flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout)
-	}
+	group := c.sysvolFlightGroup()
 	key := strings.ToLower(domain) + "\x00" + normalizedGUID
 	raw, err, shared := group.Do(ctx, key, func(workCtx context.Context) (any, error) {
 		store, closeStore, openErr := c.acquireFileStore(workCtx)
@@ -315,11 +314,7 @@ func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDet
 			return gpo.SYSVOLDetails{}, openErr
 		}
 		defer func() { _ = closeStore() }()
-		details, fetchErr := gpo.FetchSYSVOL(workCtx, store, domain, normalizedGUID)
-		if fetchErr != nil {
-			return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, fetchErr)
-		}
-		return details, nil
+		return gpo.FetchSYSVOL(workCtx, store, domain, normalizedGUID)
 	})
 	if err != nil {
 		return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, err)
@@ -332,6 +327,15 @@ func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDet
 		return cloneSYSVOLDetails(details), nil
 	}
 	return details, nil
+}
+
+func (c *Client) sysvolFlightGroup() *flight.Group {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sysvolFlight == nil {
+		c.sysvolFlight = flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout)
+	}
+	return c.sysvolFlight
 }
 
 // GetWithSYSVOL fetches both the LDAP metadata and parsed SYSVOL contents for
@@ -391,13 +395,8 @@ func (c *Client) fetchPoliciesConcurrently(
 	defer cancel()
 
 	policies := make([]Policy, len(gpos))
-	jobs := make(chan int, len(gpos))
-	for i := range gpos {
-		jobs <- i
-	}
-	close(jobs)
-
 	var (
+		nextIdx  atomic.Int64
 		wg       sync.WaitGroup
 		errOnce  sync.Once
 		firstErr error
@@ -413,7 +412,11 @@ func (c *Client) fetchPoliciesConcurrently(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for idx := range jobs {
+			for {
+				idx := int(nextIdx.Add(1) - 1)
+				if idx >= len(gpos) {
+					return
+				}
 				policy, fetchErr := c.fetchOnePolicy(workCtx, store, domain, gpos[idx])
 				if fetchErr != nil {
 					recordErr(fetchErr)
