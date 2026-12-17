@@ -65,7 +65,8 @@ func run() (err error) {
 	candidate := netip.MustParseAddrPort("192.0.2.53:53")
 	client, err := addns.New(addns.Options{
 		Domain: "ad.example", RecursionProbeZone: "recursion.example",
-		Bootstrap: []netip.AddrPort{bootstrap},
+		QualificationPolicy: addns.QualificationNamespaceAndRecursion,
+		Bootstrap:           []netip.AddrPort{bootstrap},
 		DNS: dns.Options{DialContext: func(ctx context.Context, transport, server string) (net.Conn, error) {
 			if transport != "udp" {
 				return nil, errors.New("unexpected consumer transport")

@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.15 / AD SDK 0.65.14 - 2026-12-17
+
+Tags: `v0.23.15` (application) and `ad/v0.65.14` (AD SDK; PKI module remains `pki/v0.2.4`).
+
+CLI development defaults advance to `v0.23.15+dev`; release builds inject `v0.23.15`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.14`.
+
+- **CI contract & Windows persistence test-speed fixes (`ad/addns`, `internal/librarycontract`, `integration/library-consumers/ad-dns`, `pkg/persist`)**:
+  - Restored `QualificationPolicy` constant declaration order in
+    `ad/addns/qualification.go` to preserve the frozen `addns` exported API
+    digest checked by `TestDNSCompatibleExportedSurface`.
+  - Explicitly set `QualificationPolicy: addns.QualificationNamespaceAndRecursion`
+    in recursion-probing contract and consumer tests (`dns_summary_test.go`,
+    `ad-dns/main.go`, `ad-dns/qualification.go`).
+  - Batched `TestPagedIterationRestartAndCorruption` setup writes in
+    `pkg/persist/store_test.go` into a single transaction and reduced callback
+    writes to page boundaries so Windows NTFS runs finish well within the 120s
+    test timeout.
+
 ## 0.23.14 / AD SDK 0.65.13 - 2026-12-17
 
 Tags: `v0.23.14` (application) and `ad/v0.65.13` (AD SDK).
