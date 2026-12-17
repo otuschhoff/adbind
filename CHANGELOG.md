@@ -6,6 +6,22 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.6 / AD SDK 0.65.6 - 2026-12-17
+
+Tags: `v0.23.6` (application) and `ad/v0.65.6` (AD SDK; PKI module remains `pki/v0.2.0`).
+
+CLI development defaults advance to `v0.23.6+dev`; release builds inject `v0.23.6`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.6`.
+
+- **GPO SMB client concurrency & test-race fixes (`ad/gpo/smb`)**:
+  - Removed double error wrapping in `smb.Client.FetchSYSVOL`, lazily
+    initialized `sysvolFlight` under mutex so zero-value clients coalesce
+    concurrent fetches, and replaced the buffered `jobs` channel in
+    `fetchPoliciesConcurrently` with a zero-allocation `atomic.Int64` cursor.
+  - Synchronized `TestClientFetchSYSVOLCoalescingAndCancellation` on
+    `sysvolFlight.Snapshot()` waiter count before releasing the blocked
+    `ReadDir`, fixing an intermittent CI test race.
+
 ## 0.23.5 / AD SDK 0.65.5 - 2026-12-17
 
 Tags: `v0.23.5` (application) and `ad/v0.65.5` (AD SDK; PKI module remains `pki/v0.2.0`).

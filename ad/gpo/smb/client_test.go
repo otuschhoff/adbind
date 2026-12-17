@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/otuschhoff/adbind/ad/gpo"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -295,6 +296,17 @@ func TestClientFetchSYSVOLCoalescingAndCancellation(t *testing.T) {
 		}(i)
 	}
 	<-store.started
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, waiters := client.sysvolFlight.Snapshot(); waiters == callers {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(store.release)
+			t.Fatal("timed out waiting for all callers to join sysvolFlight")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	close(store.release)
 	wg.Wait()
 
