@@ -1,9 +1,9 @@
 package discovery
 
 import (
+	"cmp"
 	"context"
 	"slices"
-	"strings"
 
 	"github.com/otuschhoff/adbind/ad/internal/route"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -104,7 +104,9 @@ func (locator *Locator) serviceInventoryLocked(role Role) ServiceInventory {
 		}
 		result.Candidates = append(result.Candidates, endpoint)
 	}
-	slices.SortFunc(result.Candidates, func(a, b Endpoint) int { return strings.Compare(a.Address(), b.Address()) })
+	slices.SortFunc(result.Candidates, func(a, b Endpoint) int {
+		return cmp.Or(cmp.Compare(a.FQDN, b.FQDN), cmp.Compare(a.Port, b.Port))
+	})
 	return result
 }
 

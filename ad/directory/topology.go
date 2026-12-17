@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
@@ -76,7 +75,7 @@ func ListOrganizationalUnits(ctx context.Context, searcher Searcher, baseDN stri
 		out = append(out, ou)
 	}
 	slices.SortFunc(out, func(a, b OrganizationalUnit) int {
-		return cmp.Compare(strings.ToLower(a.DN), strings.ToLower(b.DN))
+		return compareFold(a.DN, b.DN)
 	})
 	return out, nil
 }
@@ -146,10 +145,7 @@ func ListContacts(ctx context.Context, searcher Searcher, baseDN string) ([]Cont
 		out = append(out, c)
 	}
 	slices.SortFunc(out, func(a, b Contact) int {
-		if d := cmp.Compare(strings.ToLower(a.CN), strings.ToLower(b.CN)); d != 0 {
-			return d
-		}
-		return cmp.Compare(a.DN, b.DN)
+		return cmp.Or(compareFold(a.CN, b.CN), cmp.Compare(a.DN, b.DN))
 	})
 	return out, nil
 }
@@ -208,7 +204,7 @@ func ListSites(ctx context.Context, searcher Searcher, configNamingContext strin
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b Site) int {
-		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		return compareFold(a.Name, b.Name)
 	})
 	return out, nil
 }
@@ -277,7 +273,7 @@ func ListSubnets(ctx context.Context, searcher Searcher, configNamingContext str
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b Subnet) int {
-		return cmp.Compare(strings.ToLower(a.CIDR), strings.ToLower(b.CIDR))
+		return compareFold(a.CIDR, b.CIDR)
 	})
 	return out, nil
 }
@@ -349,7 +345,7 @@ func ListNetgroups(ctx context.Context, searcher Searcher, baseDN string) ([]Net
 		out = append(out, n)
 	}
 	slices.SortFunc(out, func(a, b Netgroup) int {
-		return cmp.Compare(strings.ToLower(a.CN), strings.ToLower(b.CN))
+		return compareFold(a.CN, b.CN)
 	})
 	return out, nil
 }

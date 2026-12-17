@@ -642,11 +642,9 @@ func optionalADDuration(entry *adldap.Entry, name string) (time.Duration, bool, 
 }
 
 func compareDomainControllers(a, b DomainController) int {
-	if diff := cmp.Compare(strings.ToLower(a.DNSHostName), strings.ToLower(b.DNSHostName)); diff != 0 {
-		return diff
-	}
-	if diff := cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); diff != 0 {
-		return diff
-	}
-	return cmp.Compare(a.DN, b.DN)
+	return cmp.Or(
+		compareFold(a.DNSHostName, b.DNSHostName),
+		compareFold(a.Name, b.Name),
+		cmp.Compare(a.DN, b.DN),
+	)
 }
