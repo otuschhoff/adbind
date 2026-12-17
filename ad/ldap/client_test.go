@@ -77,6 +77,9 @@ func TestConstructorValidationAndNoIO(t *testing.T) {
 			t.Fatal("invalid options accepted", options)
 		}
 	}
+	if _, trustErr := New(Options{Endpoint: "ldaps://dc.example.test"}); !errors.Is(trustErr, ErrTrustRequired) {
+		t.Fatalf("expected ErrTrustRequired when tls has no Trust, got %v", trustErr)
+	}
 	client, err := New(Options{Endpoint: "ldaps://dc.example.test", Trust: trust, Dialer: peer})
 	if err != nil {
 		t.Fatal(err)

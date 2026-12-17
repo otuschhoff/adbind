@@ -101,7 +101,8 @@ func combinedOptions(keytab, caFile, dnsAddress string) (adclient.ADOptions, err
 				return (&net.Dialer{}).DialContext(ctx, network, bootstrap.String())
 			}},
 		},
-		Credentials: kerberos.Options{Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: keytab}, Trust: trust,
+		Credentials: kerberos.Options{Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: keytab},
+		Trust:       trust, Protection: "tls",
 	}, nil
 }
 

@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.16 / AD SDK 0.65.15 - 2026-12-17
+
+Tags: `v0.23.16` (application) and `ad/v0.65.15` (AD SDK; PKI module remains `pki/v0.2.4`).
+
+CLI development defaults advance to `v0.23.16+dev`; release builds inject `v0.23.16`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.15`.
+
+- **Default `adclient` protection to `gss_seal` and clarify TLS trust errors (`ad/adclient`, `ad/ldap`, `ad/adcli`)**:
+  - Changed the default `Options.Protection` in `adclient.New` (including
+    `adclient.NewAD` and `adclient.NewKeytab`) from `"tls"` to `"gss_seal"`,
+    so Kerberos-authenticated callers do not need to load a TLS `Trust` pool
+    unless they explicitly select `"tls"` or `ExternalBind`.
+  - Added `ErrTrustRequired` in `ad/ldap` and re-exported it in `ad/adclient`
+    with an actionable error message (`LDAP TLS protection requires Trust (load
+    CA roots with NewTrust / NewTrustFromPEM, or use Protection "gss_seal")`).
+  - Added `ClientConfig.Protection` to `ad/adcli` (defaulting to `"gss_seal"`
+    when `LDAPCA` is empty and `"tls"` when `LDAPCA` is provided, and rejecting
+    `"gss_seal"` combined with `LDAPCA`).
+
 ## 0.23.15 / AD SDK 0.65.14 - 2026-12-17
 
 Tags: `v0.23.15` (application) and `ad/v0.65.14` (AD SDK; PKI module remains `pki/v0.2.4`).
