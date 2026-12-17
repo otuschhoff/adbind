@@ -6,6 +6,24 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.13 / AD SDK 0.65.12 / PKI 0.2.4 - 2026-12-17
+
+Tags: `v0.23.13` (application), `ad/v0.65.12` (AD SDK), and `pki/v0.2.4` (PKI module).
+
+CLI development defaults advance to `v0.23.13+dev`; release builds inject `v0.23.13`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.12` and
+`github.com/otuschhoff/adbind/pki v0.2.4`.
+
+- **Require Go 1.26.12 and upgrade dependencies (`go.mod`, `ad`, `pki`, `integration/library-consumers`)**:
+  - Updated `go` directive to `1.26.12` across root, `ad`, `pki`, and all
+    `integration/library-consumers/*` manifests, and updated
+    `TestSDKIndependentModuleAndPlatformGraphs` in `internal/librarycontract`.
+  - Upgraded `github.com/otuschhoff/gokrb5/v9` (`v9.6.0` -> `v9.7.12`),
+    `golang.org/x/crypto` (`v0.61.0` -> `v0.62.0`),
+    `github.com/geoffgarside/ber` (`v1.1.0` -> `v1.2.0`),
+    `github.com/otuschhoff/tblx` (`v0.4.0` -> `v0.7.0`), and
+    `github.com/otuschhoff/adbind/ad` in `pki/go.mod` (`v0.65.8` -> `v0.65.11`).
+
 ## 0.23.12 / AD SDK 0.65.11 / PKI 0.2.3 - 2026-12-17
 
 Tags: `v0.23.12` (application), `ad/v0.65.11` (AD SDK), and `pki/v0.2.3` (PKI module).
