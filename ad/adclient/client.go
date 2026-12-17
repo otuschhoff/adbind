@@ -32,8 +32,12 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
-// ErrClosed indicates that the client no longer accepts operations.
-var ErrClosed = errors.New("AD client closed")
+var (
+	// ErrClosed indicates that the client no longer accepts operations.
+	ErrClosed = errors.New("AD client closed")
+	// ErrTrustRequired indicates that TLS protection was requested without Trust roots.
+	ErrTrustRequired = adldap.ErrTrustRequired
+)
 
 const ldapDialTimeout = 2 * time.Second
 
@@ -169,13 +173,13 @@ func New(options Options) (*Client, error) {
 		binder = brokerBinder
 	}
 	if options.Protection == "" {
-		options.Protection = "tls"
+		options.Protection = "gss_seal"
 	}
 	if policyErr := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: options.Protection}); policyErr != nil {
 		return nil, fmt.Errorf("validate AD client transport policy: %w", policyErr)
 	}
 	if options.Protection == "tls" && options.Trust == nil {
-		return nil, errors.New("verified TLS trust snapshot required")
+		return nil, ErrTrustRequired
 	}
 	if err := validateClientCertificateOptions(&options); err != nil {
 		return nil, err

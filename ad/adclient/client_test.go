@@ -152,14 +152,24 @@ func TestOutageCancellationAndDiagnosticDrainAreExplicit(t *testing.T) {
 }
 
 func TestOwnedConstructorFailureRollsBackNoWork(t *testing.T) {
+	missingKeytab := filepath.Join(t.TempDir(), "missing.keytab")
 	for _, options := range []KeytabOptions{
 		{},
 		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}},
-		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}, Realm: "EXAMPLE.TEST", Principal: "bad@OTHER.TEST", Keytab: "/missing", Protection: "gss_seal"},
-		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}, Realm: "EXAMPLE.TEST", Principal: "good@EXAMPLE.TEST", Keytab: "/missing"},
+		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}, Realm: "EXAMPLE.TEST", Principal: "bad@OTHER.TEST", Keytab: missingKeytab, Protection: "gss_seal"},
+		{Discovery: DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}}, Realm: "EXAMPLE.TEST", Principal: "good@EXAMPLE.TEST", Keytab: missingKeytab, Protection: "tls"},
 	} {
 		if owner, err := NewKeytab(options); owner != nil || err == nil {
 			t.Fatal("invalid owned options accepted")
 		}
+	}
+	if _, err := NewKeytab(KeytabOptions{
+		Discovery:  DiscoveryOptions{Domain: "example.test", DNSServers: []string{"127.0.0.1:53"}},
+		Realm:      "EXAMPLE.TEST",
+		Principal:  "good@EXAMPLE.TEST",
+		Keytab:     missingKeytab,
+		Protection: "tls",
+	}); !errors.Is(err, ErrTrustRequired) {
+		t.Fatalf("expected ErrTrustRequired when tls has no Trust, got %v", err)
 	}
 }

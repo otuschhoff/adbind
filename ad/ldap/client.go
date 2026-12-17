@@ -35,6 +35,8 @@ var (
 	ErrReferralRejected = ldapread.ErrReferralRejected
 	// ErrProtection identifies a failure to establish or maintain required protection.
 	ErrProtection = transport.ErrProtection
+	// ErrTrustRequired indicates that TLS protection was requested without Trust roots.
+	ErrTrustRequired = errors.New(`LDAP TLS protection requires Trust (load CA roots with NewTrust / NewTrustFromPEM, or use Protection "gss_seal")`)
 	// ErrUnsupportedProtection indicates that the requested protection mode is unavailable.
 	ErrUnsupportedProtection = transport.ErrUnsupportedProtection
 	// ErrUnsupportedResponseControl indicates an unsupported LDAP response control.
@@ -206,7 +208,7 @@ func validateProtection(options *Options, endpoint *url.URL) error {
 		return fmt.Errorf("validate LDAP protection policy: %w", err)
 	}
 	if options.Protection == protectionTLS && options.Trust == nil {
-		return errors.New("verified TLS trust snapshot required")
+		return ErrTrustRequired
 	}
 	if options.Protection == protectionGSSSeal && (options.Binder == nil || endpoint.Scheme != schemeLDAP) {
 		return errors.New("gss_seal requires an explicit binder and ldap:// endpoint")

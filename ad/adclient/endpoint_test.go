@@ -281,7 +281,7 @@ func TestPinnedTargetAdmissionAndResolverSnapshots(t *testing.T) {
 				t.Fatal("resolution/network work preceded first admission")
 			}
 			return b.Acquire(ctx)
-		}), Realm: "EXAMPLE.TEST", Trust: a.trust, DialContext: a.dial,
+		}), Realm: "EXAMPLE.TEST", Trust: a.trust, Protection: "tls", DialContext: a.dial,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -371,6 +371,35 @@ func TestPinnedValidationCopiesAndNoIO(t *testing.T) {
 	}
 	if _, err := parent.Pin(pinA()); !errors.Is(err, adclient.ErrClosed) {
 		t.Fatal("closed parent constructed a new pin", err)
+	}
+}
+
+func TestDefaultProtectionIsGSSSeal(t *testing.T) {
+	t.Parallel()
+	b, peer := newBroker(t), newBrokerPeer(t, "gss_seal")
+	client, err := adclient.New(adclient.Options{
+		Endpoint: &adclient.Endpoint{
+			Hostname:  "dc.example.test",
+			Port:      1389,
+			Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.10")},
+		},
+		Authentication: b,
+		Realm:          "EXAMPLE.TEST",
+		DialContext:    peer.dial,
+	})
+	if err != nil {
+		t.Fatalf("expected default gss_seal without Trust to succeed: %v", err)
+	}
+	defer func() {
+		if closeErr := client.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	if _, err := client.Search(t.Context(), brokerSearch()); err != nil {
+		t.Fatalf("expected Search over default gss_seal to succeed: %v", err)
+	}
+	if peer.dials.Load() != 1 {
+		t.Fatalf("expected 1 gss_seal dial, got %d", peer.dials.Load())
 	}
 }
 

@@ -47,7 +47,7 @@ func TestPinnedAddressElectionIsFixedAcrossReadsAndGenerationChanges(t *testing.
 	options.Endpoint.Addresses = append([]netip.Addr{netip.MustParseAddr("192.0.2.99")}, options.Endpoint.Addresses...)
 	client, err := adclient.New(adclient.Options{
 		Endpoint: &options.Endpoint, Authentication: b, Realm: "EXAMPLE.TEST",
-		Trust: a.trust, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		Trust: a.trust, Protection: "tls", DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			if address == "192.0.2.99:16389" {
 				failed.Add(1)
 				return nil, errors.New("synthetic unreachable address")
@@ -210,7 +210,7 @@ func TestPinnedLateResolveHookRevocationDoesNotRetainAnswers(t *testing.T) {
 	var revoke sync.Once
 	client, err := adclient.New(adclient.Options{
 		Endpoint: &adclient.Endpoint{Hostname: "dc-a.example.test", Port: 16389},
-		Resolver: resolver, Authentication: b, Realm: "EXAMPLE.TEST", Trust: a.trust, DialContext: a.dial,
+		Resolver: resolver, Authentication: b, Realm: "EXAMPLE.TEST", Trust: a.trust, Protection: "tls", DialContext: a.dial,
 		Hooks: observe.Hooks{Trace: func(_ context.Context, event observe.TraceEvent) {
 			if event.Operation == "ad_pinned_resolve" && event.Phase == observe.TraceCompleted {
 				revoke.Do(func() { b.cancel(errBrokerLocked) })

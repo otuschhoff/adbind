@@ -71,7 +71,7 @@ type Options struct {
 	Plaintext bool
 	// StartTLS accepts a plaintext connection and upgrades to TLS upon receiving
 	// an LDAP StartTLS extended request (1.3.6.1.4.1.1466.20037), matching
-	// adclient.Client's default Protection="tls" flow.
+	// adclient.Client's Protection="tls" flow.
 	StartTLS bool
 	// ClientCAs optionally configures client CA trust roots for mTLS tests.
 	ClientCAs *x509.CertPool
