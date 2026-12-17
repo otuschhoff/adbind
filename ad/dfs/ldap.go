@@ -229,7 +229,7 @@ func ListNamespaces(ctx context.Context, q directory.Querier, domainBase, domain
 		out = append(out, ns)
 	}
 	slices.SortFunc(out, func(a, b Namespace) int {
-		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		return compareFoldASCII(a.Name, b.Name)
 	})
 	return out, nil
 }
@@ -262,9 +262,26 @@ func ListLinks(ctx context.Context, q directory.Querier, namespaceDN, domain str
 		out = append(out, link)
 	}
 	slices.SortFunc(out, func(a, b Link) int {
-		return cmp.Compare(strings.ToLower(a.LinkPath), strings.ToLower(b.LinkPath))
+		return compareFoldASCII(a.LinkPath, b.LinkPath)
 	})
 	return out, nil
+}
+
+func compareFoldASCII(a, b string) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return cmp.Compare(ca, cb)
+		}
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 // GetNamespace fetches one DFS namespace by name along with all its v2 links.

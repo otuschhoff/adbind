@@ -28,11 +28,12 @@ const (
 	// DefaultShare is the standard Active Directory SYSVOL share name.
 	DefaultShare = "SYSVOL"
 
-	cifsSPNPrefix      = "cifs/"
-	defaultDialTimeout = 10 * time.Second
-	defaultFilePerm    = 0o644
-	defaultDirPerm     = 0o755
-	maxReadPrealloc    = 1 << 20
+	cifsSPNPrefix       = "cifs/"
+	defaultDialTimeout  = 10 * time.Second
+	defaultCloseTimeout = 2 * time.Second
+	defaultFilePerm     = 0o644
+	defaultDirPerm      = 0o755
+	maxReadPrealloc     = 1 << 20
 )
 
 // Compile-time assertions that *Store satisfies both gpo.FileStore and
@@ -214,14 +215,17 @@ func (s *Store) Close() error {
 	if !owned {
 		return nil
 	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
+	defer cancel()
+
 	var errs []error
 	if share != nil {
-		if err := share.Umount(); err != nil {
+		if err := share.WithContext(closeCtx).Umount(); err != nil {
 			errs = append(errs, fmt.Errorf("smb: unmount share: %w", err))
 		}
 	}
 	if session != nil {
-		if err := session.Logoff(); err != nil {
+		if err := session.WithContext(closeCtx).Logoff(); err != nil {
 			errs = append(errs, fmt.Errorf("smb: logoff session: %w", err))
 		}
 	}

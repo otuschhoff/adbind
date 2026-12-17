@@ -6,6 +6,34 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.5 / AD SDK 0.65.5 - 2026-12-17
+
+Tags: `v0.23.5` (application) and `ad/v0.65.5` (AD SDK; PKI module remains `pki/v0.2.0`).
+
+CLI development defaults advance to `v0.23.5+dev`; release builds inject `v0.23.5`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.5`.
+
+- **GPO SMB concurrency coalescing, context control, and scalability (`ad/gpo/smb`, `ad/gpo`, `ad/dfs`)**:
+  - Coalesced concurrent `smb.Client.FetchSYSVOL` calls per `(domain, GUID)`
+    and RootDSE domain/host lookups via `ad/internal/flight.Group` without
+    holding a mutex across network I/O, deep-cloning shared `SYSVOLDetails`
+    results to prevent slice aliasing.
+  - Added bounded concurrent SYSVOL traversal (`smb.WithConcurrency`, default
+    4, max 16) in `smb.Client.ListWithSYSVOL` over the single shared SMB2
+    session while preserving deterministic order and aborting immediately on
+    context cancellation even when `WithContinueOnError(true)` is set.
+  - Bounded `smb.Store.Close()` share `Umount()` and session `Logoff()` with a
+    2-second teardown timeout before closing the TCP connection.
+  - Replaced per-comparison `strings.ToLower` allocations in `gpo.List`,
+    `dfs.ListNamespaces`, and `dfs.ListLinks` sort comparators with zero-alloc
+    `compareFoldASCII`.
+- **Windows CI reliability (`v0.23.5`)**:
+  - Matched Winsock `windows.WSAECONNRESET` / `windows.WSAECONNABORTED` on
+    Windows in `pkg/ldapproxy.TestOversizedAndMalformedFramesNeverReachBackend`,
+    added `runtime.GC()` and bounded O(1) handle-drift tolerance in
+    `pkg/windowsplatform.TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles`,
+    and extended the logger drain budget in `cmd/adbind` observe tests under `-race`.
+
 ## 0.23.4 / AD SDK 0.65.4 - 2026-12-17
 
 Tags: `v0.23.4` (application) and `ad/v0.65.4` (AD SDK; PKI module remains `pki/v0.2.0`).
