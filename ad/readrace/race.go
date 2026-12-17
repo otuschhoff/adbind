@@ -6,6 +6,7 @@ package readrace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -132,13 +133,20 @@ func (r *runner[T]) launch(ctx context.Context) bool {
 	r.active++
 	r.workers.Go(func() {
 		var result outcome[T]
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				var zero T
+				result.value = zero
+				result.err = fmt.Errorf("read race attempt panicked: %v", recovered)
+			}
+			// One slot per possible launch lets all workers report before drain.
+			r.results <- result
+		}()
 		if fn == nil {
 			result.err = ErrInvalidOptions
-		} else {
-			result.value, result.err = fn(ctx)
+			return
 		}
-		// One slot per possible launch lets all workers report before drain.
-		r.results <- result
+		result.value, result.err = fn(ctx)
 	})
 	return true
 }

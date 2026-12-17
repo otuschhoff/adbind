@@ -47,18 +47,41 @@ func ShowDeletedControl() SearchControl {
 }
 
 // SDFlagsControl returns a critical LDAP_SERVER_SD_FLAGS_OID search control
-// carrying an ASN.1 SEQUENCE { flags INTEGER }.
+// carrying an ASN.1 DER SEQUENCE { flags INTEGER }.
 func SDFlagsControl(flags int32) SearchControl {
-	encoded, err := asn1.Marshal(sdFlagsPayload{Flags: flags})
-	if err != nil {
-		// Marshaling a single int32 struct cannot fail under encoding/asn1.
-		panic(fmt.Sprintf("marshal sd flags control: %v", err))
-	}
 	return SearchControl{
 		OID:         ControlOIDSDFlags,
 		Criticality: true,
-		Value:       encoded,
+		Value:       encodeDERInt32Sequence(flags),
 	}
+}
+
+func encodeDERInt32Sequence(v int32) []byte {
+	const (
+		asn1TagSequence = 0x30
+		asn1TagInteger  = 0x02
+		asn1SignBit     = 0x80
+	)
+	raw := [4]byte{
+		byte(v >> 24), //nolint:gosec // Intentional big-endian byte extraction.
+		byte(v >> 16), //nolint:gosec // Intentional big-endian byte extraction.
+		byte(v >> 8),  //nolint:gosec // Intentional big-endian byte extraction.
+		byte(v),       //nolint:gosec // Intentional big-endian byte extraction.
+	}
+	start := 0
+	for start < 3 {
+		if (raw[start] == 0x00 && raw[start+1]&asn1SignBit == 0) ||
+			(raw[start] == 0xff && raw[start+1]&asn1SignBit != 0) {
+			start++
+			continue
+		}
+		break
+	}
+	intBytes := raw[start:]
+	out := make([]byte, 0, 4+len(intBytes))
+	out = append(out, asn1TagSequence, byte(2+len(intBytes)), asn1TagInteger, byte(len(intBytes))) //nolint:gosec // len(intBytes) is 1..4.
+	out = append(out, intBytes...)
+	return out
 }
 
 // DecodeSDFlagsControl decodes the flags integer from an

@@ -817,7 +817,10 @@ func (dialer addressDialer) dialConnection(ctx context.Context, network string, 
 	}
 	target, ok := connection.(*endpointConnection)
 	if !ok {
-		panic("endpoint dial did not return the connection wrapped by its callback")
+		if connection != nil {
+			_ = connection.Close()
+		}
+		return nil, errors.New("endpoint dial did not return the connection wrapped by its callback")
 	}
 	peer := ""
 	if target.RemoteAddr() != nil {

@@ -234,3 +234,24 @@ func TestReadCharStringRoundTrip(t *testing.T) {
 		t.Fatalf("got %q want hello", c.s)
 	}
 }
+
+func TestUnsupportedDataAndInvalidAlignmentReturnErrorWithoutPanic(t *testing.T) {
+	if got := DataSize(struct{}{}); got != -1 {
+		t.Fatalf("DataSize(struct{}{}) = %d, want -1", got)
+	}
+	w := NDR20(make([]byte, 8))
+	if err := w.ReadData(struct{}{}); err == nil {
+		t.Fatal("expected error from ReadData on unsupported type")
+	}
+	w2 := NDR20(nil)
+	if err := w2.WriteData(struct{}{}); err == nil {
+		t.Fatal("expected error from WriteData on unsupported type")
+	}
+	ab := NewAlignBuffer(nil)
+	if err := ab.FillMod(3); err == nil {
+		t.Fatal("expected error for non-power-of-two FillMod")
+	}
+	if err := ab.SkipMod(32); err == nil {
+		t.Fatal("expected error for oversized SkipMod")
+	}
+}

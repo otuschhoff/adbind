@@ -23,7 +23,7 @@ func TestShowDeletedControl(t *testing.T) {
 
 func TestSDFlagsControlRoundTrip(t *testing.T) {
 	t.Parallel()
-	for _, flags := range []int32{0, 1, 4, 7, 0x0F, 127, 128, 32767, math.MaxInt32, -1} {
+	for _, flags := range []int32{0, 1, 4, 7, 0x0F, 127, 128, 32767, math.MaxInt32, -1, -128, -129, math.MinInt32} {
 		ctrl := ldap.SDFlagsControl(flags)
 		if ctrl.OID != ldap.ControlOIDSDFlags || !ctrl.Criticality || len(ctrl.Value) == 0 {
 			t.Fatalf("flags=%d: unexpected control %+v", flags, ctrl)

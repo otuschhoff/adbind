@@ -162,3 +162,13 @@ func TestHedgeRetriesWithoutTimerAndDiscardsFailedValue(t *testing.T) {
 		t.Fatal(result, err, trace)
 	}
 }
+
+func TestAttemptPanicConvertedToErrorAndFallsBack(t *testing.T) {
+	result, err := Immediate(t.Context(), []func(context.Context) (int, error){
+		func(context.Context) (int, error) { panic("boom") },
+		func(context.Context) (int, error) { return 42, nil },
+	}, nil)
+	if err != nil || result.Value != 42 {
+		t.Fatalf("expected surviving candidate after panic, got (%+v, %v)", result, err)
+	}
+}

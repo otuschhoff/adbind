@@ -288,7 +288,8 @@ func (w *ndr20) SetErr(err error) error {
 	return w.err
 }
 
-// DataSize function returns the data size for the given value `d`.
+// DataSize function returns the data size for the given value `d`, or -1 if `d`
+// is not a supported primitive NDR data type.
 func DataSize(d any) int {
 	switch d.(type) {
 	case bool, *bool, uint8, *uint8, int8, *int8:
@@ -301,9 +302,9 @@ func DataSize(d any) int {
 		return 8
 	case DataRepresentation, *DataRepresentation:
 		return 0
+	default:
+		return -1
 	}
-
-	panic(fmt.Sprintf("unsupported type %T", d))
 }
 
 // ReadData function reads the data `d` from the buffer.
@@ -313,6 +314,9 @@ func (w *ndr20) ReadData(d any) error {
 	}
 
 	sz, buf := DataSize(d), w.put[:]
+	if sz < 0 {
+		return w.SetErr(fmt.Errorf("unsupported type %T", d))
+	}
 	if sz > 0 {
 		if err := w.buf.SkipMod(sz); err != nil {
 			return w.SetErr(err)
@@ -397,6 +401,9 @@ func (w *ndr20) WriteData(d any) error {
 	}
 
 	sz, buf := DataSize(d), w.put[:]
+	if sz < 0 {
+		return w.SetErr(fmt.Errorf("unsupported type %T", d))
+	}
 	if sz > 0 {
 		if err := w.buf.FillMod(sz); err != nil {
 			return w.SetErr(err)
