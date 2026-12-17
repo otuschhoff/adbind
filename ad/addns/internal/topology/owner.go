@@ -114,16 +114,23 @@ func prepareOptions(options *Options) error {
 }
 
 func validateNames(options *Options) error {
-	zone := options.RecursionProbeZone
-	checkZone := !options.SkipRecursionProbe || options.RequireProbeZone || zone != ""
-	invalidZone := checkZone && (!validHost(zone) || len(zone) > 228 ||
-		zone == options.Domain || strings.HasSuffix(zone, "."+options.Domain))
-	invalidSite := options.Site != "" && (!validHost(options.Site) || strings.Contains(options.Site, "."))
-	if !validHost(options.Domain) || invalidZone || invalidSite {
-		return fmt.Errorf("%w: explicit AD domain/site and external probe zone when recursion is required or a zone is supplied", dns.ErrInvalidOptions)
+	if !validHost(options.Domain) {
+		return fmt.Errorf("%w: invalid AD domain %q", dns.ErrInvalidOptions, options.Domain)
 	}
 	if _, err := netip.ParseAddr(options.Domain); err == nil {
 		return fmt.Errorf("%w: domain cannot be numeric", dns.ErrInvalidOptions)
+	}
+	if options.Site != "" && (!validHost(options.Site) || strings.Contains(options.Site, ".")) {
+		return fmt.Errorf("%w: invalid AD site %q", dns.ErrInvalidOptions, options.Site)
+	}
+	zone := options.RecursionProbeZone
+	checkZone := !options.SkipRecursionProbe || options.RequireProbeZone || zone != ""
+	if checkZone && (!validHost(zone) || len(zone) > 228 ||
+		zone == options.Domain || strings.HasSuffix(zone, "."+options.Domain)) {
+		return fmt.Errorf(
+			"%w: invalid RecursionProbeZone %q (must be a valid DNS zone external to AD domain %q)",
+			dns.ErrInvalidOptions, zone, options.Domain,
+		)
 	}
 	return nil
 }

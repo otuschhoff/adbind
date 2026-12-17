@@ -45,9 +45,9 @@ type Client struct {
 // New validates options and creates a client without discovering or dialing DNS servers.
 func New(options Options) (*Client, error) {
 	switch options.QualificationPolicy {
-	case "", QualificationNamespaceAndRecursion:
-		options.QualificationPolicy = QualificationNamespaceAndRecursion
-	case QualificationNamespaceOnly, QualificationOptimistic:
+	case "", QualificationOptimistic:
+		options.QualificationPolicy = QualificationOptimistic
+	case QualificationNamespaceAndRecursion, QualificationNamespaceOnly:
 	default:
 		return nil, fmt.Errorf("%w: unsupported DNS qualification policy", ErrInvalidOptions)
 	}

@@ -15,8 +15,9 @@ import (
 
 // Options configures DNS discovery and qualified queries.
 // DNS specifies query work limits and borrowed concurrent-safe dial/observation
-// hooks; DNS.Servers must be empty. RecursionProbeZone is required only for
-// QualificationNamespaceAndRecursion (the default). An empty
+// hooks; DNS.Servers must be empty. QualificationPolicy defaults to
+// QualificationOptimistic, so RecursionProbeZone is optional unless
+// QualificationNamespaceAndRecursion or Diagnostics.Enabled is requested. An empty
 // Bootstrap reads OS DNS servers on demand and again on topology refresh;
 // these are control-plane hints, never automatically admitted data servers.
 // Hooks must return promptly and must not synchronously join their owner's Close.

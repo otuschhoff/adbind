@@ -6,6 +6,17 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.14 / AD SDK 0.65.13 - 2026-12-17
+
+Tags: `v0.23.14` (application) and `ad/v0.65.13` (AD SDK).
+
+CLI development defaults advance to `v0.23.14+dev`; release builds inject `v0.23.14`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.13`.
+
+- **Default `addns.QualificationPolicy` to `QualificationOptimistic` and split topology name validation errors (`ad/addns`)**:
+  - Changed the zero-value `Options.QualificationPolicy` default in `addns.New` from `QualificationNamespaceAndRecursion` to `QualificationOptimistic` so consumers can construct `adclient.NewAD` with only `Domain` and no `RecursionProbeZone` (retaining `RecursionProbeZone` as required only for `QualificationNamespaceAndRecursion` or `Diagnostics.Enabled`).
+  - Split `topology.validateNames` into specific errors for invalid `Domain`, numeric `Domain`, invalid `Site`, and invalid/missing `RecursionProbeZone`.
+
 ## 0.23.13 / AD SDK 0.65.12 / PKI 0.2.4 - 2026-12-17
 
 Tags: `v0.23.13` (application), `ad/v0.65.12` (AD SDK), and `pki/v0.2.4` (PKI module).
