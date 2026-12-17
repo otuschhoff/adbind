@@ -130,6 +130,9 @@ func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs
 		return err
 	}
 	krb5Service := c.credentialService()
+	if krb5Service == nil {
+		return errors.New("kerberos credential service unavailable")
+	}
 
 	seeded := krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
 	if c.debugKrb5 {

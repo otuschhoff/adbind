@@ -400,7 +400,11 @@ func (s *ResolverService) writeTCPResponse(conn net.Conn, response []byte) bool 
 }
 
 func (s *ResolverService) queryPacket(packet []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
+	parent := s.work.Context
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, s.work.Limits.RequestTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("before DNS query handling: %w", err)

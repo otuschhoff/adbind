@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -11,6 +12,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
+
+const maxWarmupWorkers = 8
 
 // WarmupJoinedDomainLDAPTickets starts background discovery and service-ticket
 // prefetch for LDAP-capable controllers in the joined domain. It skips
@@ -60,30 +63,35 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 }
 
 func prefetchJoinedLDAPTickets(appLogger *logging.Logger, service *krb5.Service, realm string, controllers []dcrouter.DC, c *ADClient) {
-	sem := make(chan struct{}, max(1, min(8, len(controllers))))
+	if len(controllers) == 0 {
+		return
+	}
+	workers := min(maxWarmupWorkers, len(controllers))
+	var nextIdx atomic.Int64
 	var wg sync.WaitGroup
-	for _, dc := range controllers {
-		host := strings.TrimSpace(dc.FQDN)
-		if host == "" {
-			continue
-		}
-		ticketSPN := fmt.Sprintf("ldap/%s@%s", host, realm)
-		wg.Add(1)
-		go func(ticketSPN string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			_, _, fromTicketCache, err := service.GetServiceTicket(ticketSPN)
-			if err != nil {
-				appLogger.Infof("[JOIN-WARMUP] Failed TGS prefetch for %s: %v", ticketSPN, err)
-				return
+	for range workers {
+		wg.Go(func() {
+			for idx := int(nextIdx.Add(1) - 1); idx < len(controllers); idx = int(nextIdx.Add(1) - 1) {
+				prefetchJoinedDCTicket(appLogger, service, realm, controllers[idx].FQDN, c.debugKrb5)
 			}
-			if c.debugKrb5 {
-				expiry, _ := service.GetExpiry(ticketSPN)
-				appLogger.Infof("[JOIN-WARMUP] Prefetched TGS for %s (cached=%v expires: %s)", ticketSPN, fromTicketCache, FormatKrbExpiry(expiry))
-			}
-		}(ticketSPN)
+		})
 	}
 	wg.Wait()
+}
+
+func prefetchJoinedDCTicket(appLogger *logging.Logger, service *krb5.Service, realm, fqdn string, debugKrb5 bool) {
+	host := strings.TrimSpace(fqdn)
+	if host == "" {
+		return
+	}
+	ticketSPN := fmt.Sprintf("ldap/%s@%s", host, realm)
+	_, _, fromTicketCache, err := service.GetServiceTicket(ticketSPN)
+	if err != nil {
+		appLogger.Infof("[JOIN-WARMUP] Failed TGS prefetch for %s: %v", ticketSPN, err)
+		return
+	}
+	if debugKrb5 {
+		expiry, _ := service.GetExpiry(ticketSPN)
+		appLogger.Infof("[JOIN-WARMUP] Prefetched TGS for %s (cached=%v expires: %s)", ticketSPN, fromTicketCache, FormatKrbExpiry(expiry))
+	}
 }
