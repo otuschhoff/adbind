@@ -171,3 +171,13 @@ func TestLDAPListGetAndMutations(t *testing.T) {
 		t.Fatalf("expected ErrNotFound, got %v", err)
 	}
 }
+
+func TestDecodeTargetListLeadingNULPrefix(t *testing.T) {
+	t.Parallel()
+
+	raw := append([]byte{0x00, 0x00, ' '}, []byte(`<targets><target state="2">\\files.example.com\share</target></targets>`)...)
+	targets := dfs.DecodeTargetList(raw)
+	if len(targets) != 1 || targets[0].Path != `\\files.example.com\share` {
+		t.Fatalf("DecodeTargetList with leading NULs = %#v", targets)
+	}
+}

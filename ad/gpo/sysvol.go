@@ -1,12 +1,15 @@
 package gpo
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"io/fs"
 	"path"
 	"strings"
+	"unicode/utf16"
 )
 
 const (
@@ -170,7 +173,7 @@ func ParseFile(relPath string, data []byte, details *SYSVOLDetails) (PolicyFile,
 		}, nil
 	}
 
-	text := string(data)
+	text := decodeSYSVOLText(data)
 	file := PolicyFile{
 		Path:      relPath,
 		Scope:     scope,
@@ -183,6 +186,33 @@ func ParseFile(relPath string, data []byte, details *SYSVOLDetails) (PolicyFile,
 		return file, nil
 	}
 	return parseXMLSYSVOLFile(baseName, lowerBase, scope, data, text, file, details)
+}
+
+func decodeSYSVOLText(data []byte) string {
+	switch {
+	case len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE:
+		return decodeUTF16WithOrder(data[2:], binary.LittleEndian)
+	case len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF:
+		return decodeUTF16WithOrder(data[2:], binary.BigEndian)
+	case bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}):
+		return string(data[3:])
+	default:
+		return string(data)
+	}
+}
+
+func decodeUTF16WithOrder(b []byte, order binary.ByteOrder) string {
+	if len(b) < polUTF16UnitSize {
+		return ""
+	}
+	u16s := make([]uint16, len(b)/polUTF16UnitSize)
+	for i := range u16s {
+		u16s[i] = order.Uint16(b[i*polUTF16UnitSize : i*polUTF16UnitSize+polUTF16UnitSize])
+	}
+	for len(u16s) > 0 && u16s[len(u16s)-1] == 0 {
+		u16s = u16s[:len(u16s)-1]
+	}
+	return string(utf16.Decode(u16s))
 }
 
 func scopeFromRelativePath(relPath string) string {

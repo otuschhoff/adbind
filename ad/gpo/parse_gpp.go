@@ -1,6 +1,7 @@
 package gpo
 
 import (
+	"cmp"
 	"encoding/xml"
 	"fmt"
 	"strings"
@@ -71,11 +72,11 @@ func ParseDrivesXML(data []byte, scope string) ([]DriveMap, error) {
 	}
 	maps := make([]DriveMap, 0, len(root.Drives))
 	for _, drive := range root.Drives {
-		letter := firstNonEmpty(drive.Properties.Letter, drive.Properties.ThisDrive)
+		letter := cmp.Or(drive.Properties.Letter, drive.Properties.ThisDrive)
 		if letter != "" && !strings.HasSuffix(letter, ":") {
 			letter += ":"
 		}
-		name := firstNonEmpty(drive.Properties.Label, drive.Name, letter, drive.Properties.Path)
+		name := cmp.Or(drive.Properties.Label, drive.Name, letter, drive.Properties.Path)
 		maps = append(maps, DriveMap{
 			Name:        name,
 			Letter:      letter,
@@ -123,7 +124,7 @@ func ParsePrintersXML(data []byte, scope string) ([]Printer, error) {
 	printers := make([]Printer, 0, len(root.SharedPrinters))
 	for _, p := range root.SharedPrinters {
 		printers = append(printers, Printer{
-			Name:        firstNonEmpty(p.Name, p.Properties.PrinterName, p.Properties.Path),
+			Name:        cmp.Or(p.Name, p.Properties.PrinterName, p.Properties.Path),
 			PrinterName: p.Properties.PrinterName,
 			Path:        p.Properties.Path,
 			Action:      p.Properties.Action,
@@ -303,7 +304,7 @@ func ParseScheduledTasksXML(data []byte, scope string) ([]ScheduledTask, error) 
 	tasks := make([]ScheduledTask, 0, len(all))
 	for _, t := range all {
 		tasks = append(tasks, ScheduledTask{
-			Name:        firstNonEmpty(t.Name, t.Properties.Name),
+			Name:        cmp.Or(t.Name, t.Properties.Name),
 			Action:      t.Properties.Action,
 			AppName:     t.Properties.AppName,
 			Arguments:   t.Properties.Args,
@@ -364,7 +365,7 @@ func ParseLocalUsersGroupsXML(data []byte, scope string) ([]LocalGroup, error) {
 			}
 		}
 		items = append(items, LocalGroup{
-			Name:        firstNonEmpty(g.Name, g.Properties.GroupName, g.Properties.UserName),
+			Name:        cmp.Or(g.Name, g.Properties.GroupName, g.Properties.UserName),
 			GroupName:   g.Properties.GroupName,
 			UserName:    g.Properties.UserName,
 			Action:      g.Properties.Action,
@@ -375,15 +376,6 @@ func ParseLocalUsersGroupsXML(data []byte, scope string) ([]LocalGroup, error) {
 		})
 	}
 	return items, nil
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func defaultHiveForScope(scope string) string {

@@ -38,9 +38,13 @@ func ParseGptTmplINF(content string) []SecuritySetting {
 
 // ParseScriptsINI parses a Group Policy scripts.ini file for the given scope.
 func ParseScriptsINI(content, scope string) []ScriptSetting {
+	type scriptKey struct {
+		section string
+		index   string
+	}
 	currentSection := "Scripts"
-	cmdLines := make(map[string]string)
-	parameters := make(map[string]string)
+	cmdLines := make(map[scriptKey]string)
+	parameters := make(map[scriptKey]string)
 
 	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
@@ -58,19 +62,18 @@ func ParseScriptsINI(content, scope string) []ScriptSetting {
 		lowerKey := strings.ToLower(strings.TrimSpace(k))
 		v = strings.TrimSpace(v)
 		if idx := strings.Index(lowerKey, "cmdline"); idx >= 0 {
-			cmdLines[currentSection+":"+lowerKey[:idx]] = v
+			cmdLines[scriptKey{section: currentSection, index: lowerKey[:idx]}] = v
 		} else if idx := strings.Index(lowerKey, "parameters"); idx >= 0 {
-			parameters[currentSection+":"+lowerKey[:idx]] = v
+			parameters[scriptKey{section: currentSection, index: lowerKey[:idx]}] = v
 		}
 	}
 
 	scripts := make([]ScriptSetting, 0, len(cmdLines))
-	for keyID, cmd := range cmdLines {
-		scriptType, _, _ := strings.Cut(keyID, ":")
+	for key, cmd := range cmdLines {
 		scripts = append(scripts, ScriptSetting{
-			Type:       scriptType,
+			Type:       key.section,
 			CmdLine:    cmd,
-			Parameters: parameters[keyID],
+			Parameters: parameters[key],
 			Scope:      scope,
 		})
 	}
