@@ -179,7 +179,8 @@ func TestOversizedAndMalformedFramesNeverReachBackend(t *testing.T) {
 		if _, readErr := conn.Read(output[:]); readErr != nil &&
 			!errors.Is(readErr, io.EOF) &&
 			!errors.Is(readErr, net.ErrClosed) &&
-			!errors.Is(readErr, syscall.ECONNRESET) {
+			!errors.Is(readErr, syscall.ECONNRESET) &&
+			!errors.Is(readErr, syscall.ECONNABORTED) {
 			t.Fatalf("malformed frame response: %v", readErr)
 		}
 		if closeErr := conn.Close(); closeErr != nil {

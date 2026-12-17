@@ -6,18 +6,20 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 const (
-	guidPlainLen     = 36
-	guidBracedLen    = 38
-	versionBitHalf   = 16
-	versionLowMask   = 0xFFFF
-	decimalBase      = 10
-	uint32BitSize    = 32
-	gpLinkLDAPPrefix = "[ldap://"
+	guidPlainLen          = 36
+	guidBracedLen         = 38
+	versionBitHalf        = 16
+	versionLowMask        = 0xFFFF
+	decimalBase           = 10
+	uint32BitSize         = 32
+	gpLinkLDAPPrefix      = "[LDAP://"
+	gpLinkLDAPPrefixLower = "[ldap://"
 )
 
 // NormalizeGUID validates raw as a UUID (with or without enclosing braces) and
@@ -158,11 +160,11 @@ func ParseGPLink(raw string) []Link {
 	order := 0
 	lower := strings.ToLower(raw)
 	for offset := 0; offset < len(raw); {
-		relStart := strings.Index(lower[offset:], gpLinkLDAPPrefix)
+		relStart := strings.Index(lower[offset:], gpLinkLDAPPrefixLower)
 		if relStart < 0 {
 			break
 		}
-		bodyStart := offset + relStart + len(gpLinkLDAPPrefix)
+		bodyStart := offset + relStart + len(gpLinkLDAPPrefixLower)
 		relEnd := strings.IndexByte(raw[bodyStart:], ']')
 		if relEnd < 0 {
 			break
@@ -196,6 +198,9 @@ func ParseGPLink(raw string) []Link {
 // FormatGPLink serializes ordered [Link] entries back into Active Directory's
 // "[LDAP://<dn>;<options>]" gPLink attribute syntax. Entries with empty DNs or
 // unsafe framing characters (';', ']', or control characters) are skipped.
+// When [Link.Options] is non-zero it is serialized verbatim; callers updating
+// [Link.Enabled] or [Link.Enforced] on an existing Link should clear Options
+// to 0 so the bitmask is recomputed from those booleans.
 func FormatGPLink(links []Link) string {
 	var b strings.Builder
 	for _, link := range links {
@@ -212,7 +217,7 @@ func FormatGPLink(links []Link) string {
 				opts |= LinkOptionEnforced
 			}
 		}
-		b.WriteString("[LDAP://")
+		b.WriteString(gpLinkLDAPPrefix)
 		b.WriteString(dn)
 		b.WriteByte(';')
 		b.WriteString(strconv.FormatUint(uint64(opts), decimalBase))
@@ -225,9 +230,8 @@ func isSafeGPLinkDN(dn string) bool {
 	if dn == "" {
 		return false
 	}
-	for i := range len(dn) {
-		ch := dn[i]
-		if ch < 0x20 || ch == 0x7f || ch == ';' || ch == ']' {
+	for _, r := range dn {
+		if unicode.IsControl(r) || r == ';' || r == ']' {
 			return false
 		}
 	}

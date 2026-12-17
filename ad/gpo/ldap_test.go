@@ -119,12 +119,26 @@ func TestLDAPLinkUnlinkAndBlockInheritance(t *testing.T) {
 		t.Fatalf("expected MutationDeleteValues when last link removed, got %#v", fake.mutations[len(fake.mutations)-1])
 	}
 
-	if err := gpo.SetBlockInheritance(ctx, fake, containerDN, true); err != nil {
-		t.Fatalf("SetBlockInheritance: %v", err)
+	if blockErr := gpo.SetBlockInheritance(ctx, fake, containerDN, true); blockErr != nil {
+		t.Fatalf("SetBlockInheritance: %v", blockErr)
 	}
 
 	empty := &fakeLDAP{}
-	if _, err := gpo.GetByGUID(ctx, empty, "DC=example,DC=com", "{31B2F340-016D-11D2-945F-00C04FB984F9}"); !errors.Is(err, directory.ErrNotFound) {
-		t.Fatalf("expected ErrNotFound, got %v", err)
+	if _, getErr := gpo.GetByGUID(ctx, empty, "DC=example,DC=com", "{31B2F340-016D-11D2-945F-00C04FB984F9}"); !errors.Is(getErr, directory.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", getErr)
+	}
+	if _, bumpErr := gpo.BumpVersion(ctx, fake, fake, "", false, true); !errors.Is(bumpErr, gpo.ErrMalformed) {
+		t.Fatalf("expected ErrMalformed for empty BumpVersion DN, got %v", bumpErr)
+	}
+
+	// Canonical DN matching when RDN spacing differs from stored gPLink DN.
+	spacedDN := "CN={31B2F340-016D-11D2-945F-00C04FB984F9}, CN=Policies, CN=System, DC=example, DC=com"
+	updatedSpaced, err := gpo.LinkToContainer(ctx, fake, fake, containerDN, spacedDN, true, false)
+	if err != nil || len(updatedSpaced) != 1 {
+		t.Fatalf("LinkToContainer spaced DN = %#v, %v", updatedSpaced, err)
+	}
+	unlinkedSpaced, err := gpo.UnlinkFromContainer(ctx, fake, fake, containerDN, spacedDN)
+	if err != nil || len(unlinkedSpaced) != 0 {
+		t.Fatalf("UnlinkFromContainer spaced DN = %#v, %v", unlinkedSpaced, err)
 	}
 }

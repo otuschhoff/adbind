@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -87,9 +88,10 @@ func DecodeNamespace(entry *adldap.Entry, domain string) (Namespace, error) {
 	if err != nil {
 		return Namespace{}, err
 	}
+	cleanDomain := sanitizeDFSDomain(domain)
 	var dfsPath string
-	if domain != "" {
-		dfsPath = `\\` + strings.TrimSpace(domain) + `\` + name
+	if cleanDomain != "" {
+		dfsPath = `\\` + cleanDomain + `\` + name
 	}
 	var guid string
 	if parsedGUID, ok := entry.GUID(); ok {
@@ -99,7 +101,7 @@ func DecodeNamespace(entry *adldap.Entry, domain string) (Namespace, error) {
 		DN:              entry.DN,
 		GUID:            guid,
 		Name:            name,
-		Domain:          strings.TrimSpace(domain),
+		Domain:          cleanDomain,
 		DFSPath:         dfsPath,
 		Version:         version,
 		Comment:         entry.Text(schema.AttrMSDFSCommentV2),
@@ -122,9 +124,10 @@ func DecodeLink(entry *adldap.Entry, domain string) (Link, error) {
 	parts := SplitPath(linkPath)
 	normalizedPath := strings.Join(parts, `\`)
 
+	cleanDomain := sanitizeDFSDomain(domain)
 	var dfsPath string
-	if domain != "" && namespace != "" {
-		dfsPath = `\\` + strings.TrimSpace(domain) + `\` + namespace
+	if cleanDomain != "" && namespace != "" {
+		dfsPath = `\\` + cleanDomain + `\` + namespace
 		if normalizedPath != "" {
 			dfsPath += `\` + normalizedPath
 		}
@@ -149,6 +152,14 @@ func DecodeLink(entry *adldap.Entry, domain string) (Link, error) {
 		Targets:     targets,
 		TargetPaths: targetPaths(targets),
 	}, nil
+}
+
+func sanitizeDFSDomain(domain string) string {
+	trimmed := strings.Trim(strings.TrimSpace(domain), ".")
+	if trimmed == "" || strings.ContainsAny(trimmed, `/\`) || strings.ContainsFunc(trimmed, unicode.IsControl) {
+		return ""
+	}
+	return trimmed
 }
 
 func parseOptionalTTL(entry *adldap.Entry) (uint32, error) {

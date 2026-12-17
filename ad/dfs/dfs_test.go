@@ -180,4 +180,18 @@ func TestDecodeTargetListLeadingNULPrefix(t *testing.T) {
 	if len(targets) != 1 || targets[0].Path != `\\files.example.com\share` {
 		t.Fatalf("DecodeTargetList with leading NULs = %#v", targets)
 	}
+
+	entry := &adldap.Entry{
+		DN: "CN=Projects,CN=Dfs-Configuration,CN=System,DC=example,DC=com",
+		Attributes: []adldap.Attribute{
+			{Name: schema.AttrCN, Values: [][]byte{[]byte("Projects")}},
+		},
+	}
+	ns, err := dfs.DecodeNamespace(entry, `bad\domain`)
+	if err != nil {
+		t.Fatalf("DecodeNamespace: %v", err)
+	}
+	if ns.DFSPath != "" || ns.Domain != "" {
+		t.Fatalf("expected sanitized empty domain/DFSPath for unsafe domain, got %+v", ns)
+	}
 }
