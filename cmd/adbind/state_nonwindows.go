@@ -78,5 +78,5 @@ func lockLinuxInstance(path string) (*os.File, error) {
 }
 
 func sameLinuxUID(owner uint32, effective int) bool {
-	return int64(owner) == int64(effective)
+	return effective >= 0 && uint64(owner) == uint64(effective)
 }

@@ -148,6 +148,7 @@ type Client struct {
 	mu                 sync.Mutex
 	resolvedDomainBase string
 	resolvedDomain     string
+	resolvedHost       string
 
 	topologyFlight flight.Group
 	sysvolFlight   *flight.Group
@@ -409,28 +410,43 @@ func (c *Client) fetchPoliciesConcurrently(
 	}
 
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				idx := int(nextIdx.Add(1) - 1)
-				if idx >= len(gpos) {
-					return
-				}
-				policy, fetchErr := c.fetchOnePolicy(workCtx, store, domain, gpos[idx])
-				if fetchErr != nil {
-					recordErr(fetchErr)
-					return
-				}
-				policies[idx] = policy
-			}
-		}()
+		wg.Go(func() {
+			c.runSYSVOLWorker(workCtx, store, domain, gpos, policies, &nextIdx, recordErr)
+		})
 	}
 	wg.Wait()
 	if firstErr != nil {
 		return nil, firstErr
 	}
 	return policies, nil
+}
+
+func (c *Client) runSYSVOLWorker(
+	ctx context.Context,
+	store gpo.FileStore,
+	domain string,
+	gpos []gpo.GPO,
+	policies []Policy,
+	nextIdx *atomic.Int64,
+	recordErr func(error),
+) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			recordErr(fmt.Errorf("smb: SYSVOL worker panicked: %v", recovered))
+		}
+	}()
+	for {
+		idx := int(nextIdx.Add(1) - 1)
+		if idx >= len(gpos) {
+			return
+		}
+		policy, fetchErr := c.fetchOnePolicy(ctx, store, domain, gpos[idx])
+		if fetchErr != nil {
+			recordErr(fetchErr)
+			return
+		}
+		policies[idx] = policy
+	}
 }
 
 func (c *Client) fetchOnePolicy(
@@ -469,6 +485,7 @@ func (c *Client) acquireFileStore(ctx context.Context) (gpo.FileStore, func() er
 type domainTopology struct {
 	domainBase string
 	domain     string
+	host       string
 }
 
 // resolveDomain returns the domain's defaultNamingContext and DNS domain name.
@@ -504,17 +521,20 @@ func (c *Client) resolveDomain(ctx context.Context) (string, string, error) {
 	c.mu.Lock()
 	c.resolvedDomainBase = cmp.Or(c.resolvedDomainBase, topo.domainBase)
 	c.resolvedDomain = cmp.Or(c.resolvedDomain, topo.domain)
+	c.resolvedHost = cmp.Or(c.resolvedHost, topo.host)
 	c.mu.Unlock()
 	return topo.domainBase, topo.domain, nil
 }
 
 func (c *Client) queryDomainTopology(ctx context.Context, base, dom string) (domainTopology, error) {
+	var host string
 	if base == "" && c.querier != nil {
 		meta, err := directory.ReadRootDSEQuery(ctx, c.querier)
 		if err != nil {
 			return domainTopology{}, fmt.Errorf("smb: read RootDSE for GPO topology: %w", err)
 		}
 		base = strings.TrimSpace(meta.DefaultNamingContext)
+		host = strings.TrimSpace(meta.DNSHostName)
 	}
 	if dom == "" && base != "" {
 		derived, err := domainDNToDNS(base)
@@ -523,12 +543,18 @@ func (c *Client) queryDomainTopology(ctx context.Context, base, dom string) (dom
 		}
 		dom = derived
 	}
-	return domainTopology{domainBase: base, domain: dom}, nil
+	return domainTopology{domainBase: base, domain: dom, host: host}, nil
 }
 
 func (c *Client) resolveTargetHost(ctx context.Context, domain string) (string, error) {
 	if host := cmp.Or(c.host, c.hostFromADClient()); host != "" {
 		return host, nil
+	}
+	c.mu.Lock()
+	cachedHost := c.resolvedHost
+	c.mu.Unlock()
+	if cachedHost != "" {
+		return cachedHost, nil
 	}
 	if c.querier != nil {
 		raw, err, _ := c.topologyFlight.Do(ctx, "host", func(workCtx context.Context) (any, error) {
@@ -542,6 +568,9 @@ func (c *Client) resolveTargetHost(ctx context.Context, domain string) (string, 
 			return "", fmt.Errorf("smb: resolve target DC host: %w", err)
 		}
 		if host, ok := raw.(string); ok && host != "" {
+			c.mu.Lock()
+			c.resolvedHost = cmp.Or(c.resolvedHost, host)
+			c.mu.Unlock()
 			return host, nil
 		}
 	}

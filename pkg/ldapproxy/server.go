@@ -165,10 +165,6 @@ func (s *Server) Retire() {
 
 // ServeConnection handles one admitted LDAP connection under bounded work.
 func (s *Server) ServeConnection(raw net.Conn, work *netutil.Work) {
-	s.serve(raw, work)
-}
-
-func (s *Server) serve(raw net.Conn, work *netutil.Work) {
 	s.serveAuthorized(raw, work, nil)
 }
 
@@ -502,11 +498,32 @@ func (c *connection) searchRequest(req request) bool {
 	c.ops[req.id] = op
 	c.mu.Unlock()
 	c.workers.Go(func() {
-		defer c.work.Release(credit)
-		defer cancel()
-		c.completeSearch(ctx, req.id, op, q, user, pin)
+		c.runSearchWorker(ctx, cancel, req.id, op, q, user, pin, credit)
 	})
 	return true
+}
+
+func (c *connection) runSearchWorker(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	id int32,
+	op *operation,
+	q Query,
+	user *authorization,
+	pin *pagePin,
+	credit int64,
+) {
+	defer c.work.Release(credit)
+	defer cancel()
+	defer func() {
+		if recover() != nil {
+			c.recoverOpPanic(id, op, "search")
+			if pin != nil {
+				pin.result.close()
+			}
+		}
+	}()
+	c.completeSearch(ctx, id, op, q, user, pin)
 }
 
 func decodeSearch(req request) (Query, error) {

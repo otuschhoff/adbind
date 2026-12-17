@@ -35,6 +35,7 @@ const (
 // handlePamAuth performs PAM-style authentication for a user.
 // It validates credentials against Active Directory via LDAP bind.
 func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	defer clearPamAuthRequestCredentials(req)
 	username := extractPamAuthUsername(req)
 	password := extractPamAuthPassword(req)
 
@@ -85,12 +86,24 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	if extraEntries, extraEntriesErr := h.buildPamAuthExtraEntries(username); extraEntriesErr != nil {
 		h.logger.Infof("PAM auth SID expansion unavailable for %s: %v", username, extraEntriesErr)
 	} else if len(extraEntries) > 0 {
-		resp.ExtraData = formatPamAuthExtraData(extraEntries)
+		pamExtraEntries = extraEntries
+		resp.ExtraData = formatPamAuthExtraData(pamExtraEntries)
 	}
 
 	h.populatePamAuthResponseFields(resp, req, username, pamExtraEntries)
 
 	return resp, nil
+}
+
+func clearPamAuthRequestCredentials(req *protocol.WinbinddRequest) {
+	if req == nil {
+		return
+	}
+	if len(req.CommandData) > protocol.WinbindFixedStringLen {
+		clear(req.CommandData[protocol.WinbindFixedStringLen:])
+	}
+	clear(req.Data[:])
+	clear(req.AgentExtra[:])
 }
 
 func extractPamAuthUsername(req *protocol.WinbinddRequest) string {
@@ -289,7 +302,9 @@ func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse,
 		info6DNSDomain     = 3224
 		info6PrincipalName = 3224 + protocol.WinbindFixedStringLen
 		unixUsername       = 3224 + protocol.WinbindFixedStringLen*2
+		unixUsernameEnd    = unixUsername + protocol.WinbindFixedStringLen
 	)
+	const _ = uint(len(protocol.WinbinddResponse{}.Data) - unixUsernameEnd)
 
 	if !writePamAuthInfo3Metadata(resp, req, userInfo, entries) {
 		return

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/otuschhoff/adbind/pki/internal/ndr"
 )
 
 var (
@@ -116,6 +118,9 @@ func (c *transport) WriteBuffer(ctx context.Context, hdr Header, p []byte) error
 			return ErrPacketTooLong
 		}
 	}
+	if int(hdr.FragLength) > len(p) {
+		return ErrPacketTooLong
+	}
 
 	p = p[:hdr.FragLength]
 
@@ -135,7 +140,7 @@ func (c *transport) WriteBuffer(ctx context.Context, hdr Header, p []byte) error
 func (c *transport) ReadBuffer(ctx context.Context, p []byte) (Header, error) {
 	var hdr Header
 
-	if len(p) < c.settings.MaxXmitFrag {
+	if len(p) < c.settings.MaxXmitFrag || len(p) < c.settings.MaxRecvFrag || c.settings.MaxRecvFrag < HeaderSize {
 		return hdr, ErrBufferTooSmall
 	}
 
@@ -155,10 +160,13 @@ func (c *transport) ReadBuffer(ctx context.Context, p []byte) (Header, error) {
 		return hdr, err
 	}
 	// unmarshal header.
-	if err := (&hdr).ReadFrom(ctx, c.Codec(p[:HeaderSize], c.settings.DataRepresentation)); err != nil {
+	if err := (&hdr).ReadFrom(ctx, ndr.NDR20(p[:HeaderSize], c.settings.DataRepresentation)); err != nil {
 		return hdr, err
 	}
 	// check fragment length.
+	if int(hdr.FragLength) < HeaderSize {
+		return hdr, io.ErrUnexpectedEOF
+	}
 	if int(hdr.FragLength) > len(p) {
 		return hdr, ErrPacketTooLong
 	}
@@ -335,47 +343,46 @@ func (t *transport) send(ctx context.Context, call *call) error {
 	return nil
 }
 
-// newTimer.
+// newTimer resets or allocates t without draining an already-received channel.
 func newTimer(t **time.Timer, dur time.Duration) {
 	if *t == nil {
 		*t = time.NewTimer(dur)
 		return
 	}
-	if !(*t).Stop() {
-		<-(*t).C
-	}
+	(*t).Stop()
 	(*t).Reset(dur)
 }
 
-// clearTimer.
+// clearTimer stops t without deadlocking if the timer channel was already read.
 func clearTimer(t **time.Timer) {
-	if *t != nil && !(*t).Stop() {
-		<-(*t).C
+	if *t != nil {
+		(*t).Stop()
 	}
 }
 
-// doWithTimeout.
+// doWithTimeout executes f bounded by ctx and timeout while isolating panics.
 func doWithTimeout(ctx context.Context, timeout time.Duration, f func() error) error {
 	done := make(chan error, 1)
 	go func() {
-		done <- f()
+		var err error
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err = fmt.Errorf("dcerpc: transport io panicked: %v", recovered)
+			}
+			done <- err
+		}()
+		err = f()
 	}()
 
 	timer := time.NewTimer(timeout)
-
-	var err error
+	defer timer.Stop()
 
 	select {
-	case err = <-done:
+	case err := <-done:
+		return err
 	case <-timer.C:
 		return context.DeadlineExceeded
 	case <-ctx.Done():
-		err = ctx.Err()
+		return ctx.Err()
 	}
-
-	if !timer.Stop() {
-		<-timer.C
-	}
-
-	return err
 }

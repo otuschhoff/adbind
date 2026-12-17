@@ -45,24 +45,60 @@ func (c *connection) passwordBind(id int32, name string, password []byte) bool {
 	forceLive := c.forceLive
 	c.mu.Unlock()
 	secret := bytes.Clone(password)
+	caller := address.Unmap().String()
 	c.workers.Go(func() {
-		defer cancel()
-		decision := b.authenticateWithMode(ctx, c.server.auth, name, secret, release, forceLive)
-		retained := decision.user != nil
-		if retained {
-			decision.user.release = func() { c.work.Release(userSessionCredit) }
-			decision.user.caller = address.Unmap().String()
-		}
-		defer func() {
-			<-decision.cleanup
-			c.work.Release(credit)
-			if !retained {
-				c.work.Release(userSessionCredit)
-			}
-		}()
-		c.finishPasswordBind(ctx, id, op, decision, b)
+		c.runBindWorker(ctx, cancel, b, id, op, name, secret, caller, release, credit, forceLive)
 	})
 	return true
+}
+
+func (c *connection) runBindWorker(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	b *Backend,
+	id int32,
+	op *operation,
+	name string,
+	secret []byte,
+	caller string,
+	release func(),
+	credit int64,
+	forceLive bool,
+) {
+	defer cancel()
+	defer clear(secret)
+	retained := false
+	var cleanup <-chan struct{}
+	defer func() {
+		if cleanup != nil {
+			<-cleanup
+		}
+		c.work.Release(credit)
+		if !retained {
+			c.work.Release(userSessionCredit)
+		}
+		if recover() != nil {
+			c.recoverOpPanic(id, op, "bind")
+		}
+	}()
+	decision := b.authenticateWithMode(ctx, c.server.auth, name, secret, release, forceLive)
+	cleanup = decision.cleanup
+	retained = decision.user != nil
+	if retained {
+		decision.user.release = func() { c.work.Release(userSessionCredit) }
+		decision.user.caller = caller
+	}
+	c.finishPasswordBind(ctx, id, op, decision, b)
+}
+
+func (c *connection) recoverOpPanic(id int32, op *operation, kind string) {
+	c.logger.Errorf("[LDAP-SVC] recovered panic in %s worker", kind)
+	c.mu.Lock()
+	if c.ops[id] == op {
+		delete(c.ops, id)
+	}
+	c.mu.Unlock()
+	_ = c.raw.Close()
 }
 
 func (c *connection) finishPasswordBind(ctx context.Context, id int32, op *operation, decision bindDecision, b *Backend) {

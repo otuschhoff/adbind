@@ -478,6 +478,13 @@ func (c *transport) Bind(ctx context.Context, opts ...Option) (Conn, error) {
 	c.closeWait.Add(1)
 	go func() {
 		defer c.closeWait.Done()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err := fmt.Errorf("dcerpc: receiver panicked: %v", recovered)
+				c.WithErr(err)
+				c.logger.Error("receiver panicked", "err", err)
+			}
+		}()
 		if err := c.recvLoop(ctx); err != nil {
 			c.WithErr(err)
 			c.logger.Info("receiver terminated", "err", err)
@@ -488,6 +495,13 @@ func (c *transport) Bind(ctx context.Context, opts ...Option) (Conn, error) {
 	c.closeWait.Add(1)
 	go func() {
 		defer c.closeWait.Done()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err := fmt.Errorf("dcerpc: sender panicked: %v", recovered)
+				c.WithErr(err)
+				c.logger.Error("sender panicked", "err", err)
+			}
+		}()
 		if err := c.sendLoop(ctx); err != nil {
 			c.WithErr(err)
 			c.logger.Info("sender terminated", "err", err)
@@ -597,8 +611,14 @@ func (t *transport) shutdown(ctx context.Context) error {
 
 func (t *transport) asyncClose(ctx context.Context, err error) error {
 	if err != nil {
+		closeCtx := context.WithoutCancel(ctx)
 		go func() {
-			if closeErr := t.Close(ctx); closeErr != nil {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					t.logger.Error("transport close panicked", "err", fmt.Errorf("%v", recovered))
+				}
+			}()
+			if closeErr := t.Close(closeCtx); closeErr != nil {
 				t.logger.Error("transport is closing", "err", closeErr)
 			} else {
 				t.logger.Debug("transport is closing")

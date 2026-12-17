@@ -105,14 +105,18 @@ func (c *clientConn) AlterContext(ctx context.Context, opts ...Option) error {
 		opts = append(opts, withPresentation(sub.presentation))
 	}
 
-	new, err := c.transport.AlterContext(ctx, opts...)
+	newConnRaw, err := c.transport.AlterContext(ctx, opts...)
 	if err != nil {
 		return fmt.Errorf("alter connection context: %w", err)
+	}
+	newConn, ok := newConnRaw.(*clientConn)
+	if !ok || newConn == nil {
+		return errors.New("alter connection context: unexpected connection type")
 	}
 
 	for _, sub := range c.subs {
 		// replace security context.
-		sub.security = new.(*clientConn).security
+		sub.security = newConn.security
 	}
 
 	return nil
@@ -229,14 +233,21 @@ func (c *clientConn) invoke(ctx context.Context, op Operation, opts ...CallOptio
 
 // Wrap function wraps the raw bytes with security service.
 func (c *clientConn) Wrap(ctx context.Context, hdr Header, raw []byte, call Call) error {
-	pkt := &Packet{Header: hdr, raw: raw[:hdr.FragLength]}
+	fragLen := int(hdr.FragLength)
+	if fragLen < HeaderSize || fragLen > len(raw) {
+		return ErrPacketTooLong
+	}
+	pkt := &Packet{Header: hdr, raw: raw[:fragLen]}
 
 	if pkt.start = RequestSize; pkt.Header.PacketFlags&PacketFlagObjectUUID != 0 {
 		pkt.start += ObjectUUIDSize
 	}
 
-	if pkt.end = int(pkt.Header.FragLength); pkt.Header.AuthLength != 0 {
+	if pkt.end = fragLen; pkt.Header.AuthLength != 0 {
 		pkt.end -= int(pkt.Header.AuthLength) + SecurityTrailerSize
+	}
+	if pkt.start > pkt.end {
+		return fmt.Errorf("wrap packet: invalid fragment bounds (start=%d end=%d)", pkt.start, pkt.end)
 	}
 
 	if c.security.CanWrap(ctx, pkt) {
@@ -255,14 +266,23 @@ func (c *clientConn) Unwrap(ctx context.Context, hdr Header, raw []byte, call Ca
 	// (see afterLock parameter in Unwrap function).
 	// defer call.Ready(ctx)
 
-	pkt := &Packet{Header: hdr, raw: raw[:hdr.FragLength]}
+	fragLen := int(hdr.FragLength)
+	if fragLen < HeaderSize || fragLen > len(raw) {
+		call.Ready(ctx)
+		return ErrPacketTooLong
+	}
+	pkt := &Packet{Header: hdr, raw: raw[:fragLen]}
 
 	if pkt.start = RequestSize; pkt.Header.PacketFlags&PacketFlagObjectUUID != 0 {
 		pkt.start += ObjectUUIDSize /* uuid size */
 	}
 
-	if pkt.end = int(pkt.Header.FragLength); pkt.Header.AuthLength != 0 {
+	if pkt.end = fragLen; pkt.Header.AuthLength != 0 {
 		pkt.end -= int(pkt.Header.AuthLength) + SecurityTrailerSize
+	}
+	if pkt.start > pkt.end {
+		call.Ready(ctx)
+		return fmt.Errorf("unwrap packet: invalid fragment bounds (start=%d end=%d)", pkt.start, pkt.end)
 	}
 
 	if c.security.CanWrap(ctx, pkt) {

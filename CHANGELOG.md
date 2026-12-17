@@ -6,6 +6,33 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.12 / AD SDK 0.65.11 / PKI 0.2.3 - 2026-12-17
+
+Tags: `v0.23.12` (application), `ad/v0.65.11` (AD SDK), and `pki/v0.2.3` (PKI module).
+
+CLI development defaults advance to `v0.23.12+dev`; release builds inject `v0.23.12`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.11` and
+`github.com/otuschhoff/adbind/pki v0.2.3`.
+
+- **DCE/RPC & NDR safety, worker panic recovery, hedged KDC racing, and buffer pooling (`ad`, `pkg`, `internal`, `pki`, `cmd`)**:
+  - Fixed `pki/internal/dcerpc` `time.Timer` stop/reset deadlock hazards,
+    added fragment/auth-length bounds validation in `DecodePacket`, guarded
+    `pki/internal/ndr.WaitChunk` `Close`/`Done` with `sync.Once`, capped NDR
+    string allocations (even when `AllocHint == 0`), and eliminated
+    intermediate rune/UTF-16 slice allocations in `pki/internal/ndr/ndr_strings`.
+  - Added deferred `recover()` guards to per-request/worker goroutines in
+    `pkg/dns`, `pkg/krb5`, `pkg/ldapproxy`, `pkg/domain`, `pkg/sssdifp`,
+    `internal/kdcforward`, `ad/gpo/smb`, and `pki/internal/dcerpc`.
+  - Fixed shadowed `pamExtraEntries` in `pkg/handlers.handlePamAuth` (restoring
+    PAM `Info3` group and extra-SID counts), added `clear(...)` zeroing for
+    transient password slices in `pkg/handlers`, `pkg/ldapproxy`, and
+    `ad/internal/credential`, and removed debug `INFO` noise from `handleGetPwNam`.
+  - Added `sync.Pool` 64 KiB UDP buffers and `net.Buffers` (`writev`) TCP
+    framing in `internal/kdcforward` and `pkg/dns`, hedged KDC candidate
+    racing in `internal/kdcforward.Race`, zero-alloc body slicing in
+    `pkg/protocol.WinbinddRequest.GetFstringAt`, and host caching in
+    `ad/gpo/smb.Client`.
+
 ## 0.23.11 / AD SDK 0.65.10 / PKI 0.2.2 - 2026-12-17
 
 Tags: `v0.23.11` (application), `ad/v0.65.10` (AD SDK), and `pki/v0.2.2` (PKI module).

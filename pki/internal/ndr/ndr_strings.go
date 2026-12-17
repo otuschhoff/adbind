@@ -43,23 +43,22 @@ func UTF16Len(s string) uint64 {
 	return length
 }
 
+const maxNDRStringBytes = 16 << 20
+
 func CharLen(s string) uint64 {
-	return uint64(len([]byte(s)))
+	return uint64(len(s))
 }
 
 func CharNLen(s string) uint64 {
-	l := 0
-	for _, b := range []byte(s) {
-		if b == 0x0 {
-			break
-		}
-		l++
+	if idx := strings.IndexByte(s, 0); idx >= 0 {
+		return uint64(idx) + 1
 	}
-	return uint64(l) + 1
+	return uint64(len(s)) + 1
 }
 
 func WriteCharNString(ctx context.Context, w Writer, s string) error {
-	l := CharNLen(s)
+	s, _, _ = strings.Cut(s, ZeroString)
+	l := uint64(len(s)) + 1
 
 	if err := w.WriteSize(l); err != nil {
 		return err
@@ -71,8 +70,8 @@ func WriteCharNString(ctx context.Context, w Writer, s string) error {
 		return err
 	}
 
-	for _, chr := range []byte(s) {
-		if err := w.WriteData(chr); err != nil {
+	for i := range len(s) {
+		if err := w.WriteData(s[i]); err != nil {
 			return err
 		}
 	}
@@ -80,7 +79,7 @@ func WriteCharNString(ctx context.Context, w Writer, s string) error {
 	return w.WriteData(uint8(0))
 }
 
-// ReadUTF16NString ...
+// ReadCharNString reads a null-terminated conformant varying char string.
 func ReadCharNString(ctx context.Context, r Reader, s *string) error {
 	sz := uint64(0)
 
@@ -97,7 +96,7 @@ func ReadCharNString(ctx context.Context, r Reader, s *string) error {
 		return err
 	}
 
-	if sz > uint64(r.Len()) {
+	if sz > uint64(r.Len()) || sz > maxNDRStringBytes {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
@@ -127,8 +126,8 @@ func WriteCharString(ctx context.Context, w Writer, s string) error {
 		return err
 	}
 
-	for _, chr := range []byte(s) {
-		if err := w.WriteData(chr); err != nil {
+	for i := range len(s) {
+		if err := w.WriteData(s[i]); err != nil {
 			return err
 		}
 	}
@@ -136,7 +135,7 @@ func WriteCharString(ctx context.Context, w Writer, s string) error {
 	return nil
 }
 
-// ReadCharString ...
+// ReadCharString reads a conformant varying char string.
 func ReadCharString(ctx context.Context, r Reader, s *string) error {
 	sz := uint64(0)
 
@@ -153,7 +152,7 @@ func ReadCharString(ctx context.Context, r Reader, s *string) error {
 		return err
 	}
 
-	if sz > uint64(r.Len()) {
+	if sz > uint64(r.Len()) || sz > maxNDRStringBytes {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
@@ -170,6 +169,25 @@ func ReadCharString(ctx context.Context, r Reader, s *string) error {
 	return nil
 }
 
+func writeUTF16CodeUnits(w Writer, s string) error {
+	for _, r := range s {
+		if r < 0x10000 {
+			if err := w.WriteData(uint16(r)); err != nil {
+				return err
+			}
+			continue
+		}
+		r1, r2 := utf16.EncodeRune(r)
+		if err := w.WriteData(uint16(r1)); err != nil {
+			return err
+		}
+		if err := w.WriteData(uint16(r2)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func WriteUTF16String(ctx context.Context, w Writer, s string) error {
 	l := UTF16Len(s)
 
@@ -183,16 +201,10 @@ func WriteUTF16String(ctx context.Context, w Writer, s string) error {
 		return err
 	}
 
-	for _, chr := range utf16.Encode([]rune(s)) {
-		if err := w.WriteData(chr); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return writeUTF16CodeUnits(w, s)
 }
 
-// ReadUTF16NString ...
+// ReadUTF16String reads a conformant varying UTF-16 string.
 func ReadUTF16String(ctx context.Context, r Reader, s *string) error {
 	sz := uint64(0)
 
@@ -209,7 +221,7 @@ func ReadUTF16String(ctx context.Context, r Reader, s *string) error {
 		return err
 	}
 
-	if sz > uint64(r.Len()) {
+	if sz > maxNDRStringBytes/2 || sz*2 > uint64(r.Len()) {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
@@ -226,7 +238,7 @@ func ReadUTF16String(ctx context.Context, r Reader, s *string) error {
 	return nil
 }
 
-// WriteUTF16NString function ...
+// WriteUTF16NString writes a null-terminated conformant varying UTF-16 string.
 func WriteUTF16NString(ctx context.Context, w Writer, s string) error {
 	l := UTF16NLen(s)
 
@@ -241,16 +253,14 @@ func WriteUTF16NString(ctx context.Context, w Writer, s string) error {
 	}
 
 	s, _, _ = strings.Cut(s, ZeroString)
-	for _, chr := range utf16.Encode([]rune(s)) {
-		if err := w.WriteData(chr); err != nil {
-			return err
-		}
+	if err := writeUTF16CodeUnits(w, s); err != nil {
+		return err
 	}
 
 	return w.WriteData(uint16(0))
 }
 
-// ReadUTF16NString ...
+// ReadUTF16NString reads a null-terminated conformant varying UTF-16 string.
 func ReadUTF16NString(ctx context.Context, r Reader, s *string) error {
 	sz := uint64(0)
 
@@ -267,7 +277,7 @@ func ReadUTF16NString(ctx context.Context, r Reader, s *string) error {
 		return err
 	}
 
-	if sz > uint64(r.Len()) {
+	if sz > maxNDRStringBytes/2 || sz*2 > uint64(r.Len()) {
 		return fmt.Errorf("buffer overflow for size %d of string", sz)
 	}
 
@@ -287,6 +297,9 @@ func ReadUTF16NString(ctx context.Context, r Reader, s *string) error {
 func ReadUTF16NStringNoSize(ctx context.Context, r Reader, s *string) error {
 	buf := make([]uint16, 0)
 	for {
+		if len(buf) >= maxNDRStringBytes/2 {
+			return fmt.Errorf("buffer overflow for uncounted UTF-16 string (%d code units)", len(buf))
+		}
 		var chr uint16
 		if err := r.ReadData(&chr); err != nil {
 			return err
