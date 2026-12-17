@@ -114,11 +114,28 @@ func List(ctx context.Context, q directory.Querier, domainBase string) ([]GPO, e
 	}
 	slices.SortFunc(out, func(a, b GPO) int {
 		return cmp.Or(
-			cmp.Compare(strings.ToLower(a.DisplayName), strings.ToLower(b.DisplayName)),
+			compareFoldASCII(a.DisplayName, b.DisplayName),
 			cmp.Compare(a.GUID, b.GUID),
 		)
 	})
 	return out, nil
+}
+
+func compareFoldASCII(a, b string) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return cmp.Compare(ca, cb)
+		}
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 // GetByGUID fetches one GPO by its GUID (with or without enclosing braces).

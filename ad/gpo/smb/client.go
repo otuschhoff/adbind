@@ -6,14 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/gpo"
+	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/observe"
+)
+
+const (
+	defaultSYSVOLConcurrency = 4
+	maxSYSVOLConcurrency     = 16
+	defaultSYSVOLTimeout     = 30 * time.Second
 )
 
 // Policy pairs a GPO's Active Directory LDAP metadata with its parsed SYSVOL
@@ -101,9 +111,19 @@ func WithCredentials(creds *kerberos.Credentials) ClientOption {
 // WithContinueOnError configures [Client.ListWithSYSVOL] to record per-GPO
 // SYSVOL fetch errors in [gpo.SYSVOLDetails.Error] instead of aborting the
 // entire listing (useful for domains with orphaned or ACL-restricted GPOs).
+// Context cancellation and deadline errors always abort immediately.
 func WithContinueOnError(enabled bool) ClientOption {
 	return func(c *Client) {
 		c.continueOnError = enabled
+	}
+}
+
+// WithConcurrency configures the maximum number of GPO SYSVOL trees fetched
+// concurrently over the shared SMB2 session in [Client.ListWithSYSVOL].
+// Values <= 0 use the default (4); values above 16 are clamped to 16.
+func WithConcurrency(n int) ClientOption {
+	return func(c *Client) {
+		c.concurrency = n
 	}
 }
 
@@ -120,19 +140,26 @@ type Client struct {
 	domainBase        string
 	share             string
 	port              int
+	concurrency       int
 	requireEncryption bool
 	continueOnError   bool
 
 	mu                 sync.Mutex
 	resolvedDomainBase string
 	resolvedDomain     string
+
+	topologyFlight flight.Group
+	sysvolFlight   *flight.Group
 }
 
 // NewClient constructs a high-level GPO client backed by an existing
 // [*adclient.Client]. Domain, defaultNamingContext, and target DC are
 // discovered automatically on first use unless overridden via [ClientOption].
 func NewClient(ad *adclient.Client, opts ...ClientOption) *Client {
-	c := &Client{ad: ad}
+	c := &Client{
+		ad:           ad,
+		sysvolFlight: flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout),
+	}
 	if ad != nil {
 		c.querier = ad
 		c.creds = ad.Credentials()
@@ -149,7 +176,10 @@ func NewClient(ad *adclient.Client, opts ...ClientOption) *Client {
 // [directory.Querier] paired with options such as [WithFileStore] or
 // [WithCredentials] + [WithHost].
 func NewClientWithQuerier(q directory.Querier, opts ...ClientOption) *Client {
-	c := &Client{querier: q}
+	c := &Client{
+		querier:      q,
+		sysvolFlight: flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout),
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(c)
@@ -255,6 +285,8 @@ func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 }
 
 // FetchSYSVOL downloads and parses the SYSVOL policy files for gpoGUID.
+// Concurrent calls for the same (domain, GUID) coalesce into a single in-flight
+// SYSVOL read while honoring each caller's context cancellation.
 // When [WithFileStore] was configured, that store is used directly; otherwise
 // a short-lived SMB2/3 SYSVOL session is opened and closed automatically.
 func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDetails, error) {
@@ -268,15 +300,36 @@ func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDet
 	if err != nil {
 		return gpo.SYSVOLDetails{}, err
 	}
-	store, closeStore, err := c.acquireFileStore(ctx)
-	if err != nil {
-		return gpo.SYSVOLDetails{}, err
-	}
-	defer func() { _ = closeStore() }()
-
-	details, err := gpo.FetchSYSVOL(ctx, store, domain, gpoGUID)
+	normalizedGUID, err := gpo.NormalizeGUID(gpoGUID)
 	if err != nil {
 		return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, err)
+	}
+	group := c.sysvolFlight
+	if group == nil {
+		group = flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout)
+	}
+	key := strings.ToLower(domain) + "\x00" + normalizedGUID
+	raw, err, shared := group.Do(ctx, key, func(workCtx context.Context) (any, error) {
+		store, closeStore, openErr := c.acquireFileStore(workCtx)
+		if openErr != nil {
+			return gpo.SYSVOLDetails{}, openErr
+		}
+		defer func() { _ = closeStore() }()
+		details, fetchErr := gpo.FetchSYSVOL(workCtx, store, domain, normalizedGUID)
+		if fetchErr != nil {
+			return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, fetchErr)
+		}
+		return details, nil
+	})
+	if err != nil {
+		return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, err)
+	}
+	details, ok := raw.(gpo.SYSVOLDetails)
+	if !ok {
+		return gpo.SYSVOLDetails{}, errors.New("smb: unexpected SYSVOL flight result type")
+	}
+	if shared {
+		return cloneSYSVOLDetails(details), nil
 	}
 	return details, nil
 }
@@ -296,9 +349,11 @@ func (c *Client) GetWithSYSVOL(ctx context.Context, guidOrName string) (Policy, 
 }
 
 // ListWithSYSVOL lists all GPOs in the domain and fetches their parsed SYSVOL
-// contents over a single reused SMB2/3 session (or injected [gpo.FileStore]).
+// contents concurrently over a single reused SMB2/3 session (or injected
+// [gpo.FileStore]), preserving deterministic GPO order.
 // When [WithContinueOnError] is enabled, per-GPO SYSVOL errors are recorded in
-// [gpo.SYSVOLDetails.Error] instead of aborting the listing.
+// [gpo.SYSVOLDetails.Error] instead of aborting the listing, while context
+// cancellation or deadline expiration always aborts immediately.
 func (c *Client) ListWithSYSVOL(ctx context.Context) ([]Policy, error) {
 	gpos, err := c.List(ctx)
 	if err != nil {
@@ -317,20 +372,83 @@ func (c *Client) ListWithSYSVOL(ctx context.Context) ([]Policy, error) {
 	}
 	defer func() { _ = closeStore() }()
 
-	policies := make([]Policy, 0, len(gpos))
-	for _, item := range gpos {
-		details, fetchErr := gpo.FetchSYSVOL(ctx, store, domain, item.GUID)
-		if fetchErr != nil {
-			if !c.continueOnError {
-				return nil, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, fetchErr)
+	return c.fetchPoliciesConcurrently(ctx, store, domain, gpos)
+}
+
+func (c *Client) fetchPoliciesConcurrently(
+	ctx context.Context,
+	store gpo.FileStore,
+	domain string,
+	gpos []gpo.GPO,
+) ([]Policy, error) {
+	workers := c.concurrency
+	if workers <= 0 {
+		workers = defaultSYSVOLConcurrency
+	}
+	workers = min(workers, maxSYSVOLConcurrency, len(gpos))
+
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	policies := make([]Policy, len(gpos))
+	jobs := make(chan int, len(gpos))
+	for i := range gpos {
+		jobs <- i
+	}
+	close(jobs)
+
+	var (
+		wg       sync.WaitGroup
+		errOnce  sync.Once
+		firstErr error
+	)
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				policy, fetchErr := c.fetchOnePolicy(workCtx, store, domain, gpos[idx])
+				if fetchErr != nil {
+					recordErr(fetchErr)
+					return
+				}
+				policies[idx] = policy
 			}
-			details.GPOGUID = item.GUID
-			details.Domain = domain
-			details.Error = fetchErr.Error()
-		}
-		policies = append(policies, Policy{GPO: item, SYSVOL: details})
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return policies, nil
+}
+
+func (c *Client) fetchOnePolicy(
+	ctx context.Context,
+	store gpo.FileStore,
+	domain string,
+	item gpo.GPO,
+) (Policy, error) {
+	if err := ctx.Err(); err != nil {
+		return Policy{}, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, err)
+	}
+	details, err := gpo.FetchSYSVOL(ctx, store, domain, item.GUID)
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !c.continueOnError {
+			return Policy{}, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, err)
+		}
+		details.GPOGUID = item.GUID
+		details.Domain = domain
+		details.Error = err.Error()
+	}
+	return Policy{GPO: item, SYSVOL: details}, nil
 }
 
 //nolint:ireturn // Returns caller-injected FileStore or newly opened *Store.
@@ -345,9 +463,14 @@ func (c *Client) acquireFileStore(ctx context.Context) (gpo.FileStore, func() er
 	return store, store.Close, nil
 }
 
-// resolveDomain returns the domain's defaultNamingContext and DNS domain name,
-// caching them under c.mu so concurrent cold calls issue at most one RootDSE
-// query. Target DC hosts are intentionally not cached here so failover works.
+type domainTopology struct {
+	domainBase string
+	domain     string
+}
+
+// resolveDomain returns the domain's defaultNamingContext and DNS domain name.
+// Concurrent cold calls coalesce through topologyFlight without holding c.mu
+// across network I/O so each caller honors its own context cancellation.
 func (c *Client) resolveDomain(ctx context.Context) (string, string, error) {
 	if c == nil {
 		return "", "", errors.New("smb: client is nil")
@@ -357,29 +480,47 @@ func (c *Client) resolveDomain(ctx context.Context) (string, string, error) {
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	domainBase := cmp.Or(c.domainBase, c.resolvedDomainBase)
 	domain := cmp.Or(c.domain, c.resolvedDomain)
+	c.mu.Unlock()
 
-	if domainBase == "" && c.querier != nil {
+	if domainBase != "" && domain != "" {
+		return domainBase, domain, nil
+	}
+
+	raw, err, _ := c.topologyFlight.Do(ctx, "domain", func(workCtx context.Context) (any, error) {
+		return c.queryDomainTopology(workCtx, domainBase, domain)
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("smb: resolve domain topology: %w", err)
+	}
+	topo, ok := raw.(domainTopology)
+	if !ok {
+		return "", "", errors.New("smb: unexpected domain topology result type")
+	}
+	c.mu.Lock()
+	c.resolvedDomainBase = cmp.Or(c.resolvedDomainBase, topo.domainBase)
+	c.resolvedDomain = cmp.Or(c.resolvedDomain, topo.domain)
+	c.mu.Unlock()
+	return topo.domainBase, topo.domain, nil
+}
+
+func (c *Client) queryDomainTopology(ctx context.Context, base, dom string) (domainTopology, error) {
+	if base == "" && c.querier != nil {
 		meta, err := directory.ReadRootDSEQuery(ctx, c.querier)
 		if err != nil {
-			return "", "", fmt.Errorf("smb: read RootDSE for GPO topology: %w", err)
+			return domainTopology{}, fmt.Errorf("smb: read RootDSE for GPO topology: %w", err)
 		}
-		domainBase = strings.TrimSpace(meta.DefaultNamingContext)
+		base = strings.TrimSpace(meta.DefaultNamingContext)
 	}
-	if domain == "" && domainBase != "" {
-		derived, err := domainDNToDNS(domainBase)
+	if dom == "" && base != "" {
+		derived, err := domainDNToDNS(base)
 		if err != nil {
-			return "", "", fmt.Errorf("smb: derive DNS domain from %q: %w", domainBase, err)
+			return domainTopology{}, fmt.Errorf("smb: derive DNS domain from %q: %w", base, err)
 		}
-		domain = derived
+		dom = derived
 	}
-
-	c.resolvedDomainBase = cmp.Or(c.resolvedDomainBase, domainBase)
-	c.resolvedDomain = cmp.Or(c.resolvedDomain, domain)
-	return domainBase, domain, nil
+	return domainTopology{domainBase: base, domain: dom}, nil
 }
 
 func (c *Client) resolveTargetHost(ctx context.Context, domain string) (string, error) {
@@ -387,11 +528,17 @@ func (c *Client) resolveTargetHost(ctx context.Context, domain string) (string, 
 		return host, nil
 	}
 	if c.querier != nil {
-		meta, err := directory.ReadRootDSEQuery(ctx, c.querier)
+		raw, err, _ := c.topologyFlight.Do(ctx, "host", func(workCtx context.Context) (any, error) {
+			meta, rootErr := directory.ReadRootDSEQuery(workCtx, c.querier)
+			if rootErr != nil {
+				return "", fmt.Errorf("smb: read RootDSE for target DC host: %w", rootErr)
+			}
+			return strings.TrimSpace(meta.DNSHostName), nil
+		})
 		if err != nil {
-			return "", fmt.Errorf("smb: read RootDSE for target DC host: %w", err)
+			return "", fmt.Errorf("smb: resolve target DC host: %w", err)
 		}
-		if host := strings.TrimSpace(meta.DNSHostName); host != "" {
+		if host, ok := raw.(string); ok && host != "" {
 			return host, nil
 		}
 	}
@@ -399,6 +546,34 @@ func (c *Client) resolveTargetHost(ctx context.Context, domain string) (string, 
 		return domain, nil
 	}
 	return "", errors.New("smb: unable to determine target Domain Controller host")
+}
+
+func cloneSYSVOLDetails(d gpo.SYSVOLDetails) gpo.SYSVOLDetails {
+	if d.CoreEngine != nil {
+		ce := *d.CoreEngine
+		d.CoreEngine = &ce
+	}
+	d.DriveMaps = slices.Clone(d.DriveMaps)
+	d.Printers = slices.Clone(d.Printers)
+	d.Shortcuts = slices.Clone(d.Shortcuts)
+	d.RegistrySettings = slices.Clone(d.RegistrySettings)
+	d.EnvironmentVars = slices.Clone(d.EnvironmentVars)
+	d.ScheduledTasks = slices.Clone(d.ScheduledTasks)
+	d.LocalUsersGroups = slices.Clone(d.LocalUsersGroups)
+	d.SecuritySettings = slices.Clone(d.SecuritySettings)
+	d.Scripts = slices.Clone(d.Scripts)
+	d.FolderRedirections = slices.Clone(d.FolderRedirections)
+	d.GenericItems = slices.Clone(d.GenericItems)
+	d.Warnings = slices.Clone(d.Warnings)
+	if len(d.Files) > 0 {
+		files := make([]gpo.PolicyFile, len(d.Files))
+		for i, f := range d.Files {
+			f.DriveMaps = slices.Clone(f.DriveMaps)
+			files[i] = f
+		}
+		d.Files = files
+	}
+	return d
 }
 
 func (c *Client) hostFromADClient() string {

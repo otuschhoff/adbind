@@ -2,7 +2,10 @@ package smb
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -235,5 +238,98 @@ func TestClientContinueOnErrorAndInvalidDomainBase(t *testing.T) {
 	badBase := NewClientWithQuerier(querier, WithDomainBase("not-a-valid-dn"))
 	if _, err := badBase.Domain(ctx); err == nil {
 		t.Fatal("expected malformed WithDomainBase to fail fast")
+	}
+}
+
+type blockingStore struct {
+	inner     gpo.FileStore
+	started   chan struct{}
+	release   chan struct{}
+	readCount atomic.Int32
+}
+
+func (b *blockingStore) ReadDir(ctx context.Context, relPath string) ([]gpo.DirEntry, error) {
+	if b.readCount.Add(1) == 1 && b.started != nil {
+		close(b.started)
+	}
+	if b.release != nil {
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return b.inner.ReadDir(ctx, relPath)
+}
+
+func (b *blockingStore) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
+	return b.inner.ReadFile(ctx, relPath)
+}
+
+func TestClientFetchSYSVOLCoalescingAndCancellation(t *testing.T) {
+	t.Parallel()
+
+	store := &blockingStore{
+		inner:   gpo.FSStore(sampleSYSVOLFS()),
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	querier := &stubQuerier{entries: sampleGPOEntries()}
+	client := NewClientWithQuerier(
+		querier,
+		WithDomainBase("DC=example,DC=com"),
+		WithDomain("example.com"),
+		WithFileStore(store),
+		WithConcurrency(2),
+	)
+
+	const callers = 4
+	results := make([]gpo.SYSVOLDetails, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := range callers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = client.FetchSYSVOL(context.Background(), "{6AC1786C-016F-11D2-945F-00C04FB984F9}")
+		}(i)
+	}
+	<-store.started
+	close(store.release)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("caller %d FetchSYSVOL error: %v", i, err)
+		}
+		if results[i].CoreEngine == nil || results[i].CoreEngine.Version != "1" {
+			t.Fatalf("caller %d unexpected CoreEngine: %+v", i, results[i].CoreEngine)
+		}
+	}
+	if got := store.readCount.Load(); got != 1 {
+		t.Fatalf("expected coalesced FetchSYSVOL to invoke ReadDir once, got %d", got)
+	}
+	// Mutating one caller's result must not affect another caller's clone.
+	results[0].Files[0].Path = "mutated"
+	if results[1].Files[0].Path == "mutated" {
+		t.Fatal("shared FetchSYSVOL results aliased mutable Files slice")
+	}
+
+	// ListWithSYSVOL with ContinueOnError must still abort on context cancellation.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancelStore := &blockingStore{
+		inner:   gpo.FSStore(sampleSYSVOLFS()),
+		release: make(chan struct{}),
+	}
+	resilient := NewClientWithQuerier(
+		querier,
+		WithDomainBase("DC=example,DC=com"),
+		WithDomain("example.com"),
+		WithFileStore(cancelStore),
+		WithContinueOnError(true),
+	)
+	cancel()
+	if _, err := resilient.ListWithSYSVOL(cancelCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from ListWithSYSVOL even with ContinueOnError, got %v", err)
 	}
 }
