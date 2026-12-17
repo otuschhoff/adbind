@@ -756,7 +756,10 @@ func TestD3CallerCancellationAndSharedProducer(t *testing.T) {
 			var second <-chan d3QueryOutcome
 			if !last {
 				second = d3QueryAsync(context.Background(), c, "survivor.external.example")
-				d3Eventually(t, func() bool { return c.topology.Snapshot().ActiveOperations == 2 }, "surviving refresh waiter")
+				d3Eventually(t, func() bool {
+					snap := c.topology.Snapshot()
+					return snap.ActiveOperations == 2 && snap.FlightWaiters == 2
+				}, "surviving refresh waiter")
 			}
 			cancel()
 			out := d3Receive(t, first)

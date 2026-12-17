@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.10 / AD SDK 0.65.9 - 2026-12-17
+
+Tags: `v0.23.10` (application) and `ad/v0.65.9` (AD SDK; PKI module remains `pki/v0.2.1`).
+
+CLI development defaults advance to `v0.23.10+dev`; release builds inject `v0.23.10`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.9`.
+
+- **addns test-race fix, warmup worker bounds, and zero-alloc handler filtering (`ad/addns`, `pkg/ldapclient`, `pkg/handlers`, `pkg/dns`)**:
+  - Exposed `FlightWaiters` on `ad/addns/internal/topology.Snapshot` and
+    synchronized `TestD3CallerCancellationAndSharedProducer` on
+    `ActiveOperations == 2 && FlightWaiters == 2`, eliminating an intermittent
+    CI test race.
+  - Guarded `nil` `credentialService()` in `prefetchTrustedDomainLDAPTickets`
+    and replaced the per-DC goroutine burst + semaphore channel in
+    `prefetchJoinedLDAPTickets` with bounded `atomic.Int64` workers
+    (`maxWarmupWorkers = 8`).
+  - Consolidated five duplicate `filterExcluded*` loops in `pkg/handlers` into
+    a generic zero-alloc-fast-path `filterSlice` helper and extracted
+    `defaultCallStatsInterval = 60 * time.Second`.
+  - Added a defensive `nil` `s.work.Context` guard in `dns.ResolverService.queryPacket`.
+
 ## 0.23.9 - 2026-12-17
 
 Tag: `v0.23.9` (application; AD SDK remains `ad/v0.65.8` and PKI module remains `pki/v0.2.1`).

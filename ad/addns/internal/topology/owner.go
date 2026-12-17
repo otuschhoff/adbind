@@ -419,8 +419,9 @@ func (owner *Owner) Snapshot() Snapshot {
 	defer owner.mu.Unlock()
 	result := owner.state
 	plan := owner.planLocked()
+	_, waiters := owner.calls.Snapshot()
 	result.Generation, result.Closed = owner.generation, owner.closed
-	result.ActiveOperations, result.ActiveAttempts = len(owner.active), owner.budget.Active()
+	result.ActiveOperations, result.ActiveAttempts, result.FlightWaiters = len(owner.active), owner.budget.Active(), waiters
 	result.Candidates, result.Qualified = len(owner.hosts), len(plan.Servers)
 	result.Servers = plan.Servers
 	result.Issues = plan.Issues

@@ -130,80 +130,52 @@ func excludedGroupNotFoundError() error {
 	return errors.New("group not found: excluded root or invalid POSIX identity")
 }
 
-func filterExcludedUsers(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
-	if len(users) == 0 {
-		return users
+func filterSlice[T any](items []T, exclude func(T) bool) []T {
+	if len(items) == 0 {
+		return items
 	}
-	filtered := make([]*ldapclient.UserInfo, 0, len(users))
-	for _, user := range users {
-		if isExcludedUserInfo(user) {
-			continue
+	firstDrop := -1
+	for i, item := range items {
+		if exclude(item) {
+			firstDrop = i
+			break
 		}
-		filtered = append(filtered, user)
+	}
+	if firstDrop < 0 {
+		return items
+	}
+	filtered := make([]T, firstDrop, len(items)-1)
+	copy(filtered, items[:firstDrop])
+	for _, item := range items[firstDrop+1:] {
+		if !exclude(item) {
+			filtered = append(filtered, item)
+		}
 	}
 	return filtered
+}
+
+func filterExcludedUsers(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
+	return filterSlice(users, isExcludedUserInfo)
 }
 
 func filterExcludedUsersForList(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
-	if len(users) == 0 {
-		return users
-	}
-	filtered := make([]*ldapclient.UserInfo, 0, len(users))
-	for _, user := range users {
-		if user == nil {
-			continue
-		}
-		if isExcludedUserName(user.Username) {
-			continue
-		}
-		filtered = append(filtered, user)
-	}
-	return filtered
+	return filterSlice(users, func(user *ldapclient.UserInfo) bool {
+		return user == nil || isExcludedUserName(user.Username)
+	})
 }
 
 func filterExcludedGroups(groups []*ldapclient.GroupInfo) []*ldapclient.GroupInfo {
-	if len(groups) == 0 {
-		return groups
-	}
-	filtered := make([]*ldapclient.GroupInfo, 0, len(groups))
-	for _, group := range groups {
-		if isExcludedGroupInfo(group) {
-			continue
-		}
-		filtered = append(filtered, group)
-	}
-	return filtered
+	return filterSlice(groups, isExcludedGroupInfo)
 }
 
 func filterExcludedGroupsForList(groups []*ldapclient.GroupInfo) []*ldapclient.GroupInfo {
-	if len(groups) == 0 {
-		return groups
-	}
-	filtered := make([]*ldapclient.GroupInfo, 0, len(groups))
-	for _, group := range groups {
-		if group == nil {
-			continue
-		}
-		if isExcludedGroupName(group.Name) {
-			continue
-		}
-		filtered = append(filtered, group)
-	}
-	return filtered
+	return filterSlice(groups, func(group *ldapclient.GroupInfo) bool {
+		return group == nil || isExcludedGroupName(group.Name)
+	})
 }
 
 func filterExcludedGIDs(gids []uint32) []uint32 {
-	if len(gids) == 0 {
-		return gids
-	}
-	filtered := make([]uint32, 0, len(gids))
-	for _, gid := range gids {
-		if gid == 0 {
-			continue
-		}
-		filtered = append(filtered, gid)
-	}
-	return filtered
+	return filterSlice(gids, func(gid uint32) bool { return gid == 0 })
 }
 
 func (h *Handler) normalizeGroupMembers(members []string) []string {

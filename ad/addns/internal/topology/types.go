@@ -66,7 +66,7 @@ type Plan struct {
 type Snapshot struct {
 	Generation                                                           uint64
 	Closed                                                               bool
-	ActiveOperations, ActiveAttempts                                     int
+	ActiveOperations, ActiveAttempts, FlightWaiters                      int
 	Candidates, Qualified, Unverified, Retired, LastProbes, LastAttempts int
 	MembershipComplete                                                   bool
 	LastAttempt, LastSuccess, NextRefresh, NextRetry                     time.Time
