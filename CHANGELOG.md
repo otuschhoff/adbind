@@ -6,6 +6,28 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.8 / AD SDK 0.65.8 / PKI 0.2.1 - 2026-12-17
+
+Tags: `v0.23.8` (application), `ad/v0.65.8` (AD SDK), and `pki/v0.2.1` (PKI module).
+
+CLI development defaults advance to `v0.23.8+dev`; release builds inject `v0.23.8`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.8` and
+`github.com/otuschhoff/adbind/pki v0.2.1`.
+
+- **DC scanner coalescing, stop-aware cancellation, and routing sort optimization (`pkg/domain`, `internal/dcroute`, `ad/internal/route`)**:
+  - Coalesced concurrent `Domain.RefreshDomainDCs()` calls, bounded worker
+    concurrency to `maxDCScanWorkers = 8` via `atomic.Int64`, wired `stopCh`
+    cancellation into `lookupDomainDCs`, and switched DC sort comparators to
+    zero-alloc `compareFoldDomainASCII`.
+  - Precomputed `rankedCandidate` keys `(dc, rank, status, local, priority,
+    weight)` in a single O(N) pass under `RLock` in `internal/dcroute` and
+    `ad/internal/route` before `slices.SortStableFunc`, eliminating O(N log N)
+    `strings.ToLower` allocations, map lookups, and `fmt.Sprintf` group keys.
+- **PKI wire bounds & DNS tier set allocation (`pki`, `internal/dnsowner`)**:
+  - Capped `pki.ParseCATemplates` preallocation (`maxCATemplatesPrealloc = 256`)
+    and total parsed template count (`maxCATemplates = 4096`).
+  - Pre-sized `map[string]struct{}` in `dnsowner.RemoveServers`.
+
 ## 0.23.7 / AD SDK 0.65.7 - 2026-12-17
 
 Tags: `v0.23.7` (application) and `ad/v0.65.7` (AD SDK; PKI module remains `pki/v0.2.0`).

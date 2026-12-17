@@ -1,12 +1,14 @@
 package domain
 
 import (
+	"cmp"
 	"context"
 	"net"
 	"net/netip"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sdkdiscovery "github.com/otuschhoff/adbind/ad/discovery"
@@ -15,6 +17,12 @@ import (
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+const (
+	defaultDCRescanInterval = 60 * time.Minute
+	maxDCScanWorkers        = 8
+	dcLookupTimeout         = 5 * time.Second
 )
 
 // CachedDC is a normalized DC cache entry for winbind handler lookups.
@@ -29,7 +37,7 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 		return
 	}
 	if rescanInterval <= 0 {
-		rescanInterval = 60 * time.Minute
+		rescanInterval = defaultDCRescanInterval
 	}
 
 	d.dcScanOnce.Do(func() {
@@ -53,11 +61,17 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 	})
 }
 
-// RefreshDomainDCs performs one DC lookup/cache refresh cycle.
+// RefreshDomainDCs performs one DC lookup/cache refresh cycle. Concurrent
+// callers coalesce onto the in-flight scan.
 func (d *Domain) RefreshDomainDCs() {
 	if d == nil {
 		return
 	}
+	release, leader := d.acquireDCScanSlot()
+	if !leader {
+		return
+	}
+	defer release()
 
 	domains := d.getDomainsForDCLookup()
 	if len(domains) == 0 {
@@ -65,38 +79,25 @@ func (d *Domain) RefreshDomainDCs() {
 	}
 
 	oldCache := d.copyDCCache()
-	results := make(chan struct {
-		domain string
-		dcs    []CachedDC
-	}, len(domains))
-
+	discoveredByIdx := make([][]CachedDC, len(domains))
+	workers := min(len(domains), maxDCScanWorkers)
+	var nextIdx atomic.Int64
 	var wg sync.WaitGroup
-	for _, domain := range domains {
-		wg.Add(1)
-		go func(targetDomain string) {
-			defer wg.Done()
-			results <- struct {
-				domain string
-				dcs    []CachedDC
-			}{domain: targetDomain, dcs: lookupDomainDCs(targetDomain, d.cfg.Observe)}
-		}(domain)
+	for range workers {
+		wg.Go(func() {
+			for idx := int(nextIdx.Add(1) - 1); idx < len(domains); idx = int(nextIdx.Add(1) - 1) {
+				discoveredByIdx[idx] = lookupDomainDCs(d.stopCh, domains[idx], d.cfg.Observe)
+			}
+		})
 	}
-
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
+	wg.Wait()
 
 	newCache := make(map[string][]CachedDC, len(domains))
-	for res := range results {
-		if len(res.dcs) > 0 {
-			newCache[res.domain] = res.dcs
-			continue
-		}
-		if cached, ok := oldCache[res.domain]; ok {
-			newCache[res.domain] = cached
+	for i, domain := range domains {
+		if dcs := discoveredByIdx[i]; len(dcs) > 0 {
+			newCache[domain] = dcs
 		} else {
-			newCache[res.domain] = nil
+			newCache[domain] = oldCache[domain]
 		}
 	}
 
@@ -106,6 +107,31 @@ func (d *Domain) RefreshDomainDCs() {
 	d.dcCacheMu.Unlock()
 
 	d.updateDCRouters(oldCache, newCache, domains)
+}
+
+func (d *Domain) acquireDCScanSlot() (func(), bool) {
+	d.dcScanMu.Lock()
+	if wait := d.dcScanWait; wait != nil {
+		d.dcScanMu.Unlock()
+		if d.stopCh != nil {
+			select {
+			case <-wait:
+			case <-d.stopCh:
+			}
+		} else {
+			<-wait
+		}
+		return nil, false
+	}
+	wait := make(chan struct{})
+	d.dcScanWait = wait
+	d.dcScanMu.Unlock()
+	return func() {
+		d.dcScanMu.Lock()
+		d.dcScanWait = nil
+		d.dcScanMu.Unlock()
+		close(wait)
+	}, true
 }
 
 // DCSnapshot returns a copy of cached DCs for the requested domain.
@@ -156,26 +182,26 @@ func sortCachedDCsByRating(dcs []CachedDC, metrics *stats.Collector) {
 	if len(dcs) < 2 {
 		return
 	}
-	sort.SliceStable(dcs, func(i, j int) bool {
-		leftScore, leftOK := metrics.DCRatingScore(dcs[i].Name)
-		if !leftOK && dcs[i].IP != "" {
-			leftScore, leftOK = metrics.DCRatingScore(dcs[i].IP)
+	slices.SortStableFunc(dcs, func(left, right CachedDC) int {
+		leftScore, leftOK := metrics.DCRatingScore(left.Name)
+		if !leftOK && left.IP != "" {
+			leftScore, leftOK = metrics.DCRatingScore(left.IP)
 		}
-		rightScore, rightOK := metrics.DCRatingScore(dcs[j].Name)
-		if !rightOK && dcs[j].IP != "" {
-			rightScore, rightOK = metrics.DCRatingScore(dcs[j].IP)
+		rightScore, rightOK := metrics.DCRatingScore(right.Name)
+		if !rightOK && right.IP != "" {
+			rightScore, rightOK = metrics.DCRatingScore(right.IP)
 		}
 
 		if leftOK && rightOK {
-			if leftScore == rightScore {
-				return false
-			}
-			return leftScore < rightScore
+			return cmp.Compare(leftScore, rightScore)
 		}
 		if leftOK != rightOK {
-			return leftOK
+			if leftOK {
+				return -1
+			}
+			return 1
 		}
-		return false
+		return 0
 	})
 }
 
@@ -189,8 +215,7 @@ func (d *Domain) UpsertDomainDCs(domain string, entries []CachedDC) {
 		return
 	}
 
-	copyEntries := make([]CachedDC, len(entries))
-	copy(copyEntries, entries)
+	copyEntries := slices.Clone(entries)
 
 	d.dcCacheMu.Lock()
 	d.dcCache[key] = copyEntries
@@ -213,7 +238,7 @@ func (d *Domain) getDomainsForDCLookup() []string {
 	for domain := range domainSet {
 		result = append(result, domain)
 	}
-	sort.Strings(result)
+	slices.Sort(result)
 	return result
 }
 
@@ -273,7 +298,8 @@ func dcSetChanged(oldDCs, newDCs []CachedDC) bool {
 		oldMap[strings.ToLower(dc.Name)] = strings.ToLower(dc.IP)
 	}
 	for _, dc := range newDCs {
-		if oldIP, exists := oldMap[strings.ToLower(dc.Name)]; !exists || oldIP != strings.ToLower(dc.IP) {
+		oldIP, exists := oldMap[strings.ToLower(dc.Name)]
+		if !exists || !strings.EqualFold(oldIP, dc.IP) {
 			return true
 		}
 	}
@@ -292,14 +318,15 @@ func (r systemDiscoveryResolver) LookupHost(ctx context.Context, host string) ([
 	return r.resolver.LookupHost(ctx, host) //nolint:wrapcheck // SDK discovery classifies raw resolver errors.
 }
 
-func lookupDomainDCs(domain string, hooks observe.Hooks) []CachedDC {
+func lookupDomainDCs(stopCh <-chan struct{}, domain string, hooks observe.Hooks) []CachedDC {
 	if domain == "" {
 		return nil
 	}
-
-	const dcLookupTimeout = 5 * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), dcLookupTimeout)
+	ctx, cancel := newStopAwareTimeout(stopCh, dcLookupTimeout)
 	defer cancel()
+	if ctx.Err() != nil {
+		return nil
+	}
 
 	locator, err := sdkdiscovery.New(sdkdiscovery.Options{
 		Domain:   domain,
@@ -333,10 +360,52 @@ func lookupDomainDCs(domain string, hooks observe.Hooks) []CachedDC {
 	if len(result) == 0 {
 		return nil
 	}
-	sort.Slice(result, func(i, j int) bool {
-		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
+	slices.SortFunc(result, func(a, b CachedDC) int {
+		return compareFoldDomainASCII(a.Name, b.Name)
 	})
 	return result
+}
+
+func newStopAwareTimeout(stopCh <-chan struct{}, timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	if stopCh == nil {
+		return ctx, cancel
+	}
+	select {
+	case <-stopCh:
+		cancel()
+		return ctx, cancel
+	default:
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-stopCh:
+			cancel()
+		case <-done:
+		}
+	}()
+	return ctx, func() {
+		close(done)
+		cancel()
+	}
+}
+
+func compareFoldDomainASCII(a, b string) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return cmp.Compare(ca, cb)
+		}
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 func preferredEndpointAddress(addrs []netip.Addr) netip.Addr {

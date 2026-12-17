@@ -177,6 +177,8 @@ type domainState struct {
 	trustDomainBusy    bool
 	trustedWarmups     sync.Map
 	dcScanOnce         sync.Once
+	dcScanMu           sync.Mutex
+	dcScanWait         chan struct{}
 	dcCacheMu          sync.RWMutex
 	dcCache            map[string][]CachedDC
 	dcCacheAt          time.Time
