@@ -6,6 +6,19 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.4 / AD SDK 0.65.4 - 2026-12-17
+
+Tags: `v0.23.4` (application) and `ad/v0.65.4` (AD SDK; PKI module remains `pki/v0.2.0`).
+
+CLI development defaults advance to `v0.23.4+dev`; release builds inject `v0.23.4`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.4`.
+
+- **GPO SMB store defensive hardening (`ad/gpo/smb`)**:
+  - Capped `Stat()`-driven upfront buffer preallocation in `smb.Store.ReadFile`
+    to 1 MiB (`maxReadPrealloc`) so untrusted server-reported sizes cannot
+    trigger 32 MiB upfront allocations.
+  - Rejected all Unicode control characters (not only NUL) in `normalizeSMBPath`.
+
 ## 0.23.3 / AD SDK 0.65.3 - 2026-12-17
 
 Tags: `v0.23.3` (application) and `ad/v0.65.3` (AD SDK; PKI module remains `pki/v0.2.0`).

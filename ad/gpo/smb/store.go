@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	smb2 "github.com/oiweiwei/go-smb2.fork"
 
@@ -31,6 +32,7 @@ const (
 	defaultDialTimeout = 10 * time.Second
 	defaultFilePerm    = 0o644
 	defaultDirPerm     = 0o755
+	maxReadPrealloc    = 1 << 20
 )
 
 // Compile-time assertions that *Store satisfies both gpo.FileStore and
@@ -305,7 +307,7 @@ func (s *Store) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
 			return nil, fmt.Errorf("smb: file %q exceeds %d-byte limit", relPath, gpo.MaxSYSVOLFileBytes)
 		}
 		if info.Size() > 0 {
-			buf.Grow(int(info.Size()) + 1)
+			buf.Grow(int(min(info.Size()+1, maxReadPrealloc)))
 		}
 	}
 	if _, err := io.Copy(&buf, io.LimitReader(file, gpo.MaxSYSVOLFileBytes+1)); err != nil {
@@ -360,10 +362,10 @@ func (s *Store) Remove(ctx context.Context, relPath string) error {
 }
 
 func normalizeSMBPath(relPath string) (string, error) {
-	if strings.ContainsRune(relPath, 0) {
-		return "", fmt.Errorf("smb: path %q contains NUL byte", relPath)
-	}
 	cleaned := strings.TrimSpace(relPath)
+	if strings.ContainsFunc(cleaned, unicode.IsControl) {
+		return "", fmt.Errorf("smb: path %q contains control character", relPath)
+	}
 	if strings.ContainsRune(cleaned, '\\') {
 		cleaned = strings.ReplaceAll(cleaned, "\\", "/")
 	}

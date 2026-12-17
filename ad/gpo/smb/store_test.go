@@ -42,6 +42,7 @@ func TestNormalizeSMBPath(t *testing.T) {
 		"../secret",
 		"example.com/../../etc/passwd",
 		"example.com/Policies\x00/GPT.INI",
+		"example.com/Policies\n/GPT.INI",
 		"C:/Windows/System32",
 		"example.com/file.txt:stream",
 	}
