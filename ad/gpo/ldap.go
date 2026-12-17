@@ -35,10 +35,11 @@ func gpoLDAPAttributes() []string {
 // PoliciesBaseDN validates domainBase as a non-root LDAP DN and returns the
 // Group Policy container DN: "CN=Policies,CN=System,<domainBase>".
 func PoliciesBaseDN(domainBase string) (string, error) {
-	if _, err := adldap.ParseDN(strings.TrimSpace(domainBase)); err != nil || strings.TrimSpace(domainBase) == "" {
+	trimmed := strings.TrimSpace(domainBase)
+	if _, err := adldap.ParseDN(trimmed); err != nil || trimmed == "" {
 		return "", fmt.Errorf("%w: invalid domain base DN %q", ErrMalformed, domainBase)
 	}
-	return policiesRDNPrefix + strings.TrimSpace(domainBase), nil
+	return policiesRDNPrefix + trimmed, nil
 }
 
 // DecodeGPO projects a single groupPolicyContainer LDAP entry into a [GPO].
@@ -52,21 +53,13 @@ func DecodeGPO(entry *adldap.Entry) (GPO, error) {
 			guid = normalized
 		}
 	}
-	var flags uint32
-	if rawFlags := entry.Text(schema.AttrFlags); rawFlags != "" {
-		parsed, err := strconv.ParseUint(strings.TrimSpace(rawFlags), decimalBase, uint32BitSize)
-		if err != nil {
-			return GPO{}, fmt.Errorf("%w: invalid flags %q: %w", ErrMalformed, rawFlags, err)
-		}
-		flags = uint32(parsed)
+	flags, err := parseOptionalUint32(entry, schema.AttrFlags)
+	if err != nil {
+		return GPO{}, err
 	}
-	var version uint32
-	if rawVer := entry.Text(schema.AttrVersionNumber); rawVer != "" {
-		parsed, err := strconv.ParseUint(strings.TrimSpace(rawVer), decimalBase, uint32BitSize)
-		if err != nil {
-			return GPO{}, fmt.Errorf("%w: invalid versionNumber %q: %w", ErrMalformed, rawVer, err)
-		}
-		version = uint32(parsed)
+	version, err := parseOptionalUint32(entry, schema.AttrVersionNumber)
+	if err != nil {
+		return GPO{}, err
 	}
 	userVer, compVer := SplitVersion(version)
 	displayName := entry.Text(schema.AttrDisplayName)
@@ -205,11 +198,12 @@ func ReadLinks(ctx context.Context, q directory.Querier, containerDN string) ([]
 	if ctx == nil || q == nil {
 		return nil, 0, fmt.Errorf("%w: context and querier required", ErrMalformed)
 	}
-	if _, err := adldap.ParseDN(strings.TrimSpace(containerDN)); err != nil || strings.TrimSpace(containerDN) == "" {
+	trimmedDN := strings.TrimSpace(containerDN)
+	if _, err := adldap.ParseDN(trimmedDN); err != nil || trimmedDN == "" {
 		return nil, 0, fmt.Errorf("%w: invalid container DN %q", ErrMalformed, containerDN)
 	}
 	entries, err := q.Query(ctx, adldap.SearchRequest{
-		BaseDN:       strings.TrimSpace(containerDN),
+		BaseDN:       trimmedDN,
 		Scope:        adldap.ScopeBaseObject,
 		DerefAliases: adldap.NeverDerefAliases,
 		SizeLimit:    2,
@@ -217,19 +211,15 @@ func ReadLinks(ctx context.Context, q directory.Querier, containerDN string) ([]
 		Attributes:   []string{schema.AttrGPLink, schema.AttrGPOptions},
 	})
 	if err != nil {
-		return nil, 0, fmt.Errorf("read GPO links on %s: %w", containerDN, err)
+		return nil, 0, fmt.Errorf("read GPO links on %s: %w", trimmedDN, err)
 	}
 	if len(entries) == 0 {
-		return nil, 0, fmt.Errorf("read GPO links on %s: %w", containerDN, directory.ErrNotFound)
+		return nil, 0, fmt.Errorf("read GPO links on %s: %w", trimmedDN, directory.ErrNotFound)
 	}
 	links := ParseGPLink(entries[0].Text(schema.AttrGPLink))
-	var gpOptions uint32
-	if raw := entries[0].Text(schema.AttrGPOptions); raw != "" {
-		parsed, parseErr := strconv.ParseUint(strings.TrimSpace(raw), decimalBase, uint32BitSize)
-		if parseErr != nil {
-			return nil, 0, fmt.Errorf("%w: invalid gPOptions %q: %w", ErrMalformed, raw, parseErr)
-		}
-		gpOptions = uint32(parsed)
+	gpOptions, err := parseOptionalUint32(&entries[0], schema.AttrGPOptions)
+	if err != nil {
+		return nil, 0, err
 	}
 	return links, gpOptions, nil
 }
@@ -277,8 +267,12 @@ func BumpVersion(
 	if !bumpUser && !bumpComputer {
 		return 0, fmt.Errorf("%w: at least one of bumpUser or bumpComputer must be true", ErrMalformed)
 	}
+	trimmedDN := strings.TrimSpace(gpoDN)
+	if _, err := adldap.ParseDN(trimmedDN); err != nil || trimmedDN == "" {
+		return 0, fmt.Errorf("%w: invalid GPO DN %q", ErrMalformed, gpoDN)
+	}
 	entries, err := q.Query(ctx, adldap.SearchRequest{
-		BaseDN:       strings.TrimSpace(gpoDN),
+		BaseDN:       trimmedDN,
 		Scope:        adldap.ScopeBaseObject,
 		DerefAliases: adldap.NeverDerefAliases,
 		SizeLimit:    2,
@@ -286,24 +280,20 @@ func BumpVersion(
 		Attributes:   []string{schema.AttrVersionNumber},
 	})
 	if err != nil {
-		return 0, fmt.Errorf("read GPO version on %s: %w", gpoDN, err)
+		return 0, fmt.Errorf("read GPO version on %s: %w", trimmedDN, err)
 	}
 	if len(entries) == 0 {
-		return 0, fmt.Errorf("read GPO version on %s: %w", gpoDN, directory.ErrNotFound)
+		return 0, fmt.Errorf("read GPO version on %s: %w", trimmedDN, directory.ErrNotFound)
 	}
-	var current uint32
-	if raw := entries[0].Text(schema.AttrVersionNumber); raw != "" {
-		parsed, parseErr := strconv.ParseUint(strings.TrimSpace(raw), decimalBase, uint32BitSize)
-		if parseErr != nil {
-			return 0, fmt.Errorf("%w: invalid versionNumber %q: %w", ErrMalformed, raw, parseErr)
-		}
-		current = uint32(parsed)
-	}
-	next, err := incrementVersion(current, bumpUser, bumpComputer, gpoDN)
+	current, err := parseOptionalUint32(&entries[0], schema.AttrVersionNumber)
 	if err != nil {
 		return 0, err
 	}
-	if err := replaceSingleAttr(ctx, m, gpoDN, schema.AttrVersionNumber, strconv.FormatUint(uint64(next), decimalBase)); err != nil {
+	next, err := incrementVersion(current, bumpUser, bumpComputer, trimmedDN)
+	if err != nil {
+		return 0, err
+	}
+	if err := replaceSingleAttr(ctx, m, trimmedDN, schema.AttrVersionNumber, strconv.FormatUint(uint64(next), decimalBase)); err != nil {
 		return 0, err
 	}
 	return next, nil
@@ -357,7 +347,7 @@ func LinkToContainer(
 	}
 	updated := false
 	for i := range links {
-		if strings.EqualFold(links[i].DN, gpoDN) {
+		if sameLDAPDN(links[i].DN, gpoDN) {
 			links[i].Enabled = enabled
 			links[i].Enforced = enforced
 			links[i].Options = opts
@@ -397,9 +387,10 @@ func UnlinkFromContainer(
 	if err != nil {
 		return nil, err
 	}
+	targetDN := strings.TrimSpace(gpoDN)
 	remaining := make([]Link, 0, len(links))
 	for _, link := range links {
-		if strings.EqualFold(link.DN, strings.TrimSpace(gpoDN)) {
+		if sameLDAPDN(link.DN, targetDN) {
 			continue
 		}
 		link.Order = len(remaining) + 1
@@ -420,17 +411,38 @@ func UnlinkFromContainer(
 	return remaining, nil
 }
 
-// SetBlockInheritance sets or clears the Block Policy Inheritance flag
-// (gPOptions = 1 vs 0) on containerDN.
+// SetBlockInheritance replaces gPOptions on containerDN with 1 (block
+// inheritance) or 0 (inherit).
 func SetBlockInheritance(ctx context.Context, m directory.Mutator, containerDN string, block bool) error {
 	if ctx == nil || m == nil {
 		return fmt.Errorf("%w: context and mutator required", ErrMalformed)
 	}
-	val := "0"
+	var opts uint32
 	if block {
-		val = strconv.FormatUint(uint64(OptionsBlockInheritance), decimalBase)
+		opts = OptionsBlockInheritance
 	}
-	return replaceSingleAttr(ctx, m, containerDN, schema.AttrGPOptions, val)
+	return replaceSingleAttr(ctx, m, containerDN, schema.AttrGPOptions, strconv.FormatUint(uint64(opts), decimalBase))
+}
+
+func parseOptionalUint32(entry *adldap.Entry, attr string) (uint32, error) {
+	raw := entry.Text(attr)
+	if raw == "" {
+		return 0, nil
+	}
+	parsed, err := strconv.ParseUint(strings.TrimSpace(raw), decimalBase, uint32BitSize)
+	if err != nil {
+		return 0, fmt.Errorf("%w: invalid %s %q: %w", ErrMalformed, attr, raw, err)
+	}
+	return uint32(parsed), nil
+}
+
+func sameLDAPDN(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	parsedA, errA := adldap.ParseDN(strings.TrimSpace(a))
+	parsedB, errB := adldap.ParseDN(strings.TrimSpace(b))
+	return errA == nil && errB == nil && parsedA.EqualFold(parsedB)
 }
 
 func replaceSingleAttr(ctx context.Context, m directory.Mutator, dn, attr, value string) error {

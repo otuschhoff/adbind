@@ -6,6 +6,30 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.2 / AD SDK 0.65.2 - 2026-12-17
+
+Tags: `v0.23.2` (application) and `ad/v0.65.2` (AD SDK; PKI module remains `pki/v0.2.0`).
+
+CLI development defaults advance to `v0.23.2+dev`; release builds inject `v0.23.2`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.2`.
+
+- **GPO & DFS LDAP validation and cleanup (`ad/gpo`, `ad/dfs`)**:
+  - Validated `gpoDN` with `adldap.ParseDN` before querying in `gpo.BumpVersion`.
+  - Canonicalized DN comparisons in `gpo.LinkToContainer` and
+    `gpo.UnlinkFromContainer` via `adldap.DN.EqualFold` so RDN spacing
+    differences do not duplicate links or miss removals.
+  - Deduplicated optional `uint32` LDAP attribute parsing into
+    `parseOptionalUint32`, unified `gpLinkLDAPPrefix` constants, switched
+    `isSafeGPLinkDN` to `unicode.IsControl`, and documented `Options`
+    precedence in `gpo.FormatGPLink`.
+  - Sanitized domain inputs in `dfs.DecodeNamespace` and `dfs.DecodeLink` so
+    unsafe strings containing `/`, `\`, or control characters do not produce
+    malformed UNC `DFSPath` values.
+- **Windows CI reliability (`v0.23.2`)**:
+  - Accepted `syscall.ECONNABORTED` alongside `syscall.ECONNRESET` in
+    `pkg/ldapproxy.TestOversizedAndMalformedFramesNeverReachBackend` when
+    Windows resets a connection with unread bytes.
+
 ## 0.23.1 / AD SDK 0.65.1 - 2026-12-17
 
 Tags: `v0.23.1` (application) and `ad/v0.65.1` (AD SDK; PKI module remains `pki/v0.2.0`).
