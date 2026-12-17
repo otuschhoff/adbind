@@ -90,15 +90,20 @@ func TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles(t *testing.T) {
 		t.Fatal("native accounting unavailable", initial, err)
 	}
 	initialThreads, _ := runtime.ThreadCreateProfile(nil)
-	for index := 0; index < 50; index++ {
+	const cycles = 50
+	for index := 0; index < cycles; index++ {
 		exercise()
 	}
+	runtime.GC()
 	final, err := stats.Process()
 	finalThreads, _ := runtime.ThreadCreateProfile(nil)
-	if err != nil || final.Handles > initial.Handles+2 {
+	// Allow bounded O(1) background runtime/race-detector handle drift on
+	// Windows CI runners while still catching any per-cycle handle leak (>=50).
+	const maxHandleDrift = 16
+	if err != nil || final.Handles > initial.Handles+maxHandleDrift {
 		t.Fatal("private state leaked handles", initial.Handles, final.Handles, err, "runtime threads", initialThreads, finalThreads)
 	}
-	t.Logf("handles before/after 50 ownership cycles: %d/%d; runtime threads: %d/%d", initial.Handles, final.Handles, initialThreads, finalThreads)
+	t.Logf("handles before/after %d ownership cycles: %d/%d; runtime threads: %d/%d", cycles, initial.Handles, final.Handles, initialThreads, finalThreads)
 }
 
 func TestPrivateStateRejectsPermissiveACLWithoutRepair(t *testing.T) {

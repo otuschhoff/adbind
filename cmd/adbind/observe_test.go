@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -72,8 +73,10 @@ func TestSDKADOptionsPropagatesComponentTaggedLoggerWithoutDuplicateExchanges(t 
 	}
 	options.Hooks.WithComponent("adclient").Completed(t.Context(), "lookup", time.Now().Add(-5*time.Millisecond), errors.New("synthetic"))
 
-	if closeErr := logger.Close(); closeErr != nil {
-		t.Fatalf("logger.Close failed: %v", closeErr)
+	closeCtx, cancelClose := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancelClose()
+	if closeErr := logger.CloseContext(closeCtx); closeErr != nil {
+		t.Fatalf("logger.CloseContext failed: %v", closeErr)
 	}
 
 	data, err := os.ReadFile(logPath) //nolint:gosec // Test reads its own temporary log file.
