@@ -2,8 +2,10 @@ package domain
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/domainname"
@@ -121,7 +123,7 @@ func (d *Domain) DomainInfoSnapshot(domain string) (Info, bool) {
 	}
 
 	snapshot := *info
-	snapshot.Sites = append([]string(nil), info.Sites...)
+	snapshot.Sites = slices.Clone(info.Sites)
 	return snapshot, true
 }
 
@@ -136,7 +138,7 @@ func (d *Domain) UpsertDomainInfo(domain string, info Info) {
 	}
 
 	copyInfo := info
-	copyInfo.Sites = append([]string(nil), info.Sites...)
+	copyInfo.Sites = slices.Clone(info.Sites)
 
 	d.domainInfoCacheMu.Lock()
 	d.domainInfoCache[key] = &copyInfo
@@ -159,13 +161,18 @@ func (d *Domain) refreshDomainInfo(ctx context.Context, siteInterval time.Durati
 		return
 	}
 
+	workers := min(len(targets), maxDCScanWorkers)
+	var nextIdx atomic.Int64
 	var wg sync.WaitGroup
-	for _, target := range targets {
-		wg.Add(1)
-		go func(t domainInfoTarget) {
-			defer wg.Done()
-			d.refreshDomainInfoForDomain(ctx, client, t, siteInterval, enableCLDAP)
-		}(target)
+	for range workers {
+		wg.Go(func() {
+			for idx := int(nextIdx.Add(1) - 1); idx < len(targets); idx = int(nextIdx.Add(1) - 1) {
+				if ctx.Err() != nil {
+					return
+				}
+				d.refreshDomainInfoForDomain(ctx, client, targets[idx], siteInterval, enableCLDAP)
+			}
+		})
 	}
 	wg.Wait()
 }

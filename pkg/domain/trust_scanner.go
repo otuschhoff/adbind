@@ -1,12 +1,13 @@
 package domain
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/domainname"
@@ -19,7 +20,15 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 		return
 	}
 	if rescanInterval <= 0 {
-		rescanInterval = 60 * time.Minute
+		rescanInterval = defaultDCRescanInterval
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.stopCh:
+		return
+	default:
 	}
 
 	d.trustScanOnce.Do(func() {
@@ -51,9 +60,7 @@ func (d *Domain) TrustedDomainsSnapshot() []ldapclient.TrustedDomainInfo {
 	d.trustCacheMu.RLock()
 	defer d.trustCacheMu.RUnlock()
 
-	result := make([]ldapclient.TrustedDomainInfo, len(d.trustDomainCache))
-	copy(result, d.trustDomainCache)
-	return result
+	return slices.Clone(d.trustDomainCache)
 }
 
 // UpsertTrustedDomains stores trusted-domain entries in the domain cache.
@@ -62,8 +69,7 @@ func (d *Domain) UpsertTrustedDomains(entries []ldapclient.TrustedDomainInfo) {
 		return
 	}
 
-	copyEntries := make([]ldapclient.TrustedDomainInfo, len(entries))
-	copy(copyEntries, entries)
+	copyEntries := slices.Clone(entries)
 
 	d.trustCacheMu.Lock()
 	d.trustDomainCache = copyEntries
@@ -118,72 +124,63 @@ func (d *Domain) localTrustSID(hostname, override string) string {
 	return ""
 }
 
-// RefreshTrustedDomains performs one trusted-domain refresh cycle.
+// RefreshTrustedDomains performs one trusted-domain refresh cycle. Concurrent
+// callers coalesce onto the in-flight scan while honoring stopCh.
 func (d *Domain) RefreshTrustedDomains() {
 	if d == nil {
 		return
 	}
-
-	d.trustDomainScanMu.Lock()
-	if d.trustDomainBusy {
-		for d.trustDomainBusy {
-			d.trustDomainCond.Wait()
-		}
-		d.trustDomainScanMu.Unlock()
+	releaseSlot, leader := acquireScanSlot(&d.trustDomainScanMu, &d.trustDomainWait, d.stopCh)
+	if !leader {
 		return
 	}
-	d.trustDomainBusy = true
-	d.trustDomainScanMu.Unlock()
-	defer func() {
-		d.trustDomainScanMu.Lock()
-		d.trustDomainBusy = false
-		d.trustDomainScanMu.Unlock()
-		d.trustDomainCond.Broadcast()
-	}()
+	defer releaseSlot()
 
 	client, release := d.pickClient()
-	defer release()
 	if client == nil {
 		return
 	}
 
 	previous := d.TrustedDomainsSnapshot()
 	trusted, err := client.ListTrustedDomains()
+	release()
 	if err != nil {
 		d.logger.Infof("[DOMAIN] Failed trusted-domain refresh for %s: %v", d.dnsDomain, err)
 		return
 	}
 
-	var wg sync.WaitGroup
-	for i := range trusted {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			trusted[idx].Online = isDomainOnline(trusted[idx].DNSDomain)
-		}(i)
+	if len(trusted) > 0 {
+		workers := min(len(trusted), maxDCScanWorkers)
+		var nextIdx atomic.Int64
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				for idx := int(nextIdx.Add(1) - 1); idx < len(trusted); idx = int(nextIdx.Add(1) - 1) {
+					trusted[idx].Online = isDomainOnline(d.stopCh, trusted[idx].DNSDomain)
+				}
+			})
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 
 	d.trustCacheMu.Lock()
 	d.trustDomainCache = trusted
 	d.trustDomainAt = time.Now().UTC()
 	d.trustCacheMu.Unlock()
 
-	d.warmupNewTrustedDomains(client, previous, trusted)
+	d.warmupNewTrustedDomains(previous, trusted)
 }
 
-func (d *Domain) warmupNewTrustedDomains(client *ldapclient.ADClient, previous, current []ldapclient.TrustedDomainInfo) {
-	if client == nil || d.cfg.IsolatedKerberos {
+func (d *Domain) warmupNewTrustedDomains(previous, current []ldapclient.TrustedDomainInfo) {
+	if d.cfg.IsolatedKerberos {
 		return
 	}
 
 	known := make(map[string]struct{}, len(previous))
 	for _, td := range previous {
-		key := domainname.Normalize(td.DNSDomain)
-		if key == "" {
-			continue
+		if key := domainname.Normalize(td.DNSDomain); key != "" {
+			known[key] = struct{}{}
 		}
-		known[key] = struct{}{}
 	}
 
 	for _, td := range current {
@@ -197,9 +194,28 @@ func (d *Domain) warmupNewTrustedDomains(client *ldapclient.ADClient, previous, 
 		if _, alreadyStarted := d.trustedWarmups.LoadOrStore(domain, struct{}{}); alreadyStarted {
 			continue
 		}
-		d.logger.Infof("[DOMAIN] New trusted domain discovered: %s (starting warmup)", domain)
-		go client.WarmupTrustedDomain(domain)
+		d.spawnTrustedWarmup(domain)
 	}
+}
+
+func (d *Domain) spawnTrustedWarmup(domain string) {
+	d.mu.Lock()
+	select {
+	case <-d.stopCh:
+		d.mu.Unlock()
+		return
+	default:
+	}
+	d.logger.Infof("[DOMAIN] New trusted domain discovered: %s (starting warmup)", domain)
+	d.wg.Go(func() {
+		client, release := d.pickClient()
+		if client == nil {
+			return
+		}
+		defer release()
+		client.WarmupTrustedDomain(domain)
+	})
+	d.mu.Unlock()
 }
 
 // ListTrustedDomainsForWinbind returns trusted-domain entries in the order used by
@@ -270,13 +286,16 @@ func normalizeRoutedTrustType(trustType string, netbiosName string) string {
 	return trustType
 }
 
-func isDomainOnline(dnsDomain string) bool {
+func isDomainOnline(stopCh <-chan struct{}, dnsDomain string) bool {
 	if dnsDomain == "" {
 		return true
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := newStopAwareTimeout(stopCh, dcLookupTimeout)
 	defer cancel()
+	if ctx.Err() != nil {
+		return false
+	}
 
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 	resolver := &net.Resolver{}

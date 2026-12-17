@@ -1,10 +1,11 @@
 package domain
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -276,14 +277,21 @@ func (d *Domain) orderedLDAPClients() []ldapClientCandidate {
 		return nil
 	}
 
-	ordered := make([]ldapClientCandidate, 0, len(d.dcClients))
+	type rankedLDAPClient struct {
+		candidate ldapClientCandidate
+		rank      int
+	}
+	ranked := make([]rankedLDAPClient, 0, len(d.dcClients))
 	seen := make(map[string]struct{}, len(d.dcClients))
 
 	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
 		fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
 		if fqdn != "" {
 			if c := d.dcClients[fqdn]; c != nil {
-				ordered = append(ordered, ldapClientCandidate{fqdn: fqdn, client: c})
+				ranked = append(ranked, rankedLDAPClient{
+					candidate: ldapClientCandidate{fqdn: fqdn, client: c},
+					rank:      healthRank(d.router.Health(fqdn, dcrouter.DCRoleLDAP).Status),
+				})
 				seen[fqdn] = struct{}{}
 			}
 		}
@@ -299,14 +307,21 @@ func (d *Domain) orderedLDAPClients() []ldapClientCandidate {
 		}
 		keys = append(keys, fqdn)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, fqdn := range keys {
-		ordered = append(ordered, ldapClientCandidate{fqdn: fqdn, client: d.dcClients[fqdn]})
+		ranked = append(ranked, rankedLDAPClient{
+			candidate: ldapClientCandidate{fqdn: fqdn, client: d.dcClients[fqdn]},
+			rank:      healthRank(d.router.Health(fqdn, dcrouter.DCRoleLDAP).Status),
+		})
 	}
-	sort.SliceStable(ordered, func(first, second int) bool {
-		return healthRank(d.router.Health(ordered[first].fqdn, dcrouter.DCRoleLDAP).Status) < healthRank(d.router.Health(ordered[second].fqdn, dcrouter.DCRoleLDAP).Status)
+	slices.SortStableFunc(ranked, func(first, second rankedLDAPClient) int {
+		return cmp.Compare(first.rank, second.rank)
 	})
 
+	ordered := make([]ldapClientCandidate, len(ranked))
+	for i, item := range ranked {
+		ordered[i] = item.candidate
+	}
 	return ordered
 }
 

@@ -40,6 +40,14 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 		rescanInterval = defaultDCRescanInterval
 	}
 
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.stopCh:
+		return
+	default:
+	}
+
 	d.dcScanOnce.Do(func() {
 		d.wg.Go(func() {
 			d.logger.Infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
@@ -110,13 +118,17 @@ func (d *Domain) RefreshDomainDCs() {
 }
 
 func (d *Domain) acquireDCScanSlot() (func(), bool) {
-	d.dcScanMu.Lock()
-	if wait := d.dcScanWait; wait != nil {
-		d.dcScanMu.Unlock()
-		if d.stopCh != nil {
+	return acquireScanSlot(&d.dcScanMu, &d.dcScanWait, d.stopCh)
+}
+
+func acquireScanSlot(mu *sync.Mutex, waitPtr *chan struct{}, stopCh <-chan struct{}) (func(), bool) {
+	mu.Lock()
+	if wait := *waitPtr; wait != nil {
+		mu.Unlock()
+		if stopCh != nil {
 			select {
 			case <-wait:
-			case <-d.stopCh:
+			case <-stopCh:
 			}
 		} else {
 			<-wait
@@ -124,12 +136,12 @@ func (d *Domain) acquireDCScanSlot() (func(), bool) {
 		return nil, false
 	}
 	wait := make(chan struct{})
-	d.dcScanWait = wait
-	d.dcScanMu.Unlock()
+	*waitPtr = wait
+	mu.Unlock()
 	return func() {
-		d.dcScanMu.Lock()
-		d.dcScanWait = nil
-		d.dcScanMu.Unlock()
+		mu.Lock()
+		*waitPtr = nil
+		mu.Unlock()
 		close(wait)
 	}, true
 }

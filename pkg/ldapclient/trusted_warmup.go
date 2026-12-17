@@ -47,16 +47,18 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 		})
 	}
 
-	router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
+	unsubKRB := router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
 		_ = host
 		_ = dc
 		tryPrefetchTrustedLdap("KRB-role callback")
 	})
-	router.AddOnDcRoleAddLDAP(func(host string, dc *dcrouter.DC) {
+	defer unsubKRB()
+	unsubLDAP := router.AddOnDcRoleAddLDAP(func(host string, dc *dcrouter.DC) {
 		_ = host
 		_ = dc
 		tryPrefetchTrustedLdap("LDAP-role callback")
 	})
+	defer unsubLDAP()
 
 	var wg sync.WaitGroup
 	wg.Add(2)

@@ -6,6 +6,29 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.9 - 2026-12-17
+
+Tag: `v0.23.9` (application; AD SDK remains `ad/v0.65.8` and PKI module remains `pki/v0.2.1`).
+
+CLI development defaults advance to `v0.23.9+dev`; release builds inject `v0.23.9`.
+
+- **Domain scanner lifecycle, coalescing, and hot-path pool optimization (`pkg/domain`, `pkg/ldapclient`)**:
+  - Fixed `ADClient` use-after-release and untracked goroutines in
+    `warmupNewTrustedDomains` by tracking warmups on `d.wg` and borrowing a
+    dedicated `pickClient()` lease per warmup worker.
+  - Unsubscribed temporary `AddOnDcRoleAddKRB` and `AddOnDcRoleAddLDAP`
+    listeners in `ldapclient.ADClient.WarmupTrustedDomain` so long-lived
+    `Router` callback maps do not retain stale `ADClient` references.
+  - Replaced `sync.Cond.Wait()` in `RefreshTrustedDomains` with the shared
+    stop-aware `acquireScanSlot` channel helper, bounded online-probe and
+    domain-info workers to `maxDCScanWorkers = 8` via `atomic.Int64`, wired
+    `stopCh` cancellation into `isDomainOnline`, and guarded scanner startup
+    against `stopCh`.
+  - Precomputed `healthRank` once per candidate in `orderedLDAPClients` before
+    `slices.SortStableFunc` (eliminating nested `RLock` and `strings.ToLower`
+    calls per sort comparison) and switched `stableSortAdDCs` to zero-alloc
+    `compareFoldDomainASCII`.
+
 ## 0.23.8 / AD SDK 0.65.8 / PKI 0.2.1 - 2026-12-17
 
 Tags: `v0.23.8` (application), `ad/v0.65.8` (AD SDK), and `pki/v0.2.1` (PKI module).
