@@ -6,6 +6,33 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.1 / AD SDK 0.65.1 - 2026-12-17
+
+Tags: `v0.23.1` (application) and `ad/v0.65.1` (AD SDK; PKI module remains `pki/v0.2.0`).
+
+CLI development defaults advance to `v0.23.1+dev`; release builds inject `v0.23.1`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.1`.
+
+- **GPO & DFS parser hardening and allocation cleanup (`ad/gpo`, `ad/dfs`, `ad/kerberos`)**:
+  - Added UTF-16LE/BE and UTF-8 BOM decoding in `gpo.ParseFile` so Windows
+    UTF-16LE `GptTmpl.inf` and `scripts.ini` SYSVOL files parse accurately.
+  - Made `gpo.ParseGPLink` match `[LDAP://` case-insensitively and replaced
+    colon-concatenated map keys in `gpo.ParseScriptsINI` with a typed struct key.
+  - Fixed `REG_MULTI_SZ` decoding/encoding in `gpo.ParseRegistryPOL` and
+    `gpo.EncodeRegistryPOL` (embedded NUL ↔ `\n` with double-NUL termination),
+    pre-scanned string lengths in `readPOLUTF16String`, and eliminated
+    intermediate slice allocations in `appendPOLUTF16Z`.
+  - Fixed `dfs.DecodeTargetList` slice-offset handling on leading NUL/whitespace
+    bytes, avoided `string(raw)` copies on binary UTF-16LE blobs, and removed
+    the redundant 5× outer scan in `findUTF16LEXMLOffset`.
+  - Replaced custom `firstNonEmpty` in `ad/gpo/parse_gpp.go` with stdlib
+    `cmp.Or` and removed redundant one-line wrapper helpers.
+- **CI & Windows test compatibility (`v0.23.1`)**:
+  - Updated `integration/library-consumers/{combined,kerberos,ldap}` module pins
+    to `github.com/otuschhoff/gokrb5/v9 v9.6.0` and updated
+    `pkg/windowsservice/foreground_windows_test.go` to pass `[]byte` to
+    `kt.AddEntry`.
+
 ## 0.23.0 / AD SDK 0.65.0 / PKI 0.2.0 - 2026-12-16
 
 Tags: `v0.23.0` (application), `ad/v0.65.0` (AD SDK), and `pki/v0.2.0` (PKI module).

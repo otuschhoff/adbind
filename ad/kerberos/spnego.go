@@ -71,6 +71,10 @@ func (lease *Lease) NewSPNEGOContext(ctx context.Context, service string) (*SPNE
 		return nil, ErrCredentialsChanged
 	}
 
+	// Pre-acquire through softwareServiceTicket to enforce bounded SPN
+	// capacity, KDC routing, explicit @REALM mapping, and file-ccache
+	// lookup/write-back; this warms held's ticket cache so the subsequent
+	// SPNEGO InitSecContextContext call hits memory with no second TGS.
 	_, key, _, _, err := lease.softwareServiceTicket(ctx, held, service)
 	defer clear(key.KeyValue)
 	if err != nil {

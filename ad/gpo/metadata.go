@@ -11,12 +11,13 @@ import (
 )
 
 const (
-	guidPlainLen   = 36
-	guidBracedLen  = 38
-	versionBitHalf = 16
-	versionLowMask = 0xFFFF
-	decimalBase    = 10
-	uint32BitSize  = 32
+	guidPlainLen     = 36
+	guidBracedLen    = 38
+	versionBitHalf   = 16
+	versionLowMask   = 0xFFFF
+	decimalBase      = 10
+	uint32BitSize    = 32
+	gpLinkLDAPPrefix = "[ldap://"
 )
 
 // NormalizeGUID validates raw as a UUID (with or without enclosing braces) and
@@ -35,21 +36,18 @@ func NormalizeGUID(raw string) (string, error) {
 func isUUIDLayout(s string) bool {
 	for i := range len(s) {
 		ch := s[i]
+		// Standard UUID dash positions: 8-4-4-4-12.
 		if i == 8 || i == 13 || i == 18 || i == 23 {
 			if ch != '-' {
 				return false
 			}
 			continue
 		}
-		if !isHexDigit(ch) {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') && (ch < 'A' || ch > 'F') {
 			return false
 		}
 	}
 	return true
-}
-
-func isHexDigit(ch byte) bool {
-	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
 }
 
 // ExtractGUIDFromDN returns the uppercase braced GPO GUID from a
@@ -158,18 +156,19 @@ func CombineVersion(user, computer uint16) uint32 {
 func ParseGPLink(raw string) []Link {
 	var links []Link
 	order := 0
-	for rest := raw; rest != ""; {
-		start := strings.Index(rest, "[LDAP://")
-		if start < 0 {
+	lower := strings.ToLower(raw)
+	for offset := 0; offset < len(raw); {
+		relStart := strings.Index(lower[offset:], gpLinkLDAPPrefix)
+		if relStart < 0 {
 			break
 		}
-		rest = rest[start+len("[LDAP://"):]
-		end := strings.IndexByte(rest, ']')
-		if end < 0 {
+		bodyStart := offset + relStart + len(gpLinkLDAPPrefix)
+		relEnd := strings.IndexByte(raw[bodyStart:], ']')
+		if relEnd < 0 {
 			break
 		}
-		segment := rest[:end]
-		rest = rest[end+1:]
+		segment := raw[bodyStart : bodyStart+relEnd]
+		offset = bodyStart + relEnd + 1
 
 		semi := strings.LastIndexByte(segment, ';')
 		if semi <= 0 {

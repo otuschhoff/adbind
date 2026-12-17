@@ -145,3 +145,50 @@ func TestFetchSYSVOLWithFSStore(t *testing.T) {
 		t.Fatalf("Files len = %d, want 3", len(details.Files))
 	}
 }
+
+func TestUTF16BOMAndGPLinkCaseAndMultiSZ(t *testing.T) {
+	t.Parallel()
+
+	// UTF-16LE with BOM GptTmpl.inf (as produced by Windows SecEdit).
+	infText := "[System Access]\r\nMinimumPasswordLength = 14\r\n"
+	utf16BOM := make([]byte, 2+len(infText)*2)
+	utf16BOM[0], utf16BOM[1] = 0xFF, 0xFE
+	for i := range len(infText) {
+		utf16BOM[2+i*2] = infText[i]
+	}
+	var details gpo.SYSVOLDetails
+	file, err := gpo.ParseFile("Machine/Microsoft/Windows NT/SecEdit/GptTmpl.inf", utf16BOM, &details)
+	if err != nil {
+		t.Fatalf("ParseFile UTF-16LE BOM: %v", err)
+	}
+	if file.RawXML != "" {
+		t.Fatalf("expected empty RawXML for INF file, got %q", file.RawXML)
+	}
+	if len(details.SecuritySettings) != 1 || details.SecuritySettings[0].Value != "14" {
+		t.Fatalf("SecuritySettings = %#v", details.SecuritySettings)
+	}
+
+	// Case-insensitive [ldap://...] gPLink parsing.
+	links := gpo.ParseGPLink("[ldap://CN={31B2F340-016D-11D2-945F-00C04FB984F9},CN=Policies,CN=System,DC=example,DC=com;2]")
+	if len(links) != 1 || !links[0].Enforced || !links[0].Enabled {
+		t.Fatalf("ParseGPLink lowercase prefix = %#v", links)
+	}
+
+	// REG_MULTI_SZ round-trip through EncodeRegistryPOL / ParseRegistryPOL.
+	encoded, err := gpo.EncodeRegistryPOL([]gpo.RegistrySetting{
+		{Key: `Software\Corp`, ValueName: "Servers", ValueData: "dc01\ndc02", Type: gpo.RegTypeMultiSZ},
+	})
+	if err != nil {
+		t.Fatalf("EncodeRegistryPOL REG_MULTI_SZ: %v", err)
+	}
+	decoded := gpo.ParseRegistryPOL(encoded, gpo.ScopeComputer)
+	if len(decoded) != 1 || decoded[0].Type != gpo.RegTypeMultiSZ || decoded[0].ValueData != "dc01\ndc02" {
+		t.Fatalf("ParseRegistryPOL REG_MULTI_SZ = %#v", decoded)
+	}
+
+	// Section names containing ':' in scripts.ini.
+	scripts := gpo.ParseScriptsINI("[Logon:Corp]\n0CmdLine=map.cmd\n0Parameters=/quiet\n", gpo.ScopeUser)
+	if len(scripts) != 1 || scripts[0].Type != "Logon:Corp" || scripts[0].Parameters != "/quiet" {
+		t.Fatalf("ParseScriptsINI colon section = %#v", scripts)
+	}
+}

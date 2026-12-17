@@ -108,17 +108,26 @@ func parsePOLRecord(data []byte, offset int, hive, scope string) (RegistrySettin
 }
 
 func readPOLUTF16String(b []byte, start int) (string, int) {
-	i := start
-	var u16s []uint16
-	for i+1 < len(b) {
-		code := binary.LittleEndian.Uint16(b[i : i+2])
-		i += 2
+	end := start
+	next := start
+	for end+polUTF16UnitSize <= len(b) {
+		code := binary.LittleEndian.Uint16(b[end : end+polUTF16UnitSize])
+		next = end + polUTF16UnitSize
 		if code == 0 || code == polSemicolon || code == polCloseBracket {
 			break
 		}
-		u16s = append(u16s, code)
+		end = next
 	}
-	return string(utf16.Decode(u16s)), i
+	if end == start {
+		return "", next
+	}
+	n := (end - start) / polUTF16UnitSize
+	u16s := make([]uint16, n)
+	for i := range n {
+		off := start + i*polUTF16UnitSize
+		u16s[i] = binary.LittleEndian.Uint16(b[off : off+polUTF16UnitSize])
+	}
+	return string(utf16.Decode(u16s)), next
 }
 
 func skipPOLDelimiter(data []byte, offset int, want uint16) int {
@@ -142,7 +151,7 @@ func formatPOLValue(regType uint32, valBytes []byte) (string, string) {
 		}
 		return RegTypeDWORD, fmt.Sprintf("%x", valBytes)
 	case RegMultiSZ:
-		return RegTypeMultiSZ, decodeUTF16LE(valBytes)
+		return RegTypeMultiSZ, strings.ReplaceAll(decodeUTF16LE(valBytes), "\x00", "\n")
 	case RegQWORD:
 		if len(valBytes) >= polUint64Size {
 			return RegTypeQWORD, strconv.FormatUint(binary.LittleEndian.Uint64(valBytes), decimalBase)
@@ -175,17 +184,17 @@ func EncodeRegistryPOL(settings []RegistrySetting) ([]byte, error) {
 		if len(valBytes) > math.MaxUint32 {
 			return nil, fmt.Errorf("%w: Registry.pol value exceeds uint32 length", ErrMalformed)
 		}
-		out = appendPOLUint16(out, polOpenBracket)
+		out = binary.LittleEndian.AppendUint16(out, polOpenBracket)
 		out = appendPOLUTF16Z(out, setting.Key)
-		out = appendPOLUint16(out, polSemicolon)
+		out = binary.LittleEndian.AppendUint16(out, polSemicolon)
 		out = appendPOLUTF16Z(out, setting.ValueName)
-		out = appendPOLUint16(out, polSemicolon)
+		out = binary.LittleEndian.AppendUint16(out, polSemicolon)
 		out = binary.LittleEndian.AppendUint32(out, regType)
-		out = appendPOLUint16(out, polSemicolon)
+		out = binary.LittleEndian.AppendUint16(out, polSemicolon)
 		out = binary.LittleEndian.AppendUint32(out, uint32(len(valBytes))) //nolint:gosec // Bounded by math.MaxUint32 above.
-		out = appendPOLUint16(out, polSemicolon)
+		out = binary.LittleEndian.AppendUint16(out, polSemicolon)
 		out = append(out, valBytes...)
-		out = appendPOLUint16(out, polCloseBracket)
+		out = binary.LittleEndian.AppendUint16(out, polCloseBracket)
 	}
 	return out, nil
 }
@@ -193,11 +202,11 @@ func EncodeRegistryPOL(settings []RegistrySetting) ([]byte, error) {
 func encodePOLValue(typeName, valueData string) (uint32, []byte, error) {
 	switch strings.ToUpper(strings.TrimSpace(typeName)) {
 	case "", RegTypeSZ:
-		return RegSZ, encodeUTF16LEZ(valueData), nil
+		return RegSZ, appendPOLUTF16Z(nil, valueData), nil
 	case RegTypeExpandSZ:
-		return RegExpandSZ, encodeUTF16LEZ(valueData), nil
+		return RegExpandSZ, appendPOLUTF16Z(nil, valueData), nil
 	case RegTypeMultiSZ:
-		return RegMultiSZ, encodeUTF16LEZ(valueData), nil
+		return RegMultiSZ, encodePOLMultiSZ(valueData), nil
 	case RegTypeBinary:
 		raw, err := hex.DecodeString(strings.TrimSpace(valueData))
 		if err != nil {
@@ -221,31 +230,27 @@ func encodePOLValue(typeName, valueData string) (uint32, []byte, error) {
 	}
 }
 
-func appendPOLUint16(dst []byte, v uint16) []byte {
-	return binary.LittleEndian.AppendUint16(dst, v)
+func encodePOLMultiSZ(valueData string) []byte {
+	var out []byte
+	for part := range strings.SplitSeq(valueData, "\n") {
+		out = appendPOLUTF16Z(out, part)
+	}
+	return binary.LittleEndian.AppendUint16(out, 0)
 }
 
 func appendPOLUTF16Z(dst []byte, s string) []byte {
-	for _, u := range utf16.Encode([]rune(s)) {
-		dst = binary.LittleEndian.AppendUint16(dst, u)
+	for _, r := range s {
+		r1, r2 := utf16.EncodeRune(r)
+		if r1 == '\uFFFD' && r2 == '\uFFFD' {
+			dst = binary.LittleEndian.AppendUint16(dst, uint16(r)) //nolint:gosec // Non-surrogate BMP rune fits in uint16.
+			continue
+		}
+		dst = binary.LittleEndian.AppendUint16(dst, uint16(r1)) //nolint:gosec // UTF-16 surrogate fits in uint16.
+		dst = binary.LittleEndian.AppendUint16(dst, uint16(r2)) //nolint:gosec // UTF-16 surrogate fits in uint16.
 	}
 	return binary.LittleEndian.AppendUint16(dst, 0)
 }
 
-func encodeUTF16LEZ(s string) []byte {
-	return appendPOLUTF16Z(nil, s)
-}
-
 func decodeUTF16LE(b []byte) string {
-	if len(b) < polUTF16UnitSize {
-		return ""
-	}
-	u16s := make([]uint16, len(b)/polUTF16UnitSize)
-	for i := range u16s {
-		u16s[i] = binary.LittleEndian.Uint16(b[i*polUTF16UnitSize : i*polUTF16UnitSize+polUTF16UnitSize])
-	}
-	for len(u16s) > 0 && u16s[len(u16s)-1] == 0 {
-		u16s = u16s[:len(u16s)-1]
-	}
-	return string(utf16.Decode(u16s))
+	return decodeUTF16WithOrder(b, binary.LittleEndian)
 }

@@ -1,6 +1,7 @@
 package dfs
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/xml"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 const (
 	targetListHeaderBytes = 2
 	targetListVersion2    = 0x02
-	maxUTF16ProbeOffset   = 8
 	utf16UnitBytes        = 2
 	uncMinParts           = 2
 	dfsTargetListXMLNS    = "http://schemas.microsoft.com/dfs/2007/03/dfsTargetList"
@@ -30,43 +30,33 @@ func DecodeTargetList(raw []byte) []Target {
 	var out []Target
 	seen := make(map[string]struct{})
 
-	// Fast path: plain UTF-8 UNC path or UTF-8 XML without UTF-16LE decoding.
-	trimmed := strings.Trim(string(raw), "\x00 \t\r\n")
-	if strings.HasPrefix(trimmed, `\\`) {
-		appendUniqueTarget(&out, seen, newTarget(trimmed, "", "", 0))
+	// Fast path: plain UTF-8 UNC path without copying binary blobs to string.
+	trimmedBytes := bytes.Trim(raw, "\x00 \t\r\n")
+	if bytes.HasPrefix(trimmedBytes, []byte(`\\`)) {
+		appendUniqueTarget(&out, seen, newTarget(string(trimmedBytes), "", "", 0))
 		return out
 	}
-	if start := strings.IndexByte(trimmed, '<'); start >= 0 && !containsNUL(raw[start:]) {
-		decodeTargetXML(trimmed[start:], &out, seen)
+
+	// Fast path: UTF-8 XML (no NUL bytes from the first '<' onward).
+	if start := bytes.IndexByte(trimmedBytes, '<'); start >= 0 && bytes.IndexByte(trimmedBytes[start:], 0) < 0 {
+		decodeTargetXML(string(trimmedBytes[start:]), &out, seen)
 		if len(out) > 0 {
 			return out
 		}
 	}
 
-	// UTF-16LE path: locate the first '<' (0x3c, 0x00) at an even header offset
-	// instead of decoding the entire buffer 5 times.
+	// UTF-16LE path: locate the first '<' (0x3c, 0x00) at an even offset in a
+	// single pass.
 	if offset, ok := findUTF16LEXMLOffset(raw); ok {
 		decodeTargetXML(decodeUTF16LE(raw[offset:]), &out, seen)
 	}
 	return out
 }
 
-func containsNUL(b []byte) bool {
-	for _, c := range b {
-		if c == 0 {
-			return true
-		}
-	}
-	return false
-}
-
 func findUTF16LEXMLOffset(raw []byte) (int, bool) {
-	limit := min(maxUTF16ProbeOffset, len(raw)-utf16UnitBytes)
-	for offset := 0; offset <= limit; offset += utf16UnitBytes {
-		for idx := offset; idx+1 < len(raw); idx += utf16UnitBytes {
-			if raw[idx] == '<' && raw[idx+1] == 0 {
-				return idx, true
-			}
+	for idx := 0; idx+1 < len(raw); idx += utf16UnitBytes {
+		if raw[idx] == '<' && raw[idx+1] == 0 {
+			return idx, true
 		}
 	}
 	return 0, false
@@ -87,15 +77,7 @@ func decodeUTF16LE(raw []byte) string {
 // DecodeTargetPaths decodes an msDFS-TargetListv2 or remoteServerName value
 // and returns its deduplicated UNC target path strings.
 func DecodeTargetPaths(raw []byte) []string {
-	targets := DecodeTargetList(raw)
-	if len(targets) == 0 {
-		return nil
-	}
-	paths := make([]string, len(targets))
-	for i, target := range targets {
-		paths[i] = target.Path
-	}
-	return paths
+	return targetPaths(DecodeTargetList(raw))
 }
 
 func decodeTargetXML(xmlText string, out *[]Target, seen map[string]struct{}) {
