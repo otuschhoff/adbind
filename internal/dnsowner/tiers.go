@@ -235,16 +235,16 @@ func RemoveServers(source, remove []string) []string {
 		return result
 	}
 
-	// Build a map of servers to remove for O(1) lookup
-	removeMap := make(map[string]bool)
+	// Build a set of servers to remove for O(1) lookup
+	removeSet := make(map[string]struct{}, len(remove))
 	for _, s := range remove {
-		removeMap[strings.ToLower(s)] = true
+		removeSet[strings.ToLower(s)] = struct{}{}
 	}
 
 	// Filter source list
 	result := make([]string, 0, len(source))
 	for _, s := range source {
-		if !removeMap[strings.ToLower(s)] {
+		if _, drop := removeSet[strings.ToLower(s)]; !drop {
 			result = append(result, s)
 		}
 	}

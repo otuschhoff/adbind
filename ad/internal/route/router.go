@@ -1,10 +1,11 @@
 package route
 
 import (
+	"cmp"
 	"context"
-	"fmt"
 	"math/rand/v2"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,28 +83,74 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 		return r.collect(func(*dcEntry) bool { return true })
 	}
 	result := r.collect(func(entry *dcEntry) bool { return entry.dc.HasRole(role) })
-	sort.SliceStable(result, func(first, second int) bool {
-		return r.roleCandidateLessLocked(result[first], result[second], role)
-	})
-	return r.weightedOrderLocked(result, role)
+	return r.rankAndOrderLocked(result, role)
 }
 
-func (r *Router) roleCandidateLessLocked(first, second DC, role DCRole) bool {
-	firstHost, secondHost := strings.ToLower(first.FQDN), strings.ToLower(second.FQDN)
-	firstRank := roleHealthRank(r.health[healthKey{firstHost, role}])
-	secondRank := roleHealthRank(r.health[healthKey{secondHost, role}])
-	if firstRank != secondRank {
-		return firstRank < secondRank
+type rankedCandidate struct {
+	dc       DC
+	rank     int
+	status   HealthStatus
+	local    bool
+	priority uint16
+	weight   uint16
+}
+
+func compareRankedCandidates(a, b rankedCandidate) int {
+	if a.rank != b.rank {
+		return cmp.Compare(a.rank, b.rank)
 	}
-	firstLocal, firstPref := r.rolePreferenceLocked(firstHost, role)
-	secondLocal, secondPref := r.rolePreferenceLocked(secondHost, role)
-	if firstLocal != secondLocal {
-		return firstLocal
+	if a.local != b.local {
+		if a.local {
+			return -1
+		}
+		return 1
 	}
-	if firstPref.priority != secondPref.priority {
-		return firstPref.priority < secondPref.priority
+	if a.priority != b.priority {
+		return cmp.Compare(a.priority, b.priority)
 	}
-	return firstPref.weight > secondPref.weight
+	return cmp.Compare(b.weight, a.weight)
+}
+
+func sameRankedGroup(a, b rankedCandidate) bool {
+	return a.status == b.status && a.local == b.local && a.priority == b.priority
+}
+
+func (r *Router) rankAndOrderLocked(candidates []DC, role DCRole) []DC {
+	ranked := make([]rankedCandidate, len(candidates))
+	for i, dc := range candidates {
+		host := strings.ToLower(dc.FQDN)
+		state := r.health[healthKey{host, role}]
+		status := HealthUnknown
+		if state != nil {
+			status = state.Status
+		}
+		local, pref := r.rolePreferenceLocked(host, role)
+		ranked[i] = rankedCandidate{
+			dc:       dc,
+			rank:     roleHealthRank(state),
+			status:   status,
+			local:    local,
+			priority: pref.priority,
+			weight:   pref.weight,
+		}
+	}
+	slices.SortStableFunc(ranked, compareRankedCandidates)
+
+	ordered := make([]DC, 0, len(ranked))
+	for start := 0; start < len(ranked); {
+		end := start + 1
+		for end < len(ranked) && sameRankedGroup(ranked[end], ranked[start]) {
+			end++
+		}
+		group := slices.Clone(ranked[start:end])
+		for len(group) > 0 {
+			selected := r.drawRankedIndex(group)
+			ordered = append(ordered, group[selected].dc)
+			group = append(group[:selected], group[selected+1:]...)
+		}
+		start = end
+	}
+	return ordered
 }
 
 const (
@@ -127,7 +174,6 @@ func (r *Router) _ensureEntry(host string) *dcEntry {
 	if entry, ok := r.entries[key]; ok {
 		return entry
 	}
-	// Create new entry
 	entry := &dcEntry{dc: DC{FQDN: host}}
 	r.entries[key] = entry
 	return entry
@@ -149,37 +195,10 @@ func (r *Router) collect(include func(*dcEntry) bool) []DC {
 			continue
 		}
 		snapshot := entry.dc
-		snapshot.IPs = append([]netip.Addr(nil), snapshot.IPs...)
+		snapshot.IPs = slices.Clone(snapshot.IPs)
 		result = append(result, snapshot)
 	}
 	return result
-}
-
-func (r *Router) weightedOrderLocked(candidates []DC, role DCRole) []DC {
-	groupKey := func(dc DC) string {
-		host := strings.ToLower(dc.FQDN)
-		local, preference := r.rolePreferenceLocked(host, role)
-		status := HealthUnknown
-		if state := r.health[healthKey{host, role}]; state != nil {
-			status = state.Status
-		}
-		return fmt.Sprintf("%s|%t|%d", status, local, preference.priority)
-	}
-	ordered := make([]DC, 0, len(candidates))
-	for start := 0; start < len(candidates); {
-		end := start + 1
-		for end < len(candidates) && groupKey(candidates[end]) == groupKey(candidates[start]) {
-			end++
-		}
-		group := append([]DC(nil), candidates[start:end]...)
-		for len(group) > 0 {
-			selected := r.drawSRVIndexLocked(group, role)
-			ordered = append(ordered, group[selected])
-			group = append(group[:selected], group[selected+1:]...)
-		}
-		start = end
-	}
-	return ordered
 }
 
 func (r *Router) rolePreferenceLocked(host string, role DCRole) (bool, srvPreference) {
@@ -189,11 +208,10 @@ func (r *Router) rolePreferenceLocked(host string, role DCRole) (bool, srvPrefer
 	return false, srvPreference{}
 }
 
-func (r *Router) drawSRVIndexLocked(group []DC, role DCRole) int {
+func (r *Router) drawRankedIndex(group []rankedCandidate) int {
 	total := 0
-	for _, dc := range group {
-		_, preference := r.rolePreferenceLocked(strings.ToLower(dc.FQDN), role)
-		total += int(preference.weight)
+	for _, item := range group {
+		total += int(item.weight)
 	}
 	if total <= 0 {
 		return 0
@@ -202,9 +220,8 @@ func (r *Router) drawSRVIndexLocked(group []DC, role DCRole) int {
 	if r.srvDraw != nil {
 		draw = r.srvDraw(total)
 	}
-	for index, dc := range group {
-		_, preference := r.rolePreferenceLocked(strings.ToLower(dc.FQDN), role)
-		draw -= int(preference.weight)
+	for index, item := range group {
+		draw -= int(item.weight)
 		if draw < 0 {
 			return index
 		}

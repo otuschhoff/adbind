@@ -24,6 +24,8 @@ const (
 	caTransPropIndexedFlag = 0x10
 	uint32ByteSize         = 4
 	isoDateLayout          = "2006-01-02"
+	maxCATemplatesPrealloc = 256
+	maxCATemplates         = 4096
 )
 
 // MS-WCCE GetCACert fchain selector values (section 3.2.1.4.2.2).
@@ -120,13 +122,14 @@ func DecodeCATransProps(count int32, buf []byte) []CATransProp {
 	return out
 }
 
-// ParseCATemplates parses the MS-WCCE CR_PROP_TEMPLATES alternating "Name\nOID\n" format.
+// ParseCATemplates parses the MS-WCCE CR_PROP_TEMPLATES alternating "Name\nOID\n"
+// format, capped at 4,096 entries against untrusted CA wire responses.
 func ParseCATemplates(raw string) []CATemplate {
 	raw = strings.TrimRight(raw, "\r\n")
 	if raw == "" {
 		return nil
 	}
-	out := make([]CATemplate, 0, strings.Count(raw, "\n")/2+1)
+	out := make([]CATemplate, 0, min(strings.Count(raw, "\n")/2+1, maxCATemplatesPrealloc))
 	var pendingName string
 	hasName := false
 	for line := range strings.SplitSeq(raw, "\n") {
@@ -139,9 +142,12 @@ func ParseCATemplates(raw string) []CATemplate {
 		hasName = false
 		if pendingName != "" || trimmed != "" {
 			out = append(out, CATemplate{Name: pendingName, OID: trimmed})
+			if len(out) >= maxCATemplates {
+				break
+			}
 		}
 	}
-	if hasName && pendingName != "" {
+	if hasName && pendingName != "" && len(out) < maxCATemplates {
 		out = append(out, CATemplate{Name: pendingName})
 	}
 	slices.SortFunc(out, func(a, b CATemplate) int {

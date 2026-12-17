@@ -7,7 +7,7 @@ toolchain go1.26.12
 require (
 	github.com/oiweiwei/go-math v1.0.0
 	github.com/oiweiwei/go-smb2.fork v1.1.0
-	github.com/otuschhoff/adbind/ad v0.65.0
+	github.com/otuschhoff/adbind/ad v0.65.8
 	github.com/otuschhoff/gokrb5/v9 v9.6.0
 	golang.org/x/net v0.65.0
 	golang.org/x/text v0.45.0
