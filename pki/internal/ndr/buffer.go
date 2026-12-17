@@ -264,13 +264,18 @@ type WaitChunk struct {
 	// The wait chan to block until the operation
 	// is complete (or buffer is exhausted).
 	out chan struct{}
-	// The sync-once to retrieve the first chunk.
-	once sync.Once
+	// closed signals caller teardown so codec goroutines never block on c.out.
+	closed    chan struct{}
+	closeOnce sync.Once
+	doneOnce  sync.Once
 }
 
 func NewWaitChunk() *WaitChunk {
-	chnk := &WaitChunk{in: make(chan *bAndFormat), out: make(chan struct{})}
-	return chnk
+	return &WaitChunk{
+		in:     make(chan *bAndFormat),
+		out:    make(chan struct{}),
+		closed: make(chan struct{}),
+	}
 }
 
 type bAndFormat struct {
@@ -280,9 +285,16 @@ type bAndFormat struct {
 }
 
 func (c *WaitChunk) Wait(b []byte, frmt DataRepresentation, maxLen int) int {
-	c.in <- &bAndFormat{b, frmt, maxLen}
+	chunk := &bAndFormat{b: b, format: frmt, maxLen: maxLen}
+	select {
+	case c.in <- chunk:
+	case <-c.out:
+		return 0
+	case <-c.closed:
+		return 0
+	}
 	<-c.out
-	return len(b) - len(c.bAndFormat.b)
+	return len(b) - len(chunk.b)
 }
 
 // Write function implements the io.Writer interface.
@@ -299,7 +311,11 @@ func (c *WaitChunk) Write(p []byte) (int, error) {
 	c.bAndFormat.b = c.bAndFormat.b[n:]
 
 	for n < len(p) {
-		c.out <- struct{}{}
+		select {
+		case c.out <- struct{}{}:
+		case <-c.closed:
+			return n, nil
+		}
 		if c.bAndFormat, ok = <-c.in; !ok {
 			return n, nil
 		}
@@ -312,11 +328,16 @@ func (c *WaitChunk) Write(p []byte) (int, error) {
 }
 
 func (c *WaitChunk) Close() {
-	close(c.in)
+	c.closeOnce.Do(func() {
+		close(c.closed)
+		close(c.in)
+	})
 }
 
 func (c *WaitChunk) Done() {
-	close(c.out)
+	c.doneOnce.Do(func() {
+		close(c.out)
+	})
 }
 
 // Read function implements the io.Reader interface.
@@ -334,7 +355,11 @@ func (c *WaitChunk) Read(p []byte) (int, error) {
 	c.bAndFormat.b = c.bAndFormat.b[n:]
 
 	for n < len(p) {
-		c.out <- struct{}{}
+		select {
+		case c.out <- struct{}{}:
+		case <-c.closed:
+			return n, nil
+		}
 		if c.bAndFormat, ok = <-c.in; !ok {
 			return n, nil
 		}

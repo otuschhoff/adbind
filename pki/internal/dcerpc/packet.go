@@ -68,19 +68,25 @@ func (p *Packet) Len() int {
 
 // HeaderBytes function returns the header bytes.
 func (p *Packet) HeaderBytes() []byte {
+	if p == nil || p.start < 0 || p.start > len(p.raw) {
+		return nil
+	}
 	return p.raw[:p.start]
 }
 
 // StubDataBytes function returns the stub data bytes.
 // (will include padding only when request/response is not a case)
 func (p *Packet) StubDataBytes() []byte {
+	if p == nil || p.start < 0 || p.end < p.start || p.end > len(p.raw) {
+		return nil
+	}
 	return p.raw[p.start:p.end]
 }
 
 // SecurityTrailerBytes function returns the slice pointing to the
 // security trailer bytes.
 func (p *Packet) SecurityTrailerBytes() []byte {
-	if p.Header.AuthLength == 0 {
+	if p == nil || p.Header.AuthLength == 0 || p.end < 0 || p.end+SecurityTrailerSize > len(p.raw) {
 		return nil
 	}
 	return p.raw[p.end : p.end+SecurityTrailerSize]
@@ -89,10 +95,15 @@ func (p *Packet) SecurityTrailerBytes() []byte {
 // AuthDataBytes function returns the slice pointing to the auth_data
 // encoded value.
 func (p *Packet) AuthDataBytes() []byte {
-	if p.Header.AuthLength == 0 {
+	if p == nil || p.Header.AuthLength == 0 {
 		return nil
 	}
-	return p.raw[p.Header.FragLength-p.Header.AuthLength:]
+	fragLen := int(p.Header.FragLength)
+	authLen := int(p.Header.AuthLength)
+	if authLen > fragLen || fragLen > len(p.raw) {
+		return nil
+	}
+	return p.raw[fragLen-authLen : fragLen]
 }
 
 func (p *Packet) IsControl() bool {
@@ -141,14 +152,22 @@ func NewBody(ctx context.Context, op Operation, p *Presentation, marshal bool) *
 
 	// start marshaling/unmarshaling routine.
 	go func() {
-		// done will indicate the end of marshaling.
-		defer body.SetDone()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				_ = body.ndr.SetErr(fmt.Errorf("dcerpc: ndr codec panicked: %v", recovered))
+			}
+			body.SetDone()
+		}()
 		if marshal {
-			body.ndr.Write(nil) // do nil write.
-			op.MarshalNDRRequest(ctx, body.ndr)
+			_, _ = body.ndr.Write(nil) // do nil write.
+			if err := op.MarshalNDRRequest(ctx, body.ndr); err != nil {
+				_ = body.ndr.SetErr(err)
+			}
 		} else {
-			body.ndr.Read(nil) // do nil read.
-			op.UnmarshalNDRResponse(ctx, body.ndr)
+			_, _ = body.ndr.Read(nil) // do nil read.
+			if err := op.UnmarshalNDRResponse(ctx, body.ndr); err != nil {
+				_ = body.ndr.SetErr(err)
+			}
 		}
 	}()
 
@@ -199,11 +218,6 @@ func (body *Body) EncodeTo(b []byte, frmt ndr.DataRepresentation, maxLen int) (i
 	return n, nil
 }
 
-// Codec function returns the NDR codec.
-func (c *transport) Codec(raw []byte, drep ndr.DataRepresentation) ndr.NDR {
-	return ndr.NDR20(raw, drep)
-}
-
 // IsSecurePacket function returns `true` if security trailer is/must_be appended
 // to the packet.
 func (c *transport) IsSecurePacket(ctx context.Context, pkt *Packet) bool {
@@ -215,20 +229,30 @@ func (c *transport) IsSecurePacket(ctx context.Context, pkt *Packet) bool {
 // DecodeFragmentFromBuffer function decodes the fragment in buffer `raw`, unwraps the contents
 // of the stub and returns the packet.
 func (c *transport) DecodePacket(ctx context.Context, pkt *Packet, raw []byte) (*Packet, error) {
-	raw = raw[:c.settings.MaxRecvFrag]
+	if len(raw) > c.settings.MaxRecvFrag {
+		raw = raw[:c.settings.MaxRecvFrag]
+	}
 
-	r := c.Codec(raw, c.settings.DataRepresentation)
+	r := ndr.NDR20(raw, c.settings.DataRepresentation)
 
 	// unmarshal header.
 	if err := pkt.Header.ReadFrom(ctx, r); err != nil {
 		return nil, fmt.Errorf("read_header: %v", err)
 	}
+	fragLen := int(pkt.Header.FragLength)
+	if fragLen < HeaderSize || fragLen > len(raw) {
+		return nil, fmt.Errorf("read_header: invalid fragment length %d (buffer %d)", fragLen, len(raw))
+	}
 	// set proper fragment length.
-	pkt.raw, pkt.end = raw[:pkt.Header.FragLength], int(pkt.Header.FragLength)
+	pkt.raw, pkt.end = raw[:fragLen], fragLen
 	// adjust auth length.
 	if c.IsSecurePacket(ctx, pkt) {
+		trailerBytes := SecurityTrailerSize + int(pkt.Header.AuthLength)
+		if trailerBytes > pkt.end-HeaderSize {
+			return nil, fmt.Errorf("read_security_trailer: invalid auth length %d for fragment %d", pkt.Header.AuthLength, fragLen)
+		}
 		// adjust stub end to include security trailer.
-		pkt.end -= SecurityTrailerSize + int(pkt.Header.AuthLength)
+		pkt.end -= trailerBytes
 	}
 
 	// unmarshal pdu.
@@ -290,13 +314,19 @@ func (c *transport) DecodePacket(ctx context.Context, pkt *Packet, raw []byte) (
 	}
 	// set proper beginning of the stub data.
 	pkt.start = r.Offset()
+	if pkt.start > pkt.end {
+		return nil, fmt.Errorf("read_pdu_header: header offset %d exceeds stub end %d", pkt.start, pkt.end)
+	}
 
 	// read auth data.
 	if c.IsSecurePacket(ctx, pkt) {
-		r := c.Codec(pkt.raw[pkt.end:], pkt.Header.PacketDRep)
+		r := ndr.NDR20(pkt.raw[pkt.end:], pkt.Header.PacketDRep)
 		// read security trailer.
 		if err := pkt.SecurityTrailer.ReadFrom(ctx, r); err != nil {
 			return nil, fmt.Errorf("read_security_trailer: %v", err)
+		}
+		if int(pkt.Header.AuthLength) > len(r.Bytes()) {
+			return nil, fmt.Errorf("read_security_trailer: truncated auth data (%d > %d)", pkt.Header.AuthLength, len(r.Bytes()))
 		}
 		// read auth data.
 		pkt.AuthData = r.Bytes()[:pkt.Header.AuthLength]
@@ -320,7 +350,7 @@ func (c *transport) DecodePacket(ctx context.Context, pkt *Packet, raw []byte) (
 			return nil, fmt.Errorf("decode_stub_data: unread portion of %d bytes", expN-n)
 		}
 		// always little-endian.
-		r := c.Codec(pkt.raw[pkt.start+n+idx:pkt.end], ndr.DefaultDataRepresentation)
+		r := ndr.NDR20(pkt.raw[pkt.start+n+idx:pkt.end], ndr.DefaultDataRepresentation)
 		if err := pkt.VerificationTrailer.ReadFrom(ctx, r); err != nil {
 			return nil, fmt.Errorf("decode_verification_trailer: %v", err)
 		}
@@ -393,7 +423,7 @@ func (c *transport) EncodePacket(ctx context.Context, pkt *Packet, raw []byte) e
 		}
 	}
 
-	w := c.Codec(raw, pkt.Header.PacketDRep)
+	w := ndr.NDR20(raw, pkt.Header.PacketDRep)
 
 	// skip over the header. (flags and length will be determined afterwards).
 	if _, err := w.Write(zeroPad[:HeaderSize]); err != nil {
@@ -420,7 +450,7 @@ func (c *transport) EncodePacket(ctx context.Context, pkt *Packet, raw []byte) e
 	// verification_trailer.
 	if pkt.IsLastFrag() && verifyLen > 0 {
 		// XXX: always little-endian.
-		w := c.Codec(raw[pkt.end:], ndr.DefaultDataRepresentation)
+		w := ndr.NDR20(raw[pkt.end:], ndr.DefaultDataRepresentation)
 		// write pad.
 		pad := (4 - (pkt.end % 4)) % 4
 		if _, err := w.Write(zeroPad[:pad]); err != nil {
@@ -438,7 +468,7 @@ func (c *transport) EncodePacket(ctx context.Context, pkt *Packet, raw []byte) e
 
 	// security_trailer.
 	if c.IsSecurePacket(ctx, pkt) {
-		w := c.Codec(raw[pkt.end:], pkt.Header.PacketDRep)
+		w := ndr.NDR20(raw[pkt.end:], pkt.Header.PacketDRep)
 		// pad for security trailer. (pkt.end is the current offset).
 		pad := (4 - (pkt.end % 4)) % 4
 		// pad to avoid cryptographic residue.
@@ -447,7 +477,7 @@ func (c *transport) EncodePacket(ctx context.Context, pkt *Packet, raw []byte) e
 			return fmt.Errorf("write_auth_pad: %v", err)
 		}
 		// reset writer to align the trailer.
-		w = c.Codec(raw[pkt.end+pad:], pkt.Header.PacketDRep)
+		w = ndr.NDR20(raw[pkt.end+pad:], pkt.Header.PacketDRep)
 		// set auth_pad_length.
 		pkt.SecurityTrailer.AuthPadLength = uint8(pad)
 		// write security trailer.
@@ -467,7 +497,7 @@ func (c *transport) EncodePacket(ctx context.Context, pkt *Packet, raw []byte) e
 	// set proper fragment length.
 	pkt.Header.FragLength = uint16(len(pkt.raw))
 	// set proper header data.
-	if err := pkt.Header.WriteTo(ctx, c.Codec(raw, pkt.Header.PacketDRep)); err != nil {
+	if err := pkt.Header.WriteTo(ctx, ndr.NDR20(raw, pkt.Header.PacketDRep)); err != nil {
 		return fmt.Errorf("write_header: %v", err)
 	}
 

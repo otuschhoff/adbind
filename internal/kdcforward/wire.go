@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"strings"
 
 	"github.com/otuschhoff/gokrb5/v9/messages"
@@ -56,6 +57,17 @@ func WriteFrame(writer io.Writer, payload []byte) error {
 	size := len(payload)
 	if size == 0 || size > MaxFrame {
 		return errors.New("empty kerberos payload")
+	}
+	if tcp, ok := writer.(*net.TCPConn); ok {
+		var header [4]byte
+		binary.BigEndian.PutUint32(header[:], uint32(size))
+		bufs := net.Buffers{header[:], payload}
+		total := int64(len(header) + size)
+		written, err := bufs.WriteTo(tcp)
+		if err == nil && written != total {
+			return io.ErrShortWrite
+		}
+		return err //nolint:wrapcheck // Preserve the socket error for classification.
 	}
 	frame := make([]byte, 4+size)
 	binary.BigEndian.PutUint32(frame[:4], uint32(size))

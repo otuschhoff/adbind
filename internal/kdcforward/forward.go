@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,20 @@ const (
 	DialTimeout = 2 * time.Second
 	// RequestTimeout caps the candidate race.
 	RequestTimeout = 5 * time.Second
+	// HedgeDelay staggers secondary KDC candidates while the primary attempt is still in flight.
+	HedgeDelay = 25 * time.Millisecond
+
+	maxConcurrentAttempts = 4
+	maxUDPPacketBytes     = 65535
 )
+
+//nolint:gochecknoglobals // Concurrent-safe 64 KiB UDP receive buffer pool shared across KDC exchanges.
+var udpBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, maxUDPPacketBytes)
+		return &buf
+	},
+}
 
 // Options supplies the daemon's guarded dialer and route health policy.
 type Options struct {
@@ -34,56 +48,125 @@ type outcome struct {
 	err  error
 }
 
-// Race returns the first accepted reply and joins canceled workers. Auto
-// transport retries UDP transport failures (and RESPONSE_TOO_BIG) over TCP.
+// Race returns the first accepted reply and joins canceled workers. Secondary
+// KDC candidates are launched immediately on failure or staggered by HedgeDelay
+// up to four concurrent attempts. Auto transport retries UDP transport failures
+// (and RESPONSE_TOO_BIG) over TCP.
 func Race(ctx context.Context, payload []byte, candidates []string, realm, transport string, options Options) ([]byte, error) {
+	if len(candidates) == 0 {
+		return nil, errors.New("no KDC response")
+	}
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
-	jobs := make(chan string, len(candidates))
-	for _, candidate := range candidates {
-		jobs <- candidate
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wait for KDC reply: %w", err)
 	}
-	close(jobs)
-	results := make(chan outcome)
-	for range min(len(candidates), 4) {
-		workers.Go(func() {
-			for candidate := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				data, err := options.attempt(ctx, payload, candidate, realm, transport)
-				select {
-				case results <- outcome{data: data, err: err}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
-	}
-	return selectReply(ctx, results, len(candidates))
+	results := make(chan outcome, len(candidates))
+	return coordinateRace(ctx, payload, candidates, realm, transport, options, &workers, results)
 }
 
-func selectReply(ctx context.Context, results <-chan outcome, count int) ([]byte, error) {
-	var failures []error
-	for range count {
+type raceState struct {
+	ctx        context.Context
+	payload    []byte
+	candidates []string
+	realm      string
+	transport  string
+	options    Options
+	workers    *sync.WaitGroup
+	results    chan outcome
+	nextIdx    int
+	inFlight   int
+	failures   []error
+}
+
+func (r *raceState) launch() bool {
+	if r.nextIdx >= len(r.candidates) || r.inFlight >= maxConcurrentAttempts || r.ctx.Err() != nil {
+		return false
+	}
+	candidate := r.candidates[r.nextIdx]
+	r.nextIdx++
+	r.inFlight++
+	r.workers.Go(func() {
+		r.results <- r.options.safeAttempt(r.ctx, r.payload, candidate, r.realm, r.transport)
+	})
+	return true
+}
+
+func (r *raceState) handleResult(res outcome) ([]byte, bool) {
+	r.inFlight--
+	if res.err == nil && len(res.data) > 0 {
+		return res.data, true
+	}
+	if res.err != nil {
+		r.failures = append(r.failures, res.err)
+		r.launch()
+	}
+	return nil, false
+}
+
+func coordinateRace(
+	ctx context.Context,
+	payload []byte,
+	candidates []string,
+	realm, transport string,
+	options Options,
+	workers *sync.WaitGroup,
+	results chan outcome,
+) ([]byte, error) {
+	state := raceState{
+		ctx:        ctx,
+		payload:    payload,
+		candidates: candidates,
+		realm:      realm,
+		transport:  transport,
+		options:    options,
+		workers:    workers,
+		results:    results,
+	}
+	hedge := time.NewTimer(HedgeDelay)
+	hedge.Stop()
+	defer hedge.Stop()
+	state.launch()
+
+	for state.inFlight > 0 || state.nextIdx < len(candidates) {
+		if state.inFlight == 0 && !state.launch() {
+			break
+		}
+		var hedgeCh <-chan time.Time
+		if state.nextIdx < len(candidates) && state.inFlight < maxConcurrentAttempts {
+			hedge.Reset(HedgeDelay)
+			hedgeCh = hedge.C
+		}
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("wait for KDC reply: %w", ctx.Err())
-		case outcome := <-results:
-			if outcome.err == nil && len(outcome.data) > 0 {
-				return outcome.data, nil
-			}
-			if outcome.err != nil {
-				failures = append(failures, outcome.err)
+		case <-hedgeCh:
+			state.launch()
+		case res := <-results:
+			hedge.Stop()
+			if data, ok := state.handleResult(res); ok {
+				return data, nil
 			}
 		}
 	}
-	if len(failures) == 0 {
+	if len(state.failures) == 0 {
 		return nil, errors.New("no KDC response")
 	}
-	return nil, errors.Join(failures...)
+	return nil, errors.Join(state.failures...)
+}
+
+func (options Options) safeAttempt(ctx context.Context, payload []byte, candidate, realm, transport string) outcome {
+	var out outcome
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			out = outcome{err: fmt.Errorf("kdc forward attempt panicked: %v", recovered)}
+		}
+	}()
+	data, err := options.attempt(ctx, payload, candidate, realm, transport)
+	out = outcome{data: data, err: err}
+	return out
 }
 
 func (options Options) attempt(ctx context.Context, payload []byte, candidate, realm, transport string) ([]byte, error) {
@@ -162,10 +245,20 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 	if n != len(payload) {
 		return nil, io.ErrShortWrite
 	}
-	buffer := make([]byte, 65535)
-	n, err = conn.Read(buffer)
-	if err != nil {
-		return buffer[:n], fmt.Errorf("read KDC UDP response: %w", err)
+	bufPtr, _ := udpBufferPool.Get().(*[]byte)
+	if bufPtr == nil || len(*bufPtr) < maxUDPPacketBytes {
+		fresh := make([]byte, maxUDPPacketBytes)
+		bufPtr = &fresh
 	}
-	return buffer[:n], nil
+	buffer := *bufPtr
+	defer func() {
+		clear(buffer[:n])
+		udpBufferPool.Put(bufPtr)
+	}()
+	n, err = conn.Read(buffer)
+	reply := slices.Clone(buffer[:n])
+	if err != nil {
+		return reply, fmt.Errorf("read KDC UDP response: %w", err)
+	}
+	return reply, nil
 }

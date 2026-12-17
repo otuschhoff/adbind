@@ -631,6 +631,7 @@ func (c *Cache) startWorkerLocked() {
 	cache := c
 	go func() {
 		defer close(cache.workerDone)
+		defer func() { _ = recover() }()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {

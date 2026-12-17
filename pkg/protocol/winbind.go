@@ -133,10 +133,12 @@ const (
 )
 
 const (
-	winbindRequestHeaderBytes = 24
-	winbindRequestDataBytes   = 1024
-	winbindUint32Bytes        = 4
-	winbindFlagNSSLayout      = 0x00020000
+	winbindRequestHeaderBytes    = 24
+	winbindRequestDataBytes      = 1024
+	winbindUint32Bytes           = 4
+	winbindRequestBodyBytes      = WinbindFixedStringLen*3 + winbindUint32Bytes*2 + winbindRequestDataBytes
+	winbindLegacyFixedFrameBytes = winbindRequestHeaderBytes + winbindRequestBodyBytes
+	winbindFlagNSSLayout         = 0x00020000
 )
 
 // WinbinddRequest represents a winbindd protocol request from NSS/PAM libraries.
@@ -160,32 +162,54 @@ type WinbinddRequest struct {
 // GetFstringAt extracts a null-terminated string at a specific byte offset within the request.
 // This is used to handle commands where the data is at non-standard offsets.
 func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
-	// Calculate which field and position based on offset
-	if offset < winbindRequestHeaderBytes {
-		return "" // Header area
-	}
-	offset -= winbindRequestHeaderBytes // Adjust for header
-
-	// Build a contiguous view of all the fields
-	allData := make([]byte, 0, WinbindFixedStringLen*3+winbindUint32Bytes*2+winbindRequestDataBytes)
-	allData = append(allData, r.Domain[:]...)
-	allData = append(allData, r.Agent[:]...)
-	allData = append(allData, r.AgentExtra[:]...)
-	uidBytes := make([]byte, winbindUint32Bytes)
-	gidBytes := make([]byte, winbindUint32Bytes)
-	binary.LittleEndian.PutUint32(uidBytes, r.UID)
-	binary.LittleEndian.PutUint32(gidBytes, r.GID)
-	allData = append(allData, uidBytes...)
-	allData = append(allData, gidBytes...)
-	allData = append(allData, r.Data[:]...)
-
-	if offset >= len(allData) {
+	if r == nil || length <= 0 || offset < winbindRequestHeaderBytes {
 		return ""
 	}
+	offset -= winbindRequestHeaderBytes
+	if offset >= winbindRequestBodyBytes {
+		return ""
+	}
+	end := min(offset+length, winbindRequestBodyBytes)
+	if slice, ok := r.contiguousBodySlice(offset, end); ok {
+		return ExtractString(slice)
+	}
 
-	end := min(offset+length, len(allData))
-
+	var allData [winbindRequestBodyBytes]byte
+	const (
+		agentOff      = WinbindFixedStringLen
+		agentExtraOff = WinbindFixedStringLen * 2
+		uidOff        = WinbindFixedStringLen * 3
+		gidOff        = uidOff + winbindUint32Bytes
+		dataOff       = gidOff + winbindUint32Bytes
+	)
+	copy(allData[:agentOff], r.Domain[:])
+	copy(allData[agentOff:agentExtraOff], r.Agent[:])
+	copy(allData[agentExtraOff:uidOff], r.AgentExtra[:])
+	binary.LittleEndian.PutUint32(allData[uidOff:gidOff], r.UID)
+	binary.LittleEndian.PutUint32(allData[gidOff:dataOff], r.GID)
+	copy(allData[dataOff:], r.Data[:])
 	return ExtractString(allData[offset:end])
+}
+
+func (r *WinbinddRequest) contiguousBodySlice(offset, end int) ([]byte, bool) {
+	const (
+		agentOff      = WinbindFixedStringLen
+		agentExtraOff = WinbindFixedStringLen * 2
+		uidOff        = WinbindFixedStringLen * 3
+		dataOff       = uidOff + winbindUint32Bytes*2
+	)
+	switch {
+	case end <= agentOff:
+		return r.Domain[offset:end], true
+	case offset >= agentOff && end <= agentExtraOff:
+		return r.Agent[offset-agentOff : end-agentOff], true
+	case offset >= agentExtraOff && end <= uidOff:
+		return r.AgentExtra[offset-agentExtraOff : end-agentExtraOff], true
+	case offset >= dataOff:
+		return r.Data[offset-dataOff : end-dataOff], true
+	default:
+		return nil, false
+	}
 }
 
 // WinbinddResponse represents a winbindd protocol response sent to NSS/PAM libraries.
@@ -246,7 +270,7 @@ type WinbinddDCInfo struct {
 // ParseRequest reads and parses a winbindd request from raw bytes.
 // It returns an error if the data is too short or malformed.
 func ParseRequest(data []byte) (*WinbinddRequest, error) {
-	if len(data) < 1824 || len(data) > WinbindMaxExtraData {
+	if len(data) < winbindLegacyFixedFrameBytes || len(data) > WinbindMaxExtraData {
 		return nil, errors.New("invalid fixed request frame size")
 	}
 
@@ -258,7 +282,7 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 		Flags:    binary.LittleEndian.Uint32(data[16:20]),
 		ExtraLen: binary.LittleEndian.Uint32(data[20:24]),
 	}
-	if req.Length != 0 && (req.Length < 1824 || uint64(req.Length) > uint64(len(data))) {
+	if req.Length != 0 && (req.Length < winbindLegacyFixedFrameBytes || uint64(req.Length) > uint64(len(data))) {
 		return nil, errors.New("declared request frame is unavailable")
 	}
 	dataOffset, extraOffset, native := NativeRequestLayout(req.Length)

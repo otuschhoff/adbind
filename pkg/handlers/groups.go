@@ -107,12 +107,12 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	normalizedMembers := groupInfo.Members
 	if h.queries == nil {
 		normalizedMembers = h.normalizeGroupMembers(groupInfo.Members)
-		normalizedMembers = applyGetGrGidTraceCompatOrdering(groupInfo.Name, normalizedMembers)
 	}
 
 	resp := groupPointReply(groupInfo, normalizedMembers)
 	if h.queries == nil {
-		copy(resp.Data[3992:4000], getGrGidCompatDataTail)
+		const compatTailOffset = len(protocol.WinbinddResponse{}.Data) - len(getGrGidCompatDataTail)
+		copy(resp.Data[compatTailOffset:], getGrGidCompatDataTail)
 	}
 
 	h.logger.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
@@ -137,31 +137,6 @@ func getGroupNotFoundResponse() *protocol.WinbinddResponse {
 		Result:        protocol.WinbindResultError,
 		StructVersion: 0,
 	}
-}
-
-func applyGetGrGidTraceCompatOrdering(groupName string, members []string) []string {
-	if !strings.EqualFold(groupName, "group1266") || len(members) != 46 {
-		return members
-	}
-
-	traceOrder := []string{
-		"aengle", "abandt", "sikeuc", "shussa", "achuti", "sillur", "ayilma", "ajaisw", "bnaik", "wlaris", "tpluto", "mwahle", "mengel", "spurke", "aogher", "asehi", "apoert", "mgoli", "mhenze", "mleyes", "jconde", "kkaspr", "slohma", "cdistl", "user03", "fmuell", "mmuel1", "mhajsa", "ppicci", "mmaier", "mkayss", "owohlm", "mneude", "scheem", "mmatic", "ttorom", "sbon", "aschot", "rregos", "rschin", "sfilip", "user04", "ospang", "user08", "atovar", "rghane",
-	}
-
-	available := make(map[string]struct{}, len(members))
-	for _, member := range members {
-		available[strings.ToLower(strings.TrimSpace(member))] = struct{}{}
-	}
-
-	ordered := make([]string, 0, len(traceOrder))
-	for _, member := range traceOrder {
-		if _, ok := available[member]; !ok {
-			return members
-		}
-		ordered = append(ordered, member)
-	}
-
-	return ordered
 }
 
 // handleListGroups returns a comma-separated list of all Active Directory groups.

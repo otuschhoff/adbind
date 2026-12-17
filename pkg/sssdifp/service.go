@@ -336,6 +336,11 @@ func (s *Service) Call(args ...any) ([]any, error) {
 	// Keep admission through encoding and the synchronous bus write instead of
 	// releasing it before godbus's normal post-Call reply path.
 	defer func() {
+		if recovered := recover(); recovered != nil {
+			internalErr := fmt.Errorf("infopipe handler panicked: %v", recovered)
+			err = internalErr
+			sourceErr = internalErr
+		}
 		sourceErr = s.completeCall(msg, replyExpected, result, err, sourceErr)
 	}()
 	result, err = s.callAdmitted(ctx, msg, &sourceErr)

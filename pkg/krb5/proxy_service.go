@@ -237,6 +237,8 @@ func (s *ProxyService) Close() error {
 	return nil
 }
 
+const krbProxyRequestBytes = 12 * maxKRBFrame
+
 func (s *ProxyService) serveUDP() {
 	defer s.wg.Done()
 	buf := make([]byte, 65535)
@@ -254,7 +256,7 @@ func (s *ProxyService) serveUDP() {
 			continue
 		}
 
-		if !s.work.Acquire(udpRequestBytes) {
+		if !s.work.Acquire(krbProxyRequestBytes) {
 			continue
 		}
 		request := append([]byte(nil), buf[:n]...)
@@ -262,10 +264,13 @@ func (s *ProxyService) serveUDP() {
 	}
 }
 
-const udpRequestBytes = 12 * maxKRBFrame
-
 func (s *ProxyService) handleUDPRequest(payload []byte, clientAddr *net.UDPAddr) {
-	defer s.work.Release(udpRequestBytes)
+	defer s.work.Release(krbProxyRequestBytes)
+	defer func() {
+		if recover() != nil {
+			s.logger.Error("[KRB5-PROXY] recovered panic in UDP request handler")
+		}
+	}()
 	ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
 	defer cancel()
 	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, "udp")
@@ -314,20 +319,28 @@ func (s *ProxyService) admitTCPConnection(conn net.Conn) {
 }
 
 func (s *ProxyService) handleTCPConnection(conn net.Conn) {
+	defer func() {
+		if recover() != nil {
+			s.logger.Error("[KRB5-PROXY] recovered panic in TCP connection handler")
+		}
+	}()
 	reader := bufio.NewReader(conn)
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 			return
 		}
-		if !s.work.Acquire(12 * maxKRBFrame) {
+		if !s.serveOneTCPRequest(conn, reader) {
 			return
 		}
-		if !s.handleTCPRequest(conn, reader) {
-			s.work.Release(12 * maxKRBFrame)
-			return
-		}
-		s.work.Release(12 * maxKRBFrame)
 	}
+}
+
+func (s *ProxyService) serveOneTCPRequest(conn net.Conn, reader *bufio.Reader) bool {
+	if !s.work.Acquire(krbProxyRequestBytes) {
+		return false
+	}
+	defer s.work.Release(krbProxyRequestBytes)
+	return s.handleTCPRequest(conn, reader)
 }
 
 func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) bool {

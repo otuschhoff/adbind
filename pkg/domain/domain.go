@@ -582,6 +582,11 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 
 func (d *Domain) runLDAPPoolRecovery() {
 	defer d.wg.Done()
+	defer func() {
+		if recover() != nil {
+			d.logger.Error("[DOMAIN] recovered panic in LDAP pool recovery worker")
+		}
+	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -606,15 +611,19 @@ func (d *Domain) startCacheRefresh(interval time.Duration) error {
 
 	// Delay cache refresh startup until LDAP is available.
 	d.wg.Go(func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		go func() {
-			select {
-			case <-d.stopCh:
-				cancel()
-			case <-ctx.Done():
+		defer func() {
+			if recover() != nil {
+				d.logger.Error("[DOMAIN] recovered panic in LDAP cache refresh worker")
 			}
 		}()
+		parent := d.lifecycleCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithCancel(parent)
+		defer cancel()
+		stop := context.AfterFunc(parent, cancel)
+		defer stop()
 
 		if err := d.WaitFor(ctx, TargetLDAPOnline); err != nil {
 			return

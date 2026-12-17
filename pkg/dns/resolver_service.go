@@ -2,7 +2,6 @@ package dns
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -282,6 +281,11 @@ func (s *ResolverService) serveUDP() {
 
 func (s *ResolverService) handleUDPPacket(data []byte, addr *net.UDPAddr) {
 	defer s.work.Release(requestBytes)
+	defer func() {
+		if recover() != nil {
+			s.logger.Error("[DNS-SVC] recovered panic in UDP packet handler")
+		}
+	}()
 	response, err := s.queryPacket(data)
 	if err != nil {
 		s.logger.Debugf("[DNS-SVC] UDP query handling failed: %v", err)
@@ -331,6 +335,11 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 		return
 	}
 	defer s.work.Release(requestBytes)
+	defer func() {
+		if recover() != nil {
+			s.logger.Error("[DNS-SVC] recovered panic in TCP connection handler")
+		}
+	}()
 	reader := bufio.NewReader(conn)
 	for {
 		msg := s.readTCPQuery(conn, reader)
@@ -357,14 +366,14 @@ func (s *ResolverService) readTCPQuery(conn net.Conn, reader *bufio.Reader) []by
 		}
 		return nil
 	}
-	lengthBuf := make([]byte, 2)
-	if _, err := io.ReadFull(reader, lengthBuf); err != nil {
+	var lengthBuf [2]byte
+	if _, err := io.ReadFull(reader, lengthBuf[:]); err != nil {
 		if err != io.EOF && !isClosedNetErr(err) {
 			s.logger.Debugf("[DNS-SVC] TCP length read error: %v", err)
 		}
 		return nil
 	}
-	msgLen := int(binary.BigEndian.Uint16(lengthBuf))
+	msgLen := int(binary.BigEndian.Uint16(lengthBuf[:]))
 	if msgLen == 0 {
 		return nil
 	}
@@ -381,22 +390,48 @@ func (s *ResolverService) writeTCPResponse(conn net.Conn, response []byte) bool 
 	if responseLen > math.MaxUint16 {
 		return false
 	}
-	out := make([]byte, 2+responseLen)
-	binary.BigEndian.PutUint16(out[:2], uint16(responseLen))
-	copy(out[2:], response)
 	if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 		if !isClosedNetErr(err) {
 			s.logger.Debugf("[DNS-SVC] TCP write deadline setup failed: %v", err)
 		}
 		return false
 	}
-	if _, err := io.Copy(conn, bytes.NewReader(out)); err != nil {
+	err := writeFramedTCPResponse(conn, response)
+	if err != nil {
 		if !isClosedNetErr(err) {
 			s.logger.Debugf("[DNS-SVC] TCP write error: %v", err)
 		}
 		return false
 	}
 	return true
+}
+
+func writeFramedTCPResponse(conn net.Conn, response []byte) error {
+	responseLen := len(response)
+	if tcp, ok := conn.(*net.TCPConn); ok {
+		var header [2]byte
+		binary.BigEndian.PutUint16(header[:], uint16(responseLen)) //nolint:gosec // Caller bounds responseLen <= math.MaxUint16.
+		bufs := net.Buffers{header[:], response}
+		written, err := bufs.WriteTo(tcp)
+		if err != nil {
+			return fmt.Errorf("write TCP DNS response: %w", err)
+		}
+		if written != int64(len(header)+responseLen) {
+			return io.ErrShortWrite
+		}
+		return nil
+	}
+	out := make([]byte, 2+responseLen)
+	binary.BigEndian.PutUint16(out[:2], uint16(responseLen)) //nolint:gosec // Caller bounds responseLen <= math.MaxUint16.
+	copy(out[2:], response)
+	written, err := conn.Write(out)
+	if err != nil {
+		return fmt.Errorf("write TCP DNS response: %w", err)
+	}
+	if written != len(out) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 func (s *ResolverService) queryPacket(packet []byte) ([]byte, error) {

@@ -84,8 +84,18 @@ func (e *Endpoint) accept(endpoint listeners.Endpoint, serve func(net.Conn, *net
 			}
 			continue
 		}
-		go func() { defer e.work.Remove(conn); serve(conn, e.work) }()
+		go e.serveAdmittedConn(conn, serve)
 	}
+}
+
+func (e *Endpoint) serveAdmittedConn(conn net.Conn, serve func(net.Conn, *netutil.Work)) {
+	defer e.work.Remove(conn)
+	defer func() {
+		if recover() != nil {
+			e.logger.Error("[LDAP-SVC] recovered panic in connection handler")
+		}
+	}()
+	serve(conn, e.work)
 }
 
 // Done reports terminal listener failures for the endpoint.

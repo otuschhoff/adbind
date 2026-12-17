@@ -56,9 +56,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	serialized := encodePasswdRecord(userInfo, 'x')
-	h.logger.Infof("DEBUG: Serialized passwd is %d bytes", len(serialized))
-	h.logger.Infof("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", userInfo.UID, serialized[512:516])
-	h.logger.Infof("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", userInfo.GID, serialized[516:520])
+
 	copy(resp.Data[:], serialized[:])
 
 	h.logger.Infof("User found: %s (UID: %d, GID: %d)%s", userInfo.Username, userInfo.UID, userInfo.GID, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
