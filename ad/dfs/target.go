@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -166,8 +167,9 @@ func EncodeTargetList(targets []Target) ([]byte, error) {
 	}
 	for _, target := range targets {
 		p := strings.TrimSpace(target.Path)
-		if !strings.HasPrefix(p, `\\`) {
-			return nil, fmt.Errorf("%w: DFS target %q must be a UNC path", ErrMalformed, target.Path)
+		host, share, _ := SplitUNC(p)
+		if !strings.HasPrefix(p, `\\`) || host == "" || share == "" || strings.ContainsFunc(p, unicode.IsControl) {
+			return nil, fmt.Errorf("%w: DFS target %q must be a valid UNC path (\\\\host\\share)", ErrMalformed, target.Path)
 		}
 		item := dfsTargetXML{
 			State:         target.State,

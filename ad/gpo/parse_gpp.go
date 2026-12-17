@@ -259,7 +259,7 @@ func ParseEnvironmentVarsXML(data []byte, scope string) ([]EnvVar, error) {
 	vars := make([]EnvVar, 0, len(root.Vars))
 	for _, v := range root.Vars {
 		vars = append(vars, EnvVar{
-			Name:        v.Properties.Name,
+			Name:        cmp.Or(v.Properties.Name, v.Name),
 			Value:       v.Properties.Value,
 			Action:      v.Properties.Action,
 			User:        v.Properties.User,

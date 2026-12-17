@@ -223,7 +223,7 @@ type PolicyFile struct {
 	Extension string     `json:"extension"`
 	Format    string     `json:"format,omitempty"`
 	Content   string     `json:"content,omitempty"`
-	RawXML    string     `json:"rawXml"`
+	RawXML    string     `json:"rawXml,omitempty"`
 	DriveMaps []DriveMap `json:"driveMaps,omitempty"`
 }
 
@@ -242,7 +242,7 @@ type SYSVOLDetails struct {
 	GPOGUID            string              `json:"gpoGuid"`
 	Domain             string              `json:"domain"`
 	CoreEngine         *CoreEngine         `json:"coreEngine,omitempty"`
-	DriveMaps          []DriveMap          `json:"driveMaps"`
+	DriveMaps          []DriveMap          `json:"driveMaps,omitempty"`
 	Printers           []Printer           `json:"printers,omitempty"`
 	Shortcuts          []Shortcut          `json:"shortcuts,omitempty"`
 	RegistrySettings   []RegistrySetting   `json:"registrySettings,omitempty"`

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // ParseGptTmplINF parses an INI-formatted Security Settings template (GptTmpl.inf).
@@ -136,29 +137,29 @@ func ParseGPTINI(content string) *CoreEngine {
 }
 
 // FormatGPTINI serializes a [CoreEngine] metadata struct into Windows CRLF
-// GPT.INI syntax suitable for writing back to SYSVOL.
+// GPT.INI syntax suitable for writing back to SYSVOL. Control characters
+// (including CR/LF and NUL) are stripped from field values to prevent INI
+// line injection.
 func FormatGPTINI(engine CoreEngine) []byte {
 	var b strings.Builder
 	b.WriteString("[General]\r\n")
-	if engine.Version != "" {
-		b.WriteString("Version=")
-		b.WriteString(engine.Version)
-		b.WriteString("\r\n")
-	}
-	if engine.DisplayName != "" {
-		b.WriteString("displayName=")
-		b.WriteString(engine.DisplayName)
-		b.WriteString("\r\n")
-	}
-	if engine.GPCFileSysPath != "" {
-		b.WriteString("gPCFileSysPath=")
-		b.WriteString(engine.GPCFileSysPath)
-		b.WriteString("\r\n")
-	}
-	if engine.Flags != "" {
-		b.WriteString("flags=")
-		b.WriteString(engine.Flags)
-		b.WriteString("\r\n")
-	}
+	writeINIField(&b, "Version", engine.Version)
+	writeINIField(&b, "displayName", engine.DisplayName)
+	writeINIField(&b, "gPCFileSysPath", engine.GPCFileSysPath)
+	writeINIField(&b, "flags", engine.Flags)
 	return []byte(b.String())
+}
+
+func writeINIField(b *strings.Builder, key, val string) {
+	if val == "" {
+		return
+	}
+	b.WriteString(key)
+	b.WriteByte('=')
+	for _, r := range val {
+		if !unicode.IsControl(r) {
+			b.WriteRune(r)
+		}
+	}
+	b.WriteString("\r\n")
 }

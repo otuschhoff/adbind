@@ -77,6 +77,9 @@ func sdkDependencyError(path, dependency string, testVariant bool) error {
 	case within(leaf, "directory"):
 		forbidden = append(forbidden, kerberos...)
 		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/adclient")
+	case leaf == "gpo", within(leaf, "dfs"):
+		forbidden = append(forbidden, kerberos...)
+		forbidden = append(forbidden, "github.com/oiweiwei/go-smb2.fork", sdkModule+"/discovery", sdkModule+"/adclient")
 	}
 	for _, prefix := range forbidden {
 		if within(dependency, prefix) {
@@ -118,6 +121,13 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 		{"internal/flight", sdkModule + "/adclient", false, true},
 		{"readrace", sdkModule + "/adclient", false, true},
 		{"readrace", sdkModule + "/ldap", false, true},
+		{"gpo", "github.com/oiweiwei/go-smb2.fork", false, true},
+		{"gpo", sdkModule + "/kerberos", false, true},
+		{"gpo", sdkModule + "/adclient", false, true},
+		{"gpo/smb", "github.com/oiweiwei/go-smb2.fork", false, false},
+		{"dfs", "github.com/oiweiwei/go-smb2.fork", false, true},
+		{"dfs", sdkModule + "/kerberos", false, true},
+		{"dfs", sdkModule + "/adclient", false, true},
 		{"ldap/gssapi", sdkModule + "/kerberos", false, false},
 		{"kerberos/discovery", sdkModule + "/discovery", false, false},
 		{"discovery", "github.com/go-ldap/ldap/v3", true, false},
