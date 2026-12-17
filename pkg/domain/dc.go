@@ -1,8 +1,9 @@
 package domain
 
 import (
+	"cmp"
 	"net/netip"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -68,30 +69,25 @@ func (d *Domain) getDCsForRole(role dcrouter.DCRole) []AdDC {
 }
 
 func stableSortAdDCs(dcs []AdDC) {
-	sort.SliceStable(dcs, func(i, j int) bool {
-		if dcs[i].LocalSite != dcs[j].LocalSite {
-			return dcs[i].LocalSite
+	slices.SortStableFunc(dcs, func(a, b AdDC) int {
+		if a.LocalSite != b.LocalSite {
+			if a.LocalSite {
+				return -1
+			}
+			return 1
 		}
-
-		fqdnI := strings.ToLower(strings.TrimSpace(dcs[i].FQDN))
-		fqdnJ := strings.ToLower(strings.TrimSpace(dcs[j].FQDN))
-		if fqdnI != fqdnJ {
-			return fqdnI < fqdnJ
+		if d := compareFoldDomainASCII(strings.TrimSpace(a.FQDN), strings.TrimSpace(b.FQDN)); d != 0 {
+			return d
 		}
-
-		if len(dcs[i].IPs) != len(dcs[j].IPs) {
-			return len(dcs[i].IPs) < len(dcs[j].IPs)
+		if d := cmp.Compare(len(a.IPs), len(b.IPs)); d != 0 {
+			return d
 		}
-
-		for idx := 0; idx < len(dcs[i].IPs); idx++ {
-			ipI := dcs[i].IPs[idx].String()
-			ipJ := dcs[j].IPs[idx].String()
-			if ipI != ipJ {
-				return ipI < ipJ
+		for idx := range a.IPs {
+			if d := cmp.Compare(a.IPs[idx].String(), b.IPs[idx].String()); d != 0 {
+				return d
 			}
 		}
-
-		return dcs[i].Roles < dcs[j].Roles
+		return cmp.Compare(a.Roles, b.Roles)
 	})
 }
 

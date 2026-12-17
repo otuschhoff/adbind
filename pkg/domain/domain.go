@@ -173,8 +173,7 @@ type domainState struct {
 	trustDomainCache   []ldapclient.TrustedDomainInfo
 	trustDomainAt      time.Time
 	trustDomainScanMu  sync.Mutex
-	trustDomainCond    *sync.Cond
-	trustDomainBusy    bool
+	trustDomainWait    chan struct{}
 	trustedWarmups     sync.Map
 	dcScanOnce         sync.Once
 	dcScanMu           sync.Mutex
@@ -258,7 +257,6 @@ func New(appLogger *logging.Logger, cfg Config) (*Domain, error) {
 		domainInfoCache:    make(map[string]*Info),
 		idx:                newIndex(appLogger, dnsDomain, nil),
 	}}
-	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	d.machineService = cfg.MachineService
 	d.idx.metrics = cfg.Metrics
 	d.idx.cacheState = cfg.CacheWriter.State
