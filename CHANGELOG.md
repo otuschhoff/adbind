@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.7 / AD SDK 0.65.7 - 2026-12-17
+
+Tags: `v0.23.7` (application) and `ad/v0.65.7` (AD SDK; PKI module remains `pki/v0.2.0`).
+
+CLI development defaults advance to `v0.23.7+dev`; release builds inject `v0.23.7`.
+Consumers can pin `github.com/otuschhoff/adbind/ad v0.65.7`.
+
+- **AD SDK allocation and fan-out concurrency improvements (`ad/directory`, `ad/discovery`, `ad/multidc`, `ad/adclient`, `ad/kerberos/gssapi`)**:
+  - Switched 9 `slices.SortFunc` comparators across `ad/directory`
+    (`topology.go`, `domain.go`, `enrollment_services.go`) from per-comparison
+    `strings.ToLower` allocations to zero-alloc `compareFold`.
+  - Sorted `discovery.Locator` inventory candidates by `(FQDN, Port)` directly
+    instead of allocating `Endpoint.Address()` strings under `RLock`.
+  - Replaced channel-based job queues in `multidc.FanOut` and `adclient.FanOut`
+    with zero-allocation `atomic.Int64` work cursors (eliminating channel
+    allocations and panic-deadlock risk in `multidc.FanOut`).
+  - Replaced repeated `append([]byte(nil), ...)` key copies in
+    `ad/kerberos/gssapi/acceptor.go` with `slices.Clone`.
+
 ## 0.23.6 / AD SDK 0.65.6 - 2026-12-17
 
 Tags: `v0.23.6` (application) and `ad/v0.65.6` (AD SDK; PKI module remains `pki/v0.2.0`).

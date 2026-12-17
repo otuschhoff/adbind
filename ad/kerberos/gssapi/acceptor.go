@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -145,7 +146,7 @@ func (a *Acceptor) decryptAndVerifyAPReqLocked(req *messages.APReq) error {
 	}
 	a.ekey = types.EncryptionKey{
 		KeyType:  ticketPart.Key.KeyType,
-		KeyValue: append([]byte(nil), ticketPart.Key.KeyValue...),
+		KeyValue: slices.Clone(ticketPart.Key.KeyValue),
 	}
 	if len(req.Authenticator.SubKey.KeyValue) > 0 {
 		if !isSupportedAcceptorEnctype(req.Authenticator.SubKey.KeyType) {
@@ -153,12 +154,12 @@ func (a *Acceptor) decryptAndVerifyAPReqLocked(req *messages.APReq) error {
 		}
 		a.saslKey = types.EncryptionKey{
 			KeyType:  req.Authenticator.SubKey.KeyType,
-			KeyValue: append([]byte(nil), req.Authenticator.SubKey.KeyValue...),
+			KeyValue: slices.Clone(req.Authenticator.SubKey.KeyValue),
 		}
 	} else {
 		a.saslKey = types.EncryptionKey{
 			KeyType:  ticketPart.Key.KeyType,
-			KeyValue: append([]byte(nil), ticketPart.Key.KeyValue...),
+			KeyValue: slices.Clone(ticketPart.Key.KeyValue),
 		}
 	}
 	a.realm = ticketPart.CRealm

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -471,11 +472,7 @@ func FanOut[T any](
 	}
 
 	frozen := cloneEndpoints(endpoints)
-	workers := opts.Workers
-	if workers <= 0 {
-		workers = 1
-	}
-	workers = min(workers, len(frozen))
+	workers := min(max(opts.Workers, 1), len(frozen))
 
 	locker := opts.Locker
 	if locker == nil && opts.SerializePerEndpoint {
@@ -483,23 +480,16 @@ func FanOut[T any](
 	}
 
 	results := make([]FanOutResult[T], len(frozen))
-	jobs := make(chan int, len(frozen))
-	for i := range frozen {
-		jobs <- i
-	}
-	close(jobs)
-
+	var nextIdx atomic.Int64
 	var wg sync.WaitGroup
-	wg.Add(workers)
 	for range workers {
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
+		wg.Go(func() {
+			for idx := int(nextIdx.Add(1) - 1); idx < len(frozen); idx = int(nextIdx.Add(1) - 1) {
 				ep := frozen[idx]
 				val, err := runFanOutItem(ctx, ep, opts.PerEndpointTimeout, locker, fn)
 				results[idx] = FanOutResult[T]{Endpoint: ep, Value: val, Err: err}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {

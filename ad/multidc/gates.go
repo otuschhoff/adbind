@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -85,28 +86,25 @@ func (k *KeyedLocks) unref(key string, entry *keyLock) {
 // stopping dispatch of new items once ctx is canceled and waiting for all
 // started workers to finish before returning.
 func FanOut(ctx context.Context, size, width int, work func(int)) {
-	if size <= 0 {
+	if size <= 0 || ctx.Err() != nil {
 		return
 	}
-	jobs := make(chan int)
+	var next atomic.Int64
 	var workers sync.WaitGroup
 	for range min(size, max(1, width)) {
 		workers.Go(func() {
-			for idx := range jobs {
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				idx := int(next.Add(1) - 1)
+				if idx >= size {
+					return
+				}
 				work(idx)
 			}
 		})
 	}
-	for i := range size {
-		select {
-		case <-ctx.Done():
-			close(jobs)
-			workers.Wait()
-			return
-		case jobs <- i:
-		}
-	}
-	close(jobs)
 	workers.Wait()
 }
 
