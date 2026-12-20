@@ -114,13 +114,13 @@ func ValidatePendingRequest(rawCSR []byte, requestAttrs string, policy CSRValida
 
 	dnsNames := make([]string, 0, len(csr.DNSNames))
 	for _, d := range csr.DNSNames {
-		dnsNames = append(dnsNames, strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), ".")))
+		dnsNames = append(dnsNames, normalizeFQDN(d))
 	}
 	slices.Sort(dnsNames)
 	dnsNames = slices.Compact(dnsNames)
 
 	return CSRValidationResult{
-		SubjectCN: strings.ToLower(strings.TrimSuffix(strings.TrimSpace(csr.Subject.CommonName), ".")),
+		SubjectCN: normalizeFQDN(csr.Subject.CommonName),
 		DNSNames:  dnsNames,
 	}, nil
 }
@@ -153,7 +153,7 @@ func validateParsedCSRFields(csr *x509.CertificateRequest, allowed map[string]st
 		return fmt.Errorf("%w: CSR must request at least one DNS SAN", ErrCSRValidation)
 	}
 
-	cn := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(csr.Subject.CommonName), "."))
+	cn := normalizeFQDN(csr.Subject.CommonName)
 	if cn == "" && requireCN {
 		return fmt.Errorf("%w: CSR Subject CommonName is required", ErrCSRValidation)
 	}
@@ -164,7 +164,7 @@ func validateParsedCSRFields(csr *x509.CertificateRequest, allowed map[string]st
 	}
 
 	for _, rawDNS := range csr.DNSNames {
-		norm := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rawDNS), "."))
+		norm := normalizeFQDN(rawDNS)
 		if strings.Contains(norm, "*") {
 			return fmt.Errorf("%w: wildcard DNS SAN %q is forbidden", ErrCSRValidation, rawDNS)
 		}

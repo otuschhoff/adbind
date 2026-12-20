@@ -6,6 +6,31 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.18 / PKI 0.2.6 - 2026-12-20
+
+Tags: `v0.23.18` (application) and `pki/v0.2.6` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.18+dev`; release builds inject `v0.23.18`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.6`.
+
+- **Native Linux/Windows service & logging for `adpki-validator` and PKI validator hardening (`cmd/adpki-validator`, `pki`, `cmd/adctl`, `deploy`)**:
+  - Added native systemd lifecycle (`sd_notify` `READY=1`/`STOPPING=1` and
+    liveness-gated `WATCHDOG=1`, plus `deploy/adpki-validator.service`) and
+    native Windows Service management (`adpki-validator service
+    install|uninstall|start|stop` with SCM and Event Log source registration).
+  - Added composable `slog` multi-sink logging for `adpki-validator` supporting
+    systemd journald (`logging.journal`), Windows Event Log
+    (`logging.eventlog`), console (`text`/`json`), and optional async RFC 5424
+    TCP/TLS syslog forwarding (`logging.syslog`).
+  - Hardened `adpki-validator` with per-cycle timeouts, panic recovery in the
+    daemon loop and Windows service worker, and TOCTOU-free bounded config
+    reads.
+  - Hardened `pki.Validator` so transient DNS lookup failures leave pending
+    requests queued for retry instead of denying them, cached RootDSE
+    `defaultNamingContext` on `ADComputerDirectory`, cached CSRA column
+    metadata per session, added per-cycle computer/DNS caching, and eliminated
+    intermediate slice allocations in UTF-16LE filter and base64 CSR decoding.
+
 ## 0.23.17 / PKI 0.2.5 - 2026-12-20
 
 Tags: `v0.23.17` (application) and `pki/v0.2.5` (PKI module; AD SDK remains `ad/v0.65.15`).

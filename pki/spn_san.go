@@ -80,11 +80,6 @@ func FetchComputerSPNInfo(ctx context.Context, adCli *adclient.Client, samAccoun
 	if adCli == nil {
 		return ComputerSPNInfo{}, errors.New("AD client is required")
 	}
-	sam := normalizeComputerSAM(samAccountName)
-	if sam == "" {
-		return ComputerSPNInfo{}, errors.New("computer sAMAccountName is required")
-	}
-
 	root, err := directory.ReadRootDSE(ctx, adCli)
 	if err != nil {
 		return ComputerSPNInfo{}, fmt.Errorf("read RootDSE: %w", err)
@@ -92,13 +87,24 @@ func FetchComputerSPNInfo(ctx context.Context, adCli *adclient.Client, samAccoun
 	if root.DefaultNamingContext == "" {
 		return ComputerSPNInfo{}, errors.New("RootDSE missing defaultNamingContext")
 	}
+	return fetchComputerSPNInfoWithBaseDN(ctx, adCli, root.DefaultNamingContext, samAccountName)
+}
+
+func fetchComputerSPNInfoWithBaseDN(ctx context.Context, adCli *adclient.Client, baseDN, samAccountName string) (ComputerSPNInfo, error) {
+	if adCli == nil {
+		return ComputerSPNInfo{}, errors.New("AD client is required")
+	}
+	sam := normalizeComputerSAM(samAccountName)
+	if sam == "" {
+		return ComputerSPNInfo{}, errors.New("computer sAMAccountName is required")
+	}
 
 	filter := directory.FilterAnd(
 		directory.FilterComputers(),
 		directory.FilterEquals(schema.AttrSAMAccountName, sam),
 	)
 	entries, err := adCli.Query(ctx, adclient.SearchRequest{
-		BaseDN:       root.DefaultNamingContext,
+		BaseDN:       baseDN,
 		Scope:        adclient.ScopeWholeSubtree,
 		DerefAliases: adclient.NeverDerefAliases,
 		Filter:       filter,
@@ -312,11 +318,15 @@ func normalizeAllowedDomains(domains []string) []string {
 	return out
 }
 
+func normalizeFQDN(raw string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+}
+
 // normalizeValidFQDN validates that candidate is a safe, multi-label DNS FQDN
 // (no wildcards, no localhost, no IP literals, no bare zone apex) and falls
 // strictly under at least one allowed domain when allowedDomains is non-empty.
 func normalizeValidFQDN(candidate string, allowedDomains []string) string {
-	name := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(candidate), "."))
+	name := normalizeFQDN(candidate)
 	if !isSafeDNSFQDN(name) {
 		return ""
 	}

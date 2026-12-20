@@ -42,6 +42,14 @@ type liveSession struct {
 	templates []string
 }
 
+func (s *liveSession) ProcessOnce(ctx context.Context) (pki.ValidationStats, error) {
+	stats, err := s.validator.ProcessOnce(ctx)
+	if err != nil {
+		return stats, fmt.Errorf("validator process once: %w", err)
+	}
+	return stats, nil
+}
+
 func (s *liveSession) Close(ctx context.Context) {
 	if s == nil {
 		return
@@ -60,21 +68,28 @@ func (s *liveSession) Close(ctx context.Context) {
 }
 
 func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liveSession, error) {
+	sess := &liveSession{}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			sess.Close(ctx)
+		}
+	}()
+
 	krb, realm, err := loginKerberos(cfg.AD, logger)
 	if err != nil {
 		return nil, err
 	}
+	sess.krb = krb
 
 	adCli, err := openADClient(cfg.AD, realm, logger)
 	if err != nil {
-		krb.Destroy()
 		return nil, err
 	}
+	sess.adCli = adCli
 
 	caHost, caName, err := resolveCA(ctx, adCli, cfg.CA)
 	if err != nil {
-		closeADQuietly(ctx, adCli)
-		krb.Destroy()
 		return nil, err
 	}
 
@@ -82,14 +97,10 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 
 	authProv, err := pki.ParseAuthProvider(cfg.CA.Auth)
 	if err != nil {
-		closeADQuietly(ctx, adCli)
-		krb.Destroy()
 		return nil, fmt.Errorf("parse ca.auth: %w", err)
 	}
 	authLvl, err := pki.ParseAuthLevel(cfg.CA.Level)
 	if err != nil {
-		closeADQuietly(ctx, adCli)
-		krb.Destroy()
 		return nil, fmt.Errorf("parse ca.level: %w", err)
 	}
 
@@ -104,10 +115,9 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 		Kerberos: krb,
 	})
 	if err != nil {
-		closeADQuietly(ctx, adCli)
-		krb.Destroy()
 		return nil, fmt.Errorf("open CSRA session to %s (%s): %w", caHost, caName, err)
 	}
+	sess.csraSess = csraSess
 
 	var dnsVerifier pki.DNSVerifier
 	if cfg.Policy.VerifyDNS {
@@ -132,11 +142,12 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 		},
 	)
 	if err != nil {
-		csraSess.Close(ctx)
-		closeADQuietly(ctx, adCli)
-		krb.Destroy()
 		return nil, fmt.Errorf("construct validator: %w", err)
 	}
+
+	sess.validator = validator
+	sess.templates = expandedTemplates
+	cleanup = false
 
 	logger.Info("connected to AD CS and Active Directory",
 		"ca_host", caHost,
@@ -146,22 +157,7 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 		"dry_run", cfg.Policy.DryRun,
 	)
 
-	return &liveSession{
-		krb:       krb,
-		adCli:     adCli,
-		csraSess:  csraSess,
-		validator: validator,
-		templates: expandedTemplates,
-	}, nil
-}
-
-func closeADQuietly(ctx context.Context, adCli *adclient.Client) {
-	if adCli == nil {
-		return
-	}
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
-	defer cancel()
-	_ = adCli.Close(closeCtx)
+	return sess, nil
 }
 
 func loginKerberos(adCfg ADConfig, logger *slog.Logger) (*krbclient.Client, string, error) {

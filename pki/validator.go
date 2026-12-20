@@ -10,14 +10,20 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
+	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/pki/internal/spn"
 )
 
-// DefaultValidatorBatchLimit is the default maximum number of pending CA
-// requests processed per polling cycle.
-const DefaultValidatorBatchLimit uint32 = 100
+const (
+	// DefaultValidatorBatchLimit is the default maximum number of pending CA
+	// requests processed per polling cycle.
+	DefaultValidatorBatchLimit uint32 = 100
+
+	asn1SequenceTag byte = 0x30
+)
 
 // PendingRequest represents one pending row fetched from the AD CS database.
 type PendingRequest struct {
@@ -157,9 +163,12 @@ func valueAsBytes(v any) []byte {
 	}
 }
 
-// ADComputerDirectory adapts an *adclient.Client to ComputerDirectory.
+// ADComputerDirectory adapts an *adclient.Client to ComputerDirectory and
+// caches the domain's defaultNamingContext to avoid repeating RootDSE reads.
 type ADComputerDirectory struct {
 	Client *adclient.Client
+	mu     sync.Mutex
+	baseDN string
 }
 
 // LookupComputer fetches the computer account's SPN and DNS attributes from AD.
@@ -167,21 +176,46 @@ func (d *ADComputerDirectory) LookupComputer(ctx context.Context, samAccountName
 	if d == nil || d.Client == nil {
 		return ComputerSPNInfo{}, errors.New("AD client is required")
 	}
-	return FetchComputerSPNInfo(ctx, d.Client, samAccountName)
+	baseDN, err := d.resolveBaseDN(ctx)
+	if err != nil {
+		return ComputerSPNInfo{}, err
+	}
+	return fetchComputerSPNInfoWithBaseDN(ctx, d.Client, baseDN, samAccountName)
+}
+
+func (d *ADComputerDirectory) resolveBaseDN(ctx context.Context) (string, error) {
+	d.mu.Lock()
+	baseDN := d.baseDN
+	d.mu.Unlock()
+	if baseDN != "" {
+		return baseDN, nil
+	}
+	root, err := directory.ReadRootDSE(ctx, d.Client)
+	if err != nil {
+		return "", fmt.Errorf("read RootDSE: %w", err)
+	}
+	if root.DefaultNamingContext == "" {
+		return "", errors.New("RootDSE missing defaultNamingContext")
+	}
+	d.mu.Lock()
+	d.baseDN = root.DefaultNamingContext
+	d.mu.Unlock()
+	return root.DefaultNamingContext, nil
 }
 
 // DefaultDNSVerifier checks that an alias DNS name either equals canonicalHost,
 // chains via CNAME to canonicalHost, or shares at least one resolved IP address.
+// Definitive mismatches wrap ErrCSRValidation; transient DNS lookup errors do not.
 type DefaultDNSVerifier struct {
 	Resolver *net.Resolver
 }
 
 // VerifyHostDNS verifies that alias resolves consistently with canonicalHost.
 func (v *DefaultDNSVerifier) VerifyHostDNS(ctx context.Context, alias, canonicalHost string) error {
-	a := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(alias), "."))
-	c := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(canonicalHost), "."))
+	a := normalizeFQDN(alias)
+	c := normalizeFQDN(canonicalHost)
 	if a == "" || c == "" {
-		return errors.New("alias and canonical host are required for DNS verification")
+		return fmt.Errorf("%w: alias and canonical host are required for DNS verification", ErrCSRValidation)
 	}
 	if a == c {
 		return nil
@@ -212,7 +246,7 @@ func (v *DefaultDNSVerifier) VerifyHostDNS(ctx context.Context, alias, canonical
 			}
 		}
 	}
-	return fmt.Errorf("DNS alias %q does not CNAME to or share an IP with %q", a, c)
+	return fmt.Errorf("%w: DNS alias %q does not CNAME to or share an IP with %q", ErrCSRValidation, a, c)
 }
 
 // ValidatorConfig configures a Validator instance.
@@ -294,6 +328,11 @@ func NewValidator(store PendingRequestStore, dir ComputerDirectory, dnsVerifier 
 	}, nil
 }
 
+type cycleCache struct {
+	computers map[string]ComputerSPNInfo
+	dns       map[string]error
+}
+
 // ProcessOnce fetches the current pending queue and evaluates every request
 // matching the configured template(s).
 func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
@@ -304,6 +343,11 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 	}
 	stats.Scanned = len(pending)
 
+	cache := &cycleCache{
+		computers: make(map[string]ComputerSPNInfo, min(len(pending), 16)),
+		dns:       make(map[string]error, min(len(pending), 16)),
+	}
+
 	for _, req := range pending {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return stats, fmt.Errorf("validation interrupted: %w", ctxErr)
@@ -312,7 +356,7 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 			stats.Skipped++
 			continue
 		}
-		v.handleRequest(ctx, req, &stats)
+		v.handleRequest(ctx, req, cache, &stats)
 	}
 	return stats, nil
 }
@@ -322,8 +366,8 @@ func (v *Validator) matchesTemplate(tpl string) bool {
 	return ok
 }
 
-func (v *Validator) handleRequest(ctx context.Context, req PendingRequest, stats *ValidationStats) {
-	result, err := v.evaluateRequest(ctx, req)
+func (v *Validator) handleRequest(ctx context.Context, req PendingRequest, cache *cycleCache, stats *ValidationStats) {
+	result, err := v.evaluateRequest(ctx, req, cache)
 	if err != nil {
 		if errors.Is(err, ErrCSRValidation) {
 			v.handleViolation(ctx, req, err.Error(), stats)
@@ -341,13 +385,13 @@ func (v *Validator) handleRequest(ctx context.Context, req PendingRequest, stats
 	v.handleApproval(ctx, req, result, stats)
 }
 
-func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest) (CSRValidationResult, error) {
+func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cache *cycleCache) (CSRValidationResult, error) {
 	_, sam, ok := ParseRequesterComputerSAM(req.RequesterName)
 	if !ok {
 		return CSRValidationResult{}, fmt.Errorf("%w: requester %q is not an AD computer account", ErrCSRValidation, req.RequesterName)
 	}
 
-	compInfo, err := v.directory.LookupComputer(ctx, sam)
+	compInfo, err := v.lookupComputerCached(ctx, sam, cache)
 	if err != nil {
 		if errors.Is(err, ErrComputerNotFound) {
 			return CSRValidationResult{}, fmt.Errorf("%w: computer account %q not found in AD", ErrCSRValidation, sam)
@@ -380,12 +424,40 @@ func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest) (CS
 
 	if v.cfg.VerifyDNS && v.dns != nil {
 		for _, dnsName := range res.DNSNames {
-			if dnsErr := v.dns.VerifyHostDNS(ctx, dnsName, compInfo.DNSHostName); dnsErr != nil {
-				return CSRValidationResult{}, fmt.Errorf("%w: DNS verification failed for %q: %w", ErrCSRValidation, dnsName, dnsErr)
+			if dnsErr := v.verifyDNSCached(ctx, dnsName, compInfo.DNSHostName, cache); dnsErr != nil {
+				return CSRValidationResult{}, fmt.Errorf("DNS verification failed for %q: %w", dnsName, dnsErr)
 			}
 		}
 	}
 	return res, nil
+}
+
+func (v *Validator) lookupComputerCached(ctx context.Context, sam string, cache *cycleCache) (ComputerSPNInfo, error) {
+	key := strings.ToLower(sam)
+	if info, ok := cache.computers[key]; ok {
+		return info, nil
+	}
+	info, err := v.directory.LookupComputer(ctx, sam)
+	if err != nil {
+		return ComputerSPNInfo{}, fmt.Errorf("lookup computer %q: %w", sam, err)
+	}
+	cache.computers[key] = info
+	return info, nil
+}
+
+func (v *Validator) verifyDNSCached(ctx context.Context, alias, canonicalHost string, cache *cycleCache) error {
+	key := normalizeFQDN(alias) + "\x00" + normalizeFQDN(canonicalHost)
+	if err, ok := cache.dns[key]; ok {
+		return err
+	}
+	err := v.dns.VerifyHostDNS(ctx, alias, canonicalHost)
+	if err != nil {
+		err = fmt.Errorf("verify DNS %q against %q: %w", alias, canonicalHost, err)
+	}
+	if err == nil || errors.Is(err, ErrCSRValidation) {
+		cache.dns[key] = err
+	}
+	return err
 }
 
 func (v *Validator) handleViolation(ctx context.Context, req PendingRequest, reason string, stats *ValidationStats) {
@@ -453,17 +525,22 @@ func decodeRawRequestDER(raw []byte) ([]byte, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("empty raw request")
 	}
-	// DER SEQUENCE starts with tag 0x30.
-	if raw[0] == 0x30 {
+	if raw[0] == asn1SequenceTag {
 		return raw, nil
 	}
 	if block, _ := pem.Decode(raw); block != nil && len(block.Bytes) > 0 {
 		return block.Bytes, nil
 	}
-	cleaned := strings.NewReplacer("\r", "", "\n", "", " ", "", "\t", "").Replace(string(raw))
-	decoded, err := base64.StdEncoding.DecodeString(cleaned)
+	cleaned := make([]byte, 0, len(raw))
+	for _, b := range raw {
+		if b != '\r' && b != '\n' && b != ' ' && b != '\t' {
+			cleaned = append(cleaned, b)
+		}
+	}
+	decoded := make([]byte, base64.StdEncoding.DecodedLen(len(cleaned)))
+	n, err := base64.StdEncoding.Decode(decoded, cleaned)
 	if err != nil {
 		return nil, fmt.Errorf("decode base64 CSR: %w", err)
 	}
-	return decoded, nil
+	return decoded[:n], nil
 }

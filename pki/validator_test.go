@@ -10,6 +10,7 @@ import (
 	"encoding/asn1"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"slices"
@@ -306,12 +307,16 @@ func (f *fakeComputerDir) LookupComputer(_ context.Context, sam string) (Compute
 }
 
 type fakeDNSVerifier struct {
-	failAlias string
+	failAlias      string
+	transientAlias string
 }
 
 func (f *fakeDNSVerifier) VerifyHostDNS(_ context.Context, alias, _ string) error {
 	if alias == f.failAlias {
-		return errors.New("CNAME no longer points to host")
+		return fmt.Errorf("%w: CNAME no longer points to host", ErrCSRValidation)
+	}
+	if alias == f.transientAlias {
+		return errors.New("DNS server timeout")
 	}
 	return nil
 }
@@ -331,6 +336,10 @@ func TestValidator_ProcessOnce(t *testing.T) {
 		Subject:  pkix.Name{CommonName: "app01.corp.example.com"},
 		DNSNames: []string{"app01.corp.example.com", "stale.corp.example.com"},
 	})
+	transientDNSCSR := mustMakeTestCSR(t, &x509.CertificateRequest{
+		Subject:  pkix.Name{CommonName: "app01.corp.example.com"},
+		DNSNames: []string{"app01.corp.example.com", "flaky.corp.example.com"},
+	})
 
 	store := &fakePendingStore{
 		pending: []PendingRequest{
@@ -340,6 +349,7 @@ func TestValidator_ProcessOnce(t *testing.T) {
 			{RequestID: 104, RequesterName: `CORP\DISABLED$`, CertificateTemplate: "CORP-Linux-SPN-TLS", RawRequest: goodCSR},
 			{RequestID: 105, RequesterName: `CORP\APP01$`, CertificateTemplate: "CORP-Linux-SPN-TLS", RawRequest: staleDNSCSR},
 			{RequestID: 106, RequesterName: `CORP\TRANSIENT$`, CertificateTemplate: "CORP-Linux-SPN-TLS", RawRequest: goodCSR},
+			{RequestID: 107, RequesterName: `CORP\APP01$`, CertificateTemplate: "CORP-Linux-SPN-TLS", RawRequest: transientDNSCSR},
 		},
 	}
 	dir := &fakeComputerDir{
@@ -347,7 +357,7 @@ func TestValidator_ProcessOnce(t *testing.T) {
 			"APP01$": {
 				SAMAccountName:        "APP01$",
 				DNSHostName:           "app01.corp.example.com",
-				ServicePrincipalNames: []string{"HTTP/gitlab.corp.example.com", "HTTP/stale.corp.example.com"},
+				ServicePrincipalNames: []string{"HTTP/gitlab.corp.example.com", "HTTP/stale.corp.example.com", "HTTP/flaky.corp.example.com"},
 				Enabled:               true,
 			},
 			"DISABLED$": {
@@ -361,7 +371,10 @@ func TestValidator_ProcessOnce(t *testing.T) {
 		},
 	}
 
-	v, err := NewValidator(store, dir, &fakeDNSVerifier{failAlias: "stale.corp.example.com"}, ValidatorConfig{
+	v, err := NewValidator(store, dir, &fakeDNSVerifier{
+		failAlias:      "stale.corp.example.com",
+		transientAlias: "flaky.corp.example.com",
+	}, ValidatorConfig{
 		Templates:      []string{"CORP-Linux-SPN-TLS", "1.3.6.1.4.1.311.21.8.999"},
 		AllowedDomains: []string{"corp.example.com"},
 		VerifyDNS:      true,
@@ -375,7 +388,7 @@ func TestValidator_ProcessOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProcessOnce: %v", err)
 	}
-	if stats.Scanned != 6 || stats.Skipped != 1 || stats.Approved != 1 || stats.Denied != 3 || stats.Errors != 1 {
+	if stats.Scanned != 7 || stats.Skipped != 1 || stats.Approved != 1 || stats.Denied != 3 || stats.Errors != 2 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 	if !slices.Equal(store.approved, []uint32{101}) {

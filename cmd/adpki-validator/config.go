@@ -4,22 +4,24 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pki"
 )
 
 const (
-	defaultPollInterval       = 2 * time.Second
-	defaultErrorBackoff       = 10 * time.Second
-	defaultTemplateRefresh    = 15 * time.Minute
-	defaultRPCTimeout         = 15 * time.Second
-	maxValidatorConfigBytes   = 256 * 1024
-	defaultWindowsServiceName = "adpki-validator"
+	defaultPollInterval     = 2 * time.Second
+	defaultErrorBackoff     = 10 * time.Second
+	defaultTemplateRefresh  = 15 * time.Minute
+	defaultRPCTimeout       = 15 * time.Second
+	maxValidatorConfigBytes = 256 * 1024
+	defaultServiceName      = "adpki-validator"
 )
 
 // Config holds the complete standalone configuration for adpki-validator.
@@ -70,24 +72,45 @@ type PollConfig struct {
 	TemplateRefresh time.Duration `yaml:"template_refresh"`
 }
 
-// LoggingConfig configures structured slog output.
+// LoggingConfig configures structured slog output, native OS logging
+// (systemd journald on Linux, Windows Event Log on Windows), and optional
+// RFC 5424 TCP/TLS syslog forwarding.
 type LoggingConfig struct {
-	Level  string `yaml:"level"`
-	Format string `yaml:"format"`
+	Level    string              `yaml:"level"`
+	Format   string              `yaml:"format"`
+	Journal  string              `yaml:"journal"`
+	EventLog EventLogConfig      `yaml:"eventlog"`
+	Syslog   SyslogLoggingConfig `yaml:"syslog"`
+}
+
+// EventLogConfig configures native Windows Event Log output.
+type EventLogConfig struct {
+	Enabled string `yaml:"enabled"`
+	Source  string `yaml:"source"`
+}
+
+// SyslogLoggingConfig configures optional remote RFC 5424 TCP/TLS syslog output.
+type SyslogLoggingConfig struct {
+	Enabled   bool   `yaml:"enabled"`
+	Address   string `yaml:"address"`
+	Transport string `yaml:"transport"`
+	CAFile    string `yaml:"ca_file"`
+	Hostname  string `yaml:"hostname"`
 }
 
 // LoadConfig reads, decodes, applies defaults to, and validates a YAML config file.
 func LoadConfig(path string) (Config, error) {
-	info, err := os.Stat(path)
+	f, err := os.Open(path) //nolint:gosec // Config file path explicitly provided by operator.
 	if err != nil {
-		return Config{}, fmt.Errorf("stat config %q: %w", path, err)
+		return Config{}, fmt.Errorf("open config %q: %w", path, err)
 	}
-	if info.Size() > maxValidatorConfigBytes {
-		return Config{}, fmt.Errorf("config file %q exceeds %d bytes", path, maxValidatorConfigBytes)
-	}
-	data, err := os.ReadFile(path) //nolint:gosec // Config file path explicitly provided by operator.
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxValidatorConfigBytes+1))
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	if len(data) > maxValidatorConfigBytes {
+		return Config{}, fmt.Errorf("config file %q exceeds %d bytes", path, maxValidatorConfigBytes)
 	}
 	return ParseConfig(data)
 }
@@ -125,6 +148,13 @@ func (c *Config) ApplyDefaults() {
 
 	c.Logging.Level = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Level)), "info")
 	c.Logging.Format = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Format)), "text")
+	c.Logging.Journal = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Journal)), "auto")
+	c.Logging.EventLog.Enabled = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.EventLog.Enabled)), "auto")
+	c.Logging.EventLog.Source = cmp.Or(strings.TrimSpace(c.Logging.EventLog.Source), defaultServiceName)
+	c.Logging.Syslog.Address = strings.TrimSpace(c.Logging.Syslog.Address)
+	c.Logging.Syslog.Transport = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Syslog.Transport)), "tls")
+	c.Logging.Syslog.CAFile = strings.TrimSpace(c.Logging.Syslog.CAFile)
+	c.Logging.Syslog.Hostname = strings.TrimSpace(c.Logging.Syslog.Hostname)
 }
 
 // Validate checks that required fields are present and well-formed.
@@ -151,11 +181,50 @@ func (c *Config) Validate() error {
 	if c.Poll.ErrorBackoff <= 0 {
 		return errors.New("poll.error_backoff must be positive")
 	}
-	if c.AD.Keytab == "" && c.AD.CCache == "" && os.Getenv("KRB5CCNAME") == "" {
-		// Allow default /tmp/krb5cc_<uid> at runtime, but reject explicit contradictory combinations.
+	return c.Logging.Validate()
+}
+
+// Validate checks logging level, format, native mode toggles, and syslog settings.
+func (l LoggingConfig) Validate() error {
+	if _, err := parseSlogLevel(l.Level); err != nil {
+		return err
+	}
+	switch strings.ToLower(strings.TrimSpace(l.Format)) {
+	case "", "text", "json":
+	default:
+		return fmt.Errorf("unsupported logging.format %q (want text or json)", l.Format)
+	}
+	if err := validateTriState("logging.journal", l.Journal); err != nil {
+		return err
+	}
+	if err := validateTriState("logging.eventlog.enabled", l.EventLog.Enabled); err != nil {
+		return err
+	}
+	if !l.Syslog.Enabled {
 		return nil
 	}
+	if _, err := logging.ValidateSyslogAddress(l.Syslog.Address); err != nil {
+		return fmt.Errorf("invalid logging.syslog.address: %w", err)
+	}
+	switch strings.ToLower(strings.TrimSpace(l.Syslog.Transport)) {
+	case "", "tls":
+	case "tcp":
+		if strings.TrimSpace(l.Syslog.CAFile) != "" {
+			return errors.New("logging.syslog.ca_file cannot be set when logging.syslog.transport is tcp")
+		}
+	default:
+		return fmt.Errorf("unsupported logging.syslog.transport %q (want tcp or tls)", l.Syslog.Transport)
+	}
 	return nil
+}
+
+func validateTriState(field, value string) error {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "auto", "true", "false":
+		return nil
+	default:
+		return fmt.Errorf("unsupported %s %q (want auto, true, or false)", field, value)
+	}
 }
 
 // DenyInvalidEnabled returns the effective policy.deny_invalid boolean.

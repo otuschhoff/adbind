@@ -1,0 +1,40 @@
+[Unit]
+Description=AD CS SPN-to-SAN Certificate Request Validator
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=adpki-validator
+Group=adpki-validator
+ExecStart=/usr/local/bin/adpki-validator --config /etc/adpki-validator/config.yaml
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+WatchdogSec=60s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+LimitNOFILE=1024
+TasksMax=64
+MemoryMax=256M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

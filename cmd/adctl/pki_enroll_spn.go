@@ -223,12 +223,14 @@ func persistAndPollPendingEnroll(
 	}
 	statePath := pendingStateFilePath(certOut)
 	if statePath != "" {
-		_ = savePendingState(statePath, pendingEnrollState{
+		if saveErr := savePendingState(statePath, pendingEnrollState{
 			RequestID: requestID,
 			Template:  template,
 			CN:        spec.CN,
 			DNSNames:  normalizedSortedDNS(spec.DNSNames),
-		})
+		}); saveErr != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "WARNING: failed to persist pending enrollment state %q: %v\n", statePath, saveErr)
+		}
 	}
 
 	res, err := waitForPendingIssuance(ctx, requestID, opts.pollInterval, opts.waitTimeout, poll)

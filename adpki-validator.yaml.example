@@ -65,3 +65,16 @@ poll:
 logging:
   level: info
   format: text
+  # Linux systemd journald: "auto" (enabled under systemd), "true", or "false".
+  journal: auto
+  # Windows Event Log (Application channel):
+  eventlog:
+    enabled: auto # "auto" (enabled under Windows Service), "true", or "false"
+    source: adpki-validator
+  # Optional remote RFC 5424 TCP/TLS syslog forwarding (Linux and Windows):
+  syslog:
+    enabled: false
+    address: ""      # e.g. syslog.corp.example.com:6514
+    transport: tls   # "tls" (recommended) or "tcp"
+    ca_file: ""      # optional PEM CA bundle for TLS syslog
+    hostname: ""     # optional RFC 5424 hostname override

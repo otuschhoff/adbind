@@ -6,8 +6,10 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -119,9 +121,11 @@ type CSRAListResult struct {
 
 // CSRASession is an active MS-CSRA DCOM session (ICertAdminD / ICertAdminD2).
 type CSRASession struct {
-	act    *dcomActivation
-	ca     string
-	client csraclient.Client
+	act        *dcomActivation
+	ca         string
+	client     csraclient.Client
+	colsMu     sync.Mutex
+	cachedCols []CSRADatabaseColumn
 }
 
 // OpenCSRA activates CLSID_CCertAdminD and binds ICertAdminD + ICertAdminD2.
@@ -251,7 +255,7 @@ func (s *CSRASession) ListRows(ctx context.Context, opts CSRAListOptions) (*CSRA
 	}
 	limit := cmp.Or(opts.Limit, DefaultCSRAListLimit)
 
-	allCols, err := s.ListColumns(ctx)
+	allCols, err := s.listColumnsCached(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -412,13 +416,37 @@ func encodeCSRAFilter(byName map[string]CSRADatabaseColumn, f CSRAFilter) (*csra
 	}, nil
 }
 
-func encodeUTF16LENullTerminated(s string) []byte {
-	runes := utf16.Encode([]rune(s))
-	buf := make([]byte, (len(runes)+1)*2)
-	for i, r := range runes {
-		binary.LittleEndian.PutUint16(buf[i*2:], r)
+func (s *CSRASession) listColumnsCached(ctx context.Context) ([]CSRADatabaseColumn, error) {
+	s.colsMu.Lock()
+	if len(s.cachedCols) > 0 {
+		cols := slices.Clone(s.cachedCols)
+		s.colsMu.Unlock()
+		return cols, nil
 	}
-	return buf
+	s.colsMu.Unlock()
+
+	cols, err := s.ListColumns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.colsMu.Lock()
+	s.cachedCols = slices.Clone(cols)
+	s.colsMu.Unlock()
+	return cols, nil
+}
+
+func encodeUTF16LENullTerminated(s string) []byte {
+	buf := make([]byte, 0, (len(s)+1)*2)
+	for _, r := range s {
+		r1, r2 := utf16.EncodeRune(r)
+		if r1 == 0xFFFD && r2 == 0xFFFD {
+			buf = binary.LittleEndian.AppendUint16(buf, uint16(r)) //nolint:gosec // Non-surrogate BMP rune fits in uint16.
+			continue
+		}
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(r1)) //nolint:gosec // UTF-16 surrogate pair fits in uint16.
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(r2)) //nolint:gosec // UTF-16 surrogate pair fits in uint16.
+	}
+	return append(buf, 0, 0)
 }
 
 func decodeCSRARowBlob(blob *csra.CertTransportBlob, numCols int, maxRows uint32) ([]CSRADatabaseRow, bool, error) {

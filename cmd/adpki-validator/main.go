@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"strings"
 
@@ -36,46 +34,58 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if strings.TrimSpace(configPath) == "" {
-				return errors.New("--config is required")
-			}
-			cfg, err := LoadConfig(configPath)
-			if err != nil {
-				return err
-			}
-			if dryRun {
-				cfg.Policy.DryRun = true
-			}
-			if strings.TrimSpace(logLevel) != "" {
-				cfg.Logging.Level = strings.ToLower(strings.TrimSpace(logLevel))
-			}
-			if strings.TrimSpace(logFormat) != "" {
-				cfg.Logging.Format = strings.ToLower(strings.TrimSpace(logFormat))
-			}
-
-			logger, err := newLogger(cfg.Logging, cmd.ErrOrStderr())
-			if err != nil {
-				return err
-			}
-
-			if once {
-				_, runErr := NewDaemon(cfg, logger).RunOnce(cmd.Context())
-				return runErr
-			}
-			return runDaemonPlatform(cmd.Context(), cfg, logger, serviceName)
+			return runRootCmd(cmd, configPath, serviceName, once, dryRun, logLevel, logFormat)
 		},
 	}
 
 	pf := cmd.PersistentFlags()
 	pf.StringVarP(&configPath, "config", "c", "", "Path to adpki-validator YAML configuration file")
+	pf.StringVar(&serviceName, "service-name", defaultServiceName, "Windows SCM service name (Windows only)")
 	cmd.Flags().BoolVar(&once, "once", false, "Process the current pending queue once and exit")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Evaluate pending requests and log decisions without approving or denying")
 	cmd.Flags().StringVar(&logLevel, "log-level", "", "Override logging.level (debug, info, warn, error)")
 	cmd.Flags().StringVar(&logFormat, "log-format", "", "Override logging.format (text, json)")
-	cmd.Flags().StringVar(&serviceName, "service-name", defaultWindowsServiceName, "Windows SCM service name (Windows only)")
 
 	cmd.AddCommand(newValidateConfigCmd(&configPath))
+	if svcCmd := newPlatformServiceCmd(&configPath, &serviceName); svcCmd != nil {
+		cmd.AddCommand(svcCmd)
+	}
 	return cmd
+}
+
+func runRootCmd(cmd *cobra.Command, configPath, serviceName string, once, dryRun bool, logLevel, logFormat string) error {
+	if strings.TrimSpace(configPath) == "" {
+		return errors.New("--config is required")
+	}
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if dryRun {
+		cfg.Policy.DryRun = true
+	}
+	if strings.TrimSpace(logLevel) != "" {
+		cfg.Logging.Level = strings.ToLower(strings.TrimSpace(logLevel))
+	}
+	if strings.TrimSpace(logFormat) != "" {
+		cfg.Logging.Format = strings.ToLower(strings.TrimSpace(logFormat))
+	}
+
+	runningAsService, err := isNativeServiceSession()
+	if err != nil {
+		return err
+	}
+	logger, closeLogger, err := newValidatorLogger(cfg.Logging, cmd.ErrOrStderr(), runningAsService)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = closeLogger() }()
+
+	if once {
+		_, runErr := NewDaemon(cfg, logger).RunOnce(cmd.Context())
+		return runErr
+	}
+	return runDaemonPlatform(cmd.Context(), cfg, logger, serviceName)
 }
 
 func newValidateConfigCmd(configPath *string) *cobra.Command {
@@ -94,32 +104,6 @@ func newValidateConfigCmd(configPath *string) *cobra.Command {
 				cfg.Policy.Templates, cfg.Policy.AllowedDomains, cfg.Poll.Interval, cfg.Policy.DryRun)
 			return nil
 		},
-	}
-}
-
-func newLogger(cfg LoggingConfig, w io.Writer) (*slog.Logger, error) {
-	var lvl slog.Level
-	switch strings.ToLower(strings.TrimSpace(cfg.Level)) {
-	case "", "info":
-		lvl = slog.LevelInfo
-	case "debug":
-		lvl = slog.LevelDebug
-	case "warn", "warning":
-		lvl = slog.LevelWarn
-	case "error":
-		lvl = slog.LevelError
-	default:
-		return nil, fmt.Errorf("unsupported logging.level %q (want debug, info, warn, or error)", cfg.Level)
-	}
-
-	opts := &slog.HandlerOptions{Level: lvl}
-	switch strings.ToLower(strings.TrimSpace(cfg.Format)) {
-	case "", "text":
-		return slog.New(slog.NewTextHandler(w, opts)), nil
-	case "json":
-		return slog.New(slog.NewJSONHandler(w, opts)), nil
-	default:
-		return nil, fmt.Errorf("unsupported logging.format %q (want text or json)", cfg.Format)
 	}
 }
 
