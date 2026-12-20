@@ -47,11 +47,20 @@ func SelectEnrollmentService(ctx context.Context, services []directory.Enrollmen
 
 func selectByHost(ctx context.Context, services []directory.EnrollmentService, host, ca string) (string, string, error) {
 	matches := MatchEnrollmentServicesForHost(ctx, services, host)
-	if len(matches) == 1 {
-		if ca == "" {
-			ca = matches[0].Name
+	if ca != "" && len(matches) > 0 {
+		var filtered []directory.EnrollmentService
+		for _, svc := range matches {
+			if strings.EqualFold(svc.Name, ca) || strings.EqualFold(svc.DisplayName, ca) {
+				filtered = append(filtered, svc)
+			}
 		}
-		return host, ca, nil
+		if len(filtered) == 0 {
+			return "", "", fmt.Errorf("%w named %q on host %q (available on host: %s)", ErrNoEnrollmentServices, ca, host, FormatCAList(matches))
+		}
+		matches = filtered
+	}
+	if len(matches) == 1 {
+		return host, matches[0].Name, nil
 	}
 	if len(matches) > 1 {
 		return "", "", fmt.Errorf("%w for host %q (%s); specify CA explicitly", ErrAmbiguousCA, host, FormatCAList(matches))

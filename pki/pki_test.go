@@ -344,4 +344,53 @@ func TestNilSessionGuardsAndNilContextClose(t *testing.T) {
 	if _, err := wcceSess.Request2(t.Context(), 0, 0, "", "", nil); err == nil {
 		t.Fatal("expected error from nil WCCESession.Request2")
 	}
+
+	var csraSess *CSRASession
+	csraSess.Close(nilCtx)
+	if _, err := csraSess.GetMyRoles(t.Context()); err == nil {
+		t.Fatal("expected error from nil CSRASession.GetMyRoles")
+	}
+	if _, err := csraSess.ListRows(t.Context(), CSRAListOptions{StartRow: 1}); err == nil {
+		t.Fatal("expected error from nil CSRASession.ListRows")
+	}
+	if err := csraSess.DenyRequest(t.Context(), 1); err == nil {
+		t.Fatal("expected error from nil CSRASession.DenyRequest")
+	}
+
+	var ocspaSess *OCSPASession
+	ocspaSess.Close(nilCtx)
+	if err := ocspaSess.Ping(t.Context()); err == nil {
+		t.Fatal("expected error from nil OCSPASession.Ping")
+	}
+	if _, err := ocspaSess.GetProperty(t.Context(), "Provider"); err == nil {
+		t.Fatal("expected error from nil OCSPASession.GetProperty")
+	}
+}
+
+func TestSelectEnrollmentServiceHostAndCADisambiguation(t *testing.T) {
+	t.Parallel()
+
+	services := []directory.EnrollmentService{
+		{Name: "SUBCA-A", DisplayName: "Sub CA A", DNSHostName: "ca01.corp.example.com"},
+		{Name: "SUBCA-B", DisplayName: "Sub CA B", DNSHostName: "ca01.corp.example.com"},
+	}
+
+	host, ca, err := SelectEnrollmentService(t.Context(), services, "ca01.corp.example.com", "SUBCA-B")
+	if err != nil || host != "ca01.corp.example.com" || ca != "SUBCA-B" {
+		t.Fatalf("SelectEnrollmentService(host+ca) = (%q, %q, %v), want (ca01.corp.example.com, SUBCA-B, nil)", host, ca, err)
+	}
+
+	if _, _, err := SelectEnrollmentService(t.Context(), services, "ca01.corp.example.com", "NONEXISTENT"); !errors.Is(err, ErrNoEnrollmentServices) {
+		t.Fatalf("expected ErrNoEnrollmentServices for mismatched CA on host, got: %v", err)
+	}
+}
+
+func TestEncodeCSRAFilterBounds(t *testing.T) {
+	t.Parallel()
+
+	cols := map[string]CSRADatabaseColumn{"commonname": {Index: 1, Name: "CommonName"}}
+	huge := strings.Repeat("a", maxCSRAFilterBytes)
+	if _, err := encodeCSRAFilter(cols, CSRAStringFilter("CommonName", huge)); err == nil {
+		t.Fatal("expected oversized CSRA string filter to fail")
+	}
 }

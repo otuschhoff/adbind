@@ -6,6 +6,24 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.30 / PKI 0.2.13 - 2026-12-20
+
+Tags: `v0.23.30` (application) and `pki/v0.2.13` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.30+dev`; release builds inject `v0.23.30`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.13`.
+
+- **CSRA, OCSPA, and enrollment-service discovery hardening (`pki`)**:
+  - Added nil-receiver / uninitialized-session guards and nil-context safety
+    across `CSRASession`, `OCSPASession`, and `FetchADTemplates`.
+  - Coalesced concurrent `CSRASession` column discovery via `singleflight.Group`,
+    capped `EnumView` row preallocation and CSRA filter byte length, added
+    per-page `ctx.Err()` checks, and unified UTF-16LE filter encoding on
+    `encodeUTF16LE`.
+  - Updated `SelectEnrollmentService` to filter host matches by explicit CA name
+    when both host and CA are supplied, and added unit tests covering nil guards,
+    host+CA disambiguation, and filter bounds.
+
 ## 0.23.29 / PKI 0.2.12 - 2026-12-20
 
 Tags: `v0.23.29` (application) and `pki/v0.2.12` (PKI module; AD SDK remains `ad/v0.65.15`).

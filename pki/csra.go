@@ -6,12 +6,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf16"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/otuschhoff/adbind/ad/syntax"
 	"github.com/otuschhoff/adbind/pki/internal/midl/uuid"
@@ -37,6 +37,8 @@ const (
 	cvrSortDescend         int32  = 0x00000002
 	defaultEnumColumnBatch uint32 = 128
 	maxCSRADBColumns       uint32 = 1024
+	maxCSRAEnumPrealloc    uint32 = 1024
+	maxCSRAFilterBytes            = 64 * 1024
 )
 
 // CRL revocation reason codes accepted by ICertAdminD::RevokeCertificate (RFC 5280 / MS-CSRA).
@@ -123,6 +125,7 @@ type CSRAListResult struct {
 type CSRASession struct {
 	act        *dcomActivation
 	ca         string
+	colsSF     singleflight.Group
 	client     csraclient.Client
 	colsMu     sync.Mutex
 	cachedCols []CSRADatabaseColumn
@@ -172,6 +175,10 @@ func (s *CSRASession) CA() string {
 
 // GetMyRoles calls ICertAdminD2::GetMyRoles.
 func (s *CSRASession) GetMyRoles(ctx context.Context) (int32, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 2 {
+		return 0, errors.New("CSRA session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.CertAdminD2().IPID(ctx, s.act.ipids[1]).GetMyRoles(ctx, &icertadmind2.GetMyRolesRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
@@ -184,6 +191,10 @@ func (s *CSRASession) GetMyRoles(ctx context.Context) (int32, error) {
 
 // ListColumns enumerates the CA database Request table columns.
 func (s *CSRASession) ListColumns(ctx context.Context) ([]CSRADatabaseColumn, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return nil, errors.New("CSRA session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	rawCols, err := s.fetchRawColumns(ctx)
 	if err != nil {
 		return nil, err
@@ -250,6 +261,10 @@ func DefaultCSRAListColumns() []string {
 
 // ListRows queries rows from the CA certificate database using OpenView/EnumView.
 func (s *CSRASession) ListRows(ctx context.Context, opts CSRAListOptions) (*CSRAListResult, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return nil, errors.New("CSRA session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	if opts.StartRow == 0 {
 		return nil, errors.New("start row must be >= 1 (MS-CSRA OpenView row index is 1-based)")
 	}
@@ -316,8 +331,11 @@ func (s *CSRASession) enumRemainingRows(
 	numCols int,
 	remaining uint32,
 ) ([]CSRADatabaseRow, error) {
-	rows := make([]CSRADatabaseRow, 0, remaining)
+	rows := make([]CSRADatabaseRow, 0, min(remaining, maxCSRAEnumPrealloc))
 	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("enumerate CA rows: %w", err)
+		}
 		enumResp, err := admin.EnumView(ctx, &icertadmind.EnumViewRequest{
 			This:      &dcom.ORPCThis{Version: s.act.comVersion},
 			Authority: s.ca,
@@ -386,7 +404,7 @@ func buildCSRARestrictions(byName map[string]CSRADatabaseColumn, filters []CSRAF
 			SeekOperator: cvrSeekGE,
 			SortOrder:    sortOrder,
 			Value:        []byte{1, 0, 0, 0},
-			ValueLength:  4,
+			ValueLength:  uint32ByteSize,
 		})
 	}
 	return out, nil
@@ -402,51 +420,51 @@ func encodeCSRAFilter(byName map[string]CSRADatabaseColumn, f CSRAFilter) (*csra
 	}
 	var val []byte
 	if f.IntValue != nil {
-		val = make([]byte, 4)
+		val = make([]byte, uint32ByteSize)
 		binary.LittleEndian.PutUint32(val, uint32(*f.IntValue)) //nolint:gosec // MS-CSRA LONG restriction is 32-bit little-endian two's complement.
 	} else {
-		val = encodeUTF16LENullTerminated(*f.StringValue)
+		var err error
+		val, err = encodeUTF16LE(*f.StringValue + "\x00")
+		if err != nil {
+			return nil, fmt.Errorf("encode filter on %q: %w", f.ColumnName, err)
+		}
+		if len(val) > maxCSRAFilterBytes {
+			return nil, fmt.Errorf("filter value on %q exceeds maximum %d bytes", f.ColumnName, maxCSRAFilterBytes)
+		}
 	}
 	return &csra.CertViewRestriction{
 		ColumnIndex:  col.Index,
 		SeekOperator: cvrSeekEQ,
 		SortOrder:    cvrSortNone,
 		Value:        val,
-		ValueLength:  uint32(len(val)), //nolint:gosec // Filter value size fits comfortably in uint32.
+		ValueLength:  uint32(len(val)), //nolint:gosec // Bounded by maxCSRAFilterBytes above.
 	}, nil
 }
 
 func (s *CSRASession) listColumnsCached(ctx context.Context) ([]CSRADatabaseColumn, error) {
 	s.colsMu.Lock()
 	if len(s.cachedCols) > 0 {
-		cols := slices.Clone(s.cachedCols)
+		cols := s.cachedCols
 		s.colsMu.Unlock()
 		return cols, nil
 	}
 	s.colsMu.Unlock()
 
-	cols, err := s.ListColumns(ctx)
-	if err != nil {
-		return nil, err
+	type colsResult struct {
+		cols []CSRADatabaseColumn
+		err  error
 	}
-	s.colsMu.Lock()
-	s.cachedCols = slices.Clone(cols)
-	s.colsMu.Unlock()
-	return cols, nil
-}
-
-func encodeUTF16LENullTerminated(s string) []byte {
-	buf := make([]byte, 0, (len(s)+1)*2)
-	for _, r := range s {
-		r1, r2 := utf16.EncodeRune(r)
-		if r1 == 0xFFFD && r2 == 0xFFFD {
-			buf = binary.LittleEndian.AppendUint16(buf, uint16(r)) //nolint:gosec // Non-surrogate BMP rune fits in uint16.
-			continue
+	val, _, _ := s.colsSF.Do("columns", func() (any, error) {
+		cols, err := s.ListColumns(ctx)
+		if err == nil && len(cols) > 0 {
+			s.colsMu.Lock()
+			s.cachedCols = cols
+			s.colsMu.Unlock()
 		}
-		buf = binary.LittleEndian.AppendUint16(buf, uint16(r1)) //nolint:gosec // UTF-16 surrogate pair fits in uint16.
-		buf = binary.LittleEndian.AppendUint16(buf, uint16(r2)) //nolint:gosec // UTF-16 surrogate pair fits in uint16.
-	}
-	return append(buf, 0, 0)
+		return colsResult{cols: cols, err: err}, nil
+	})
+	res, _ := val.(colsResult)
+	return res.cols, res.err
 }
 
 func decodeCSRARowBlob(blob *csra.CertTransportBlob, numCols int, maxRows uint32) ([]CSRADatabaseRow, bool, error) {
@@ -478,9 +496,13 @@ func decodeCSRARowBlob(blob *csra.CertTransportBlob, numCols int, maxRows uint32
 
 // ApproveRequest calls ICertAdminD::ResubmitRequest and returns the disposition code.
 func (s *CSRASession) ApproveRequest(ctx context.Context, requestID uint32) (uint32, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return 0, errors.New("CSRA session is not initialized")
+	}
 	if requestID == 0 {
 		return 0, errors.New("request ID must be > 0")
 	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).ResubmitRequest(ctx, &icertadmind.ResubmitRequestRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
@@ -494,9 +516,13 @@ func (s *CSRASession) ApproveRequest(ctx context.Context, requestID uint32) (uin
 
 // DenyRequest calls ICertAdminD::DenyRequest.
 func (s *CSRASession) DenyRequest(ctx context.Context, requestID uint32) error {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return errors.New("CSRA session is not initialized")
+	}
 	if requestID == 0 {
 		return errors.New("request ID must be > 0")
 	}
+	ctx = safeContext(ctx)
 	_, err := s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).DenyRequest(ctx, &icertadmind.DenyRequestRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
@@ -510,6 +536,9 @@ func (s *CSRASession) DenyRequest(ctx context.Context, requestID uint32) error {
 
 // RevokeCertificate calls ICertAdminD::RevokeCertificate.
 func (s *CSRASession) RevokeCertificate(ctx context.Context, serial string, reason uint32, at time.Time) error {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return errors.New("CSRA session is not initialized")
+	}
 	serial, err := normalizeHexSerial(serial)
 	if err != nil {
 		return err
@@ -517,6 +546,7 @@ func (s *CSRASession) RevokeCertificate(ctx context.Context, serial string, reas
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
+	ctx = safeContext(ctx)
 	_, err = s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).RevokeCertificate(ctx, &icertadmind.RevokeCertificateRequest{
 		This:         &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority:    s.ca,
@@ -550,6 +580,10 @@ func normalizeHexSerial(raw string) (string, error) {
 
 // PublishCRL calls ICertAdminD::PublishCRL.
 func (s *CSRASession) PublishCRL(ctx context.Context) error {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return errors.New("CSRA session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	_, err := s.client.CertAdminD().IPID(ctx, s.act.ipids[0]).PublishCRL(ctx, &icertadmind.PublishCRLRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,

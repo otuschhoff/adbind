@@ -128,6 +128,7 @@ func FetchADTemplates(ctx context.Context, adCli *adclient.Client) (map[string]A
 	if adCli == nil {
 		return nil, nil, errors.New("AD client is required")
 	}
+	ctx = safeContext(ctx)
 	root, err := directory.ReadRootDSE(ctx, adCli)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read RootDSE: %w", err)

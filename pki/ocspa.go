@@ -59,6 +59,10 @@ func (s *OCSPASession) Host() string {
 
 // Ping calls IOCSPAdminD::Ping.
 func (s *OCSPASession) Ping(ctx context.Context) error {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return errors.New("OCSPA session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	_, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).Ping(ctx, &iocspadmind.PingRequest{
 		This: &dcom.ORPCThis{Version: s.act.comVersion},
 	})
@@ -70,6 +74,10 @@ func (s *OCSPASession) Ping(ctx context.Context) error {
 
 // GetMyRoles calls IOCSPAdminD::GetMyRoles.
 func (s *OCSPASession) GetMyRoles(ctx context.Context) (int32, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return 0, errors.New("OCSPA session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).GetMyRoles(ctx, &iocspadmind.GetMyRolesRequest{
 		This: &dcom.ORPCThis{Version: s.act.comVersion},
 	})
@@ -81,10 +89,14 @@ func (s *OCSPASession) GetMyRoles(ctx context.Context) (int32, error) {
 
 // GetProperty calls IOCSPAdminD::GetOCSPProperty and formats the returned VARIANT.
 func (s *OCSPASession) GetProperty(ctx context.Context, name string) (string, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return "", errors.New("OCSPA session is not initialized")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", errors.New("property name is required")
 	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).GetOCSPProperty(ctx, &iocspadmind.GetOCSPPropertyRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		EntryName: &oaut.String{Data: name},
@@ -97,10 +109,14 @@ func (s *OCSPASession) GetProperty(ctx context.Context, name string) (string, er
 
 // GetHashAlgorithms calls IOCSPAdminD::GetHashAlgorithms for a revocation configuration ID.
 func (s *OCSPASession) GetHashAlgorithms(ctx context.Context, configID string) (string, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return "", errors.New("OCSPA session is not initialized")
+	}
 	configID = strings.TrimSpace(configID)
 	if configID == "" {
 		return "", errors.New("revocation config ID is required")
 	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.OCSPAdminD().IPID(ctx, s.act.ipids[0]).GetHashAlgorithms(ctx, &iocspadmind.GetHashAlgorithmsRequest{
 		This: &dcom.ORPCThis{Version: s.act.comVersion},
 		CAID: &oaut.String{Data: configID},
