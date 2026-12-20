@@ -6,6 +6,20 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.25 - 2026-12-20
+
+Tag: `v0.23.25` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).
+
+CLI development defaults advance to `v0.23.25+dev`; release builds inject `v0.23.25`.
+
+- **Thin CLI entrypoints (`cmd/adctl`, `cmd/adpki-validator`, `cmd/adbench`, `internal/`)**:
+  - Extracted implementation and tests from `cmd/adctl`, `cmd/adpki-validator`,
+    and `cmd/adbench` into `internal/adctl`, `internal/adpkivalidator`, and
+    `internal/adbench` behind thin `cmd/*/main.go` entrypoints, preserving
+    `main.version` ldflags injection for `cmd/adctl`.
+  - Updated `internal/adbench/analyze_test.go` to reference
+    `docs/R8_QUALIFICATION.md`.
+
 ## 0.23.24 / PKI 0.2.11 - 2026-12-20
 
 Tags: `v0.23.24` (application) and `pki/v0.2.11` (PKI module; AD SDK remains `ad/v0.65.15`).
