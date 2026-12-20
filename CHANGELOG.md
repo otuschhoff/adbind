@@ -6,6 +6,29 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.34 - 2026-12-21
+
+Tag: `v0.23.34` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.34+dev`; release builds inject `v0.23.34`.
+
+- **Listener supervisor and LDAP proxy hardening (`pkg/listeners`, `pkg/ldapproxy`)**:
+  - Extracted listener supervisor limits, retry/backoff/jitter timings, state
+    names, and readiness labels into named constants; added `ctx == nil` and
+    nil-receiver guards across `Start`, `Snapshot`, `Close`, and `Wait`; and
+    added panic recovery in `(*Supervisor).run` so endpoint goroutine panics
+    transition the endpoint to `failed` instead of terminating the daemon.
+  - Extracted LDAP proxy policy limits and certificate renewal warning window
+    into named constants, avoided duplicate `newAuthenticator` creation in
+    `PrepareWithBackend` when an explicit backend is supplied, and added nil
+    receiver / logger / context guards across `PrepareWithBackend`,
+    `warnRenewal`, `Retire`, `ServeConnection`, `StartEndpointWithHandler`,
+    `Done`, and `Close`.
+  - Added panic recovery in the LDAP proxy accept loop, logged recovered panics
+    in `serveAdmittedConn`, and warned immediately instead of spawning a
+    negative-duration timer goroutine when the renewal warning window has
+    already passed.
+
 ## 0.23.33 - 2026-12-21
 
 Tag: `v0.23.33` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

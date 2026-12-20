@@ -14,6 +14,34 @@ import (
 	"time"
 )
 
+const (
+	maxEndpoints           = 32
+	maxServiceNameLen      = 32
+	maxAllowedClients      = 128
+	initialRetryDelay      = 5 * time.Second
+	maxRetryDelay          = 60 * time.Second
+	bindFailureLogInterval = time.Minute
+	defaultJitter          = 0.5
+	jitterBase             = 0.8
+	jitterSpan             = 0.4
+
+	stateDisabled = "disabled"
+	stateBinding  = "binding"
+	stateBound    = "bound"
+	stateRetrying = "retrying"
+	stateDraining = "draining"
+	stateStopped  = "stopped"
+	stateFailed   = "failed"
+
+	eventRecovered   = "recovered"
+	eventBindFailed  = "bind_failed"
+	eventDrainFailed = "drain_failed"
+
+	readinessUnavailable = "unavailable"
+	readinessDegraded    = "degraded"
+	readinessReady       = "ready"
+)
+
 // Endpoint describes one named listener transport, address, and client policy.
 type Endpoint struct {
 	Service        string
@@ -58,7 +86,7 @@ func (e Endpoint) Allows(address net.Addr) bool {
 
 // Validate checks endpoint bounds, transport/address combinations, client policy, and conflicts.
 func Validate(endpoints []Endpoint) error {
-	if len(endpoints) == 0 || len(endpoints) > 32 {
+	if len(endpoints) == 0 || len(endpoints) > maxEndpoints {
 		return errors.New("listener supervision requires 1-32 endpoints")
 	}
 	for i, e := range endpoints {
@@ -82,7 +110,7 @@ func Validate(endpoints []Endpoint) error {
 
 func validateEndpoint(index int, e Endpoint) error {
 	address := e.Address.Addr()
-	if e.Service == "" || len(e.Service) > 32 || !e.Address.IsValid() || e.Address.Port() == 0 ||
+	if e.Service == "" || len(e.Service) > maxServiceNameLen || !e.Address.IsValid() || e.Address.Port() == 0 ||
 		address.Is4In6() || address.Zone() != "" || address.IsMulticast() ||
 		(e.Transport != "tcp" && e.Transport != "udp") {
 		return fmt.Errorf("invalid listener endpoint %d", index)
@@ -97,7 +125,7 @@ func validateEndpoint(index int, e Endpoint) error {
 	if address == netip.MustParseAddr("255.255.255.255") {
 		return fmt.Errorf("broadcast listener endpoint %d is invalid", index)
 	}
-	if len(e.AllowedClients) > 128 {
+	if len(e.AllowedClients) > maxAllowedClients {
 		return fmt.Errorf("too many allowed networks for %s", e.Service)
 	}
 	for _, prefix := range e.AllowedClients {
@@ -190,6 +218,9 @@ type Supervisor struct {
 
 // Start validates endpoints and begins supervising each enabled listener with bounded retries.
 func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options) (*Supervisor, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := Validate(endpoints); err != nil {
 		return nil, err
 	}
@@ -209,9 +240,9 @@ func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options)
 	s := &Supervisor{cancel: cancel, done: make(chan struct{})}
 	var wg sync.WaitGroup
 	for _, e := range endpoints {
-		state := "disabled"
+		state := stateDisabled
 		if e.Enabled {
-			state = "binding"
+			state = stateBinding
 		}
 		s.snapshots = append(s.snapshots, Snapshot{Service: e.Service, Address: e.Address, Transport: e.Transport, State: state})
 	}
@@ -230,15 +261,15 @@ func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options)
 }
 
 func retryDelay(failures uint64, jitter float64) time.Duration {
-	delay := 5 * time.Second
-	for i := uint64(1); i < failures && delay < 60*time.Second; i++ {
+	delay := initialRetryDelay
+	for i := uint64(1); i < failures && delay < maxRetryDelay; i++ {
 		delay *= 2
 	}
-	delay = min(delay, 60*time.Second)
+	delay = min(delay, maxRetryDelay)
 	if jitter < 0 || jitter > 1 || jitter != jitter {
-		jitter = .5
+		jitter = defaultJitter
 	}
-	delay = min(time.Duration(float64(delay)*(.8+.4*jitter)), 60*time.Second)
+	delay = min(time.Duration(float64(delay)*(jitterBase+jitterSpan*jitter)), maxRetryDelay)
 	return delay
 }
 
@@ -248,24 +279,33 @@ func (s *Supervisor) run(ctx context.Context, index int, e Endpoint, bind Binder
 		current: Snapshot{Service: e.Service, Address: e.Address, Transport: e.Transport},
 	}
 	defer run.finish()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			run.recordPanic(e, recovered)
+		}
+	}()
+	run.loop(ctx, e, bind)
+}
+
+func (r *endpointRun) loop(ctx context.Context, e Endpoint, bind Binder) {
 	for ctx.Err() == nil {
-		run.current.State = "binding"
-		run.current.NextRetry = time.Time{}
-		run.publish()
+		r.current.State = stateBinding
+		r.current.NextRetry = time.Time{}
+		r.publish()
 		bound, err := bind(ctx, e)
 		if err == nil && bound == nil {
 			err = errors.New("binder returned no listener")
 		}
 		if err == nil {
-			result := run.serveBound(ctx, bound)
+			result := r.serveBound(ctx, bound)
 			if !result.retry {
 				return
 			}
 			err = result.failure
-		} else if bound != nil && !run.recordClose(bound) {
+		} else if bound != nil && !r.recordClose(bound) {
 			return
 		}
-		if ctx.Err() != nil || !run.waitRetry(ctx, err) {
+		if ctx.Err() != nil || !r.waitRetry(ctx, err) {
 			return
 		}
 	}
@@ -293,15 +333,25 @@ func (r *endpointRun) emit(kind string) {
 }
 
 func (r *endpointRun) finish() {
-	if r.current.State != "failed" {
-		r.current.State = "stopped"
+	if r.current.State != stateFailed {
+		r.current.State = stateStopped
 	}
 	r.current.NextRetry = time.Time{}
 	r.publish()
 }
 
+func (r *endpointRun) recordPanic(e Endpoint, recovered any) {
+	panicErr := fmt.Errorf("%s %s supervisor panic: %v", e.Service, e.Address, recovered)
+	r.supervisor.mu.Lock()
+	r.supervisor.err = errors.Join(r.supervisor.err, panicErr)
+	r.supervisor.mu.Unlock()
+	r.current.Error = panicErr.Error()
+	r.current.State = stateFailed
+	r.publish()
+}
+
 func (r *endpointRun) recordClose(bound Bound) bool {
-	r.current.State = "draining"
+	r.current.State = stateDraining
 	r.publish()
 	err := bound.Close()
 	if err == nil {
@@ -311,9 +361,9 @@ func (r *endpointRun) recordClose(bound Bound) bool {
 	r.supervisor.err = errors.Join(r.supervisor.err, fmt.Errorf("%s %s drain: %w", r.current.Service, r.current.Address, err))
 	r.supervisor.mu.Unlock()
 	r.current.Error = err.Error()
-	r.current.State = "failed"
+	r.current.State = stateFailed
 	r.publish()
-	r.emit("drain_failed")
+	r.emit(eventDrainFailed)
 	return false
 }
 
@@ -328,10 +378,10 @@ func (r *endpointRun) serveBound(ctx context.Context, bound Bound) boundResult {
 		return boundResult{}
 	}
 	recovered := r.current.RetryCount > 0
-	r.current.State, r.current.Error, r.current.ErrorCode, r.current.RetryCount = "bound", "", 0, 0
+	r.current.State, r.current.Error, r.current.ErrorCode, r.current.RetryCount = stateBound, "", 0, 0
 	r.publish()
 	if recovered {
-		r.emit("recovered")
+		r.emit(eventRecovered)
 	}
 	r.lastError, r.lastLog = "", time.Time{}
 	select {
@@ -351,7 +401,7 @@ func (r *endpointRun) serveBound(ctx context.Context, bound Bound) boundResult {
 
 func (r *endpointRun) waitRetry(ctx context.Context, err error) bool {
 	r.current.RetryCount++
-	r.current.State, r.current.Error, r.current.ErrorCode = "retrying", err.Error(), 0
+	r.current.State, r.current.Error, r.current.ErrorCode = stateRetrying, err.Error(), 0
 	if code, ok := errors.AsType[syscall.Errno](err); ok {
 		r.current.ErrorCode = uint64(code)
 	}
@@ -359,8 +409,8 @@ func (r *endpointRun) waitRetry(ctx context.Context, err error) bool {
 	delay := retryDelay(r.current.RetryCount, r.opts.Jitter())
 	r.current.NextRetry = now.Add(delay)
 	r.publish()
-	if r.lastError != r.current.Error || r.lastLog.IsZero() || now.Sub(r.lastLog) >= time.Minute {
-		r.emit("bind_failed")
+	if r.lastError != r.current.Error || r.lastLog.IsZero() || now.Sub(r.lastLog) >= bindFailureLogInterval {
+		r.emit(eventBindFailed)
 		r.lastError, r.lastLog = r.current.Error, now
 	}
 	return r.opts.Clock.Wait(ctx, delay)
@@ -368,22 +418,25 @@ func (r *endpointRun) waitRetry(ctx context.Context, err error) bool {
 
 // Snapshot returns a consistent copy of current endpoint and aggregate readiness state.
 func (s *Supervisor) Snapshot() Health {
+	if s == nil {
+		return Health{Readiness: readinessUnavailable}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	health := Health{Readiness: "unavailable", Endpoints: slices.Clone(s.snapshots)}
+	health := Health{Readiness: readinessUnavailable, Endpoints: slices.Clone(s.snapshots)}
 	enabled, bound := 0, 0
 	for _, snapshot := range health.Endpoints {
-		if snapshot.State != "disabled" {
+		if snapshot.State != stateDisabled {
 			enabled++
 		}
-		if snapshot.State == "bound" {
+		if snapshot.State == stateBound {
 			bound++
 		}
 	}
 	if bound > 0 {
-		health.Readiness = "degraded"
+		health.Readiness = readinessDegraded
 		if bound == enabled {
-			health.Readiness = "ready"
+			health.Readiness = readinessReady
 		}
 	}
 	return health
@@ -391,13 +444,23 @@ func (s *Supervisor) Snapshot() Health {
 
 // Close cancels endpoint supervision and waits for all bound listeners to drain.
 func (s *Supervisor) Close() error {
-	s.cancel()
+	if s == nil {
+		return nil
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
 	return s.Wait()
 }
 
 // Wait blocks until all endpoint workers stop and returns any drain errors.
 func (s *Supervisor) Wait() error {
-	<-s.done
+	if s == nil {
+		return nil
+	}
+	if s.done != nil {
+		<-s.done
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.err

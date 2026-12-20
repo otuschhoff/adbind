@@ -23,7 +23,15 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
-const bufferCredit = 2*MaxFrame + 16384
+const (
+	bufferCredit             = 2*MaxFrame + 16384
+	maxSearchBases           = 64
+	maxAllowedAttributes     = 128
+	maxSearchBaseLen         = 4096
+	maxSearchBaseRDNs        = 64
+	maxNegativeCacheTTL      = 5 * time.Second
+	certRenewalWarningWindow = 14 * 24 * time.Hour
+)
 
 // Server validates and serves protected LDAP proxy connections.
 type Server struct {
@@ -57,23 +65,33 @@ func Prepare(appLogger *logging.Logger, listener config.EffectiveListener, polic
 	return PrepareWithBackend(appLogger, listener, policy, directory, limits, nil)
 }
 
-// PrepareWithBackend creates an LDAP server using an explicit read backend.
-func PrepareWithBackend(appLogger *logging.Logger, listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits, backend *Backend) (*Server, error) {
+func validateProxyListenerPolicy(listener config.EffectiveListener, policy config.EffectiveLDAPProxy) (netip.Addr, error) {
 	address, err := netip.ParseAddr(listener.Address)
 	if err != nil || len(listener.Transports) != 1 || listener.Transports[0] != "tcp" || listener.TrustedLocal && !address.IsLoopback() {
-		return nil, errors.New("LDAP requires a TCP listener and exclusively loopback trusted-local policy")
+		return netip.Addr{}, errors.New("LDAP requires a TCP listener and exclusively loopback trusted-local policy")
 	}
-	if len(policy.SearchBases) == 0 || len(policy.SearchBases) > 64 || len(policy.AllowedAttributes) == 0 || len(policy.AllowedAttributes) > 128 {
-		return nil, errors.New("LDAP requires bounded search bases and attributes")
+	if len(policy.SearchBases) == 0 || len(policy.SearchBases) > maxSearchBases || len(policy.AllowedAttributes) == 0 || len(policy.AllowedAttributes) > maxAllowedAttributes {
+		return netip.Addr{}, errors.New("LDAP requires bounded search bases and attributes")
 	}
-	if policy.NegativeTTL < 0 || policy.NegativeTTL > 5*time.Second {
-		return nil, errors.New("LDAP negative cache TTL must be between zero and five seconds")
+	if policy.NegativeTTL < 0 || policy.NegativeTTL > maxNegativeCacheTTL {
+		return netip.Addr{}, errors.New("LDAP negative cache TTL must be between zero and five seconds")
+	}
+	return address, nil
+}
+
+// PrepareWithBackend creates an LDAP server using an explicit read backend.
+func PrepareWithBackend(appLogger *logging.Logger, listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits, backend *Backend) (*Server, error) {
+	address, err := validateProxyListenerPolicy(listener, policy)
+	if err != nil {
+		return nil, err
 	}
 	s := &Server{logger: appLogger, bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults(), backend: backend}
 	s.cacheOptions = cacheOptions{enabled: policy.CacheEnabled, negativeTTL: policy.NegativeTTL}
-	s.auth, err = newAuthenticator(appLogger, policy.Auth)
-	if err != nil {
-		return nil, err
+	if backend == nil {
+		s.auth, err = newAuthenticator(appLogger, policy.Auth)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if policyErr := s.setSearchPolicy(policy); policyErr != nil {
 		return nil, policyErr
@@ -96,7 +114,9 @@ func PrepareWithBackend(appLogger *logging.Logger, listener config.EffectiveList
 	}
 	s.tls = material.TLSConfig()
 	s.expires = material.Expires
-	appLogger.Infof("[LDAP-SVC] TLS certificate SHA256=%s expires=%s generated=%t", material.Fingerprint, material.Expires.UTC().Format(time.RFC3339), material.Generated)
+	if appLogger != nil {
+		appLogger.Infof("[LDAP-SVC] TLS certificate SHA256=%s expires=%s generated=%t", material.Fingerprint, material.Expires.UTC().Format(time.RFC3339), material.Generated)
+	}
 	if material.RenewalDue {
 		s.warnRenewal()
 	}
@@ -106,7 +126,7 @@ func PrepareWithBackend(appLogger *logging.Logger, listener config.EffectiveList
 func (s *Server) setSearchPolicy(policy config.EffectiveLDAPProxy) error {
 	for _, value := range policy.SearchBases {
 		dn, parseErr := ldap.ParseDN(value)
-		if parseErr != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
+		if parseErr != nil || len(value) > maxSearchBaseLen || len(dn.RDNs) == 0 || len(dn.RDNs) > maxSearchBaseRDNs {
 			return errors.New("invalid LDAP search base")
 		}
 		s.bases = append(s.bases, dn)
@@ -124,7 +144,9 @@ func (s *Server) setSearchPolicy(policy config.EffectiveLDAPProxy) error {
 
 func (s *Server) warnRenewal() {
 	s.warnOnce.Do(func() {
-		s.logger.Warnf("[LDAP-SVC] TLS certificate expires within 14 days; explicitly renew it and update client pins/trust")
+		if s.logger != nil {
+			s.logger.Warnf("[LDAP-SVC] TLS certificate expires within 14 days; explicitly renew it and update client pins/trust")
+		}
 	})
 }
 
@@ -153,11 +175,14 @@ type connection struct {
 // Retire refuses new sessions and cancels existing sessions before an old
 // configuration's authorization, caches and domain owners are disposed.
 func (s *Server) Retire() {
+	if s == nil {
+		return
+	}
 	s.connectionsMu.Lock()
 	defer s.connectionsMu.Unlock()
 	s.retired = true
 	for conn := range s.connections {
-		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) && s.logger != nil {
 			s.logger.Debugf("[LDAP-SVC] retiring connection close failed: %v", err)
 		}
 	}
@@ -165,6 +190,9 @@ func (s *Server) Retire() {
 
 // ServeConnection handles one admitted LDAP connection under bounded work.
 func (s *Server) ServeConnection(raw net.Conn, work *netutil.Work) {
+	if s == nil {
+		return
+	}
 	s.serveAuthorized(raw, work, nil)
 }
 
