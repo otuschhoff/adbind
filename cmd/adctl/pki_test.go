@@ -28,6 +28,7 @@ func TestPKICommandStructure(t *testing.T) {
 
 	for _, path := range [][]string{
 		{"pki", "discover"},
+		{"pki", "enroll"},
 		{"pki", "wcce", "server-alive"},
 		{"pki", "wcce", "ping"},
 		{"pki", "wcce", "ca-info"},

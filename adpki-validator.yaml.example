@@ -1,0 +1,67 @@
+# Standalone AD CS SPN-to-SAN Certificate Request Validator Daemon
+#
+# Purpose:
+#   Polls pending requests (Disposition == 9) on an Enterprise CA via MS-CSRA,
+#   verifies that the requesting AD computer account is enabled and that every
+#   requested Subject CN and DNS SAN matches its AD dNSHostName or whitelisted
+#   servicePrincipalName hostnames, then calls ResubmitRequest or DenyRequest.
+#
+# Least-Privilege Setup on AD CS:
+#   1. Create template "CORP-Linux-SPN-TLS":
+#        - EKU: Server Authentication (1.3.6.1.5.5.7.3.1) ONLY
+#        - Subject: CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT
+#        - Issuance: CA Certificate Manager Approval REQUIRED (CT_FLAG_PEND_ALL_REQUESTS)
+#        - Security: Domain Computers (or Linux TLS Hosts group) = Enroll
+#   2. Create dedicated validator service account (e.g. svc_pki_validator or gMSA):
+#        - Grant ONLY "Issue and Manage Certificates" (Certificate Officer) on CA
+#        - Restrict Certificate Manager permissions strictly to CORP-Linux-SPN-TLS
+#        - Do NOT grant ManageCA or local Administrators on the CA host.
+
+ca:
+  # Optional: auto-discovered from AD CN=Enrollment Services if omitted.
+  host: corp1-pki-vs.corp.example.com
+  name: SUBCA-CORP-01
+  # Kerberos auth provider ("krb5" or "spnego") and RPC level ("privacy" or "integrity").
+  auth: krb5
+  level: privacy
+  timeout: 15s
+
+ad:
+  domain: corp.example.com
+  krb5_conf: /etc/krb5.conf
+  # Use a dedicated keytab for the Certificate Officer account (or omit for ccache).
+  keytab: /etc/adpki-validator/validator.keytab
+  principal: svc_pki_validator@CORP.EXAMPLE.COM
+
+policy:
+  # Template CNs and/or OIDs managed by this daemon. Pending requests for any
+  # other template are ignored untouched.
+  templates:
+    - CORP-Linux-SPN-TLS
+
+  # Strict DNS zone allowlist: only strict subdomains (e.g. host.corp.example.com)
+  # are permitted; wildcards, localhost, bare apexes, and external TLDs are always rejected.
+  allowed_domains:
+    - corp.example.com
+
+  # Optional: override the default whitelist of hostname-bearing SPN service classes.
+  # allowed_service_classes: [HOST, HTTP, HTTPS, WSMAN, LDAP, POSTGRES, MSSQLSvc, TERMSRV]
+
+  include_additional_dns_hostnames: false
+  require_cn_in_allowed: true
+  # Verify each requested alias resolves via CNAME or shared A/AAAA to the host's dNSHostName.
+  verify_dns: true
+  # Automatically call DenyRequest on requests that fail validation.
+  deny_invalid: true
+  # Set true (or pass --dry-run) to audit without approving or denying.
+  dry_run: false
+
+poll:
+  interval: 2s
+  error_backoff: 10s
+  batch_limit: 100
+  template_refresh: 15m
+
+logging:
+  level: info
+  format: text

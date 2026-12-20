@@ -98,16 +98,25 @@ This command requires the host to be already joined.`,
 
 func newSPNListCmd(input spnCommandDependencies) *cobra.Command {
 	var opts join.ListSPNOptions
+	var adOnly, keytabOnly bool
 
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List SPNs present in the local keytab",
-		Long:  "Lists all SPN-style principals currently present in the joined host keytab.",
-		Args:  cobra.NoArgs,
+		Short: "List SPNs on the AD host object and/or in the local keytab",
+		Long: `Lists SPNs on the joined host computer object in Active Directory and in the
+local keytab, highlighting any differences. Use --ad-only or --keytab-only to
+inspect only one source.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := cmd.Context().Err(); err != nil {
 				return fmt.Errorf("list spns: %w", err)
 			}
+			if adOnly && keytabOnly {
+				return errors.New("--ad-only and --keytab-only cannot be used together")
+			}
+			opts.CheckAD = !keytabOnly
+			opts.CheckKeytab = !adOnly
+
 			result, err := input.list(cmd.Context(), opts)
 			if err != nil {
 				return err
@@ -116,25 +125,117 @@ func newSPNListCmd(input spnCommandDependencies) *cobra.Command {
 			if result == nil {
 				return errors.New("SPN list returned no verified result")
 			}
-			if err := writeSPNReport(cmd.OutOrStdout(), "list", fmt.Sprintf("Keytab: %s\n", result.KeytabPath)); err != nil {
-				return err
-			}
-			if len(result.SPNs) == 0 {
-				return writeSPNReport(cmd.OutOrStdout(), "list", "No SPNs found in keytab.\n")
-			}
-			for _, spn := range result.SPNs {
-				if err := writeSPNReport(cmd.OutOrStdout(), "list", spn+"\n"); err != nil {
-					return err
-				}
-			}
-			return nil
+			return writeSPNReport(cmd.OutOrStdout(), "list", formatSPNListReport(result))
 		},
 	}
 
 	cmd.Flags().StringVar(&opts.ConfigPath, "config", "config.yaml", "Path to adbind config file used to verify join state")
 	cmd.Flags().StringVar(&opts.KeytabPath, "keytab", "", "Override keytab path (defaults to kerberos.keytab in config)")
+	cmd.Flags().StringVar(&opts.LDAPServer, "server", "", "Specific LDAP server or URL to use")
+	cmd.Flags().BoolVar(&adOnly, "ad-only", false, "Check only the Active Directory computer object")
+	cmd.Flags().BoolVar(&keytabOnly, "keytab-only", false, "Check only the local keytab")
 
 	return cmd
+}
+
+func formatSPNListReport(result *join.ListSPNResult) string {
+	checkAD, checkKeytab := result.CheckedAD, result.CheckedKeytab
+	if !checkAD && !checkKeytab {
+		checkKeytab = true
+	}
+
+	var b strings.Builder
+	if checkAD {
+		fmt.Fprintf(&b, "Computer account: %s\nComputer DN: %s\nLDAP server: %s\n",
+			result.ComputerPrincipal, result.ComputerDN, result.LDAPServer)
+		writeSPNListSection(&b, "AD SPNs:\n", "No SPNs found on AD computer object.\n", result.ADSPNs)
+	}
+	if checkAD && checkKeytab {
+		b.WriteByte('\n')
+	}
+	if checkKeytab {
+		fmt.Fprintf(&b, "Keytab: %s\n", result.KeytabPath)
+		header := ""
+		if checkAD {
+			header = "Keytab SPNs:\n"
+		}
+		writeSPNListSection(&b, header, "No SPNs found in keytab.\n", result.SPNs)
+	}
+	if checkAD && checkKeytab {
+		writeSPNComparison(&b, result.ADSPNs, result.SPNs)
+	}
+	return b.String()
+}
+
+func writeSPNListSection(b *strings.Builder, header, emptyMsg string, spns []string) {
+	if header != "" {
+		b.WriteString(header)
+	}
+	if len(spns) == 0 {
+		b.WriteString(emptyMsg)
+		return
+	}
+	for _, spn := range spns {
+		b.WriteString(spn)
+		b.WriteByte('\n')
+	}
+}
+
+func writeSPNComparison(b *strings.Builder, adSPNs, keytabSPNs []string) {
+	onlyAD, onlyKeytab := diffSPNSets(adSPNs, keytabSPNs)
+	b.WriteByte('\n')
+	if len(onlyAD) == 0 && len(onlyKeytab) == 0 {
+		b.WriteString("Status: AD and keytab SPNs match\n")
+		return
+	}
+	b.WriteString("Status: AD and keytab SPNs differ\n")
+	if len(onlyAD) > 0 {
+		b.WriteString("Only in AD:\n")
+		for _, spn := range onlyAD {
+			b.WriteString("  ")
+			b.WriteString(spn)
+			b.WriteByte('\n')
+		}
+	}
+	if len(onlyKeytab) > 0 {
+		b.WriteString("Only in keytab:\n")
+		for _, spn := range onlyKeytab {
+			b.WriteString("  ")
+			b.WriteString(spn)
+			b.WriteByte('\n')
+		}
+	}
+}
+
+func diffSPNSets(adSPNs, keytabSPNs []string) ([]string, []string) {
+	normalize := func(raw string) string {
+		spn, _, _ := strings.Cut(strings.TrimSpace(raw), "@")
+		return strings.ToLower(spn)
+	}
+	adSet := make(map[string]struct{}, len(adSPNs))
+	for _, s := range adSPNs {
+		if key := normalize(s); key != "" {
+			adSet[key] = struct{}{}
+		}
+	}
+	ktSet := make(map[string]struct{}, len(keytabSPNs))
+	for _, s := range keytabSPNs {
+		if key := normalize(s); key != "" {
+			ktSet[key] = struct{}{}
+		}
+	}
+	var onlyAD, onlyKeytab []string
+	for _, s := range adSPNs {
+		if _, ok := ktSet[normalize(s)]; !ok {
+			onlyAD = append(onlyAD, s)
+		}
+	}
+	for _, s := range keytabSPNs {
+		if _, ok := adSet[normalize(s)]; !ok {
+			onlyKeytab = append(onlyKeytab, s)
+		}
+	}
+	return onlyAD, onlyKeytab
 }
 
 func newSPNDelCmd(input spnCommandDependencies) *cobra.Command {

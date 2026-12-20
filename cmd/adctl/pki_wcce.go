@@ -694,6 +694,7 @@ func newPKIWCCEEnrollCmd(cfg *pkiConfig) *cobra.Command {
 	var spec pki.CSRSpec
 	var template, keyOut, certOut string
 	var attrs []string
+	var autoOpts wcceAutoEnrollOptions
 
 	cmd := &cobra.Command{
 		Use:   "enroll",
@@ -713,15 +714,12 @@ func newPKIWCCEEnrollCmd(cfg *pkiConfig) *cobra.Command {
 			}
 			defer sess.Close(ctx)
 
-			return runPKIEnroll(cmd, cfg, sess.Host(), spec, template, attrs, keyOut, certOut, "WCCE",
-				func(attrStr string, csrDER []byte) (pki.EnrollResult, error) {
-					return sess.Request2(ctx, pki.CRInPKCS10|pki.CRInBinary, 0, "", attrStr, csrDER)
-				},
-			)
+			return runWCCEEnrollWithAutoOptions(cmd, cfg, sess, spec, template, attrs, keyOut, certOut, autoOpts)
 		},
 	}
 
 	addPKIEnrollFlags(cmd, &spec, &template, &attrs, &keyOut, &certOut)
+	addWCCEAutoEnrollFlags(cmd, &autoOpts)
 	return cmd
 }
 

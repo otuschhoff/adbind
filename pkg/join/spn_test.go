@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 	"github.com/otuschhoff/ldap/v3"
 )
@@ -251,4 +253,98 @@ func assertWindowsSPNRefusal(t *testing.T, path string, original []byte, changed
 		t.Fatalf("refused operation modified its active keytab: %v", readErr)
 	}
 	return true
+}
+
+type fakeADSPNQuerier struct {
+	rootEntries     []adldap.Entry
+	computerEntries []adldap.Entry
+	rootErr         error
+	computerErr     error
+}
+
+func (f fakeADSPNQuerier) Query(_ context.Context, req adldap.SearchRequest) ([]adldap.Entry, error) {
+	if req.BaseDN == "" && req.Scope == adldap.ScopeBaseObject {
+		return f.rootEntries, f.rootErr
+	}
+	return f.computerEntries, f.computerErr
+}
+
+func TestResolveListSPNSources(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		opts       ListSPNOptions
+		wantAD     bool
+		wantKeytab bool
+	}{
+		{opts: ListSPNOptions{}, wantAD: true, wantKeytab: true},
+		{opts: ListSPNOptions{CheckAD: true}, wantAD: true, wantKeytab: false},
+		{opts: ListSPNOptions{CheckKeytab: true}, wantAD: false, wantKeytab: true},
+		{opts: ListSPNOptions{CheckAD: true, CheckKeytab: true}, wantAD: true, wantKeytab: true},
+	} {
+		gotAD, gotKeytab := resolveListSPNSources(tc.opts)
+		if gotAD != tc.wantAD || gotKeytab != tc.wantKeytab {
+			t.Fatalf("resolveListSPNSources(%+v) = (%t, %t), want (%t, %t)", tc.opts, gotAD, gotKeytab, tc.wantAD, tc.wantKeytab)
+		}
+	}
+}
+
+func TestQueryMachineSPNsFromClient(t *testing.T) {
+	t.Parallel()
+
+	rootEntry := adldap.Entry{
+		Attributes: []adldap.Attribute{
+			{Name: schema.RootDSEDefaultNamingContext, Values: [][]byte{[]byte("DC=example,DC=com")}},
+		},
+	}
+	computerEntry := adldap.Entry{
+		DN: "CN=HOST1,CN=Computers,DC=example,DC=com",
+		Attributes: []adldap.Attribute{
+			{Name: schema.AttrSAMAccountName, Values: [][]byte{[]byte("HOST1$")}},
+			{Name: "servicePrincipalName", Values: [][]byte{
+				[]byte("HTTP/host1.example.com"),
+				[]byte("HOST/host1.example.com"),
+				[]byte("HTTP/host1.example.com"),
+				[]byte("  "),
+			}},
+		},
+	}
+
+	dn, spns, err := queryMachineSPNsFromClient(t.Context(), fakeADSPNQuerier{
+		rootEntries:     []adldap.Entry{rootEntry},
+		computerEntries: []adldap.Entry{computerEntry},
+	}, "example.com", "HOST1$")
+	if err != nil {
+		t.Fatalf("queryMachineSPNsFromClient() error = %v", err)
+	}
+	if dn != computerEntry.DN {
+		t.Fatalf("dn = %q, want %q", dn, computerEntry.DN)
+	}
+	want := []string{"HOST/host1.example.com", "HTTP/host1.example.com"}
+	if !reflect.DeepEqual(spns, want) {
+		t.Fatalf("spns = %#v, want %#v", spns, want)
+	}
+
+	if _, _, err := queryMachineSPNsFromClient(t.Context(), fakeADSPNQuerier{
+		rootEntries: []adldap.Entry{rootEntry},
+	}, "example.com", "HOST1$"); err == nil {
+		t.Fatal("expected error when computer account is missing in AD")
+	}
+
+	if _, _, err := queryMachineSPNsFromClient(t.Context(), fakeADSPNQuerier{
+		rootEntries:     []adldap.Entry{rootEntry},
+		computerEntries: []adldap.Entry{computerEntry, computerEntry},
+	}, "example.com", "HOST1$"); err == nil {
+		t.Fatal("expected error when computer account is ambiguous in AD")
+	}
+
+	if _, _, err := queryMachineSPNsFromClient(t.Context(), fakeADSPNQuerier{
+		rootEntries: []adldap.Entry{{
+			Attributes: []adldap.Attribute{
+				{Name: schema.RootDSEDefaultNamingContext, Values: [][]byte{[]byte("DC=other,DC=com")}},
+			},
+		}},
+		computerEntries: []adldap.Entry{computerEntry},
+	}, "example.com", "HOST1$"); err == nil {
+		t.Fatal("expected error when rootDSE naming context does not match joined domain")
+	}
 }

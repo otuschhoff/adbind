@@ -3,11 +3,13 @@ package pki
 import (
 	"cmp"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/otuschhoff/adbind/ad/syntax"
 	"github.com/otuschhoff/adbind/pki/internal/midl/uuid"
@@ -26,7 +28,9 @@ const (
 	// CLSID_CCertAdminD (MS-CSRA section 1.9).
 	clsidCertAdminD = "d99e6e73-fc88-11d0-b498-00a0c90312f3"
 
+	cvrSeekEQ              int32  = 0x00000001
 	cvrSeekGE              int32  = 0x00000008
+	cvrSortNone            int32  = 0x00000000
 	cvrSortAscend          int32  = 0x00000001
 	cvrSortDescend         int32  = 0x00000002
 	defaultEnumColumnBatch uint32 = 128
@@ -80,9 +84,28 @@ type CSRADatabaseRow struct {
 	Values []any
 }
 
+// CSRAFilter specifies an exact-match (CVR_SEEK_EQ) restriction on a CA database column.
+// Exactly one of IntValue or StringValue must be non-nil.
+type CSRAFilter struct {
+	ColumnName  string
+	IntValue    *int32
+	StringValue *string
+}
+
+// CSRAIntFilter constructs an int32 equality filter for CSRAListOptions.
+func CSRAIntFilter(column string, value int32) CSRAFilter {
+	return CSRAFilter{ColumnName: column, IntValue: &value}
+}
+
+// CSRAStringFilter constructs a string equality filter for CSRAListOptions.
+func CSRAStringFilter(column, value string) CSRAFilter {
+	return CSRAFilter{ColumnName: column, StringValue: &value}
+}
+
 // CSRAListOptions configures a CA database view query.
 type CSRAListOptions struct {
 	ColumnNames []string
+	Filters     []CSRAFilter
 	StartRow    uint32
 	Limit       uint32
 	OldestFirst bool
@@ -232,18 +255,21 @@ func (s *CSRASession) ListRows(ctx context.Context, opts CSRAListOptions) (*CSRA
 	if err != nil {
 		return nil, err
 	}
-	selected, selectedIDs, reqIDCol, err := resolveCSRAColumns(allCols, opts.ColumnNames)
+	selected, selectedIDs, byName, err := resolveCSRAColumns(allCols, opts.ColumnNames)
 	if err != nil {
 		return nil, err
 	}
 
-	restrictions := buildCSRASortRestrictions(reqIDCol, opts.OldestFirst)
+	restrictions, err := buildCSRARestrictions(byName, opts.Filters, opts.OldestFirst)
+	if err != nil {
+		return nil, err
+	}
 
 	admin := s.client.CertAdminD().IPID(ctx, s.act.ipids[0])
 	openResp, err := admin.OpenView(ctx, &icertadmind.OpenViewRequest{
 		This:                     &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority:                s.ca,
-		CertViewRestrictionCount: uint32(len(restrictions)), //nolint:gosec // Bounded to at most 1 restriction.
+		CertViewRestrictionCount: uint32(len(restrictions)), //nolint:gosec // Bounded by filter count + 1 sort restriction.
 		CertViewRestrictions:     restrictions,
 		ColumnsCountOut:          uint32(len(selectedIDs)), //nolint:gosec // Bounded by maxCSRADBColumns.
 		ColumnsOut:               selectedIDs,
@@ -314,7 +340,7 @@ func (s *CSRASession) enumRemainingRows(
 	return rows, nil
 }
 
-func resolveCSRAColumns(allCols []CSRADatabaseColumn, wanted []string) ([]CSRADatabaseColumn, []uint32, *CSRADatabaseColumn, error) {
+func resolveCSRAColumns(allCols []CSRADatabaseColumn, wanted []string) ([]CSRADatabaseColumn, []uint32, map[string]CSRADatabaseColumn, error) {
 	byName := make(map[string]CSRADatabaseColumn, len(allCols))
 	for _, c := range allCols {
 		byName[strings.ToLower(c.Name)] = c
@@ -334,28 +360,65 @@ func resolveCSRAColumns(allCols []CSRADatabaseColumn, wanted []string) ([]CSRADa
 		selectedIDs = append(selectedIDs, col.Index)
 	}
 
-	var reqIDCol *CSRADatabaseColumn
-	if c, ok := byName["requestid"]; ok {
-		reqIDCol = &c
-	}
-	return selected, selectedIDs, reqIDCol, nil
+	return selected, selectedIDs, byName, nil
 }
 
-func buildCSRASortRestrictions(reqIDCol *CSRADatabaseColumn, oldestFirst bool) []*csra.CertViewRestriction {
-	if reqIDCol == nil {
-		return nil
+func buildCSRARestrictions(byName map[string]CSRADatabaseColumn, filters []CSRAFilter, oldestFirst bool) ([]*csra.CertViewRestriction, error) {
+	out := make([]*csra.CertViewRestriction, 0, len(filters)+1)
+	for _, f := range filters {
+		r, err := encodeCSRAFilter(byName, f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
-	sortOrder := cvrSortDescend
-	if oldestFirst {
-		sortOrder = cvrSortAscend
+	if reqIDCol, ok := byName["requestid"]; ok {
+		sortOrder := cvrSortDescend
+		if oldestFirst {
+			sortOrder = cvrSortAscend
+		}
+		out = append(out, &csra.CertViewRestriction{
+			ColumnIndex:  reqIDCol.Index,
+			SeekOperator: cvrSeekGE,
+			SortOrder:    sortOrder,
+			Value:        []byte{1, 0, 0, 0},
+			ValueLength:  4,
+		})
 	}
-	return []*csra.CertViewRestriction{{
-		ColumnIndex:  reqIDCol.Index,
-		SeekOperator: cvrSeekGE,
-		SortOrder:    sortOrder,
-		Value:        []byte{1, 0, 0, 0},
-		ValueLength:  4,
-	}}
+	return out, nil
+}
+
+func encodeCSRAFilter(byName map[string]CSRADatabaseColumn, f CSRAFilter) (*csra.CertViewRestriction, error) {
+	col, ok := byName[strings.ToLower(strings.TrimSpace(f.ColumnName))]
+	if !ok {
+		return nil, fmt.Errorf("%w %q", ErrUnknownColumn, f.ColumnName)
+	}
+	if (f.IntValue == nil) == (f.StringValue == nil) {
+		return nil, fmt.Errorf("filter on %q must specify exactly one of IntValue or StringValue", f.ColumnName)
+	}
+	var val []byte
+	if f.IntValue != nil {
+		val = make([]byte, 4)
+		binary.LittleEndian.PutUint32(val, uint32(*f.IntValue)) //nolint:gosec // MS-CSRA LONG restriction is 32-bit little-endian two's complement.
+	} else {
+		val = encodeUTF16LENullTerminated(*f.StringValue)
+	}
+	return &csra.CertViewRestriction{
+		ColumnIndex:  col.Index,
+		SeekOperator: cvrSeekEQ,
+		SortOrder:    cvrSortNone,
+		Value:        val,
+		ValueLength:  uint32(len(val)), //nolint:gosec // Filter value size fits comfortably in uint32.
+	}, nil
+}
+
+func encodeUTF16LENullTerminated(s string) []byte {
+	runes := utf16.Encode([]rune(s))
+	buf := make([]byte, (len(runes)+1)*2)
+	for i, r := range runes {
+		binary.LittleEndian.PutUint16(buf[i*2:], r)
+	}
+	return buf
 }
 
 func decodeCSRARowBlob(blob *csra.CertTransportBlob, numCols int, maxRows uint32) ([]CSRADatabaseRow, bool, error) {

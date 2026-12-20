@@ -6,6 +6,31 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.17 / PKI 0.2.5 - 2026-12-20
+
+Tags: `v0.23.17` (application) and `pki/v0.2.5` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.17+dev`; release builds inject `v0.23.17`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.5`.
+
+- **SPN-aware PKI enrollment, SPN-to-SAN validator daemon, and AD+keytab `adctl spn list` (`cmd/adctl`, `cmd/adpki-validator`, `pkg/join`, `pki`, `Makefile`)**:
+  - Added top-level `adctl pki enroll` with preferred-method selection
+    (`--method wcce|icpr`) and automatic fallback across protocols, automatic
+    fresh Active Directory computer SPN SAN discovery (`--no-ad-spns` to
+    disable), custom aliases via `--alias` and/or `--config` YAML file, and
+    `--if-needed` / `--wait` / `--reload-cmd` auto-enrollment support.
+  - Added SPN-to-SAN CSR validation and approval engine in `pki`
+    (`pki/spn_san.go`, `pki/csr_validate.go`, `pki/validator.go`, `pki/csra.go`)
+    and the standalone `cmd/adpki-validator` daemon (with Linux/Windows service
+    support and `adpki-validator.yaml.example`).
+  - Enhanced `adctl spn list` and `pkg/join.ListSPNs` to inspect both the Active
+    Directory computer object (via machine-keytab LDAP authentication) and the
+    local keytab with drift comparison, plus `--ad-only`, `--keytab-only`, and
+    `--server` flags.
+  - Enforced `umask 0022` in `Makefile` test targets so `t.TempDir()` satisfies
+    `ownedopen` / `fileguard` strict ancestor permissions under `umask 0002`
+    shells.
+
 ## 0.23.16 / AD SDK 0.65.15 - 2026-12-17
 
 Tags: `v0.23.16` (application) and `ad/v0.65.15` (AD SDK; PKI module remains `pki/v0.2.4`).

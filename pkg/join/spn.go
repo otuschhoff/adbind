@@ -44,16 +44,28 @@ type AddSPNResult struct {
 	AddedToKeytab     bool
 }
 
-// ListSPNOptions selects the joined-host configuration and keytab to inspect.
+// ListSPNOptions selects the joined-host configuration, keytab, LDAP server,
+// and which SPN sources to inspect. When both CheckAD and CheckKeytab are
+// false, ListSPNs checks both the AD computer object and the local keytab.
 type ListSPNOptions struct {
-	ConfigPath string
-	KeytabPath string
+	ConfigPath  string
+	KeytabPath  string
+	LDAPServer  string
+	CheckAD     bool
+	CheckKeytab bool
 }
 
-// ListSPNResult contains the machine SPNs found in a selected keytab.
+// ListSPNResult contains the machine SPNs found in the local keytab and/or
+// the Active Directory computer object.
 type ListSPNResult struct {
-	KeytabPath string
-	SPNs       []string
+	CheckedAD         bool
+	CheckedKeytab     bool
+	KeytabPath        string
+	SPNs              []string
+	ComputerPrincipal string
+	ComputerDN        string
+	LDAPServer        string
+	ADSPNs            []string
 }
 
 // DeleteSPNOptions configures removal of a service principal from AD and the local keytab.
@@ -80,27 +92,49 @@ type DeleteSPNResult struct {
 	RemovedFromKeytab bool
 }
 
-// ListSPNs returns machine service principals from the joined host's keytab.
+// ListSPNs returns machine service principals from the joined host's AD
+// computer object and/or local keytab.
 func ListSPNs(ctx context.Context, appLogger *logging.Logger, opts ListSPNOptions) (*ListSPNResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("list machine SPNs: %w", err)
 	}
 
+	checkAD, checkKeytab := resolveListSPNSources(opts)
 	resolved, err := resolveJoinedHostConfig(appLogger, opts.ConfigPath, opts.KeytabPath)
 	if err != nil {
 		return nil, err
 	}
 
-	kt, err := loadExistingKeytab(resolved.KeytabPath)
-	if err != nil {
-		return nil, fmt.Errorf("load keytab %s: %w", resolved.KeytabPath, err)
+	result := &ListSPNResult{
+		CheckedAD:         checkAD,
+		CheckedKeytab:     checkKeytab,
+		ComputerPrincipal: resolved.ComputerAccount + "@" + resolved.Realm,
 	}
 
-	spns := collectMachineSPNPrincipals(kt, resolved.Realm, resolved.ComputerAccount)
-	if err := errors.Join(ctx.Err(), keytabutil.CheckJoinPending(resolved.KeytabPath)); err != nil {
-		return nil, err
+	if checkKeytab {
+		kt, loadErr := loadExistingKeytab(resolved.KeytabPath)
+		if loadErr != nil {
+			return nil, fmt.Errorf("load keytab %s: %w", resolved.KeytabPath, loadErr)
+		}
+		spns := collectMachineSPNPrincipals(kt, resolved.Realm, resolved.ComputerAccount)
+		if pendingErr := errors.Join(ctx.Err(), keytabutil.CheckJoinPending(resolved.KeytabPath)); pendingErr != nil {
+			return nil, pendingErr
+		}
+		result.KeytabPath = resolved.KeytabPath
+		result.SPNs = spns
 	}
-	return &ListSPNResult{KeytabPath: resolved.KeytabPath, SPNs: spns}, nil
+
+	if checkAD {
+		adInfo, adErr := listComputerSPNsInAD(ctx, appLogger, resolved, opts.LDAPServer)
+		if adErr != nil {
+			return nil, adErr
+		}
+		result.ComputerDN = adInfo.computerDN
+		result.LDAPServer = adInfo.ldapHost
+		result.ADSPNs = adInfo.spns
+	}
+
+	return result, nil
 }
 
 type spnUpdateOutcome struct {
@@ -324,6 +358,7 @@ type joinedHostConfig struct {
 	ComputerAccount  string
 	KeytabPath       string
 	ConfigLDAPServer string
+	LDAPProtection   string
 	TLSCAPath        string
 	JoinIdentity     *keytabutil.JoinIdentity
 }
@@ -385,6 +420,7 @@ func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, 
 		Realm:            realm,
 		ComputerAccount:  computerAccount,
 		KeytabPath:       keytabPath,
+		LDAPProtection:   strings.TrimSpace(cfg.LDAP.Protection),
 		ConfigLDAPServer: strings.TrimSpace(cfg.LDAP.Server),
 		TLSCAPath:        cfg.LDAP.TLSCAFile,
 		JoinIdentity:     identity,

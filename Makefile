@@ -87,15 +87,15 @@ build:
 	$(GO) build ./cmd/...
 
 test:
-	$(GO) test -short -count=1 -timeout=120s $(PACKAGES)
+	umask 0022 && $(GO) test -short -count=1 -timeout=120s $(PACKAGES)
 
 vet:
 	$(GO) vet $(PACKAGES)
 
 # Keep the full fault/boundary matrix repeated; only automount needs 5m.
 define race_pass
-	packages="$$( $(GO) list -f '{{if ne .ImportPath "github.com/otuschhoff/adbind/pkg/automount"}}{{.ImportPath}}{{end}}' $(PACKAGES))" && $(GO) test -race -short -shuffle=$(1) -count=$(2) -timeout=120s $$packages
-	$(GO) test -race -short -shuffle=$(1) -count=$(2) -timeout=300s ./pkg/automount
+	umask 0022 && packages="$$( $(GO) list -f '{{if ne .ImportPath "github.com/otuschhoff/adbind/pkg/automount"}}{{.ImportPath}}{{end}}' $(PACKAGES))" && $(GO) test -race -short -shuffle=$(1) -count=$(2) -timeout=120s $$packages
+	umask 0022 && $(GO) test -race -short -shuffle=$(1) -count=$(2) -timeout=300s ./pkg/automount
 endef
 
 race:
@@ -130,17 +130,17 @@ sdk-build:
 	$(SDK_GO) build ./...
 
 sdk-test:
-	$(SDK_GO) test -short -count=1 -timeout=120s ./...
+	umask 0022 && $(SDK_GO) test -short -count=1 -timeout=120s ./...
 
 sdk-vet:
 	$(SDK_GO) vet ./...
 
 sdk-race:
-	$(SDK_GO) test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./...
-	$(SDK_GO) test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./...
+	umask 0022 && $(SDK_GO) test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./...
+	umask 0022 && $(SDK_GO) test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./...
 
 sdk-shuffle:
-	$(SDK_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
+	umask 0022 && $(SDK_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
 pki-check-core: pki-quality pki-build pki-test pki-vet pki-race pki-shuffle
 
 pki-quality: pki-format pki-tidy pki-lint pki-golangci

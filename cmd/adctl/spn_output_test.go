@@ -221,3 +221,103 @@ func TestSPNOperationFailureNilResultAndCancellationDoNotReportSuccess(t *testin
 		}
 	}
 }
+
+func TestSPNListFlagsAndComparisonOutput(t *testing.T) {
+	t.Run("flag combinations", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			args       []string
+			wantErr    bool
+			wantAD     bool
+			wantKeytab bool
+			wantServer string
+			wantCalls  int
+		}{
+			{name: "default checks both", args: []string{"list"}, wantAD: true, wantKeytab: true, wantCalls: 1},
+			{name: "ad-only", args: []string{"list", "--ad-only", "--server", "dc1.example.invalid"}, wantAD: true, wantKeytab: false, wantServer: "dc1.example.invalid", wantCalls: 1},
+			{name: "keytab-only", args: []string{"list", "--keytab-only"}, wantAD: false, wantKeytab: true, wantCalls: 1},
+			{name: "mutually exclusive flags", args: []string{"list", "--ad-only", "--keytab-only"}, wantErr: true, wantCalls: 0},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var gotOpts join.ListSPNOptions
+				calls := 0
+				cmd := newSPNCommand(spnCommandDependencies{
+					list: func(_ context.Context, opts join.ListSPNOptions) (*join.ListSPNResult, error) {
+						calls++
+						gotOpts = opts
+						return &join.ListSPNResult{
+							CheckedAD:         opts.CheckAD,
+							CheckedKeytab:     opts.CheckKeytab,
+							KeytabPath:        "/private/machine.keytab",
+							ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
+							ComputerDN:        "CN=HOST,DC=example,DC=invalid",
+							LDAPServer:        "dc1.example.invalid",
+						}, nil
+					},
+				})
+				cmd.SilenceErrors, cmd.SilenceUsage = true, true
+				var out bytes.Buffer
+				cmd.SetOut(&out)
+				cmd.SetArgs(tc.args)
+				err := cmd.ExecuteContext(t.Context())
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("err = %v, wantErr = %t", err, tc.wantErr)
+				}
+				if calls != tc.wantCalls {
+					t.Fatalf("calls = %d, want %d", calls, tc.wantCalls)
+				}
+				if !tc.wantErr && (gotOpts.CheckAD != tc.wantAD || gotOpts.CheckKeytab != tc.wantKeytab || gotOpts.LDAPServer != tc.wantServer) {
+					t.Fatalf("opts = %+v, want CheckAD=%t CheckKeytab=%t LDAPServer=%q", gotOpts, tc.wantAD, tc.wantKeytab, tc.wantServer)
+				}
+			})
+		}
+	})
+
+	t.Run("ad-only output", func(t *testing.T) {
+		got := formatSPNListReport(&join.ListSPNResult{
+			CheckedAD:         true,
+			ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
+			ComputerDN:        "CN=HOST,DC=example,DC=invalid",
+			LDAPServer:        "dc1.example.invalid",
+			ADSPNs:            []string{"HOST/host.example.invalid", "HTTP/host.example.invalid"},
+		})
+		want := "Computer account: HOST$@EXAMPLE.INVALID\nComputer DN: CN=HOST,DC=example,DC=invalid\nLDAP server: dc1.example.invalid\nAD SPNs:\nHOST/host.example.invalid\nHTTP/host.example.invalid\n"
+		if got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("both matching case-insensitively across realm", func(t *testing.T) {
+		got := formatSPNListReport(&join.ListSPNResult{
+			CheckedAD:         true,
+			CheckedKeytab:     true,
+			ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
+			ComputerDN:        "CN=HOST,DC=example,DC=invalid",
+			LDAPServer:        "dc1.example.invalid",
+			ADSPNs:            []string{"HOST/host.example.invalid", "HTTP/host.example.invalid"},
+			KeytabPath:        "/private/machine.keytab",
+			SPNs:              []string{"HTTP/host.example.invalid@EXAMPLE.INVALID", "host/host.example.invalid@EXAMPLE.INVALID"},
+		})
+		if !strings.Contains(got, "Status: AD and keytab SPNs match\n") {
+			t.Fatalf("expected matching status, got:\n%s", got)
+		}
+	})
+
+	t.Run("both differing highlights drift", func(t *testing.T) {
+		got := formatSPNListReport(&join.ListSPNResult{
+			CheckedAD:         true,
+			CheckedKeytab:     true,
+			ComputerPrincipal: "HOST$@EXAMPLE.INVALID",
+			ComputerDN:        "CN=HOST,DC=example,DC=invalid",
+			LDAPServer:        "dc1.example.invalid",
+			ADSPNs:            []string{"HOST/host.example.invalid", "LDAP/host.example.invalid"},
+			KeytabPath:        "/private/machine.keytab",
+			SPNs:              []string{"HTTP/host.example.invalid@EXAMPLE.INVALID", "host/host.example.invalid@EXAMPLE.INVALID"},
+		})
+		if !strings.Contains(got, "Status: AD and keytab SPNs differ\n") ||
+			!strings.Contains(got, "Only in AD:\n  LDAP/host.example.invalid\n") ||
+			!strings.Contains(got, "Only in keytab:\n  HTTP/host.example.invalid@EXAMPLE.INVALID\n") {
+			t.Fatalf("unexpected diff report:\n%s", got)
+		}
+	})
+}

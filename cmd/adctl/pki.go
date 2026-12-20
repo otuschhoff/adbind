@@ -110,6 +110,7 @@ func newPKICmd(_ *logging.Logger) *cobra.Command {
 
 	cmd.AddCommand(
 		newPKIDiscoverCmd(cfg),
+		newPKIEnrollCmd(cfg),
 		newPKIWCCECmd(cfg),
 		newPKIICPRCmd(cfg),
 		newPKICSRACmd(cfg),
