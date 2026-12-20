@@ -6,6 +6,18 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.26 - 2026-12-20
+
+Tag: `v0.23.26` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).
+
+CLI development defaults advance to `v0.23.26+dev`; release builds inject `v0.23.26`.
+
+- **Thin daemon entrypoint (`cmd/adbind`, `internal/adbind`)**:
+  - Extracted `cmd/adbind` implementation and tests into `internal/adbind`
+    behind a single cross-platform `cmd/adbind/main.go` entrypoint that retains
+    `main.version` ldflags injection, completing the thin-entrypoint layout
+    across all 8 `cmd/` binaries.
+
 ## 0.23.25 - 2026-12-20
 
 Tag: `v0.23.25` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).
