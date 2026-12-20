@@ -2,15 +2,15 @@ package join
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/otuschhoff/adbind/internal/domainname"
 	"github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -18,7 +18,12 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
-const defaultConfigPath = "config.yaml"
+const (
+	defaultConfigPath        = "config.yaml"
+	attrServicePrincipalName = "servicePrincipalName"
+	oidDomainScopeControl    = "1.2.840.113556.1.4.1339"
+	ldapProtectionTLS        = "tls"
+)
 
 // AddSPNOptions configures publication of an additional service principal name.
 type AddSPNOptions struct {
@@ -95,6 +100,9 @@ type DeleteSPNResult struct {
 // ListSPNs returns machine service principals from the joined host's AD
 // computer object and/or local keytab.
 func ListSPNs(ctx context.Context, appLogger *logging.Logger, opts ListSPNOptions) (*ListSPNResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("list machine SPNs: %w", err)
 	}
@@ -112,7 +120,7 @@ func ListSPNs(ctx context.Context, appLogger *logging.Logger, opts ListSPNOption
 	}
 
 	if checkKeytab {
-		kt, loadErr := loadExistingKeytab(resolved.KeytabPath)
+		kt, loadErr := resolved.keytab()
 		if loadErr != nil {
 			return nil, fmt.Errorf("load keytab %s: %w", resolved.KeytabPath, loadErr)
 		}
@@ -153,6 +161,9 @@ func runSPNUpdate(
 	add bool,
 	configPath, keytabPath, adminUser, adminPassword, ldapServer, rawSPN string,
 ) (_ spnUpdateOutcome, resultErr error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -298,18 +309,7 @@ func connectSPNDirectory(ctx context.Context, appLogger *logging.Logger, tx *joi
 	}
 	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
 
-	routing := dcrouter.NewOwner(appLogger)
-	routing.SetPrimaryDomain(resolved.Domain)
-	resolver := newJoinResolver(appLogger, routing, resolved.Domain)
-	if err := routing.DiscoverDomainContext(ctx, resolved.Domain, resolver); err != nil {
-		return nil, "", fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
-	}
-
-	ldapCandidate := strings.TrimSpace(server)
-	if ldapCandidate == "" {
-		ldapCandidate = strings.TrimSpace(resolved.ConfigLDAPServer)
-	}
-	ldapURL, ldapHost, err := chooseLDAPServer(routing, resolved.Domain, ldapCandidate)
+	ldapURL, ldapHost, resolver, err := discoverSPNLDAPEndpoint(ctx, appLogger, resolved, server)
 	if err != nil {
 		return nil, "", err
 	}
@@ -357,17 +357,22 @@ type joinedHostConfig struct {
 	Realm            string
 	ComputerAccount  string
 	KeytabPath       string
+	Keytab           *keytab.Keytab
 	ConfigLDAPServer string
 	LDAPProtection   string
 	TLSCAPath        string
 	JoinIdentity     *keytabutil.JoinIdentity
 }
 
-func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, keytabPathOverride string) (*joinedHostConfig, error) {
-	configPath := strings.TrimSpace(configPathInput)
-	if configPath == "" {
-		configPath = defaultConfigPath
+func (c *joinedHostConfig) keytab() (*keytab.Keytab, error) {
+	if c.Keytab != nil {
+		return c.Keytab, nil
 	}
+	return loadExistingKeytab(c.KeytabPath)
+}
+
+func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, keytabPathOverride string) (*joinedHostConfig, error) {
+	configPath := cmp.Or(strings.TrimSpace(configPathInput), defaultConfigPath)
 
 	cfg, err := config.LoadConfig(appLogger, configPath)
 	if err != nil {
@@ -390,7 +395,7 @@ func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, 
 	}
 	computerAccount := strings.ToUpper(principalUser)
 
-	keytabPath := joinedHostKeytabPath(keytabPathOverride, cfg.Kerberos.Keytab)
+	keytabPath := cmp.Or(strings.TrimSpace(keytabPathOverride), strings.TrimSpace(cfg.Kerberos.Keytab), defaultKeytabPath)
 	identity, err := keytabutil.ReadJoinIdentityFile(keytabPath, cfg.Kerberos.JoinIdentityFile)
 	if err != nil {
 		return nil, fmt.Errorf("read joined host identity: %w", err)
@@ -420,6 +425,7 @@ func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, 
 		Realm:            realm,
 		ComputerAccount:  computerAccount,
 		KeytabPath:       keytabPath,
+		Keytab:           kt,
 		LDAPProtection:   strings.TrimSpace(cfg.LDAP.Protection),
 		ConfigLDAPServer: strings.TrimSpace(cfg.LDAP.Server),
 		TLSCAPath:        cfg.LDAP.TLSCAFile,
@@ -427,19 +433,9 @@ func resolveJoinedHostConfig(appLogger *logging.Logger, configPathInput string, 
 	}, nil
 }
 
-func joinedHostKeytabPath(override, configured string) string {
-	if path := strings.TrimSpace(override); path != "" {
-		return path
-	}
-	if path := strings.TrimSpace(configured); path != "" {
-		return path
-	}
-	return defaultKeytabPath
-}
-
 func addSPNToComputer(conn computerDirectory, computerDN string, spn string) error {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
-	modReq.Add("servicePrincipalName", []string{spn})
+	modReq.Add(attrServicePrincipalName, []string{spn})
 	err := conn.Modify(modReq)
 	if err == nil {
 		return nil
@@ -458,14 +454,14 @@ func addSPNToComputer(conn computerDirectory, computerDN string, spn string) err
 
 func confirmDuplicateSPN(conn computerDirectory, computerDN, spn string, modifyErr error) (bool, error) {
 	result, err := conn.Search(ldap.NewSearchRequest(computerDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
-		2, 5, false, "(objectClass=computer)", []string{"servicePrincipalName"}, nil))
+		2, 5, false, "(objectClass=computer)", []string{attrServicePrincipalName}, nil))
 	if err != nil {
 		return false, errors.Join(modifyErr, err)
 	}
 	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
 		return false, nil
 	}
-	for _, value := range result.Entries[0].GetAttributeValues("servicePrincipalName") {
+	for _, value := range result.Entries[0].GetAttributeValues(attrServicePrincipalName) {
 		if strings.EqualFold(value, spn) {
 			return true, nil
 		}
@@ -475,7 +471,7 @@ func confirmDuplicateSPN(conn computerDirectory, computerDN, spn string, modifyE
 
 func deleteSPNFromComputer(conn computerDirectory, computerDN string, spn string) (bool, error) {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
-	modReq.Delete("servicePrincipalName", []string{spn})
+	modReq.Delete(attrServicePrincipalName, []string{spn})
 	if err := conn.Modify(modReq); err != nil {
 		// Modify can join a known LDAP reply with cancellation. Do not mask it.
 		interrupted := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
@@ -612,7 +608,7 @@ func collectSPNPrincipals(kt *keytab.Keytab) []string {
 		seen[key] = struct{}{}
 		result = append(result, principal)
 	}
-	sort.Strings(result)
+	slices.Sort(result)
 	return result
 }
 

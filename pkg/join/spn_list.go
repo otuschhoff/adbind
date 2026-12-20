@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,7 +40,7 @@ func listComputerSPNsInAD(ctx context.Context, appLogger *logging.Logger, resolv
 		return adSPNListResult{}, err
 	}
 
-	client, cleanup, err := openMachineSPNClient(appLogger, resolved, ldapURL, ldapHost, resolver)
+	client, cleanup, err := openMachineSPNClient(ctx, appLogger, resolved, ldapURL, ldapHost, resolver)
 	if err != nil {
 		return adSPNListResult{}, err
 	}
@@ -82,6 +82,7 @@ func discoverSPNLDAPEndpoint(ctx context.Context, appLogger *logging.Logger, res
 }
 
 func openMachineSPNClient(
+	ctx context.Context,
 	appLogger *logging.Logger,
 	resolved *joinedHostConfig,
 	ldapURL, ldapHost string,
@@ -102,7 +103,7 @@ func openMachineSPNClient(
 		return nil, nil, fmt.Errorf("initialize machine credentials for AD SPN lookup: %w", err)
 	}
 	closeCreds := func() error {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cancel()
 		return creds.Close(cleanupCtx)
 	}
@@ -114,12 +115,12 @@ func openMachineSPNClient(
 
 	protection := strings.ToLower(strings.TrimSpace(resolved.LDAPProtection))
 	if protection == "" || strings.HasPrefix(strings.ToLower(ldapURL), "ldaps://") {
-		protection = "tls"
+		protection = ldapProtectionTLS
 	}
 
 	var trust *adldap.Trust
-	if protection == "tls" {
-		trust, err = adldap.NewTrust(adldap.TrustPolicy{Protection: "tls", CAFile: resolved.TLSCAPath})
+	if protection == ldapProtectionTLS {
+		trust, err = adldap.NewTrust(adldap.TrustPolicy{Protection: ldapProtectionTLS, CAFile: resolved.TLSCAPath})
 		if err != nil {
 			return nil, nil, errors.Join(fmt.Errorf("initialize LDAP TLS trust for AD SPN lookup: %w", err), closeCreds())
 		}
@@ -138,7 +139,7 @@ func openMachineSPNClient(
 	}
 
 	cleanup := func() error {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cancel()
 		return errors.Join(client.Close(cleanupCtx), creds.Close(cleanupCtx))
 	}
@@ -162,8 +163,8 @@ func queryMachineSPNsFromClient(ctx context.Context, client adSPNQuerier, domain
 		SizeLimit:    joinUniqueSearchLimit,
 		TimeLimit:    joinSearchTimeoutSec,
 		Filter:       "(sAMAccountName=" + ldap.EscapeFilter(computerAccount) + ")",
-		Attributes:   []string{schema.AttrSAMAccountName, "servicePrincipalName"},
-		Controls:     []adldap.SearchControl{{OID: "1.2.840.113556.1.4.1339", Criticality: true}},
+		Attributes:   []string{schema.AttrSAMAccountName, attrServicePrincipalName},
+		Controls:     []adldap.SearchControl{{OID: oidDomainScopeControl, Criticality: true}},
 	})
 	if err != nil {
 		return "", nil, fmt.Errorf("query AD computer account %s SPNs: %w", computerAccount, err)
@@ -176,7 +177,7 @@ func queryMachineSPNsFromClient(ctx context.Context, client adSPNQuerier, domain
 	}
 
 	entry := entries[0]
-	return entry.DN, sortUniqueSPNs(entry.Texts("servicePrincipalName")), nil
+	return entry.DN, sortUniqueSPNs(entry.Texts(attrServicePrincipalName)), nil
 }
 
 func resolveADBaseDN(ctx context.Context, client adSPNQuerier, domain string) (string, error) {
@@ -208,19 +209,12 @@ func sortUniqueSPNs(values []string) []string {
 	if len(values) == 0 {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(values))
 	out := make([]string, 0, len(values))
 	for _, raw := range values {
-		v := strings.TrimSpace(raw)
-		if v == "" {
-			continue
+		if v := strings.TrimSpace(raw); v != "" {
+			out = append(out, v)
 		}
-		if _, ok := seen[v]; ok {
-			continue
-		}
-		seen[v] = struct{}{}
-		out = append(out, v)
 	}
-	sort.Strings(out)
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }

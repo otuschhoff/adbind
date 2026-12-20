@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.32 - 2026-12-21
+
+Tag: `v0.23.32` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.32+dev`; release builds inject `v0.23.32`.
+
+- **SPN management hardening and deduplication (`pkg/join`)**:
+  - Guarded `ListSPNs`, `AddSPN`, and `DeleteSPN` against nil contexts and
+    preserved caller context values during `openMachineSPNClient` teardown via
+    `context.WithoutCancel`.
+  - Cached the parsed keytab on `joinedHostConfig` to eliminate repeated disk
+    reads, hoisted `selectMachineEntryIndexes` out of the per-entry loop in
+    `prepareSPNKeytab`, and reused `discoverSPNLDAPEndpoint` in
+    `connectSPNDirectory`.
+  - Extracted shared LDAP/SPN constants and modernized sorting to
+    `slices.Sort` / `slices.Compact`.
+
 ## 0.23.31 / PKI 0.2.14 - 2026-12-20
 
 Tags: `v0.23.31` (application) and `pki/v0.2.14` (PKI module; AD SDK remains `ad/v0.65.15`).

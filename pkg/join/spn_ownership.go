@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -42,7 +42,7 @@ func verifySPNDirectoryState(directory computerDirectory, baseDN, account string
 		return err
 	}
 	found := false
-	for _, value := range actual.GetAttributeValues("servicePrincipalName") {
+	for _, value := range actual.GetAttributeValues(attrServicePrincipalName) {
 		found = found || strings.EqualFold(spn, value)
 	}
 	if found != present {
@@ -82,7 +82,7 @@ func verifySPNAccountOwnership(ctx context.Context, appLogger *logging.Logger, r
 			return errors.New("physical host DNS name differs from join ownership metadata")
 		}
 	}
-	kt, err := loadExistingKeytab(resolved.KeytabPath)
+	kt, err := resolved.keytab()
 	if err != nil {
 		return err
 	}
@@ -130,16 +130,17 @@ func collectMachineSPNPrincipals(kt *keytab.Keytab, realm, account string) []str
 			break
 		}
 	}
-	sort.Strings(values)
+	slices.Sort(values)
 	return values
 }
 
 func prepareSPNKeytab(resolved *joinedHostConfig, spn string, add bool) (string, bool, error) {
-	kt, err := loadExistingKeytab(resolved.KeytabPath)
+	kt, err := resolved.keytab()
 	if err != nil {
 		return "", false, err
 	}
-	if len(selectMachineEntryIndexes(kt, resolved.Realm, resolved.ComputerAccount)) == 0 {
+	machineIndexes := selectMachineEntryIndexes(kt, resolved.Realm, resolved.ComputerAccount)
+	if len(machineIndexes) == 0 {
 		return "", false, errors.New("selected machine account has no keytab entries")
 	}
 	components := strings.Split(spn, "/")
@@ -148,7 +149,7 @@ func prepareSPNKeytab(resolved *joinedHostConfig, spn string, add bool) (string,
 			continue
 		}
 		matching := false
-		for _, index := range selectMachineEntryIndexes(kt, resolved.Realm, resolved.ComputerAccount) {
+		for _, index := range machineIndexes {
 			source := kt.Entries[index]
 			matching = matching || entry.KVNO == source.KVNO && entry.Key.KeyType == source.Key.KeyType && bytes.Equal(entry.Key.KeyValue, source.Key.KeyValue)
 		}
