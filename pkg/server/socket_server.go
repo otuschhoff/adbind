@@ -43,6 +43,7 @@ type Server struct {
 	setupMu         sync.Mutex
 	ops             *socketOperations
 	restoreDir      string
+	readerPool      sync.Pool
 }
 
 // Admission returns the server's current request admission counters.
@@ -131,11 +132,11 @@ func (s *Server) Start() error {
 }
 
 // handleConnection handles a single client connection
-const winbindConnectionBytes = 6 << 20
-
-// Keep smaller replies on one write; segment larger replies to avoid copying
-// their extra data into a second buffer.
-const winbindSegmentedExtraThreshold = 32 << 10
+const (
+	winbindConnectionBytes         = 6 << 20
+	winbindSegmentedExtraThreshold = 32 << 10
+	winbindErrorStructVersion      = 2
+)
 
 // QueryAdapter reuses the existing codec without its historical socket setup.
 // It is only for the translated legacy endpoint, not a native/SSSD profile.
@@ -154,8 +155,8 @@ func (s *Server) handleConnection(conn net.Conn) {
 	}
 	defer s.work.Release(winbindConnectionBytes)
 	defer func() {
-		if recover() != nil {
-			s.logger.Error("Winbind socket server: recovered panic in connection handler")
+		if recovered := recover(); recovered != nil && s.logger != nil {
+			s.logger.Errorf("Winbind socket server: recovered panic in connection handler: %v", recovered)
 		}
 	}()
 	s.serveConnection(s.work.Context, conn)
@@ -232,13 +233,30 @@ func readWinbindFixedFrame(reader *bufio.Reader, size int, header []byte) ([]byt
 	return data, nil
 }
 
+func (s *Server) acquireReader(conn net.Conn) (*bufio.Reader, func()) {
+	reader, _ := s.readerPool.Get().(*bufio.Reader)
+	if reader == nil {
+		reader = bufio.NewReader(conn)
+	} else {
+		reader.Reset(conn)
+	}
+	return reader, func() {
+		reader.Reset(nil)
+		s.readerPool.Put(reader)
+	}
+}
+
 func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
-	reader := bufio.NewReader(conn)
+	reader, releaseReader := s.acquireReader(conn)
+	defer releaseReader()
+
 	recorder := s.startSocketRecording(conn)
 	defer closeSocketRecorder(s.logger, recorder)
+	var vecStorage winbindReplyVectors
 	var vectors *winbindReplyVectors
 	if unix, ok := conn.(*net.UnixConn); ok && recorder == nil && !s.debugReq {
-		vectors = &winbindReplyVectors{conn: unix}
+		vecStorage.conn = unix
+		vectors = &vecStorage
 	}
 
 	responseCounter := 0
@@ -323,6 +341,9 @@ func (s *Server) dispatchWinbindRequest(
 	}
 
 	// Handle request
+	if parent == nil {
+		parent = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(parent, s.work.Limits.RequestTimeout)
 	resp, err := handleRequestContext(ctx, s.handler, req, s.requestCounters)
 	cancel()
@@ -331,7 +352,7 @@ func (s *Server) dispatchWinbindRequest(
 		if resp == nil {
 			resp = &protocol.WinbinddResponse{
 				Result:        protocol.WinbindResultError,
-				StructVersion: 2,
+				StructVersion: winbindErrorStructVersion,
 			}
 		}
 	}

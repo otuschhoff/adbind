@@ -357,6 +357,11 @@ func (set *QueryEndpoints) Run(ctx context.Context) error {
 	failures := make(chan error, len(set.listeners))
 	for _, item := range set.listeners {
 		set.accepts.Go(func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					failures <- fmt.Errorf("panic in query endpoint %s accept loop: %v", item.endpoint.Name, recovered)
+				}
+			}()
 			if err := set.accept(item); err != nil {
 				failures <- err
 			}

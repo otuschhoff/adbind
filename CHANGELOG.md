@@ -6,6 +6,22 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.33 - 2026-12-21
+
+Tag: `v0.23.33` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.33+dev`; release builds inject `v0.23.33`.
+
+- **Proxy listener and socket server hardening (`pkg/proxylisteners`, `pkg/server`)**:
+  - Serialized `proxylisteners.Service` backend teardown with `sync.Once`,
+    added panic recovery to the background waiter goroutine, and added nil
+    guards across `Snapshot`, `Wait`, `Close`, `LDAPMetrics`, `logListenerEvent`,
+    and `Start`.
+  - Pooled per-connection `*bufio.Reader` instances in `pkg/server` via
+    `sync.Pool`, stack-allocated `winbindReplyVectors`, logged recovered panic
+    values in connection handlers, and added panic recovery to
+    `QueryEndpoints.Run` accept goroutines.
+
 ## 0.23.32 - 2026-12-21
 
 Tag: `v0.23.32` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

@@ -22,6 +22,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+const (
+	serviceDNS       = "dns"
+	serviceKerberos  = "kerberos"
+	serviceLDAP      = "ldap"
+	eventKindRecover = "recovered"
+)
+
 // Forwarders supplies generation-aware DNS, Kerberos, and LDAP proxy behavior.
 type Forwarders struct {
 	LoopGuard          *netutil.LoopGuard
@@ -35,18 +42,27 @@ type Forwarders struct {
 
 // Service owns a supervised proxy listener group and its optional LDAP backend.
 type Service struct {
-	supervisor *listeners.Supervisor
-	unregister func()
-	once       sync.Once
-	backend    *ldapproxy.Backend
-	metrics    func() *LDAPMetrics
+	supervisor  *listeners.Supervisor
+	unregister  func()
+	once        sync.Once
+	backendOnce sync.Once
+	backend     *ldapproxy.Backend
+	metrics     func() *LDAPMetrics
 }
 
 // Snapshot returns the listener supervisor's current aggregate health.
-func (s *Service) Snapshot() listeners.Health { return s.supervisor.Snapshot() }
+func (s *Service) Snapshot() listeners.Health {
+	if s == nil || s.supervisor == nil {
+		return listeners.Health{}
+	}
+	return s.supervisor.Snapshot()
+}
 
 // Wait blocks until the listener supervisor stops and then releases owned resources.
 func (s *Service) Wait() error {
+	if s == nil || s.supervisor == nil {
+		return nil
+	}
 	err := s.supervisor.Wait()
 	s.releaseAfterWait(err)
 	if err != nil {
@@ -55,43 +71,63 @@ func (s *Service) Wait() error {
 	return nil
 }
 
-func (s *Service) releaseAfterWait(drainErr error) {
+func (s *Service) closeBackend() {
 	if s.backend != nil {
-		s.backend.Close()
+		s.backendOnce.Do(s.backend.Close)
 	}
-	if drainErr == nil {
+}
+
+func (s *Service) releaseAfterWait(drainErr error) {
+	s.closeBackend()
+	if drainErr == nil && s.unregister != nil {
 		s.once.Do(s.unregister)
 	}
 }
 
 // Close stops the listener supervisor and releases owned resources.
 func (s *Service) Close() error {
-	if s.backend != nil {
-		s.backend.Close()
+	if s == nil {
+		return nil
 	}
-	if err := s.supervisor.Close(); err != nil {
-		return fmt.Errorf("close proxy listeners: %w", err)
+	s.closeBackend()
+	if s.supervisor != nil {
+		if err := s.supervisor.Close(); err != nil {
+			return fmt.Errorf("close proxy listeners: %w", err)
+		}
 	}
-	s.once.Do(s.unregister)
+	if s.unregister != nil {
+		s.once.Do(s.unregister)
+	}
 	return nil
+}
+
+func resolveStartSettings(cfg *config.Config, forwarders Forwarders) (config.ProxySettings, error) {
+	if cfg == nil {
+		return config.ProxySettings{}, errors.New("proxy listeners require configuration")
+	}
+	if err := cfg.ValidatePlan(); err != nil {
+		return config.ProxySettings{}, fmt.Errorf("validate proxy listener plan: %w", err)
+	}
+	settings, err := cfg.EffectiveProxySettings()
+	if err != nil {
+		return config.ProxySettings{}, fmt.Errorf("resolve proxy listener settings: %w", err)
+	}
+	if (settings.DNS.Enabled && forwarders.DNS == nil) || (settings.Kerberos.Enabled && forwarders.Kerberos == nil) {
+		return config.ProxySettings{}, errors.New("enabled proxy listeners require explicit generation-aware forwarders")
+	}
+	return settings, nil
 }
 
 // Start explicitly opts into independent DNS/Kerberos/LDAP ownership. Callers must
 // supply generation-aware forwarders; this is not a Windows runtime bootstrap.
 // LDAP forwarding and user Bind require an opted-in bounded protected domain.
 func Start(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, forwarders Forwarders, opts listeners.Options) (*Service, error) {
-	if cfg == nil {
-		return nil, errors.New("proxy listeners require configuration")
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if err := cfg.ValidatePlan(); err != nil {
-		return nil, fmt.Errorf("validate proxy listener plan: %w", err)
-	}
-	settings, err := cfg.EffectiveProxySettings()
+	settings, err := resolveStartSettings(cfg, forwarders)
 	if err != nil {
-		return nil, fmt.Errorf("resolve proxy listener settings: %w", err)
-	}
-	if (settings.DNS.Enabled && forwarders.DNS == nil) || (settings.Kerberos.Enabled && forwarders.Kerberos == nil) {
-		return nil, errors.New("enabled proxy listeners require explicit generation-aware forwarders")
+		return nil, err
 	}
 	ldapServer, backend, err := prepareLDAP(appLogger, cfg, settings.LDAP, settings.LDAPProxy, forwarders)
 	owned := false
@@ -122,13 +158,25 @@ func Start(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, f
 	service := &Service{supervisor: supervisor, unregister: unregister, backend: backend, metrics: forwarders.LDAPMetrics}
 	owned = true
 	// Failed drain is terminal and retains exclusion for any surviving work.
-	go func() { service.releaseAfterWait(supervisor.Wait()) }()
+	go service.watchRelease(appLogger)
 	return service, nil
 }
 
+func (s *Service) watchRelease(appLogger *logging.Logger) {
+	defer func() {
+		if recovered := recover(); recovered != nil && appLogger != nil {
+			appLogger.Errorf("recovered panic in proxy listener waiter: %v", recovered)
+		}
+	}()
+	s.releaseAfterWait(s.supervisor.Wait())
+}
+
 func logListenerEvent(appLogger *logging.Logger, event listeners.Event) {
+	if appLogger == nil {
+		return
+	}
 	severity := logging.SevWarn
-	if event.Kind == "recovered" {
+	if event.Kind == eventKindRecover {
 		severity = logging.SevInfo
 	}
 	_ = appLogger.Emit(logging.Event{
@@ -142,7 +190,7 @@ func prepareLDAP(appLogger *logging.Logger, cfg *config.Config, listener config.
 	if !listener.Enabled {
 		return nil, nil, nil
 	}
-	backend, _, err := prepareLDAPBackend(appLogger, cfg, forwarders.LDAPDomain)
+	backend, err := prepareLDAPBackend(appLogger, cfg, forwarders.LDAPDomain)
 	if err != nil {
 		return nil, backend, err
 	}
@@ -153,19 +201,19 @@ func prepareLDAP(appLogger *logging.Logger, cfg *config.Config, listener config.
 	return server, backend, nil
 }
 
-func prepareLDAPBackend(appLogger *logging.Logger, cfg *config.Config, account *domain.Domain) (*ldapproxy.Backend, bool, error) {
+func prepareLDAPBackend(appLogger *logging.Logger, cfg *config.Config, account *domain.Domain) (*ldapproxy.Backend, error) {
 	if account == nil {
-		return nil, false, nil
+		return nil, nil
 	}
 	policy, err := cfg.CacheLimits.LDAPPolicy()
 	if err != nil {
-		return nil, false, fmt.Errorf("resolve LDAP listener cache policy: %w", err)
+		return nil, fmt.Errorf("resolve LDAP listener cache policy: %w", err)
 	}
 	backend, err := ldapproxy.NewBackendWithCachePolicy(appLogger, account, policy)
 	if err != nil {
-		return backend, false, fmt.Errorf("initialize LDAP listener backend: %w", err)
+		return backend, fmt.Errorf("initialize LDAP listener backend: %w", err)
 	}
-	return backend, true, nil
+	return backend, nil
 }
 
 func proxyEndpoints(dnsListener, kerberos, ldap config.EffectiveListener) ([]listeners.Endpoint, []netip.AddrPort, error) {
@@ -174,7 +222,7 @@ func proxyEndpoints(dnsListener, kerberos, ldap config.EffectiveListener) ([]lis
 	for _, item := range []struct {
 		name string
 		config.EffectiveListener
-	}{{"dns", dnsListener}, {"kerberos", kerberos}, {"ldap", ldap}} {
+	}{{serviceDNS, dnsListener}, {serviceKerberos, kerberos}, {serviceLDAP, ldap}} {
 		address, err := netip.ParseAddr(item.Address)
 		if err != nil {
 			return nil, nil, fmt.Errorf("parse %s listener address: %w", item.name, err)
@@ -204,19 +252,19 @@ func proxyEndpoints(dnsListener, kerberos, ldap config.EffectiveListener) ([]lis
 func proxyBinder(appLogger *logging.Logger, limits netutil.Limits, forwarders Forwarders, ldapServer *ldapproxy.Server) listeners.Binder {
 	return func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
 		switch endpoint.Service {
-		case "dns":
+		case serviceDNS:
 			bound, startErr := dns.StartResolverEndpoint(ctx, appLogger, endpoint, limits, forwarders.LoopGuard, forwarders.DNS)
 			if startErr != nil {
 				return nil, fmt.Errorf("bind DNS proxy endpoint: %w", startErr)
 			}
 			return bound, nil
-		case "kerberos":
+		case serviceKerberos:
 			bound, startErr := krb5.StartProxyEndpoint(ctx, appLogger, endpoint, limits, forwarders.LoopGuard, forwarders.Kerberos)
 			if startErr != nil {
 				return nil, fmt.Errorf("bind Kerberos proxy endpoint: %w", startErr)
 			}
 			return bound, nil
-		case "ldap":
+		case serviceLDAP:
 			serve := forwarders.ServeLDAP
 			if serve == nil {
 				serve = ldapServer.ServeConnection
