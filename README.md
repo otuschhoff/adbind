@@ -2,7 +2,7 @@
 
 A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
-Current release: **v0.23.22**; AD SDK: **ad/v0.65.15**; PKI module: **pki/v0.2.9**.
+Current release: **v0.23.23**; AD SDK: **ad/v0.65.15**; PKI module: **pki/v0.2.10**.
 See [CHANGELOG.md](CHANGELOG.md) for release notes, SDK migration guidance and
 qualification boundaries.
 
@@ -948,7 +948,7 @@ The commands never replay an operation merely because its output failed.
 
 ### Protocol Contract (R7)
 
-Production handler generations use Domain for reads and an explicit single-submission authentication backend. Native opcode mappings, unsupported operations, enumeration and machine-verification limits, replay exceptions, ABI measurements and fuzz/native-client evidence are documented in [PROTOCOL_COMMANDS.md](PROTOCOL_COMMANDS.md). Unsupported native commands return ERROR on the wire; internal replay aliases are not native opcodes. Complete Samba/AD parity is not implied.
+Production handler generations use Domain for reads and an explicit single-submission authentication backend. Native opcode mappings, unsupported operations, enumeration and machine-verification limits, replay exceptions, ABI measurements and fuzz/native-client evidence are documented in [docs/PROTOCOL_COMMANDS.md](docs/PROTOCOL_COMMANDS.md). Unsupported native commands return ERROR on the wire; internal replay aliases are not native opcodes. Complete Samba/AD parity is not implied.
 
 The production compatibility handler validates user and group name qualifiers
 through the typed identity service. Standalone legacy handlers retain their
@@ -1161,7 +1161,7 @@ complete root/SDK gates and dependency checks. These are validation budgets, not
 request or shutdown timeouts; Windows-native checks retain their existing
 budgets because the Linux-only publisher/lifecycle matrix is not selected there.
 
-R8's bounded diagnostics, scoped capacity runner, patched toolchain, release inventory/provenance workflow and hardened deployment units are described in [R8_QUALIFICATION.md](R8_QUALIFICATION.md). R8 remains partial until its authorized lab, full-daemon 24-hour soak and signed canary rollback gates pass. `make tools`, `make security`, `make bench` and `make release` are explicit online-tooling/qualification targets, separate from the offline gate.
+R8's bounded diagnostics, scoped capacity runner, patched toolchain, release inventory/provenance workflow and hardened deployment units are described in [docs/R8_QUALIFICATION.md](docs/R8_QUALIFICATION.md). R8 remains partial until its authorized lab, full-daemon 24-hour soak and signed canary rollback gates pass. `make tools`, `make security`, `make bench` and `make release` are explicit online-tooling/qualification targets, separate from the offline gate.
 
 ### Offline identity refresh availability
 
@@ -1269,7 +1269,7 @@ attestations or qualify live AD, native platforms, soak or promotion.
 
 `go run ./cmd/adbench analyze --input samples.jsonl --limits limits.json` analyzes
 existing private daemon-observation artifacts offline with mandatory explicit
-budgets. See [input, limits and report semantics](R8_QUALIFICATION.md#offline-daemon-evidence-analysis).
+budgets. See [input, limits and report semantics](docs/R8_QUALIFICATION.md#offline-daemon-evidence-analysis).
 Passing evidence checks never qualifies a release; Phase 5 live gates remain
 blocked pending designated targets and explicit authorization.
 
@@ -1776,7 +1776,7 @@ sudo chmod 775 /var/run/samba/winbindd
 ## Implementation
 
 The [central refactoring plan](REFACTORING.md#ad-sdk-boundaries-and-consumer-status)
-owns SDK follow-up work. [Go SDK/library separation](GO_LIBRARY_DESIGN.md)
+owns SDK follow-up work. [Go SDK/library separation](docs/GO_LIBRARY_DESIGN.md)
 preserves links to the original migration and qualification evidence.
 L0 freezes contracts and verifies the canonical LDAP dependency; L1 establishes
 the independent SDK module, shared work, diagnostics and dual-module gates.
@@ -1787,14 +1787,14 @@ locator routing. L4 implements fixed-endpoint protected LDAP, the optional
 borrowed-credentials GSSAPI adapter, and schema-neutral unique/mail reads.
 L5 implements the optional combined discovery/credential/query facade and real
 recipient example. L6 completes generation-owned application credentials and
-[application compatibility qualification](GO_LIBRARY_DESIGN.md#l6-complete-application-adoption-and-compatibility).
-L7 implements [replacement-free candidate archive consumption](GO_LIBRARY_DESIGN.md#l7-prove-independent-consumption-and-publishability)
+[application compatibility qualification](docs/GO_LIBRARY_DESIGN.md#l6-complete-application-adoption-and-compatibility).
+L7 implements [replacement-free candidate archive consumption](docs/GO_LIBRARY_DESIGN.md#l7-prove-independent-consumption-and-publishability)
 and [SDK release/compatibility documentation](ad/README.md), qualified by the
 unchanged full gate and repeated archive controls. The root's `./ad`
 replacement remains an approved development
 bootstrap only; candidate application manifests remove it. No SDK is published.
 
-The separately approved [AD-aware DNS track](GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
+The separately approved [AD-aware DNS track](docs/GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
 has completed D0 and qualified the D1 [cache-free DNS core](ad/dns) with explicit
 servers and an isolated source-bootstrap consumer. D2's private topology owner
 is qualified; D3's [AD-aware facade](ad/addns) is qualified in offline
@@ -1806,7 +1806,7 @@ bounded dispatch and answer selection while retaining distinct response policies
 D5 adds replacement-free core/facade archive consumers and bounded native
 private-fixture measurements, with strict source-bound JSON receipts. These
 measurements are not production SLOs or native Windows/live AD qualification;
-see [D5 evidence and limits](GO_LIBRARY_DESIGN.md#d5-independent-dns-qualification).
+see [D5 evidence and limits](docs/GO_LIBRARY_DESIGN.md#d5-independent-dns-qualification).
 
 The application composes SDK-private owners through its root compatibility
 bridges, rather than creating a competing public SDK locator/client beside its
@@ -1833,7 +1833,7 @@ metadata helpers. `User.CanonicalMail` selects one primary uppercase `SMTP:`
 proxy address, falling back to a single `mail` only if there is no primary;
 conflicting/malformed data is an error, not an arbitrary address selection.
 Explicit `Refresh` requalifies DNS and LDAP/KDC endpoints with partial failures
-returned. See [application composition decisions](GO_LIBRARY_DESIGN.md#10-unified-ad-application-composition)
+returned. See [application composition decisions](docs/GO_LIBRARY_DESIGN.md#10-unified-ad-application-composition)
 and [ownership, query and mail contracts](ad/README.md#one-application-owner-dns-tickets-and-ldap).
 The public SDK uses flat feature imports: `github.com/otuschhoff/adbind/ad/adclient`
 for the combined client, `/addns` for AD-aware DNS only, `/dns` for generic DNS,
@@ -1857,7 +1857,7 @@ one validated ASCII bare mailbox only after successful
 cleanup, with distinct missing/ambiguous recipient/mail, invalid-mailbox and
 directory/cleanup outcomes. It neither sends mail nor authorizes relaying.
 See the [independent combined consumer](integration/library-consumers/combined/main.go)
-and [L5 ownership, exit statuses and measured limits](GO_LIBRARY_DESIGN.md#l5-add-the-optional-ad-facade-and-real-consumer-examples).
+and [L5 ownership, exit statuses and measured limits](docs/GO_LIBRARY_DESIGN.md#l5-add-the-optional-ad-facade-and-real-consumer-examples).
 
 For fixed-endpoint reads, use `ad/ldap.New` with an explicit endpoint and
 trust snapshot (`NewTrust` or `NewTrustFromPEM`). Construction performs no I/O;
@@ -1870,7 +1870,7 @@ pull discovery or Kerberos implementations. No raw pooled connection is exposed.
 attribute without any POSIX attributes; `RootDSE` reads naming-context metadata.
 Use a separate bounded cleanup context for `Close`; client shutdown does not
 close borrowed dependencies. See the [LDAP-only consumer](integration/library-consumers/ldap/main.go)
-and [L4 ownership, bounds and qualification](GO_LIBRARY_DESIGN.md#l4-extract-protected-ldap-and-directory-reads).
+and [L4 ownership, bounds and qualification](docs/GO_LIBRARY_DESIGN.md#l4-extract-protected-ldap-and-directory-reads).
 
 For discovery-only use, import `github.com/otuschhoff/adbind/ad/discovery`:
 
@@ -1891,7 +1891,7 @@ For discovery-only use, import `github.com/otuschhoff/adbind/ad/discovery`:
 
 See [options and result contracts](ad/discovery/types.go), the
 [separate SDK-only consumer](integration/library-consumers/discovery/main.go)
-and [L2 ownership/limits](GO_LIBRARY_DESIGN.md#l2-extract-instance-owned-discovery).
+and [L2 ownership/limits](docs/GO_LIBRARY_DESIGN.md#l2-extract-instance-owned-discovery).
 These APIs are implemented but not published or certified against live AD.
 
 For Kerberos-only use, import `github.com/otuschhoff/adbind/ad/kerberos`:
@@ -1910,7 +1910,7 @@ For Kerberos-only use, import `github.com/otuschhoff/adbind/ad/kerberos`:
   discovery or LDAP. Providers must honor cancellation.
 
 See the [independent Kerberos consumer](integration/library-consumers/kerberos/main.go)
-and [L3 ownership and limits](GO_LIBRARY_DESIGN.md#l3-extract-credential-and-ticket-ownership).
+and [L3 ownership and limits](docs/GO_LIBRARY_DESIGN.md#l3-extract-credential-and-ticket-ownership).
 The SDK does not join machines, write keytabs, run KDC proxy listeners or mutate
 the daemon's default service.
 
@@ -2112,7 +2112,7 @@ Kerberos and DNS subsystem diagnostics are built into `adctl` as subcommands:
 - `adctl krbdiag legacy-discovery`
 - `adctl krbdiag tgs <spn>`
 - `adctl krbdiag ccache`
-- `adctl dnsdiag live-test` (see [DNSDIAG.md](DNSDIAG.md))
+- `adctl dnsdiag live-test` (see [docs/DNSDIAG.md](docs/DNSDIAG.md))
 
 `adctl krbdiag legacy-discovery` and `adctl krbdiag tgs <spn>` send progress and final
 reports to stderr. On Linux, an interrupt or `SIGTERM` can cancel diagnostic

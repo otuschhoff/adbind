@@ -282,7 +282,7 @@ POSIX identity lookups require unambiguous SID/UID/GID mapping and reject duplic
 
 ### F6 — P1: Offline Checks Do Not Close Release Qualification
 
-Offline unit, race, and lint gates verify code invariants but do not substitute for live AD / Windows Server qualification suites ([R6_DOCKER_QUALIFICATION.md](R6_DOCKER_QUALIFICATION.md), [R8_QUALIFICATION.md](R8_QUALIFICATION.md)).
+Offline unit, race, and lint gates verify code invariants but do not substitute for live AD / Windows Server qualification suites ([docs/R6_DOCKER_QUALIFICATION.md](docs/R6_DOCKER_QUALIFICATION.md), [docs/R8_QUALIFICATION.md](docs/R8_QUALIFICATION.md)).
 
 ### Phase 9 — Cover Critical Owners Before Further Extraction (Q7)
 

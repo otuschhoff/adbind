@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.23 / PKI 0.2.10 - 2026-12-20
+
+Tags: `v0.23.23` (application) and `pki/v0.2.10` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.23+dev`; release builds inject `v0.23.23`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.10`.
+
+- **Repository layout cleanup and dead generated code removal (`pki`, `docs`, tests)**:
+  - Pruned 19 unreachable generated files (~24,500 LOC) under
+    `pki/internal/msrpc/dcom/oaut/*`, `pki/internal/msrpc/erref/ntstatus`,
+    `pki/internal/msrpc/epm`, and `pki/internal/msrpc/icpr`.
+  - Moved non-release design, protocol, and qualification docs (`DNSDIAG.md`,
+    `DSGETDCNAME_PROTOCOL.md`, `GO_LIBRARY_DESIGN.md`, `PROTOCOL_COMMANDS.md`,
+    `R6_DOCKER_QUALIFICATION.md`, `R8_QUALIFICATION.md`) into `docs/` and
+    updated internal Markdown links.
+  - Split the 4 largest test files (`pkg/handlers/handler_test.go`,
+    `internal/krbdiag/krbdiag_test.go`, `cmd/strace-decode/main_test.go`, and
+    `ad/dns/client_test.go`) into focused feature test files.
+
 ## 0.23.22 / PKI 0.2.9 - 2026-12-20
 
 Tags: `v0.23.22` (application) and `pki/v0.2.9` (PKI module; AD SDK remains `ad/v0.65.15`).
