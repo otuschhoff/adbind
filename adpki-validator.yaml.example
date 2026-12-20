@@ -65,9 +65,20 @@ policy:
 
 poll:
   interval: 2s
+  # Fallback poll interval when Windows Event Log push subscription is active.
+  fallback_interval: 60s
   error_backoff: 10s
   batch_limit: 100
   template_refresh: 15m
+  # Event-driven wake-up:
+  #   Windows: subscribes via wevtapi.dll EvtSubscribe to Security Event ID 4886
+  #            ("Certificate Services received a certificate request") when enabled
+  #            and readable, switching idle polling to fallback_interval.
+  #   Linux:   SIGUSR1 always triggers an immediate validation cycle.
+  event_watch:
+    enabled: auto      # "auto", "true" (fail if unavailable), or "false"
+    channel: Security
+    event_id: 4886
 
 logging:
   level: info

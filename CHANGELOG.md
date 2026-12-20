@@ -6,6 +6,22 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.20 - 2026-12-20
+
+Tag: `v0.23.20` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.7`).
+
+CLI development defaults advance to `v0.23.20+dev`; release builds inject `v0.23.20`.
+
+- **Event-driven wake-up for `adpki-validator` (`cmd/adpki-validator`)**:
+  - Added native Windows Event Log push wake-up (`wevtapi.dll` `EvtSubscribe`
+    pull-mode subscription on `Security` Event ID `4886` by default) to trigger
+    immediate pending-request validation while reducing idle polling to
+    `poll.fallback_interval` (default `60s`), with graceful fallback to
+    `poll.interval` in `poll.event_watch.enabled: auto` mode.
+  - Added `SIGUSR1` on-demand wake-up support on Linux/Unix, coalesced wake
+    signaling (`Daemon.Wake`) that preserves error-backoff delays, and unit
+    tests covering event-driven wake-up and configuration validation.
+
 ## 0.23.19 / PKI 0.2.7 - 2026-12-20
 
 Tags: `v0.23.19` (application) and `pki/v0.2.7` (PKI module; AD SDK remains `ad/v0.65.15`).

@@ -16,12 +16,15 @@ import (
 )
 
 const (
-	defaultPollInterval     = 2 * time.Second
-	defaultErrorBackoff     = 10 * time.Second
-	defaultTemplateRefresh  = 15 * time.Minute
-	defaultRPCTimeout       = 15 * time.Second
-	maxValidatorConfigBytes = 256 * 1024
-	defaultServiceName      = "adpki-validator"
+	defaultPollInterval      = 2 * time.Second
+	defaultFallbackInterval  = 60 * time.Second
+	defaultErrorBackoff      = 10 * time.Second
+	defaultTemplateRefresh   = 15 * time.Minute
+	defaultRPCTimeout        = 15 * time.Second
+	maxValidatorConfigBytes  = 256 * 1024
+	defaultServiceName       = "adpki-validator"
+	defaultEventWatchChannel = "Security"
+	defaultEventWatchID      = 4886
 
 	credSourceAuto   = "auto"
 	credSourceSSPI   = "sspi"
@@ -74,12 +77,23 @@ type PolicyConfig struct {
 	DryRun                        bool     `yaml:"dry_run"`
 }
 
-// PollConfig controls queue polling, batching, and reconnect backoff.
+// PollConfig controls queue polling, event-driven wake-up, batching, and reconnect backoff.
 type PollConfig struct {
-	Interval        time.Duration `yaml:"interval"`
-	ErrorBackoff    time.Duration `yaml:"error_backoff"`
-	BatchLimit      uint32        `yaml:"batch_limit"`
-	TemplateRefresh time.Duration `yaml:"template_refresh"`
+	Interval         time.Duration    `yaml:"interval"`
+	FallbackInterval time.Duration    `yaml:"fallback_interval"`
+	ErrorBackoff     time.Duration    `yaml:"error_backoff"`
+	BatchLimit       uint32           `yaml:"batch_limit"`
+	TemplateRefresh  time.Duration    `yaml:"template_refresh"`
+	EventWatch       EventWatchConfig `yaml:"event_watch"`
+}
+
+// EventWatchConfig configures event-driven wake-up subscriptions.
+// On Windows, subscribes to AD CS Security Event ID 4886 via wevtapi.dll
+// EvtSubscribe; on Linux, SIGUSR1 always triggers an immediate wake-up.
+type EventWatchConfig struct {
+	Enabled string `yaml:"enabled"`
+	Channel string `yaml:"channel"`
+	EventID uint32 `yaml:"event_id"`
 }
 
 // LoggingConfig configures structured slog output, native OS logging
@@ -154,9 +168,13 @@ func (c *Config) ApplyDefaults() {
 	c.AD.Principal = strings.TrimSpace(c.AD.Principal)
 
 	c.Poll.Interval = cmp.Or(c.Poll.Interval, defaultPollInterval)
+	c.Poll.FallbackInterval = cmp.Or(c.Poll.FallbackInterval, defaultFallbackInterval)
 	c.Poll.ErrorBackoff = cmp.Or(c.Poll.ErrorBackoff, defaultErrorBackoff)
 	c.Poll.BatchLimit = cmp.Or(c.Poll.BatchLimit, pki.DefaultValidatorBatchLimit)
 	c.Poll.TemplateRefresh = cmp.Or(c.Poll.TemplateRefresh, defaultTemplateRefresh)
+	c.Poll.EventWatch.Enabled = cmp.Or(strings.ToLower(strings.TrimSpace(c.Poll.EventWatch.Enabled)), "auto")
+	c.Poll.EventWatch.Channel = cmp.Or(strings.TrimSpace(c.Poll.EventWatch.Channel), defaultEventWatchChannel)
+	c.Poll.EventWatch.EventID = cmp.Or(c.Poll.EventWatch.EventID, uint32(defaultEventWatchID))
 
 	if c.Policy.DenyInvalid == nil {
 		deny := true
@@ -195,10 +213,30 @@ func (c *Config) Validate() error {
 	if c.Poll.Interval <= 0 {
 		return errors.New("poll.interval must be positive")
 	}
+	if c.Poll.FallbackInterval <= 0 {
+		return errors.New("poll.fallback_interval must be positive")
+	}
 	if c.Poll.ErrorBackoff <= 0 {
 		return errors.New("poll.error_backoff must be positive")
 	}
+	if err := c.Poll.EventWatch.Validate(); err != nil {
+		return err
+	}
 	return c.Logging.Validate()
+}
+
+// Validate checks event watch settings.
+func (e EventWatchConfig) Validate() error {
+	if err := validateTriState("poll.event_watch.enabled", e.Enabled); err != nil {
+		return err
+	}
+	if strings.ContainsAny(e.Channel, "<>&\"'\x00\r\n") {
+		return fmt.Errorf("invalid poll.event_watch.channel %q", e.Channel)
+	}
+	if e.EventID == 0 {
+		return errors.New("poll.event_watch.event_id must be positive")
+	}
+	return nil
 }
 
 // Validate checks credential source selection and mutual-exclusivity rules.

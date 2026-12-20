@@ -73,10 +73,10 @@ func TestExtractAllowedFQDNs(t *testing.T) {
 		IncludeAdditionalDNSHostNames: false,
 	})
 	want := []string{
+		"corp1-app01.corp.example.com",
 		"db.corp.example.com",
 		"gitlab.corp.example.com",
 		"portal.corp.example.com",
-		"corp1-app01.corp.example.com",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ExtractAllowedFQDNs() = %v, want %v", got, want)
@@ -126,7 +126,7 @@ func TestValidatePendingRequest_Valid(t *testing.T) {
 	if res.SubjectCN != "corp1-app01.corp.example.com" {
 		t.Errorf("SubjectCN = %q, want corp1-app01.corp.example.com", res.SubjectCN)
 	}
-	wantSANs := []string{"gitlab.corp.example.com", "corp1-app01.corp.example.com"}
+	wantSANs := []string{"corp1-app01.corp.example.com", "gitlab.corp.example.com"}
 	if !slices.Equal(res.DNSNames, wantSANs) {
 		t.Errorf("DNSNames = %v, want %v", res.DNSNames, wantSANs)
 	}

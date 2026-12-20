@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"slices"
 	"strings"
@@ -297,9 +298,9 @@ func TestResolveAllowedDomains(t *testing.T) {
 		},
 		{
 			name:       "placeholder expands and merges with extra domain",
-			configured: []string{"<joinedDomain>", "corp.example.com", "corp.example.com"},
+			configured: []string{"<joinedDomain>", "sub.example.com", "corp.example.com"},
 			joined:     "corp.example.com",
-			want:       []string{"corp.example.com", "corp.example.com"},
+			want:       []string{"corp.example.com", "sub.example.com"},
 		},
 		{
 			name:       "auto token expands to joined domain",
@@ -427,4 +428,101 @@ func TestResolveCredentialPlans(t *testing.T) {
 			t.Fatalf("unexpected CLI config: %+v", cfg)
 		}
 	})
+}
+
+func TestDaemon_EventWatchWakeAndFallbackInterval(t *testing.T) {
+	t.Parallel()
+
+	cfg := Config{
+		Policy: PolicyConfig{
+			Templates: []string{"CORP-Linux-SPN-TLS"},
+		},
+		Poll: PollConfig{
+			Interval:         2 * time.Second,
+			FallbackInterval: 10 * time.Minute,
+			ErrorBackoff:     50 * time.Millisecond,
+			EventWatch: EventWatchConfig{
+				Enabled: "auto",
+				Channel: "Security",
+				EventID: 4886,
+			},
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	firstDone := make(chan struct{})
+	secondDone := make(chan struct{})
+	var calls atomic.Int32
+	var triggerWake func()
+
+	daemon := newDaemonWithOpener(cfg, nil, func(_ context.Context) (validatorSession, error) {
+		return &mockValidatorSession{
+			process: func(_ context.Context) (pki.ValidationStats, error) {
+				switch calls.Add(1) {
+				case 1:
+					close(firstDone)
+				case 2:
+					close(secondDone)
+					cancel()
+				}
+				return pki.ValidationStats{Scanned: 1}, nil
+			},
+		}, nil
+	})
+	daemon.startWatch = func(_ context.Context, _ EventWatchConfig, _ *slog.Logger, wake func()) (bool, func(), error) {
+		triggerWake = wake
+		return true, func() {}, nil
+	}
+
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- daemon.Run(ctx)
+	}()
+
+	select {
+	case <-firstDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial cycle")
+	}
+
+	// Trigger immediate wake while idle on the 10-minute fallback interval.
+	started := time.Now()
+	triggerWake()
+
+	select {
+	case <-secondDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("event wake did not trigger immediate validation cycle")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("wake took too long: %s", elapsed)
+	}
+	if err := <-runErr; err != nil {
+		t.Fatalf("Daemon.Run returned error: %v", err)
+	}
+}
+
+func TestEventWatchConfigValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		cfg     EventWatchConfig
+		wantErr bool
+	}{
+		{name: "valid default", cfg: EventWatchConfig{Enabled: "auto", Channel: "Security", EventID: 4886}},
+		{name: "bad enabled", cfg: EventWatchConfig{Enabled: "maybe", Channel: "Security", EventID: 4886}, wantErr: true},
+		{name: "unsafe channel", cfg: EventWatchConfig{Enabled: "auto", Channel: "Sec<urity>", EventID: 4886}, wantErr: true},
+		{name: "zero event id", cfg: EventWatchConfig{Enabled: "auto", Channel: "Security", EventID: 0}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := tc.cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() err=%v, wantErr=%t", err, tc.wantErr)
+			}
+		})
+	}
 }

@@ -22,12 +22,16 @@ type validatorSession interface {
 
 type sessionOpener func(ctx context.Context) (validatorSession, error)
 
-// Daemon manages the polling loop, session lifecycle, and automatic reconnect
-// for the standalone AD CS SPN-to-SAN validator.
+type eventWatchStarter func(ctx context.Context, cfg EventWatchConfig, logger *slog.Logger, wake func()) (pushActive bool, stop func(), err error)
+
+// Daemon manages the polling loop, event-driven wake-up, session lifecycle,
+// and automatic reconnect for the standalone AD CS SPN-to-SAN validator.
 type Daemon struct {
 	cfg          Config
 	logger       *slog.Logger
 	open         sessionOpener
+	startWatch   eventWatchStarter
+	wakeCh       chan struct{}
 	lastProgress atomic.Int64
 }
 
@@ -43,12 +47,26 @@ func newDaemonWithOpener(cfg Config, logger *slog.Logger, opener sessionOpener) 
 		logger = slog.New(slog.DiscardHandler)
 	}
 	d := &Daemon{
-		cfg:    cfg,
-		logger: logger,
-		open:   opener,
+		cfg:        cfg,
+		logger:     logger,
+		open:       opener,
+		startWatch: startPlatformEventWatcher,
+		wakeCh:     make(chan struct{}, 1),
 	}
 	d.markProgress()
 	return d
+}
+
+// Wake schedules an immediate validation cycle if the daemon is idle.
+// Multiple wakes while a cycle is already pending coalesce into one.
+func (d *Daemon) Wake() {
+	if d == nil || d.wakeCh == nil {
+		return
+	}
+	select {
+	case d.wakeCh <- struct{}{}:
+	default:
+	}
 }
 
 // LastProgress returns the timestamp of the most recent poll loop progression.
@@ -87,11 +105,27 @@ type stepState struct {
 	sess        validatorSession
 	connectedAt time.Time
 	delay       time.Duration
+	allowWake   bool
 }
 
 // Run executes the continuous validation loop until ctx is canceled.
-// Transient RPC or LDAP failures trigger a session reset and retry after poll.error_backoff.
+// When a platform event watcher is active (for example Windows Security Event
+// 4886), idle cycles wait up to poll.fallback_interval and wake immediately on
+// incoming events. Transient RPC or LDAP failures trigger a session reset and
+// retry after poll.error_backoff.
 func (d *Daemon) Run(ctx context.Context) error {
+	idleInterval := d.cfg.Poll.Interval
+	if d.startWatch != nil {
+		pushActive, stopWatch, err := d.startWatch(ctx, d.cfg.Poll.EventWatch, d.logger, d.Wake)
+		if err != nil {
+			return err
+		}
+		defer stopWatch()
+		if pushActive && d.cfg.Poll.FallbackInterval > 0 {
+			idleInterval = d.cfg.Poll.FallbackInterval
+		}
+	}
+
 	var state stepState
 	defer func() {
 		if state.sess != nil {
@@ -101,9 +135,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 	d.markProgress()
 	for ctx.Err() == nil {
-		state = d.runStep(ctx, state)
+		state = d.runStep(ctx, state, idleInterval)
 		d.markProgress()
-		if !sleepContext(ctx, state.delay) {
+		if !waitForNextCycle(ctx, d.wakeCh, state.delay, state.allowWake) {
 			return nil
 		}
 		d.markProgress()
@@ -111,7 +145,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	return nil
 }
 
-func (d *Daemon) runStep(ctx context.Context, state stepState) stepState {
+func (d *Daemon) runStep(ctx context.Context, state stepState, idleInterval time.Duration) stepState {
 	next := stepState{delay: d.cfg.Poll.ErrorBackoff}
 	func() {
 		defer func() {
@@ -123,12 +157,12 @@ func (d *Daemon) runStep(ctx context.Context, state stepState) stepState {
 				next = stepState{delay: d.cfg.Poll.ErrorBackoff}
 			}
 		}()
-		next = d.executeStep(ctx, state)
+		next = d.executeStep(ctx, state, idleInterval)
 	}()
 	return next
 }
 
-func (d *Daemon) executeStep(ctx context.Context, state stepState) stepState {
+func (d *Daemon) executeStep(ctx context.Context, state stepState, idleInterval time.Duration) stepState {
 	sess := state.sess
 	connectedAt := state.connectedAt
 	if sess != nil && d.cfg.Poll.TemplateRefresh > 0 && time.Since(connectedAt) >= d.cfg.Poll.TemplateRefresh {
@@ -163,7 +197,7 @@ func (d *Daemon) executeStep(ctx context.Context, state stepState) stepState {
 	}
 
 	d.logStats(stats)
-	return stepState{sess: sess, connectedAt: connectedAt, delay: d.cfg.Poll.Interval}
+	return stepState{sess: sess, connectedAt: connectedAt, delay: idleInterval, allowWake: true}
 }
 
 func (d *Daemon) logStats(stats pki.ValidationStats) {
@@ -183,12 +217,18 @@ func (d *Daemon) logStats(stats pki.ValidationStats) {
 	)
 }
 
-func sleepContext(ctx context.Context, d time.Duration) bool {
+func waitForNextCycle(ctx context.Context, wakeCh <-chan struct{}, d time.Duration, allowWake bool) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
+	var wake <-chan struct{}
+	if allowWake {
+		wake = wakeCh
+	}
 	select {
 	case <-ctx.Done():
 		return false
+	case <-wake:
+		return true
 	case <-timer.C:
 		return true
 	}
