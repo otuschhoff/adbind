@@ -241,6 +241,10 @@ func (s *WCCESession) COMVersion() (uint16, uint16) {
 
 // Ping calls ICertRequestD::Ping.
 func (s *WCCESession) Ping(ctx context.Context) error {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return errors.New("WCCE session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	_, err := s.client.CertRequestD().IPID(ctx, s.act.ipids[0]).Ping(ctx, &icertrequestd.PingRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
@@ -253,6 +257,10 @@ func (s *WCCESession) Ping(ctx context.Context) error {
 
 // Ping2 calls ICertRequestD2::Ping2.
 func (s *WCCESession) Ping2(ctx context.Context) error {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 2 {
+		return errors.New("WCCE session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	_, err := s.client.CertRequestD2().IPID(ctx, s.act.ipids[1]).Ping2(ctx, &icertrequestd2.Ping2Request{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
@@ -265,6 +273,10 @@ func (s *WCCESession) Ping2(ctx context.Context) error {
 
 // GetCACert calls ICertRequestD::GetCACert.
 func (s *WCCESession) GetCACert(ctx context.Context, fchain uint32) ([]byte, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return nil, errors.New("WCCE session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.CertRequestD().IPID(ctx, s.act.ipids[0]).GetCACert(ctx, &icertrequestd.GetCACertRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Chain:     fchain,
@@ -281,6 +293,10 @@ func (s *WCCESession) GetCACert(ctx context.Context, fchain uint32) ([]byte, err
 
 // GetCAProperty calls ICertRequestD2::GetCAProperty and returns the raw property bytes.
 func (s *WCCESession) GetCAProperty(ctx context.Context, propID, propIndex, propType int32) ([]byte, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 2 {
+		return nil, errors.New("WCCE session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.CertRequestD2().IPID(ctx, s.act.ipids[1]).GetCAProperty(ctx, &icertrequestd2.GetCAPropertyRequest{
 		This:          &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority:     s.ca,
@@ -311,6 +327,10 @@ func (s *WCCESession) GetCAPropertyString(ctx context.Context, propID, propIndex
 
 // GetCAPropertyInfo calls ICertRequestD2::GetCAPropertyInfo and decodes CATRANSPROP entries.
 func (s *WCCESession) GetCAPropertyInfo(ctx context.Context) (int32, []CATransProp, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 2 {
+		return 0, nil, errors.New("WCCE session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.CertRequestD2().IPID(ctx, s.act.ipids[1]).GetCAPropertyInfo(ctx, &icertrequestd2.GetCAPropertyInfoRequest{
 		This:      &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority: s.ca,
@@ -519,13 +539,20 @@ func (s *WCCESession) fetchSingleCRL(ctx context.Context, propID, pubPropID int3
 
 // Request calls ICertRequestD::Request.
 func (s *WCCESession) Request(ctx context.Context, flags, requestID uint32, attributes string, csrDER []byte) (EnrollResult, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 1 {
+		return EnrollResult{}, errors.New("WCCE session is not initialized")
+	}
+	if len(csrDER) > maxCSRFileBytes {
+		return EnrollResult{}, fmt.Errorf("CSR payload size %d exceeds maximum %d bytes", len(csrDER), maxCSRFileBytes)
+	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.CertRequestD().IPID(ctx, s.act.ipids[0]).Request(ctx, &icertrequestd.RequestRequest{
 		This:       &dcom.ORPCThis{Version: s.act.comVersion},
 		Flags:      flags,
 		Authority:  s.ca,
 		RequestID:  requestID,
 		Attributes: attributes,
-		Request:    &wcce.CertTransportBlob{Length: uint32(len(csrDER)), Buffer: csrDER}, //nolint:gosec // PKCS#10 CSR DER size fits comfortably in uint32.
+		Request:    &wcce.CertTransportBlob{Length: uint32(len(csrDER)), Buffer: csrDER}, //nolint:gosec // Bounded by maxCSRFileBytes above.
 	})
 	if err != nil {
 		return EnrollResult{}, fmt.Errorf("ICertRequestD::Request: %w", err)
@@ -535,6 +562,13 @@ func (s *WCCESession) Request(ctx context.Context, flags, requestID uint32, attr
 
 // Request2 calls ICertRequestD2::Request2.
 func (s *WCCESession) Request2(ctx context.Context, flags, requestID uint32, serial, attributes string, csrDER []byte) (EnrollResult, error) {
+	if s == nil || s.act == nil || s.client == nil || len(s.act.ipids) < 2 {
+		return EnrollResult{}, errors.New("WCCE session is not initialized")
+	}
+	if len(csrDER) > maxCSRFileBytes {
+		return EnrollResult{}, fmt.Errorf("CSR payload size %d exceeds maximum %d bytes", len(csrDER), maxCSRFileBytes)
+	}
+	ctx = safeContext(ctx)
 	resp, err := s.client.CertRequestD2().IPID(ctx, s.act.ipids[1]).Request2(ctx, &icertrequestd2.Request2Request{
 		This:         &dcom.ORPCThis{Version: s.act.comVersion},
 		Authority:    s.ca,
@@ -542,7 +576,7 @@ func (s *WCCESession) Request2(ctx context.Context, flags, requestID uint32, ser
 		SerialNumber: strings.TrimSpace(serial),
 		RequestID:    requestID,
 		Attributes:   attributes,
-		Request:      &wcce.CertTransportBlob{Length: uint32(len(csrDER)), Buffer: csrDER}, //nolint:gosec // PKCS#10 CSR DER size fits comfortably in uint32.
+		Request:      &wcce.CertTransportBlob{Length: uint32(len(csrDER)), Buffer: csrDER}, //nolint:gosec // Bounded by maxCSRFileBytes above.
 	})
 	if err != nil {
 		return EnrollResult{}, fmt.Errorf("ICertRequestD2::Request2: %w", err)

@@ -57,12 +57,8 @@ type XCEPResponse struct {
 
 // GetXCEPPolicies queries an MS-XCEP SOAP endpoint and returns decoded CAs and policies.
 func GetXCEPPolicies(ctx context.Context, endpointURL string, krb *krbclient.Client, opts XCEPOptions) (*XCEPResponse, error) {
-	var clientOpts []xcep.Option
-	if opts.Timeout > 0 {
-		clientOpts = append(clientOpts, xcep.WithTimeout(opts.Timeout))
-	} else {
-		clientOpts = append(clientOpts, xcep.WithTimeout(DefaultTimeout))
-	}
+	ctx = safeContext(ctx)
+	clientOpts := []xcep.Option{xcep.WithTimeout(effectiveTimeout(opts.Timeout))}
 	if opts.TLSConfig != nil {
 		clientOpts = append(clientOpts, xcep.WithTLSConfig(opts.TLSConfig))
 	}

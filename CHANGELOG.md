@@ -6,6 +6,24 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.29 / PKI 0.2.12 - 2026-12-20
+
+Tags: `v0.23.29` (application) and `pki/v0.2.12` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.29+dev`; release builds inject `v0.23.29`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.12`.
+
+- **PKI session hardening and private key hygiene (`pki`)**:
+  - Guarded `dcomActivation.close`, `ICPRSession`, `WCCESession`, `openDCOM`,
+    `OpenICPR`, and `GetXCEPPolicies` against nil contexts, nil/uninitialized
+    receivers, and non-positive timeouts.
+  - Rejected SMB2 named-pipe `OpenICPR` when `opts.Kerberos == nil` (for
+    example `UseSSPI: true` without an EPM endpoint) and enforced
+    `maxCSRFileBytes` bounds before `uint32` wire-length conversion.
+  - Wiped (`clear(keyPEM)`) and returned `nil` on `EnrollWithFallback` submit
+    errors, extracted `KeyTypeAuto`/`KeyTypeECDSA`/`KeyTypeRSA` constants, and
+    added unit tests covering nil guards, SMB2/SSPI rejection, and key wiping.
+
 ## 0.23.28 - 2026-12-20
 
 Tag: `v0.23.28` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).

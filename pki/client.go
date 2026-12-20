@@ -3,7 +3,6 @@
 package pki
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -110,6 +109,20 @@ func (o Options) effectiveLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
+func effectiveTimeout(d time.Duration) time.Duration {
+	if d <= 0 {
+		return DefaultTimeout
+	}
+	return d
+}
+
+func safeContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
 func (o Options) rpcSecurityOptions(defaultService, host string) ([]dcerpc.Option, error) {
 	if !o.UseSSPI && o.Kerberos == nil {
 		return nil, errors.New("kerberos client or UseSSPI is required")
@@ -168,7 +181,10 @@ type dcomActivation struct {
 }
 
 func (a *dcomActivation) close(ctx context.Context) {
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	if a == nil {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(safeContext(ctx)), closeTimeout)
 	defer cancel()
 	if a.dcomConn != nil {
 		if err := a.dcomConn.Close(closeCtx); err != nil && a.logger != nil {
@@ -183,6 +199,7 @@ func (a *dcomActivation) close(ctx context.Context) {
 }
 
 func openDCOM(ctx context.Context, opts Options, clsid *dtyp.GUID, iids []*dcom.IID) (*dcomActivation, error) {
+	ctx = safeContext(ctx)
 	host := strings.TrimSpace(opts.Host)
 	if host == "" {
 		return nil, errors.New("target host is required")
@@ -192,7 +209,7 @@ func openDCOM(ctx context.Context, opts Options, clsid *dtyp.GUID, iids []*dcom.
 		return nil, err
 	}
 
-	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
+	timeout := effectiveTimeout(opts.Timeout)
 	epmConn, err := dcerpc.Dial(ctx, net.JoinHostPort(host, dcomEndpointPort), dcerpc.WithTimeout(timeout))
 	if err != nil {
 		return nil, fmt.Errorf("dial DCOM port %s on %q: %w", dcomEndpointPort, host, err)

@@ -1,7 +1,6 @@
 package pki
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +39,7 @@ type ICPRSession struct {
 
 // OpenICPR dials and binds ICertPassage over SMB2 named pipe (default) or EPM.
 func OpenICPR(ctx context.Context, opts Options, endpoint, smbSPN string) (*ICPRSession, error) {
+	ctx = safeContext(ctx)
 	host := strings.TrimSpace(opts.Host)
 	if host == "" {
 		return nil, errors.New("target host is required")
@@ -53,8 +53,11 @@ func OpenICPR(ctx context.Context, opts Options, endpoint, smbSPN string) (*ICPR
 		return nil, err
 	}
 
-	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
-	dialOpts := buildICPRDialOptions(ctx, host, endpoint, smbSPN, timeout, opts)
+	timeout := effectiveTimeout(opts.Timeout)
+	dialOpts, err := buildICPRDialOptions(ctx, host, endpoint, smbSPN, timeout, opts)
+	if err != nil {
+		return nil, err
+	}
 
 	conn, err := dcerpc.Dial(ctx, host, dialOpts...)
 	if err != nil {
@@ -86,7 +89,7 @@ func (s *ICPRSession) Close(ctx context.Context) {
 	if s == nil || s.conn == nil {
 		return
 	}
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(safeContext(ctx)), closeTimeout)
 	defer cancel()
 	if err := s.conn.Close(closeCtx); err != nil && s.logger != nil {
 		s.logger.Debug("close ICPR connection", "host", s.host, "err", err)
@@ -109,14 +112,17 @@ func (s *ICPRSession) CA() string {
 	return s.ca
 }
 
-func buildICPRDialOptions(ctx context.Context, host, endpoint, smbSPN string, timeout time.Duration, opts Options) []dcerpc.Option {
+func buildICPRDialOptions(ctx context.Context, host, endpoint, smbSPN string, timeout time.Duration, opts Options) ([]dcerpc.Option, error) {
 	dialOpts := []dcerpc.Option{dcerpc.WithTimeout(timeout)}
 	if strings.EqualFold(strings.TrimSpace(endpoint), icprEndpointEPM) {
-		return append(dialOpts, epm.EndpointMapper(ctx, host, dcerpc.WithTimeout(timeout)))
+		return append(dialOpts, epm.EndpointMapper(ctx, host, dcerpc.WithTimeout(timeout))), nil
 	}
 	dialOpts = append(dialOpts, dcerpc.WithEndpoint(endpoint))
 	if !strings.HasPrefix(strings.ToLower(endpoint), icprNamedPipePrefix) {
-		return dialOpts
+		return dialOpts, nil
+	}
+	if opts.Kerberos == nil {
+		return nil, errors.New("ICPR over SMB2 named pipe requires a Kerberos client (use endpoint \"epm\" for SSPI)")
 	}
 	cifsSPN := strings.TrimSpace(smbSPN)
 	if cifsSPN == "" {
@@ -124,7 +130,7 @@ func buildICPRDialOptions(ctx context.Context, host, endpoint, smbSPN string, ti
 	}
 	return append(dialOpts, dcerpc.WithSMBDialer(
 		smb2.NewDialer(smb2.WithSign(), smb2.WithKerberos(opts.Kerberos, cifsSPN)),
-	))
+	)), nil
 }
 
 // ICPRProbeResult holds the response of a read-only ICPR empty-CSR probe.
@@ -144,6 +150,10 @@ func (r *ICPRProbeResult) IsExpectedEmptyCSRRejection() bool {
 
 // Probe sends an authenticated empty-CSR CertServerRequest to verify transport and authority.
 func (s *ICPRSession) Probe(ctx context.Context) (*ICPRProbeResult, error) {
+	if s == nil || s.client == nil {
+		return nil, errors.New("ICPR session is not initialized")
+	}
+	ctx = safeContext(ctx)
 	attrBlob, err := encodeUTF16LEBlob("")
 	if err != nil {
 		return nil, err
@@ -172,6 +182,13 @@ func (s *ICPRSession) Probe(ctx context.Context) (*ICPRProbeResult, error) {
 
 // Request calls ICertPassage::CertServerRequest.
 func (s *ICPRSession) Request(ctx context.Context, flags, requestID uint32, attributes string, csrDER []byte) (EnrollResult, error) {
+	if s == nil || s.client == nil {
+		return EnrollResult{}, errors.New("ICPR session is not initialized")
+	}
+	if len(csrDER) > maxCSRFileBytes {
+		return EnrollResult{}, fmt.Errorf("CSR payload size %d exceeds maximum %d bytes", len(csrDER), maxCSRFileBytes)
+	}
+	ctx = safeContext(ctx)
 	attrBlob, err := encodeUTF16LEBlob(attributes)
 	if err != nil {
 		return EnrollResult{}, err
@@ -181,7 +198,7 @@ func (s *ICPRSession) Request(ctx context.Context, flags, requestID uint32, attr
 		Authority:  s.ca,
 		RequestID:  requestID,
 		Attributes: attrBlob,
-		Request:    &wcce.CertTransportBlob{Length: uint32(len(csrDER)), Buffer: csrDER}, //nolint:gosec // PKCS#10 CSR DER size fits comfortably in uint32.
+		Request:    &wcce.CertTransportBlob{Length: uint32(len(csrDER)), Buffer: csrDER}, //nolint:gosec // Bounded by maxCSRFileBytes above.
 	})
 	if err != nil {
 		return EnrollResult{}, fmt.Errorf("ICertPassage::CertServerRequest: %w", err)

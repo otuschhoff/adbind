@@ -27,6 +27,13 @@ const (
 	// DefaultRSABits is the recommended minimum RSA key size (4096 bits).
 	DefaultRSABits = 4096
 
+	// KeyTypeAuto selects ECDSA P-384 with automatic fallback to RSA-4096.
+	KeyTypeAuto = "auto"
+	// KeyTypeECDSA selects an ECDSA key pair.
+	KeyTypeECDSA = "ecdsa"
+	// KeyTypeRSA selects an RSA key pair.
+	KeyTypeRSA = "rsa"
+
 	ecdsaBits256    = 256
 	ecdsaBits521    = 521
 	minRSABits      = 2048
@@ -137,7 +144,7 @@ func NormalizeCSRSpec(spec CSRSpec, canonicalHost, adDomain string) CSRSpec {
 // than recommended key sizes unless Force is true.
 func ValidateKeySpec(spec CSRSpec, warnW io.Writer) (string, int, error) {
 	switch strings.ToLower(strings.TrimSpace(spec.KeyType)) {
-	case "", "auto", "ecdsa", "ec":
+	case "", KeyTypeAuto, KeyTypeECDSA, "ec":
 		bits := cmp.Or(spec.KeyBits, DefaultECDSABits)
 		if bits != ecdsaBits256 && bits != DefaultECDSABits && bits != ecdsaBits521 {
 			return "", 0, fmt.Errorf("invalid ECDSA curve bits %d (want %d, %d, or %d)", bits, ecdsaBits256, DefaultECDSABits, ecdsaBits521)
@@ -145,8 +152,8 @@ func ValidateKeySpec(spec CSRSpec, warnW io.Writer) (string, int, error) {
 		if err := checkMinimumKeyStrength("ECDSA P-", bits, DefaultECDSABits, spec.Force, warnW); err != nil {
 			return "", 0, err
 		}
-		return "ecdsa", bits, nil
-	case "rsa":
+		return KeyTypeECDSA, bits, nil
+	case KeyTypeRSA:
 		bits := cmp.Or(spec.KeyBits, DefaultRSABits)
 		if bits < minRSABits || bits > maxRSABits {
 			return "", 0, fmt.Errorf("invalid RSA key size %d (want %d..%d)", bits, minRSABits, maxRSABits)
@@ -154,7 +161,7 @@ func ValidateKeySpec(spec CSRSpec, warnW io.Writer) (string, int, error) {
 		if err := checkMinimumKeyStrength("RSA-", bits, DefaultRSABits, spec.Force, warnW); err != nil {
 			return "", 0, err
 		}
-		return "rsa", bits, nil
+		return KeyTypeRSA, bits, nil
 	default:
 		return "", 0, fmt.Errorf("unsupported key type %q (want auto, ecdsa, or rsa)", spec.KeyType)
 	}
@@ -215,7 +222,7 @@ func GenerateKeyAndCSR(spec CSRSpec, warnW io.Writer) ([]byte, []byte, error) {
 }
 
 func generateSigner(keyType string, bits int) (crypto.Signer, error) {
-	if keyType == "rsa" {
+	if keyType == KeyTypeRSA {
 		k, err := rsa.GenerateKey(rand.Reader, bits)
 		if err != nil {
 			return nil, fmt.Errorf("generate RSA key: %w", err)
@@ -253,8 +260,12 @@ func EnrollWithFallback(
 	out, err := submit(csrDER)
 	accepted := err == nil && (out.Disposition == CRDispIssued || out.Disposition == CRDispUnderSubmission)
 	kt := strings.ToLower(strings.TrimSpace(spec.KeyType))
-	if accepted || (kt != "" && kt != "auto") {
-		return keyPEM, out, err
+	if accepted || (kt != "" && kt != KeyTypeAuto) {
+		if err != nil {
+			clear(keyPEM)
+			return nil, out, err
+		}
+		return keyPEM, out, nil
 	}
 
 	// Wipe the discarded ECDSA private key before generating the RSA fallback.
@@ -271,14 +282,18 @@ func EnrollWithFallback(
 	}
 
 	rsaSpec := spec
-	rsaSpec.KeyType = "rsa"
+	rsaSpec.KeyType = KeyTypeRSA
 	rsaSpec.KeyBits = DefaultRSABits
 	keyPEM, csrDER, err = GenerateKeyAndCSR(rsaSpec, warnW)
 	if err != nil {
 		return nil, EnrollResult{}, err
 	}
 	out, err = submit(csrDER)
-	return keyPEM, out, err
+	if err != nil {
+		clear(keyPEM)
+		return nil, out, err
+	}
+	return keyPEM, out, nil
 }
 
 // LoadCSRBytes reads a PEM- or DER-encoded PKCS#10 CSR file (bounded to 256 KiB)

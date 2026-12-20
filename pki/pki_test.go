@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -289,5 +290,58 @@ func TestWritePrivateKeyFile(t *testing.T) {
 	}
 	if err := WritePrivateKeyFile(linkPath, payload); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("expected symlink rejection, got %v", err)
+	}
+}
+
+func TestOpenICPRRejectsNamedPipeWithoutKerberos(t *testing.T) {
+	t.Parallel()
+
+	_, err := OpenICPR(t.Context(), Options{
+		Host:    "ca01.corp.example.com",
+		UseSSPI: true,
+	}, DefaultICPREndpoint, "")
+	if err == nil || !strings.Contains(err.Error(), "SMB2 named pipe requires a Kerberos client") {
+		t.Fatalf("expected SMB2 named pipe rejection without Kerberos client, got: %v", err)
+	}
+}
+
+func TestEnrollWithFallbackClearsKeyOnSubmitError(t *testing.T) {
+	t.Parallel()
+
+	keyPEM, _, err := EnrollWithFallback(
+		CSRSpec{CN: "host01.corp.example.com", KeyType: KeyTypeECDSA},
+		io.Discard,
+		func([]byte) (EnrollResult, error) {
+			return EnrollResult{}, errors.New("ca rejected")
+		},
+	)
+	if err == nil {
+		t.Fatal("expected submit error")
+	}
+	if keyPEM != nil {
+		t.Fatalf("expected nil keyPEM on submit error, got %d bytes", len(keyPEM))
+	}
+}
+
+func TestNilSessionGuardsAndNilContextClose(t *testing.T) {
+	t.Parallel()
+
+	var nilCtx context.Context
+	var icprSess *ICPRSession
+	icprSess.Close(nilCtx)
+	if _, err := icprSess.Probe(t.Context()); err == nil {
+		t.Fatal("expected error from nil ICPRSession.Probe")
+	}
+	if _, err := icprSess.Request(t.Context(), 0, 0, "", nil); err == nil {
+		t.Fatal("expected error from nil ICPRSession.Request")
+	}
+
+	var wcceSess *WCCESession
+	wcceSess.Close(nilCtx)
+	if err := wcceSess.Ping(t.Context()); err == nil {
+		t.Fatal("expected error from nil WCCESession.Ping")
+	}
+	if _, err := wcceSess.Request2(t.Context(), 0, 0, "", "", nil); err == nil {
+		t.Fatal("expected error from nil WCCESession.Request2")
 	}
 }
