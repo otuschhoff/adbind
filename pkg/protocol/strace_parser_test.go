@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/otuschhoff/adbind/pkg/testutil"
+	"github.com/otuschhoff/adbind/internal/testutil"
 )
 
 const fixedRequestLen = 24 + (WinbindFixedStringLen * 3) + 8 + 1024

@@ -12,7 +12,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jcmturner/gofork v1.7.6
 	github.com/otuschhoff/adbind/ad v0.65.15
-	github.com/otuschhoff/adbind/pki v0.2.10
+	github.com/otuschhoff/adbind/pki v0.2.11
 	github.com/otuschhoff/gokrb5/v9 v9.7.12
 	github.com/otuschhoff/ldap/v3 v3.5.1
 	github.com/otuschhoff/tblx v0.7.0

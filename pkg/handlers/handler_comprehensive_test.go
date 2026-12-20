@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/internal/testutil"
 	"github.com/otuschhoff/adbind/pkg/config"
 	dom "github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
-	"github.com/otuschhoff/adbind/pkg/testutil"
 	goLDAP "github.com/otuschhoff/ldap/v3"
 )
 

@@ -6,6 +6,21 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.24 / PKI 0.2.11 - 2026-12-20
+
+Tags: `v0.23.24` (application) and `pki/v0.2.11` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.24+dev`; release builds inject `v0.23.24`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.11`.
+
+- **Internalization and DCE/RPC test coverage (`internal/testutil`, `internal/stracedecode`, `pki/internal/dcerpc`)**:
+  - Moved test helper package `pkg/testutil` into `internal/testutil`.
+  - Extracted `cmd/strace-decode` implementation and tests into
+    `internal/stracedecode` behind a thin `cmd/strace-decode/main.go` entrypoint.
+  - Added unit tests in `pki/internal/dcerpc/binding_header_test.go` for
+    protocol sequences, string bindings, syntax IDs, NDR header and verification
+    trailer round-tripping, and option helpers.
+
 ## 0.23.23 / PKI 0.2.10 - 2026-12-20
 
 Tags: `v0.23.23` (application) and `pki/v0.2.10` (PKI module; AD SDK remains `ad/v0.65.15`).
