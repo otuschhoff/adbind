@@ -327,6 +327,17 @@ func WithKerberos(cl *client.Client, opts ...spnego.KRB5TokenAPREQOptions) Secur
 	})
 }
 
+// WithSSPI configures the security context to authenticate using native Windows
+// SSPI (current process/service logon or gMSA credentials).
+func WithSSPI() SecurityOption {
+	return SecurityOption(func(ctx *Security) {
+		ctx.useSSPI = true
+		if ctx.Type == AuthTypeNone {
+			ctx.Type = AuthTypeKerberos
+		}
+	})
+}
+
 // WithConnect option sepcifies the connect authentication level.
 func WithConnect() SecurityOption {
 	return SecurityOption(func(ctx *Security) {

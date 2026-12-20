@@ -22,6 +22,13 @@ const (
 	defaultRPCTimeout       = 15 * time.Second
 	maxValidatorConfigBytes = 256 * 1024
 	defaultServiceName      = "adpki-validator"
+
+	credSourceAuto   = "auto"
+	credSourceSSPI   = "sspi"
+	credSourceKeytab = "keytab"
+	credSourceCCache = "ccache"
+
+	joinedDomainPlaceholder = "<joinedDomain>"
 )
 
 // Config holds the complete standalone configuration for adpki-validator.
@@ -43,8 +50,11 @@ type CAConfig struct {
 	Timeout time.Duration `yaml:"timeout"`
 }
 
-// ADConfig configures Kerberos authentication and Active Directory queries.
+// ADConfig configures Kerberos/SSPI authentication and Active Directory queries.
+// Source accepts "auto" (default: SSPI-first on Windows, keytab/ccache on Linux),
+// "sspi", "keytab", or "ccache".
 type ADConfig struct {
+	Source    string `yaml:"source"`
 	Domain    string `yaml:"domain"`
 	KRB5Conf  string `yaml:"krb5_conf"`
 	Keytab    string `yaml:"keytab"`
@@ -136,6 +146,13 @@ func (c *Config) ApplyDefaults() {
 	c.CA.Level = cmp.Or(strings.TrimSpace(c.CA.Level), string(pki.AuthLevelPrivacy))
 	c.CA.Timeout = cmp.Or(c.CA.Timeout, defaultRPCTimeout)
 
+	c.AD.Source = cmp.Or(strings.ToLower(strings.TrimSpace(c.AD.Source)), credSourceAuto)
+	c.AD.Domain = strings.TrimSpace(c.AD.Domain)
+	c.AD.KRB5Conf = strings.TrimSpace(c.AD.KRB5Conf)
+	c.AD.Keytab = strings.TrimSpace(c.AD.Keytab)
+	c.AD.CCache = strings.TrimSpace(c.AD.CCache)
+	c.AD.Principal = strings.TrimSpace(c.AD.Principal)
+
 	c.Poll.Interval = cmp.Or(c.Poll.Interval, defaultPollInterval)
 	c.Poll.ErrorBackoff = cmp.Or(c.Poll.ErrorBackoff, defaultErrorBackoff)
 	c.Poll.BatchLimit = cmp.Or(c.Poll.BatchLimit, pki.DefaultValidatorBatchLimit)
@@ -172,8 +189,8 @@ func (c *Config) Validate() error {
 	if len(c.Policy.Templates) == 0 {
 		return errors.New("policy.templates must list at least one certificate template CN or OID")
 	}
-	if len(c.Policy.AllowedDomains) == 0 {
-		return errors.New("policy.allowed_domains must list at least one AD DNS domain")
+	if adErr := c.AD.Validate(); adErr != nil {
+		return adErr
 	}
 	if c.Poll.Interval <= 0 {
 		return errors.New("poll.interval must be positive")
@@ -182,6 +199,88 @@ func (c *Config) Validate() error {
 		return errors.New("poll.error_backoff must be positive")
 	}
 	return c.Logging.Validate()
+}
+
+// Validate checks credential source selection and mutual-exclusivity rules.
+func (a ADConfig) Validate() error {
+	src := strings.ToLower(strings.TrimSpace(a.Source))
+	hasKeytab := strings.TrimSpace(a.Keytab) != ""
+	hasCCache := strings.TrimSpace(a.CCache) != ""
+
+	switch src {
+	case "", credSourceAuto:
+		if hasKeytab && hasCCache {
+			return errors.New("ad.keytab and ad.ccache cannot both be set when ad.source is auto")
+		}
+		return nil
+	case credSourceSSPI:
+		if hasKeytab || hasCCache {
+			return errors.New("ad.source \"sspi\" cannot be combined with ad.keytab or ad.ccache")
+		}
+		return nil
+	case credSourceKeytab:
+		if hasCCache {
+			return errors.New("ad.source \"keytab\" cannot be combined with ad.ccache")
+		}
+		return nil
+	case credSourceCCache:
+		if hasKeytab {
+			return errors.New("ad.source \"ccache\" cannot be combined with ad.keytab")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported ad.source %q (want auto, sspi, keytab, or ccache)", a.Source)
+	}
+}
+
+// resolveAllowedDomains expands omitted policy.allowed_domains or
+// <joinedDomain>/"auto" placeholders using the discovered AD DNS domain.
+func resolveAllowedDomains(configured []string, joinedDomain string) ([]string, error) {
+	joined := normalizeDomainToken(joinedDomain)
+	if len(configured) == 0 {
+		if joined == "" {
+			return nil, errors.New("policy.allowed_domains is empty and joined AD DNS domain could not be auto-discovered (set policy.allowed_domains or ad.domain)")
+		}
+		return []string{joined}, nil
+	}
+
+	seen := make(map[string]struct{}, len(configured))
+	out := make([]string, 0, len(configured))
+	for _, raw := range configured {
+		item, err := expandAllowedDomainEntry(raw, joined)
+		if err != nil {
+			return nil, err
+		}
+		if item == "" {
+			continue
+		}
+		if _, exists := seen[item]; !exists {
+			seen[item] = struct{}{}
+			out = append(out, item)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("policy.allowed_domains resolved to an empty list")
+	}
+	return out, nil
+}
+
+func expandAllowedDomainEntry(raw, joined string) (string, error) {
+	item := strings.TrimSpace(raw)
+	if item == "" {
+		return "", nil
+	}
+	if strings.EqualFold(item, joinedDomainPlaceholder) || strings.EqualFold(item, "auto") {
+		if joined == "" {
+			return "", fmt.Errorf("policy.allowed_domains contains %q but joined AD DNS domain could not be auto-discovered (set ad.domain)", raw)
+		}
+		return joined, nil
+	}
+	return normalizeDomainToken(item), nil
+}
+
+func normalizeDomainToken(raw string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(raw), "."), "."))
 }
 
 // Validate checks logging level, format, native mode toggles, and syslog settings.

@@ -19,19 +19,25 @@
 
 ca:
   # Optional: auto-discovered from AD CN=Enrollment Services if omitted.
-  host: corp1-pki-vs.corp.example.com
-  name: SUBCA-CORP-01
+  # host: corp1-pki-vs.corp.example.com
+  # name: SUBCA-CORP-01
   # Kerberos auth provider ("krb5" or "spnego") and RPC level ("privacy" or "integrity").
   auth: krb5
   level: privacy
   timeout: 15s
 
 ad:
-  domain: corp.example.com
-  krb5_conf: /etc/krb5.conf
-  # Use a dedicated keytab for the Certificate Officer account (or omit for ccache).
-  keytab: /etc/adpki-validator/validator.keytab
-  principal: svc_pki_validator@CORP.EXAMPLE.COM
+  # Optional: auto-discovered from the joined host / RootDSE if omitted.
+  # domain: corp.example.com
+  # Credential source: "auto" (default: SSPI first on Windows; KRB5CCNAME,
+  # default keytabs, or ccache on Linux), or override with "sspi", "keytab", or "ccache".
+  source: auto
+  # Optional on Linux (auto-synthesizes DNS KDC lookup if /etc/krb5.conf is absent);
+  # unused when Windows SSPI is active.
+  # krb5_conf: /etc/krb5.conf
+  # Optional: set explicitly to force a keytab or ccache (principal auto-selected if omitted).
+  # keytab: /etc/adpki-validator/validator.keytab
+  # principal: svc_pki_validator@CORP.EXAMPLE.COM
 
 policy:
   # Template CNs and/or OIDs managed by this daemon. Pending requests for any
@@ -41,8 +47,9 @@ policy:
 
   # Strict DNS zone allowlist: only strict subdomains (e.g. host.corp.example.com)
   # are permitted; wildcards, localhost, bare apexes, and external TLDs are always rejected.
+  # Omit or use <joinedDomain> to automatically allow the host's joined AD DNS domain.
   allowed_domains:
-    - corp.example.com
+    - <joinedDomain>
 
   # Optional: override the default whitelist of hostname-bearing SPN service classes.
   # allowed_service_classes: [HOST, HTTP, HTTPS, WSMAN, LDAP, POSTGRES, MSSQLSvc, TERMSRV]

@@ -174,6 +174,9 @@ type Security struct {
 	client *client.Client
 	// Optional Kerberos AP-REQ options.
 	krbOpts spnego.KRB5TokenAPREQOptions
+	// Use native Windows SSPI instead of gokrb5.
+	useSSPI bool
+	sspiCtx *sspiContext
 	// The SPNEGO/Kerberos initiator state.
 	spnego *spnego.SPNEGO
 	// The established RFC 4121 GSS-API security context.
@@ -255,6 +258,21 @@ func (cc *Security) Init(ctx context.Context, b []byte) ([]byte, error) {
 		return nil, fmt.Errorf("init security context: unsupported auth type %d", cc.Type)
 	}
 
+	if cc.useSSPI {
+		if cc.sspiCtx == nil {
+			var err error
+			if cc.sspiCtx, err = newSSPIContext(); err != nil {
+				return nil, fmt.Errorf("init security context: %w", err)
+			}
+		}
+		tok, established, err := cc.sspiCtx.init(ctx, cc.Type, cc.Level, cc.TargetName, b)
+		if err != nil {
+			return nil, fmt.Errorf("init security context: %w", err)
+		}
+		cc.established = established
+		return tok, nil
+	}
+
 	if cc.spnego == nil {
 		if cc.client == nil {
 			return nil, errors.New("init security context: kerberos client is required")
@@ -329,9 +347,39 @@ func (cc *Security) AuthLength(ctx context.Context, pkt *Packet) int {
 	return cc.authLength(ctx, pkt)
 }
 
+// Close releases any native security context handles (such as Windows SSPI).
+func (cc *Security) Close() {
+	if cc == nil {
+		return
+	}
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	if cc.sspiCtx != nil {
+		cc.sspiCtx.close()
+		cc.sspiCtx = nil
+	}
+	cc.established = false
+}
+
 // authLength function returns the expected length for the authentication
 // trailer.
 func (cc *Security) authLength(_ context.Context, pkt *Packet) int {
+	if cc.sspiCtx != nil {
+		switch cc.Level {
+		case AuthLevelNone, AuthLevelConnect, AuthLevelDefault:
+			return 0
+		case AuthLevelCall:
+			if !pkt.Header.PacketFlags.IsSet(PacketFlagFirstFrag) {
+				return 0
+			}
+			return cc.sspiCtx.micSize()
+		case AuthLevelPktPrivacy:
+			return cc.sspiCtx.wrapSize()
+		default:
+			return cc.sspiCtx.micSize()
+		}
+	}
+
 	ext, ok := cc.extendedProtector()
 	if !ok {
 		return 0
@@ -385,11 +433,16 @@ func (cc *Security) Wrap(ctx context.Context, pkt *Packet) error {
 
 	case AuthLevelPktIntegrity, AuthLevelPkt:
 
-		if cc.gssCtx == nil {
-			return errors.New("make signature: security context is not established")
+		var sig []byte
+		var err error
+		if cc.sspiCtx != nil {
+			sig, err = cc.sspiCtx.getMIC(pkt, cc.SignHeader)
+		} else {
+			if cc.gssCtx == nil {
+				return errors.New("make signature: security context is not established")
+			}
+			sig, err = cc.gssCtx.GetMIC(signedPayload(pkt, cc.SignHeader))
 		}
-
-		sig, err := cc.gssCtx.GetMIC(signedPayload(pkt, cc.SignHeader))
 		if err != nil {
 			return fmt.Errorf("make signature: %w", err)
 		}
@@ -401,12 +454,17 @@ func (cc *Security) Wrap(ctx context.Context, pkt *Packet) error {
 
 	case AuthLevelPktPrivacy:
 
-		ext, ok := cc.extendedProtector()
-		if !ok {
-			return errors.New("wrap_ex: security context does not support extended wrapping")
+		var trailer []byte
+		var err error
+		if cc.sspiCtx != nil {
+			trailer, err = cc.sspiCtx.wrap(pkt, cc.SignHeader)
+		} else {
+			ext, ok := cc.extendedProtector()
+			if !ok {
+				return errors.New("wrap_ex: security context does not support extended wrapping")
+			}
+			trailer, err = ext.WrapEx(privacyBuffers(pkt, cc.SignHeader))
 		}
-
-		trailer, err := ext.WrapEx(privacyBuffers(pkt, cc.SignHeader))
 		if err != nil {
 			return fmt.Errorf("wrap_ex: %w", err)
 		}
@@ -441,6 +499,12 @@ func (cc *Security) Unwrap(ctx context.Context, pkt *Packet, afterLock func(cont
 
 	case AuthLevelPktIntegrity, AuthLevelPkt:
 
+		if cc.sspiCtx != nil {
+			if err := cc.sspiCtx.verifyMIC(pkt, cc.SignHeader, pkt.AuthDataBytes()); err != nil {
+				return fmt.Errorf("verify signature: %w", err)
+			}
+			break
+		}
 		if cc.gssCtx == nil {
 			return errors.New("verify signature: security context is not established")
 		}
@@ -451,6 +515,12 @@ func (cc *Security) Unwrap(ctx context.Context, pkt *Packet, afterLock func(cont
 
 	case AuthLevelPktPrivacy:
 
+		if cc.sspiCtx != nil {
+			if err := cc.sspiCtx.unwrap(pkt, cc.SignHeader, pkt.AuthDataBytes()); err != nil {
+				return fmt.Errorf("unwrap_ex: %w", err)
+			}
+			break
+		}
 		ext, ok := cc.extendedProtector()
 		if !ok {
 			return errors.New("unwrap_ex: security context does not support extended unwrapping")

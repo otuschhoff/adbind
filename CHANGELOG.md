@@ -6,6 +6,28 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.19 / PKI 0.2.7 - 2026-12-20
+
+Tags: `v0.23.19` (application) and `pki/v0.2.7` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.19+dev`; release builds inject `v0.23.19`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.7`.
+
+- **Windows SSPI for PKI DCE/RPC, `adpki-validator` auto-discovery/auto-config, and CI flake fix (`pki`, `cmd/adpki-validator`, `pkg/proxylisteners`)**:
+  - Added native Windows SSPI authentication (`dcerpc.WithSSPI()`,
+    `pki.Options.UseSSPI`) for AD CS DCOM/RPC connections, enabling Windows
+    service/gMSA logon authentication without a keytab or `krb5.conf`.
+  - Added automatic credential discovery (`ad.source: auto|sspi|keytab|ccache`
+    and `--cred-source`, preferring SSPI first on Windows and
+    `$KRB5CCNAME`/default keytabs/ccache on Linux), optional `--config` when
+    `--template` is supplied, and automatic expansion of omitted or
+    `<joinedDomain>` / `auto` `policy.allowed_domains` from host/RootDSE
+    discovery.
+  - Bound `TestRealClockBindRecovery` in `pkg/proxylisteners/service_test.go`
+    outside Linux/Windows ephemeral port ranges so parallel tests calling
+    `127.0.0.1:0` cannot steal the port during the 6-second real-clock retry
+    window.
+
 ## 0.23.18 / PKI 0.2.6 - 2026-12-20
 
 Tags: `v0.23.18` (application) and `pki/v0.2.6` (PKI module; AD SDK remains `ad/v0.65.15`).

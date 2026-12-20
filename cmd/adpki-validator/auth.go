@@ -18,8 +18,10 @@ import (
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
+	"github.com/otuschhoff/adbind/ad/hostinfo"
 	adkrb "github.com/otuschhoff/adbind/ad/kerberos"
 	adkeytab "github.com/otuschhoff/adbind/ad/kerberos/keytab"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/pki"
 	krbclient "github.com/otuschhoff/gokrb5/v9/client"
@@ -33,6 +35,20 @@ const (
 	adProtectionGSSSeal  = "gss_seal"
 	adClientCloseTimeout = 3 * time.Second
 )
+
+type credentialPlan struct {
+	source     string
+	keytabPath string
+	ccachePath string
+}
+
+type resolvedAuth struct {
+	source  string
+	useSSPI bool
+	krb     *krbclient.Client
+	realm   string
+	adOpts  adkrb.Options
+}
 
 type liveSession struct {
 	krb       *krbclient.Client
@@ -76,17 +92,25 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 		}
 	}()
 
-	krb, realm, err := loginKerberos(cfg.AD, logger)
+	hostDomain := discoverLocalADDomain(ctx, cfg.AD)
+	auth, err := acquireValidatorAuth(ctx, cfg.AD, hostDomain, logger)
 	if err != nil {
 		return nil, err
 	}
-	sess.krb = krb
+	sess.krb = auth.krb
 
-	adCli, err := openADClient(cfg.AD, realm, logger)
+	domain := cmp.Or(hostDomain, strings.ToLower(strings.TrimSuffix(auth.realm, ".")))
+	adCli, err := openADClient(domain, auth, logger)
 	if err != nil {
 		return nil, err
 	}
 	sess.adCli = adCli
+
+	joinedDomain := resolveJoinedDomain(ctx, adCli, domain, logger)
+	allowedDomains, err := resolveAllowedDomains(cfg.Policy.AllowedDomains, joinedDomain)
+	if err != nil {
+		return nil, err
+	}
 
 	caHost, caName, err := resolveCA(ctx, adCli, cfg.CA)
 	if err != nil {
@@ -112,7 +136,8 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 		Level:    authLvl,
 		Timeout:  cfg.CA.Timeout,
 		Logger:   logger,
-		Kerberos: krb,
+		Kerberos: auth.krb,
+		UseSSPI:  auth.useSSPI,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open CSRA session to %s (%s): %w", caHost, caName, err)
@@ -130,7 +155,7 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 		dnsVerifier,
 		pki.ValidatorConfig{
 			Templates:                     expandedTemplates,
-			AllowedDomains:                cfg.Policy.AllowedDomains,
+			AllowedDomains:                allowedDomains,
 			AllowedServiceClasses:         cfg.Policy.AllowedServiceClasses,
 			IncludeAdditionalDNSHostNames: cfg.Policy.IncludeAdditionalDNSHostNames,
 			RequireCNInAllowed:            cfg.Policy.RequireCNInAllowed,
@@ -150,51 +175,307 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 	cleanup = false
 
 	logger.Info("connected to AD CS and Active Directory",
+		"cred_source", auth.source,
+		"domain", joinedDomain,
 		"ca_host", caHost,
 		"ca_name", caName,
 		"templates", expandedTemplates,
-		"allowed_domains", cfg.Policy.AllowedDomains,
+		"allowed_domains", allowedDomains,
 		"dry_run", cfg.Policy.DryRun,
 	)
 
 	return sess, nil
 }
 
-func loginKerberos(adCfg ADConfig, logger *slog.Logger) (*krbclient.Client, string, error) {
-	krbConfPath := cmp.Or(strings.TrimSpace(adCfg.KRB5Conf), os.Getenv("KRB5_CONFIG"), defaultKRB5ConfPath)
-	krbCfg, err := config.Load(krbConfPath)
-	if err != nil {
-		return nil, "", fmt.Errorf("load krb5 config %q: %w", krbConfPath, err)
+func discoverLocalADDomain(ctx context.Context, adCfg ADConfig) string {
+	if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(adCfg.Domain), ".")); d != "" {
+		return d
 	}
-
-	if strings.TrimSpace(adCfg.Keytab) != "" {
-		return loginWithKeytab(adCfg, krbCfg, logger)
+	if _, realm, err := splitPrincipal(adCfg.Principal); err == nil && realm != "" {
+		return strings.ToLower(strings.TrimSuffix(realm, "."))
 	}
-	return loginWithCCache(adCfg, krbCfg)
+	if dom, err := hostinfo.PlatformDomain(); err == nil {
+		if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dom), ".")); d != "" {
+			return d
+		}
+	}
+	if info, err := hostinfo.DiscoverHost(ctx, ""); err == nil {
+		if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(info.Domain), ".")); d != "" {
+			return d
+		}
+	}
+	return ""
 }
 
-func loginWithKeytab(adCfg ADConfig, krbCfg *config.Config, logger *slog.Logger) (*krbclient.Client, string, error) {
+func resolveJoinedDomain(ctx context.Context, adCli *adclient.Client, fallback string, logger *slog.Logger) string {
+	root, err := directory.ReadRootDSE(ctx, adCli)
+	if err == nil && strings.TrimSpace(root.DefaultNamingContext) != "" {
+		if derived := domainDNToDNS(root.DefaultNamingContext); derived != "" {
+			return derived
+		}
+	} else if err != nil {
+		logger.Debug("RootDSE lookup for joined domain failed; using local domain", "err", err)
+	}
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(fallback), "."))
+}
+
+func domainDNToDNS(dn string) string {
+	parsed, err := adldap.ParseDN(strings.TrimSpace(dn))
+	if err != nil {
+		return ""
+	}
+	var labels []string
+	for _, rdn := range parsed.RDNs() {
+		for _, attr := range rdn.Attributes {
+			if strings.EqualFold(attr.Type, "DC") && strings.TrimSpace(attr.Value) != "" {
+				labels = append(labels, strings.ToLower(strings.TrimSpace(attr.Value)))
+			}
+		}
+	}
+	return strings.Join(labels, ".")
+}
+
+func defaultKeytabCandidates() []string {
+	return []string{
+		"/etc/adpki-validator/validator.keytab",
+		"/etc/adbind/krb5.keytab",
+		"/etc/krb5.keytab",
+	}
+}
+
+func isReadableFile(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	f, err := os.Open(path) //nolint:gosec // Probing well-known/configured keytab or ccache readability.
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+func resolveCredentialPlans(
+	adCfg ADConfig,
+	goos string,
+	getenv func(string) string,
+	readable func(string) bool,
+) ([]credentialPlan, error) {
+	src := strings.ToLower(strings.TrimSpace(adCfg.Source))
+	if src == "" {
+		src = credSourceAuto
+	}
+
+	switch src {
+	case credSourceSSPI:
+		if goos != "windows" {
+			return nil, errors.New("ad.source \"sspi\" is only supported on Windows")
+		}
+		return []credentialPlan{{source: credSourceSSPI}}, nil
+	case credSourceKeytab:
+		kt := strings.TrimSpace(adCfg.Keytab)
+		if kt == "" {
+			for _, cand := range defaultKeytabCandidates() {
+				if readable(cand) {
+					kt = cand
+					break
+				}
+			}
+		}
+		if kt == "" {
+			return nil, errors.New("ad.source \"keytab\" requires ad.keytab or a readable default keytab")
+		}
+		return []credentialPlan{{source: credSourceKeytab, keytabPath: kt}}, nil
+	case credSourceCCache:
+		return []credentialPlan{{source: credSourceCCache, ccachePath: resolveCCachePathWithEnv(adCfg.CCache, goos, getenv)}}, nil
+	case credSourceAuto:
+		return resolveAutoCredentialPlans(adCfg, goos, getenv, readable), nil
+	default:
+		return nil, fmt.Errorf("unsupported ad.source %q (want auto, sspi, keytab, or ccache)", adCfg.Source)
+	}
+}
+
+func resolveAutoCredentialPlans(
+	adCfg ADConfig,
+	goos string,
+	getenv func(string) string,
+	readable func(string) bool,
+) []credentialPlan {
+	if kt := strings.TrimSpace(adCfg.Keytab); kt != "" {
+		return []credentialPlan{{source: credSourceKeytab, keytabPath: kt}}
+	}
+	if cc := strings.TrimSpace(adCfg.CCache); cc != "" {
+		return []credentialPlan{{source: credSourceCCache, ccachePath: strings.TrimPrefix(cc, "FILE:")}}
+	}
+
+	var plans []credentialPlan
+	if goos == "windows" {
+		plans = append(plans, credentialPlan{source: credSourceSSPI})
+		if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), "FILE:"); envCC != "" && readable(envCC) {
+			plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: envCC})
+		}
+		return plans
+	}
+
+	if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), "FILE:"); envCC != "" && readable(envCC) {
+		plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: envCC})
+	}
+	for _, cand := range defaultKeytabCandidates() {
+		if readable(cand) {
+			plans = append(plans, credentialPlan{source: credSourceKeytab, keytabPath: cand})
+		}
+	}
+	defaultCC := resolveCCachePathWithEnv("", goos, getenv)
+	if len(plans) == 0 || readable(defaultCC) {
+		plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: defaultCC})
+	}
+	return plans
+}
+
+func acquireValidatorAuth(ctx context.Context, adCfg ADConfig, hostDomain string, logger *slog.Logger) (resolvedAuth, error) {
+	plans, err := resolveCredentialPlans(adCfg, runtime.GOOS, os.Getenv, isReadableFile)
+	if err != nil {
+		return resolvedAuth{}, err
+	}
+
+	var failures []error
+	for i, plan := range plans {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return resolvedAuth{}, fmt.Errorf("credential discovery canceled: %w", ctxErr)
+		}
+		auth, attemptErr := executeCredentialPlan(adCfg, hostDomain, plan, logger)
+		if attemptErr == nil {
+			return auth, nil
+		}
+		failures = append(failures, fmt.Errorf("%s: %w", plan.source, attemptErr))
+		if i < len(plans)-1 {
+			logger.Warn("credential source failed; trying next discovered source",
+				"source", plan.source,
+				"next_source", plans[i+1].source,
+				"err", attemptErr,
+			)
+		}
+	}
+	return resolvedAuth{}, fmt.Errorf("no usable credentials found: %w", errors.Join(failures...))
+}
+
+func executeCredentialPlan(adCfg ADConfig, hostDomain string, plan credentialPlan, logger *slog.Logger) (resolvedAuth, error) {
+	realmHint := strings.ToUpper(strings.TrimSpace(hostDomain))
+	switch plan.source {
+	case credSourceSSPI:
+		return resolvedAuth{
+			source:  credSourceSSPI,
+			useSSPI: true,
+			realm:   realmHint,
+			adOpts: adkrb.Options{
+				Source:    adkrb.SourceSSPI,
+				Principal: strings.TrimSpace(adCfg.Principal),
+				Realm:     realmHint,
+			},
+		}, nil
+	case credSourceKeytab:
+		cfgCopy := adCfg
+		cfgCopy.Keytab = plan.keytabPath
+		krbCfg, err := loadOrSynthesizeKRB5Config(cfgCopy.KRB5Conf, realmHint)
+		if err != nil {
+			return resolvedAuth{}, err
+		}
+		krb, realm, user, err := loginWithKeytab(cfgCopy, krbCfg, logger)
+		if err != nil {
+			return resolvedAuth{}, err
+		}
+		absKeytab, err := filepath.Abs(plan.keytabPath)
+		if err != nil {
+			krb.Destroy()
+			return resolvedAuth{}, fmt.Errorf("resolve keytab path %q: %w", plan.keytabPath, err)
+		}
+		return resolvedAuth{
+			source: credSourceKeytab,
+			krb:    krb,
+			realm:  realm,
+			adOpts: adkrb.Options{
+				Source:    adkrb.SourceKeytab,
+				Keytab:    absKeytab,
+				Principal: user + "@" + realm,
+				Realm:     cmp.Or(realmHint, realm),
+			},
+		}, nil
+	case credSourceCCache:
+		krbCfg, err := loadOrSynthesizeKRB5Config(adCfg.KRB5Conf, realmHint)
+		if err != nil {
+			return resolvedAuth{}, err
+		}
+		krb, realm, err := loginWithCCache(plan.ccachePath, krbCfg)
+		if err != nil {
+			return resolvedAuth{}, err
+		}
+		absCCache, err := filepath.Abs(plan.ccachePath)
+		if err != nil {
+			krb.Destroy()
+			return resolvedAuth{}, fmt.Errorf("resolve ccache path %q: %w", plan.ccachePath, err)
+		}
+		return resolvedAuth{
+			source: credSourceCCache,
+			krb:    krb,
+			realm:  realm,
+			adOpts: adkrb.Options{
+				Source: adkrb.SourceCCache,
+				CCache: absCCache,
+				Realm:  cmp.Or(realmHint, realm),
+			},
+		}, nil
+	default:
+		return resolvedAuth{}, fmt.Errorf("unsupported credential plan %q", plan.source)
+	}
+}
+
+func loadOrSynthesizeKRB5Config(explicitPath, realmHint string) (*config.Config, error) {
+	krbConfPath := cmp.Or(strings.TrimSpace(explicitPath), strings.TrimSpace(os.Getenv("KRB5_CONFIG")))
+	if krbConfPath != "" {
+		krbCfg, err := config.Load(krbConfPath)
+		if err != nil {
+			return nil, fmt.Errorf("load krb5 config %q: %w", krbConfPath, err)
+		}
+		return krbCfg, nil
+	}
+	if krbCfg, err := config.Load(defaultKRB5ConfPath); err == nil {
+		return krbCfg, nil
+	}
+	var b strings.Builder
+	b.WriteString("[libdefaults]\n\tdns_lookup_kdc = true\n\tdns_lookup_realm = false\n")
+	if realmHint != "" {
+		b.WriteString("\tdefault_realm = ")
+		b.WriteString(realmHint)
+		b.WriteByte('\n')
+	}
+	krbCfg, err := config.NewFromString(b.String())
+	if err != nil {
+		return nil, fmt.Errorf("synthesize default krb5 config: %w", err)
+	}
+	return krbCfg, nil
+}
+
+func loginWithKeytab(adCfg ADConfig, krbCfg *config.Config, logger *slog.Logger) (*krbclient.Client, string, string, error) {
 	user, realm, err := resolveKeytabPrincipal(adCfg, logger)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	kt, err := keytab.Load(adCfg.Keytab)
 	if err != nil {
-		return nil, "", fmt.Errorf("load keytab %q: %w", adCfg.Keytab, err)
+		return nil, "", "", fmt.Errorf("load keytab %q: %w", adCfg.Keytab, err)
 	}
 	cl, err := krbclient.NewWithKeytab(user, realm, kt, krbCfg)
 	if err != nil {
-		return nil, "", fmt.Errorf("create kerberos keytab client: %w", err)
+		return nil, "", "", fmt.Errorf("create kerberos keytab client: %w", err)
 	}
 	if err := cl.Login(); err != nil {
 		cl.Destroy()
-		return nil, "", fmt.Errorf("kerberos keytab login: %w", err)
+		return nil, "", "", fmt.Errorf("kerberos keytab login: %w", err)
 	}
-	return cl, realm, nil
+	return cl, realm, user, nil
 }
 
-func loginWithCCache(adCfg ADConfig, krbCfg *config.Config) (*krbclient.Client, string, error) {
-	ccPath := resolveCCachePath(adCfg.CCache)
+func loginWithCCache(ccPath string, krbCfg *config.Config) (*krbclient.Client, string, error) {
 	cc, err := credentials.LoadCCache(ccPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("load kerberos ccache %q: %w", ccPath, err)
@@ -206,13 +487,13 @@ func loginWithCCache(adCfg ADConfig, krbCfg *config.Config) (*krbclient.Client, 
 	return cl, strings.ToUpper(strings.TrimSpace(cc.GetClientRealm())), nil
 }
 
-func resolveCCachePath(explicit string) string {
-	raw := cmp.Or(strings.TrimSpace(explicit), strings.TrimSpace(os.Getenv("KRB5CCNAME")))
+func resolveCCachePathWithEnv(explicit, goos string, getenv func(string) string) string {
+	raw := cmp.Or(strings.TrimSpace(explicit), strings.TrimSpace(getenv("KRB5CCNAME")))
 	raw = strings.TrimPrefix(raw, "FILE:")
 	if raw != "" {
 		return raw
 	}
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		return filepath.Join(os.TempDir(), fmt.Sprintf("krb5cc_%d", os.Getuid()))
 	}
 	return fmt.Sprintf("/tmp/krb5cc_%d", os.Getuid())
@@ -256,19 +537,14 @@ func splitPrincipal(raw string) (string, string, error) {
 	return strings.TrimSpace(user), strings.ToUpper(strings.TrimSpace(realm)), nil
 }
 
-func openADClient(adCfg ADConfig, realm string, logger *slog.Logger) (*adclient.Client, error) {
-	domain := strings.TrimSpace(adCfg.Domain)
+func openADClient(domain string, auth resolvedAuth, logger *slog.Logger) (*adclient.Client, error) {
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if domain == "" {
-		domain = strings.ToLower(strings.TrimSuffix(realm, "."))
+		return nil, errors.New("cannot determine AD domain (set ad.domain or run on a domain-joined host)")
 	}
-	if domain == "" {
-		return nil, errors.New("cannot determine AD domain (set ad.domain)")
-	}
-	effRealm := cmp.Or(strings.ToUpper(strings.TrimSpace(realm)), strings.ToUpper(domain))
-
-	krbOpts, err := buildADKerberosOptions(adCfg, effRealm, logger)
-	if err != nil {
-		return nil, err
+	krbOpts := auth.adOpts
+	if krbOpts.Realm == "" {
+		krbOpts.Realm = strings.ToUpper(domain)
 	}
 
 	adCli, err := adclient.NewAD(adclient.ADOptions{
@@ -284,35 +560,6 @@ func openADClient(adCfg ADConfig, realm string, logger *slog.Logger) (*adclient.
 		return nil, fmt.Errorf("create AD client for %q: %w", domain, err)
 	}
 	return adCli, nil
-}
-
-func buildADKerberosOptions(adCfg ADConfig, effRealm string, logger *slog.Logger) (adkrb.Options, error) {
-	if strings.TrimSpace(adCfg.Keytab) != "" {
-		absKeytab, err := filepath.Abs(adCfg.Keytab)
-		if err != nil {
-			return adkrb.Options{}, fmt.Errorf("resolve keytab path %q: %w", adCfg.Keytab, err)
-		}
-		user, ktRealm, err := resolveKeytabPrincipal(adCfg, logger)
-		if err != nil {
-			return adkrb.Options{}, err
-		}
-		return adkrb.Options{
-			Source:    adkrb.SourceKeytab,
-			Keytab:    absKeytab,
-			Principal: user + "@" + ktRealm,
-			Realm:     cmp.Or(effRealm, ktRealm),
-		}, nil
-	}
-	ccPath := resolveCCachePath(adCfg.CCache)
-	absCCache, err := filepath.Abs(ccPath)
-	if err != nil {
-		return adkrb.Options{}, fmt.Errorf("resolve ccache path %q: %w", ccPath, err)
-	}
-	return adkrb.Options{
-		Source: adkrb.SourceCCache,
-		CCache: absCCache,
-		Realm:  effRealm,
-	}, nil
 }
 
 func resolveCA(ctx context.Context, adCli *adclient.Client, caCfg CAConfig) (string, string, error) {

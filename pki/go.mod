@@ -8,6 +8,7 @@ require (
 	github.com/otuschhoff/adbind/ad v0.65.11
 	github.com/otuschhoff/gokrb5/v9 v9.7.12
 	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -17,7 +18,6 @@ require (
 	github.com/go-asn1-ber/asn1-ber v1.5.8 // indirect
 	github.com/otuschhoff/ldap/v3 v3.5.1 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 )
 
 // Development bootstrap only; not evidence of SDK publishability.

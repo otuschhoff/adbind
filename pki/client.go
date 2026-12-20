@@ -64,6 +64,7 @@ const (
 )
 
 // Options configures a PKI RPC/DCOM session.
+// Set either Kerberos (gokrb5 client) or UseSSPI (Windows native SSPI).
 type Options struct {
 	Host     string
 	CA       string
@@ -73,6 +74,7 @@ type Options struct {
 	Timeout  time.Duration
 	Logger   *slog.Logger
 	Kerberos *krbclient.Client
+	UseSSPI  bool
 }
 
 // ParseAuthProvider parses a CLI/config authentication provider name.
@@ -109,8 +111,8 @@ func (o Options) effectiveLogger() *slog.Logger {
 }
 
 func (o Options) rpcSecurityOptions(defaultService, host string) ([]dcerpc.Option, error) {
-	if o.Kerberos == nil {
-		return nil, errors.New("kerberos client is required")
+	if !o.UseSSPI && o.Kerberos == nil {
+		return nil, errors.New("kerberos client or UseSSPI is required")
 	}
 
 	var authType dcerpc.AuthType
@@ -140,8 +142,13 @@ func (o Options) rpcSecurityOptions(defaultService, host string) ([]dcerpc.Optio
 		spn = defaultService + "/" + host
 	}
 
+	credOpt := dcerpc.WithKerberos(o.Kerberos)
+	if o.UseSSPI {
+		credOpt = dcerpc.WithSSPI()
+	}
+
 	return []dcerpc.Option{
-		dcerpc.WithKerberos(o.Kerberos),
+		credOpt,
 		dcerpc.WithSecurityProvider(authType),
 		dcerpc.WithSecurityLevel(authLevel),
 		dcerpc.WithTargetName(spn),

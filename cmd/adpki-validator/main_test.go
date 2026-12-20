@@ -279,3 +279,152 @@ func TestNewValidatorLogger_ConsoleAndSyslog(t *testing.T) {
 		t.Fatal("timed out waiting for RFC 5424 syslog frame")
 	}
 }
+
+func TestResolveAllowedDomains(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		configured []string
+		joined     string
+		want       []string
+		wantErr    bool
+	}{
+		{
+			name:   "omitted defaults to joined domain",
+			joined: "Corp.Example.com.",
+			want:   []string{"corp.example.com"},
+		},
+		{
+			name:       "placeholder expands and merges with extra domain",
+			configured: []string{"<joinedDomain>", "corp.example.com", "corp.example.com"},
+			joined:     "corp.example.com",
+			want:       []string{"corp.example.com", "corp.example.com"},
+		},
+		{
+			name:       "auto token expands to joined domain",
+			configured: []string{"auto"},
+			joined:     "ad.example.test",
+			want:       []string{"ad.example.test"},
+		},
+		{
+			name:    "omitted without joined domain fails",
+			wantErr: true,
+		},
+		{
+			name:       "placeholder without joined domain fails",
+			configured: []string{"<joinedDomain>"},
+			wantErr:    true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := resolveAllowedDomains(tc.configured, tc.joined)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("resolveAllowedDomains() err=%v, wantErr=%t", err, tc.wantErr)
+			}
+			if !tc.wantErr && !slices.Equal(got, tc.want) {
+				t.Fatalf("resolveAllowedDomains() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveCredentialPlans(t *testing.T) {
+	t.Parallel()
+
+	noEnv := func(string) string { return "" }
+	noneReadable := func(string) bool { return false }
+
+	t.Run("windows auto prefers SSPI first", func(t *testing.T) {
+		t.Parallel()
+		plans, err := resolveCredentialPlans(ADConfig{}, "windows", noEnv, noneReadable)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(plans) != 1 || plans[0].source != credSourceSSPI {
+			t.Fatalf("plans = %+v, want [sspi]", plans)
+		}
+	})
+
+	t.Run("windows auto adds KRB5CCNAME fallback after SSPI", func(t *testing.T) {
+		t.Parallel()
+		plans, err := resolveCredentialPlans(
+			ADConfig{},
+			"windows",
+			func(k string) string {
+				if k == "KRB5CCNAME" {
+					return "FILE:C:\\temp\\krb5cc"
+				}
+				return ""
+			},
+			func(p string) bool { return p == "C:\\temp\\krb5cc" },
+		)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(plans) != 2 || plans[0].source != credSourceSSPI || plans[1].source != credSourceCCache {
+			t.Fatalf("plans = %+v, want [sspi, ccache]", plans)
+		}
+	})
+
+	t.Run("windows explicit keytab overrides SSPI", func(t *testing.T) {
+		t.Parallel()
+		plans, err := resolveCredentialPlans(ADConfig{Keytab: "C:\\validator.keytab"}, "windows", noEnv, noneReadable)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(plans) != 1 || plans[0].source != credSourceKeytab || plans[0].keytabPath != "C:\\validator.keytab" {
+			t.Fatalf("plans = %+v, want [keytab]", plans)
+		}
+	})
+
+	t.Run("linux rejects explicit sspi", func(t *testing.T) {
+		t.Parallel()
+		if _, err := resolveCredentialPlans(ADConfig{Source: "sspi"}, "linux", noEnv, noneReadable); err == nil {
+			t.Fatal("expected sspi on linux to fail")
+		}
+	})
+
+	t.Run("linux auto discovers readable default keytab", func(t *testing.T) {
+		t.Parallel()
+		plans, err := resolveCredentialPlans(
+			ADConfig{},
+			"linux",
+			noEnv,
+			func(p string) bool { return p == "/etc/adpki-validator/validator.keytab" },
+		)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(plans) != 1 || plans[0].source != credSourceKeytab || plans[0].keytabPath != "/etc/adpki-validator/validator.keytab" {
+			t.Fatalf("plans = %+v, want [/etc/adpki-validator/validator.keytab]", plans)
+		}
+	})
+
+	t.Run("minimal config without allowed_domains parses cleanly", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := ParseConfig([]byte("policy:\n  templates: [CORP-Linux-SPN-TLS]\n"))
+		if err != nil {
+			t.Fatalf("ParseConfig(minimal) failed: %v", err)
+		}
+		if cfg.AD.Source != credSourceAuto || len(cfg.Policy.AllowedDomains) != 0 {
+			t.Fatalf("unexpected minimal config: %+v", cfg)
+		}
+	})
+
+	t.Run("cli-only flags without config file", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := loadAndApplyFlags(rootFlags{
+			templates:  []string{"CORP-Linux-SPN-TLS"},
+			credSource: "sspi",
+			dryRun:     true,
+		})
+		if err != nil {
+			t.Fatalf("loadAndApplyFlags failed: %v", err)
+		}
+		if cfg.AD.Source != credSourceSSPI || !cfg.Policy.DryRun || len(cfg.Policy.Templates) != 1 {
+			t.Fatalf("unexpected CLI config: %+v", cfg)
+		}
+	})
+}

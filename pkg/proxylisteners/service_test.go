@@ -420,7 +420,7 @@ func TestConfiguredCustomPortRecursionIsRejected(t *testing.T) {
 }
 
 func TestRealClockBindRecovery(t *testing.T) {
-	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	occupied, err := listenNonEphemeralLoopback()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,6 +462,26 @@ func TestRealClockBindRecovery(t *testing.T) {
 	waitHealth(t, s, "ready")
 	request(t, "dns", "tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))
 	t.Logf("Real clock recovery at maximum initial jitter: %s (6s retry + 2s allowance)", time.Since(started))
+}
+
+func listenNonEphemeralLoopback() (net.Listener, error) {
+	// Bind outside Linux (32768-60999) and Windows (49152-65535) ephemeral ranges
+	// so parallel tests calling 127.0.0.1:0 cannot steal the port during the
+	// 6-second real-clock retry window after occupied is closed.
+	const (
+		basePort = 20000
+		span     = 10000
+		attempts = 64
+	)
+	start := int((time.Now().UnixNano() / int64(time.Microsecond)) % span)
+	for i := range attempts {
+		port := basePort + (start+i*131)%span
+		ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			return ln, nil
+		}
+	}
+	return net.Listen("tcp4", "127.0.0.1:0")
 }
 
 func socketPort(t *testing.T, addr net.Addr) int {

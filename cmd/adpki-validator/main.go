@@ -17,13 +17,26 @@ func main() {
 	}
 }
 
+type rootFlags struct {
+	configPath     string
+	serviceName    string
+	once           bool
+	dryRun         bool
+	logLevel       string
+	logFormat      string
+	credSource     string
+	domain         string
+	keytab         string
+	ccache         string
+	principal      string
+	caHost         string
+	caName         string
+	templates      []string
+	allowedDomains []string
+}
+
 func newRootCmd() *cobra.Command {
-	var configPath string
-	var serviceName string
-	var once bool
-	var dryRun bool
-	var logLevel string
-	var logFormat string
+	var flags rootFlags
 
 	cmd := &cobra.Command{
 		Use:   "adpki-validator",
@@ -34,41 +47,97 @@ func newRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runRootCmd(cmd, configPath, serviceName, once, dryRun, logLevel, logFormat)
+			return runRootCmd(cmd, flags)
 		},
 	}
 
 	pf := cmd.PersistentFlags()
-	pf.StringVarP(&configPath, "config", "c", "", "Path to adpki-validator YAML configuration file")
-	pf.StringVar(&serviceName, "service-name", defaultServiceName, "Windows SCM service name (Windows only)")
-	cmd.Flags().BoolVar(&once, "once", false, "Process the current pending queue once and exit")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Evaluate pending requests and log decisions without approving or denying")
-	cmd.Flags().StringVar(&logLevel, "log-level", "", "Override logging.level (debug, info, warn, error)")
-	cmd.Flags().StringVar(&logFormat, "log-format", "", "Override logging.format (text, json)")
+	pf.StringVarP(&flags.configPath, "config", "c", "", "Path to adpki-validator YAML configuration file (optional if --template is supplied)")
+	pf.StringVar(&flags.serviceName, "service-name", defaultServiceName, "Windows SCM service name (Windows only)")
+	cmd.Flags().BoolVar(&flags.once, "once", false, "Process the current pending queue once and exit")
+	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Evaluate pending requests and log decisions without approving or denying")
+	cmd.Flags().StringVar(&flags.logLevel, "log-level", "", "Override logging.level (debug, info, warn, error)")
+	cmd.Flags().StringVar(&flags.logFormat, "log-format", "", "Override logging.format (text, json)")
+	cmd.Flags().StringVar(&flags.credSource, "cred-source", "", "Override ad.source (auto, sspi, keytab, ccache)")
+	cmd.Flags().StringVar(&flags.domain, "domain", "", "Override ad.domain (auto-discovered from joined host if omitted)")
+	cmd.Flags().StringVar(&flags.keytab, "keytab", "", "Override ad.keytab path")
+	cmd.Flags().StringVar(&flags.ccache, "ccache", "", "Override ad.ccache path")
+	cmd.Flags().StringVar(&flags.principal, "principal", "", "Override ad.principal (user@REALM)")
+	cmd.Flags().StringVar(&flags.caHost, "ca-host", "", "Override ca.host (auto-discovered from AD if omitted)")
+	cmd.Flags().StringVar(&flags.caName, "ca-name", "", "Override ca.name (auto-discovered from AD if omitted)")
+	cmd.Flags().StringArrayVarP(&flags.templates, "template", "t", nil, "Certificate template CN or OID to validate (repeatable)")
+	cmd.Flags().StringArrayVar(&flags.allowedDomains, "allowed-domain", nil, "Allowed DNS domain or <joinedDomain> (repeatable; defaults to joined AD domain)")
 
-	cmd.AddCommand(newValidateConfigCmd(&configPath))
-	if svcCmd := newPlatformServiceCmd(&configPath, &serviceName); svcCmd != nil {
+	cmd.AddCommand(newValidateConfigCmd(&flags.configPath))
+	if svcCmd := newPlatformServiceCmd(&flags.configPath, &flags.serviceName); svcCmd != nil {
 		cmd.AddCommand(svcCmd)
 	}
 	return cmd
 }
 
-func runRootCmd(cmd *cobra.Command, configPath, serviceName string, once, dryRun bool, logLevel, logFormat string) error {
-	if strings.TrimSpace(configPath) == "" {
-		return errors.New("--config is required")
+func loadAndApplyFlags(flags rootFlags) (Config, error) {
+	var cfg Config
+	if strings.TrimSpace(flags.configPath) != "" {
+		loaded, err := LoadConfig(flags.configPath)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg = loaded
+	} else if len(flags.templates) == 0 {
+		return Config{}, errors.New("either --config or at least one --template is required")
 	}
-	cfg, err := LoadConfig(configPath)
-	if err != nil {
-		return err
+
+	applyFlagOverrides(&cfg, flags)
+	cfg.ApplyDefaults()
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
 	}
-	if dryRun {
+	return cfg, nil
+}
+
+func applyFlagOverrides(cfg *Config, flags rootFlags) {
+	if flags.dryRun {
 		cfg.Policy.DryRun = true
 	}
-	if strings.TrimSpace(logLevel) != "" {
-		cfg.Logging.Level = strings.ToLower(strings.TrimSpace(logLevel))
+	if v := strings.TrimSpace(flags.logLevel); v != "" {
+		cfg.Logging.Level = strings.ToLower(v)
 	}
-	if strings.TrimSpace(logFormat) != "" {
-		cfg.Logging.Format = strings.ToLower(strings.TrimSpace(logFormat))
+	if v := strings.TrimSpace(flags.logFormat); v != "" {
+		cfg.Logging.Format = strings.ToLower(v)
+	}
+	if v := strings.TrimSpace(flags.credSource); v != "" {
+		cfg.AD.Source = strings.ToLower(v)
+	}
+	if v := strings.TrimSpace(flags.domain); v != "" {
+		cfg.AD.Domain = v
+	}
+	if v := strings.TrimSpace(flags.keytab); v != "" {
+		cfg.AD.Keytab = v
+	}
+	if v := strings.TrimSpace(flags.ccache); v != "" {
+		cfg.AD.CCache = v
+	}
+	if v := strings.TrimSpace(flags.principal); v != "" {
+		cfg.AD.Principal = v
+	}
+	if v := strings.TrimSpace(flags.caHost); v != "" {
+		cfg.CA.Host = v
+	}
+	if v := strings.TrimSpace(flags.caName); v != "" {
+		cfg.CA.Name = v
+	}
+	if len(flags.templates) > 0 {
+		cfg.Policy.Templates = append([]string(nil), flags.templates...)
+	}
+	if len(flags.allowedDomains) > 0 {
+		cfg.Policy.AllowedDomains = append([]string(nil), flags.allowedDomains...)
+	}
+}
+
+func runRootCmd(cmd *cobra.Command, flags rootFlags) error {
+	cfg, err := loadAndApplyFlags(flags)
+	if err != nil {
+		return err
 	}
 
 	runningAsService, err := isNativeServiceSession()
@@ -81,11 +150,11 @@ func runRootCmd(cmd *cobra.Command, configPath, serviceName string, once, dryRun
 	}
 	defer func() { _ = closeLogger() }()
 
-	if once {
+	if flags.once {
 		_, runErr := NewDaemon(cfg, logger).RunOnce(cmd.Context())
 		return runErr
 	}
-	return runDaemonPlatform(cmd.Context(), cfg, logger, serviceName)
+	return runDaemonPlatform(cmd.Context(), cfg, logger, flags.serviceName)
 }
 
 func newValidateConfigCmd(configPath *string) *cobra.Command {

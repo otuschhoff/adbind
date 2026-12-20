@@ -397,5 +397,9 @@ func (c *clientConn) Close(ctx context.Context) error {
 	// close the transport, this will shut down the socket/named pipe
 	// and remove the transport from the list of active transports
 	// of the group conn.
-	return c.transport.Close(ctx)
+	err := c.transport.Close(ctx)
+	if c.security != nil {
+		c.security.Close()
+	}
+	return err
 }
