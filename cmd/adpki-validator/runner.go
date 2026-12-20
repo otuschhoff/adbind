@@ -33,6 +33,7 @@ type Daemon struct {
 	startWatch   eventWatchStarter
 	wakeCh       chan struct{}
 	lastProgress atomic.Int64
+	waiting      atomic.Bool
 }
 
 // NewDaemon constructs a Daemon using live AD/CSRA sessions.
@@ -53,7 +54,7 @@ func newDaemonWithOpener(cfg Config, logger *slog.Logger, opener sessionOpener) 
 		startWatch: startPlatformEventWatcher,
 		wakeCh:     make(chan struct{}, 1),
 	}
-	d.markProgress()
+	d.lastProgress.Store(time.Now().UnixNano())
 	return d
 }
 
@@ -70,21 +71,20 @@ func (d *Daemon) Wake() {
 }
 
 // LastProgress returns the timestamp of the most recent poll loop progression.
+// While the daemon is cleanly idle-waiting between cycles (for example during a
+// 60s event-driven fallback wait), it returns time.Now() so a shorter systemd
+// WatchdogSec does not kill a healthy idle daemon; an actively hung cycle still
+// stalls LastProgress and triggers the watchdog.
 func (d *Daemon) LastProgress() time.Time {
+	if d.waiting.Load() {
+		return time.Now()
+	}
 	return time.Unix(0, d.lastProgress.Load())
-}
-
-func (d *Daemon) markProgress() {
-	d.lastProgress.Store(time.Now().UnixNano())
-}
-
-func (d *Daemon) cycleTimeout() time.Duration {
-	return max(d.cfg.CA.Timeout*cycleTimeoutFactor, minCycleTimeout)
 }
 
 // RunOnce opens a session, processes one pending-queue batch, and closes cleanly.
 func (d *Daemon) RunOnce(ctx context.Context) (pki.ValidationStats, error) {
-	cycleCtx, cancel := context.WithTimeout(ctx, d.cycleTimeout())
+	cycleCtx, cancel := context.WithTimeout(ctx, max(d.cfg.CA.Timeout*cycleTimeoutFactor, minCycleTimeout))
 	defer cancel()
 
 	sess, err := d.open(cycleCtx)
@@ -133,14 +133,17 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 
-	d.markProgress()
+	d.lastProgress.Store(time.Now().UnixNano())
 	for ctx.Err() == nil {
 		state = d.runStep(ctx, state, idleInterval)
-		d.markProgress()
-		if !waitForNextCycle(ctx, d.wakeCh, state.delay, state.allowWake) {
+		d.lastProgress.Store(time.Now().UnixNano())
+		d.waiting.Store(true)
+		cont := waitForNextCycle(ctx, d.wakeCh, state.delay, state.allowWake)
+		d.waiting.Store(false)
+		d.lastProgress.Store(time.Now().UnixNano())
+		if !cont {
 			return nil
 		}
-		d.markProgress()
 	}
 	return nil
 }
@@ -171,7 +174,7 @@ func (d *Daemon) executeStep(ctx context.Context, state stepState, idleInterval 
 		sess = nil
 	}
 
-	cycleCtx, cancel := context.WithTimeout(ctx, d.cycleTimeout())
+	cycleCtx, cancel := context.WithTimeout(ctx, max(d.cfg.CA.Timeout*cycleTimeoutFactor, minCycleTimeout))
 	defer cancel()
 
 	if sess == nil {

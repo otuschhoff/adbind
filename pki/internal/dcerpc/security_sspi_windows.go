@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -56,6 +57,13 @@ var (
 	sspiDeleteSecContext     = sspiDLL.NewProc("DeleteSecurityContext")
 	sspiFreeCredentials      = sspiDLL.NewProc("FreeCredentialsHandle")
 	sspiFreeContextBuffer    = sspiDLL.NewProc("FreeContextBuffer")
+
+	sspiTokenBufPool = sync.Pool{
+		New: func() any {
+			buf := make([]byte, sspiMaxTokenBytes)
+			return &buf
+		},
+	}
 )
 
 type (
@@ -97,6 +105,26 @@ type sspiContext struct {
 }
 
 func newSSPIContext() (*sspiContext, error) {
+	if err := sspiDLL.Load(); err != nil {
+		return nil, fmt.Errorf("load secur32.dll: %w", err)
+	}
+	for _, proc := range []*windows.LazyProc{
+		sspiAcquireCredentials,
+		sspiInitializeSecContext,
+		sspiCompleteAuthToken,
+		sspiQueryContextAttrs,
+		sspiMakeSignature,
+		sspiVerifySignature,
+		sspiEncryptMessage,
+		sspiDecryptMessage,
+		sspiDeleteSecContext,
+		sspiFreeCredentials,
+		sspiFreeContextBuffer,
+	} {
+		if err := proc.Find(); err != nil {
+			return nil, fmt.Errorf("find %s in secur32.dll: %w", proc.Name, err)
+		}
+	}
 	return &sspiContext{}, nil
 }
 
@@ -166,6 +194,9 @@ func (s *sspiContext) init(ctx context.Context, authType AuthType, level AuthLev
 	var inDescPtr uintptr
 	var inBuf sspiSecBuffer
 	var inDesc sspiSecBufferDesc
+	if len(inToken) > sspiMaxTokenBytes {
+		return nil, false, fmt.Errorf("SSPI init: input token size %d exceeds maximum %d", len(inToken), sspiMaxTokenBytes)
+	}
 	if len(inToken) > 0 {
 		inBuf = sspiSecBuffer{
 			size: uint32(len(inToken)),
@@ -176,12 +207,21 @@ func (s *sspiContext) init(ctx context.Context, authType AuthType, level AuthLev
 		inDescPtr = uintptr(unsafe.Pointer(&inDesc))
 	}
 
-	outStorage := make([]byte, sspiMaxTokenBytes)
+	outBufPtr, _ := sspiTokenBufPool.Get().(*[]byte)
+	if outBufPtr == nil || len(*outBufPtr) < sspiMaxTokenBytes {
+		b := make([]byte, sspiMaxTokenBytes)
+		outBufPtr = &b
+	}
+	outStorage := (*outBufPtr)[:sspiMaxTokenBytes]
 	outBuf := sspiSecBuffer{
 		size: uint32(len(outStorage)),
 		kind: sspiSecBufferToken,
 		data: unsafe.Pointer(&outStorage[0]),
 	}
+	defer func() {
+		clear(outStorage[:min(int(outBuf.size), len(outStorage))])
+		sspiTokenBufPool.Put(outBufPtr)
+	}()
 	outDesc := sspiSecBufferDesc{version: sspiSecBufferVersion, count: 1, buffers: &outBuf}
 
 	var ctxPtr uintptr

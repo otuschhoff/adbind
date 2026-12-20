@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,9 +95,9 @@ func newValidatorLogger(cfg LoggingConfig, w io.Writer, runningAsService bool) (
 func newConsoleHandler(format string, lvl slog.Level, w io.Writer) (slog.Handler, error) {
 	opts := &slog.HandlerOptions{Level: lvl}
 	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "text":
+	case "", logFormatText:
 		return slog.NewTextHandler(w, opts), nil
-	case "json":
+	case logFormatJSON:
 		return slog.NewJSONHandler(w, opts), nil
 	default:
 		return nil, fmt.Errorf("unsupported logging.format %q (want text or json)", format)
@@ -106,11 +107,11 @@ func newConsoleHandler(format string, lvl slog.Level, w io.Writer) (slog.Handler
 func openSyslogHandler(cfg SyslogLoggingConfig, lvl slog.Level) (slog.Handler, func() error, error) {
 	transport := strings.ToLower(strings.TrimSpace(cfg.Transport))
 	if transport == "" {
-		transport = "tls"
+		transport = syslogTransportTLS
 	}
 
 	var tlsCfg *tls.Config
-	if transport == "tls" {
+	if transport == syslogTransportTLS {
 		var err error
 		tlsCfg, err = buildSyslogTLSConfig(cfg.CAFile)
 		if err != nil {
@@ -142,18 +143,21 @@ func openSyslogHandler(cfg SyslogLoggingConfig, lvl slog.Level) (slog.Handler, f
 		defer cancel()
 		return dispatcher.Close(ctx)
 	}
-	handler := newSinkSlogHandler(lvl, func(level slog.Level, ts time.Time, msg string) error {
-		if emitErr := dispatcher.Emit(logging.Event{
-			ID:        logging.EventLegacy,
-			Timestamp: ts,
-			Severity:  slogLevelToSyslogSeverity(level),
-			Component: defaultServiceName,
-			Message:   msg,
-		}); emitErr != nil {
-			return fmt.Errorf("emit syslog event: %w", emitErr)
-		}
-		return nil
-	})
+	handler := &sinkSlogHandler{
+		minLevel: lvl,
+		write: func(level slog.Level, ts time.Time, msg string) error {
+			if emitErr := dispatcher.Emit(logging.Event{
+				ID:        logging.EventLegacy,
+				Timestamp: ts,
+				Severity:  slogLevelToSyslogSeverity(level),
+				Component: defaultServiceName,
+				Message:   msg,
+			}); emitErr != nil {
+				return fmt.Errorf("emit syslog event: %w", emitErr)
+			}
+			return nil
+		},
+	}
 	return handler, closeFn, nil
 }
 
@@ -198,8 +202,19 @@ func (f *fanoutHandler) Enabled(ctx context.Context, level slog.Level) bool {
 
 func (f *fanoutHandler) Handle(ctx context.Context, rec slog.Record) error {
 	var err error
-	for _, h := range f.handlers {
+	lastIdx := -1
+	for i, h := range f.handlers {
 		if h.Enabled(ctx, rec.Level) {
+			lastIdx = i
+		}
+	}
+	for i, h := range f.handlers {
+		if !h.Enabled(ctx, rec.Level) {
+			continue
+		}
+		if i == lastIdx {
+			err = errors.Join(err, h.Handle(ctx, rec))
+		} else {
 			err = errors.Join(err, h.Handle(ctx, rec.Clone()))
 		}
 	}
@@ -226,14 +241,10 @@ func (f *fanoutHandler) WithGroup(name string) slog.Handler {
 }
 
 type sinkSlogHandler struct {
-	minLevel slog.Level
-	write    func(level slog.Level, ts time.Time, msg string) error
-	groups   []string
-	attrs    []slog.Attr
-}
-
-func newSinkSlogHandler(minLevel slog.Level, write func(level slog.Level, ts time.Time, msg string) error) *sinkSlogHandler {
-	return &sinkSlogHandler{minLevel: minLevel, write: write}
+	minLevel    slog.Level
+	write       func(level slog.Level, ts time.Time, msg string) error
+	groupPrefix string
+	attrs       []slog.Attr
 }
 
 func (h *sinkSlogHandler) Enabled(_ context.Context, level slog.Level) bool {
@@ -245,10 +256,10 @@ func (h *sinkSlogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		return h
 	}
 	return &sinkSlogHandler{
-		minLevel: h.minLevel,
-		write:    h.write,
-		groups:   slices.Clone(h.groups),
-		attrs:    append(slices.Clone(h.attrs), qualifyAttrs(h.groups, attrs)...),
+		minLevel:    h.minLevel,
+		write:       h.write,
+		groupPrefix: h.groupPrefix,
+		attrs:       append(slices.Clone(h.attrs), qualifyAttrs(h.groupPrefix, attrs)...),
 	}
 }
 
@@ -257,10 +268,10 @@ func (h *sinkSlogHandler) WithGroup(name string) slog.Handler {
 		return h
 	}
 	return &sinkSlogHandler{
-		minLevel: h.minLevel,
-		write:    h.write,
-		groups:   append(slices.Clone(h.groups), name),
-		attrs:    slices.Clone(h.attrs),
+		minLevel:    h.minLevel,
+		write:       h.write,
+		groupPrefix: h.groupPrefix + name + ".",
+		attrs:       slices.Clone(h.attrs),
 	}
 }
 
@@ -268,7 +279,7 @@ func (h *sinkSlogHandler) Handle(_ context.Context, rec slog.Record) error {
 	if rec.Level < h.minLevel {
 		return nil
 	}
-	return h.write(rec.Level, rec.Time, formatRecordText(rec, h.groups, h.attrs))
+	return h.write(rec.Level, rec.Time, formatRecordText(rec, h.groupPrefix, h.attrs))
 }
 
 func slogLevelToSyslogSeverity(level slog.Level) logging.Severity {
@@ -284,11 +295,10 @@ func slogLevelToSyslogSeverity(level slog.Level) logging.Severity {
 	}
 }
 
-func qualifyAttrs(groups []string, attrs []slog.Attr) []slog.Attr {
-	if len(groups) == 0 {
+func qualifyAttrs(prefix string, attrs []slog.Attr) []slog.Attr {
+	if prefix == "" {
 		return attrs
 	}
-	prefix := strings.Join(groups, ".") + "."
 	out := make([]slog.Attr, len(attrs))
 	for i, a := range attrs {
 		if a.Key != "" {
@@ -299,9 +309,9 @@ func qualifyAttrs(groups []string, attrs []slog.Attr) []slog.Attr {
 	return out
 }
 
-func formatRecordText(rec slog.Record, groups []string, baseAttrs []slog.Attr) string {
+func formatRecordText(rec slog.Record, groupPrefix string, baseAttrs []slog.Attr) string {
 	var b strings.Builder
-	b.WriteString(rec.Message)
+	writeSafeLogToken(&b, rec.Message, false)
 	writeAttr := func(a slog.Attr) {
 		a.Value = a.Value.Resolve()
 		if a.Equal(slog.Attr{}) {
@@ -310,23 +320,37 @@ func formatRecordText(rec slog.Record, groups []string, baseAttrs []slog.Attr) s
 		if b.Len() > 0 {
 			b.WriteByte(' ')
 		}
-		b.WriteString(a.Key)
+		writeSafeLogToken(&b, a.Key, true)
 		b.WriteByte('=')
-		b.WriteString(a.Value.String())
+		writeSafeLogToken(&b, a.Value.String(), true)
 	}
 	for _, a := range baseAttrs {
 		writeAttr(a)
 	}
-	prefix := ""
-	if len(groups) > 0 {
-		prefix = strings.Join(groups, ".") + "."
-	}
 	rec.Attrs(func(a slog.Attr) bool {
-		if prefix != "" && a.Key != "" {
-			a.Key = prefix + a.Key
+		if groupPrefix != "" && a.Key != "" {
+			a.Key = groupPrefix + a.Key
 		}
 		writeAttr(a)
 		return true
 	})
 	return b.String()
+}
+
+// writeSafeLogToken prevents log-line injection by quoting values containing
+// control characters, quotes, whitespace, or '=' (when quoteSpaces is true).
+func writeSafeLogToken(b *strings.Builder, s string, quoteSpaces bool) {
+	needsQuote := false
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 || c == 0x7f || (quoteSpaces && (c == ' ' || c == '=' || c == '"')) {
+			needsQuote = true
+			break
+		}
+	}
+	if needsQuote {
+		b.WriteString(strconv.Quote(s))
+		return
+	}
+	b.WriteString(s)
 }

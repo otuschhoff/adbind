@@ -22,32 +22,35 @@ func isRunningUnderSystemd() bool {
 func openPlatformNativeHandler(cfg LoggingConfig, lvl slog.Level, runningAsService bool) (slog.Handler, func() error, bool, error) {
 	mode := strings.ToLower(strings.TrimSpace(cfg.Journal))
 	if mode == "" {
-		mode = "auto"
+		mode = modeAuto
 	}
-	if mode == "false" {
+	if mode == modeFalse {
 		return nil, nil, false, nil
 	}
 
 	underSystemd := runningAsService || isRunningUnderSystemd()
-	if mode == "auto" && !underSystemd {
+	if mode == modeAuto && !underSystemd {
 		return nil, nil, false, nil
 	}
 
 	if !journal.Enabled() {
-		if mode == "true" {
+		if mode == modeTrue {
 			return nil, nil, false, errors.New("systemd journal socket is not available (logging.journal=true)")
 		}
 		return nil, nil, false, nil
 	}
 
-	handler := newSinkSlogHandler(lvl, func(level slog.Level, _ time.Time, msg string) error {
-		if err := journal.Send(msg, slogLevelToJournalPriority(level), map[string]string{
-			"SYSLOG_IDENTIFIER": defaultServiceName,
-		}); err != nil {
-			return fmt.Errorf("send systemd journal entry: %w", err)
-		}
-		return nil
-	})
+	handler := &sinkSlogHandler{
+		minLevel: lvl,
+		write: func(level slog.Level, _ time.Time, msg string) error {
+			if err := journal.Send(msg, slogLevelToJournalPriority(level), map[string]string{
+				"SYSLOG_IDENTIFIER": defaultServiceName,
+			}); err != nil {
+				return fmt.Errorf("send systemd journal entry: %w", err)
+			}
+			return nil
+		},
+	}
 	return handler, nil, underSystemd, nil
 }
 

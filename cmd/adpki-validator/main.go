@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -175,6 +174,3 @@ func newValidateConfigCmd(configPath *string) *cobra.Command {
 		},
 	}
 }
-
-// Keep context import used across build tags.
-var _ = context.Background

@@ -22,27 +22,30 @@ const (
 func openPlatformNativeHandler(cfg LoggingConfig, lvl slog.Level, runningAsService bool) (slog.Handler, func() error, bool, error) {
 	mode := strings.ToLower(strings.TrimSpace(cfg.EventLog.Enabled))
 	if mode == "" {
-		mode = "auto"
+		mode = modeAuto
 	}
-	if mode == "false" {
+	if mode == modeFalse {
 		return nil, nil, false, nil
 	}
-	if mode == "auto" && !runningAsService {
+	if mode == modeAuto && !runningAsService {
 		return nil, nil, false, nil
 	}
 
 	source := cmp.Or(strings.TrimSpace(cfg.EventLog.Source), defaultServiceName)
 	el, err := eventlog.Open(source)
 	if err != nil {
-		if mode == "true" {
+		if mode == modeTrue {
 			return nil, nil, false, fmt.Errorf("open Windows Event Log source %q: %w", source, err)
 		}
 		return nil, nil, false, nil
 	}
 
-	handler := newSinkSlogHandler(lvl, func(level slog.Level, _ time.Time, msg string) error {
-		return writeWindowsEventLog(el, level, msg)
-	})
+	handler := &sinkSlogHandler{
+		minLevel: lvl,
+		write: func(level slog.Level, _ time.Time, msg string) error {
+			return writeWindowsEventLog(el, level, msg)
+		},
+	}
 	return handler, el.Close, runningAsService, nil
 }
 

@@ -526,3 +526,41 @@ func TestEventWatchConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatRecordText_EscapesLogInjection(t *testing.T) {
+	t.Parallel()
+
+	rec := slog.NewRecord(time.Now(), slog.LevelWarn, "rejected CSR", 0)
+	rec.AddAttrs(
+		slog.String("cn", "evil.example.com\napproved request_id=99"),
+		slog.String("reason", "bad SAN=foo bar"),
+		slog.String("simple", "ok"),
+	)
+	got := formatRecordText(rec, "pki.", nil)
+	if strings.ContainsAny(got, "\r\n") {
+		t.Fatalf("formatRecordText leaked raw newline: %q", got)
+	}
+	if !strings.Contains(got, `pki.cn="evil.example.com\napproved request_id=99"`) {
+		t.Fatalf("expected quoted CN in %q", got)
+	}
+	if !strings.Contains(got, `pki.reason="bad SAN=foo bar"`) {
+		t.Fatalf("expected quoted reason in %q", got)
+	}
+	if !strings.Contains(got, `pki.simple=ok`) {
+		t.Fatalf("expected unquoted simple attr in %q", got)
+	}
+}
+
+func TestDaemon_LastProgressFreshWhileIdleWaiting(t *testing.T) {
+	t.Parallel()
+
+	d := newDaemonWithOpener(Config{}, nil, nil)
+	d.lastProgress.Store(time.Now().Add(-10 * time.Minute).UnixNano())
+	if time.Since(d.LastProgress()) < 5*time.Minute {
+		t.Fatal("expected stale LastProgress while not waiting")
+	}
+	d.waiting.Store(true)
+	if time.Since(d.LastProgress()) > time.Second {
+		t.Fatal("expected fresh LastProgress while cleanly idle-waiting")
+	}
+}

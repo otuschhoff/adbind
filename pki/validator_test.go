@@ -62,7 +62,7 @@ func TestExtractAllowedFQDNs(t *testing.T) {
 			"HTTP/corp.example.com",                  // bare apex must be rejected
 			"HTTP/localhost",                         // localhost must be rejected
 			"HTTP/accenon.eu",                        // outside allowed domain
-			"HTTP/203.0.113.44",                         // IP literal must be rejected
+			"HTTP/203.0.113.44",                      // IP literal must be rejected
 			"RESTRICTEDKRBHOST/bad.corp.example.com", // service class not whitelisted
 		},
 		Enabled: true,

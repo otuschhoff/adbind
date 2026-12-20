@@ -19,7 +19,7 @@ func startPlatformEventWatcher(
 	logger *slog.Logger,
 	wake func(),
 ) (bool, func(), error) {
-	if strings.EqualFold(strings.TrimSpace(cfg.Enabled), "true") {
+	if strings.EqualFold(strings.TrimSpace(cfg.Enabled), modeTrue) {
 		return false, nil, errors.New("poll.event_watch.enabled=true requires Windows Event Log (EvtSubscribe); on Linux use SIGUSR1 wake-up with poll.event_watch.enabled=auto or false")
 	}
 

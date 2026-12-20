@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -30,6 +31,18 @@ const (
 	credSourceSSPI   = "sspi"
 	credSourceKeytab = "keytab"
 	credSourceCCache = "ccache"
+
+	modeAuto  = "auto"
+	modeTrue  = "true"
+	modeFalse = "false"
+
+	logFormatText = "text"
+	logFormatJSON = "json"
+
+	syslogTransportTLS = "tls"
+	syslogTransportTCP = "tcp"
+
+	osWindows = "windows"
 
 	joinedDomainPlaceholder = "<joinedDomain>"
 )
@@ -142,7 +155,7 @@ func LoadConfig(path string) (Config, error) {
 // ParseConfig decodes YAML bytes into a validated Config with defaults applied.
 func ParseConfig(data []byte) (Config, error) {
 	var cfg Config
-	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("parse config YAML: %w", err)
@@ -172,7 +185,7 @@ func (c *Config) ApplyDefaults() {
 	c.Poll.ErrorBackoff = cmp.Or(c.Poll.ErrorBackoff, defaultErrorBackoff)
 	c.Poll.BatchLimit = cmp.Or(c.Poll.BatchLimit, pki.DefaultValidatorBatchLimit)
 	c.Poll.TemplateRefresh = cmp.Or(c.Poll.TemplateRefresh, defaultTemplateRefresh)
-	c.Poll.EventWatch.Enabled = cmp.Or(strings.ToLower(strings.TrimSpace(c.Poll.EventWatch.Enabled)), "auto")
+	c.Poll.EventWatch.Enabled = cmp.Or(strings.ToLower(strings.TrimSpace(c.Poll.EventWatch.Enabled)), modeAuto)
 	c.Poll.EventWatch.Channel = cmp.Or(strings.TrimSpace(c.Poll.EventWatch.Channel), defaultEventWatchChannel)
 	c.Poll.EventWatch.EventID = cmp.Or(c.Poll.EventWatch.EventID, uint32(defaultEventWatchID))
 
@@ -182,12 +195,12 @@ func (c *Config) ApplyDefaults() {
 	}
 
 	c.Logging.Level = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Level)), "info")
-	c.Logging.Format = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Format)), "text")
-	c.Logging.Journal = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Journal)), "auto")
-	c.Logging.EventLog.Enabled = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.EventLog.Enabled)), "auto")
+	c.Logging.Format = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Format)), logFormatText)
+	c.Logging.Journal = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Journal)), modeAuto)
+	c.Logging.EventLog.Enabled = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.EventLog.Enabled)), modeAuto)
 	c.Logging.EventLog.Source = cmp.Or(strings.TrimSpace(c.Logging.EventLog.Source), defaultServiceName)
 	c.Logging.Syslog.Address = strings.TrimSpace(c.Logging.Syslog.Address)
-	c.Logging.Syslog.Transport = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Syslog.Transport)), "tls")
+	c.Logging.Syslog.Transport = cmp.Or(strings.ToLower(strings.TrimSpace(c.Logging.Syslog.Transport)), syslogTransportTLS)
 	c.Logging.Syslog.CAFile = strings.TrimSpace(c.Logging.Syslog.CAFile)
 	c.Logging.Syslog.Hostname = strings.TrimSpace(c.Logging.Syslog.Hostname)
 }
@@ -308,7 +321,7 @@ func expandAllowedDomainEntry(raw, joined string) (string, error) {
 	if item == "" {
 		return "", nil
 	}
-	if strings.EqualFold(item, joinedDomainPlaceholder) || strings.EqualFold(item, "auto") {
+	if strings.EqualFold(item, joinedDomainPlaceholder) || strings.EqualFold(item, modeAuto) {
 		if joined == "" {
 			return "", fmt.Errorf("policy.allowed_domains contains %q but joined AD DNS domain could not be auto-discovered (set ad.domain)", raw)
 		}
@@ -327,7 +340,7 @@ func (l LoggingConfig) Validate() error {
 		return err
 	}
 	switch strings.ToLower(strings.TrimSpace(l.Format)) {
-	case "", "text", "json":
+	case "", logFormatText, logFormatJSON:
 	default:
 		return fmt.Errorf("unsupported logging.format %q (want text or json)", l.Format)
 	}
@@ -344,8 +357,8 @@ func (l LoggingConfig) Validate() error {
 		return fmt.Errorf("invalid logging.syslog.address: %w", err)
 	}
 	switch strings.ToLower(strings.TrimSpace(l.Syslog.Transport)) {
-	case "", "tls":
-	case "tcp":
+	case "", syslogTransportTLS:
+	case syslogTransportTCP:
 		if strings.TrimSpace(l.Syslog.CAFile) != "" {
 			return errors.New("logging.syslog.ca_file cannot be set when logging.syslog.transport is tcp")
 		}
@@ -357,7 +370,7 @@ func (l LoggingConfig) Validate() error {
 
 func validateTriState(field, value string) error {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "", "auto", "true", "false":
+	case "", modeAuto, modeTrue, modeFalse:
 		return nil
 	default:
 		return fmt.Errorf("unsupported %s %q (want auto, true, or false)", field, value)

@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.21 / PKI 0.2.8 - 2026-12-20
+
+Tags: `v0.23.21` (application) and `pki/v0.2.8` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.21+dev`; release builds inject `v0.23.21`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.8`.
+
+- **Hardening, concurrency, and log-injection fixes (`cmd/adpki-validator`, `pki`)**:
+  - Fixed Windows Event Log watcher lost wake-up race by resetting `signalEvent`
+    before `EvtNext` draining, bounded per-wake drain batches with stop-event
+    checks, made `stop()` idempotent, and added proactive `wevtapi.dll` /
+    `secur32.dll` `LazyProc.Find()` checks to prevent runtime panics.
+  - Prevented systemd watchdog false-positives during clean idle waits, added
+    panic recovery to the watchdog goroutine, and added bounded `StopPending`
+    checkpointing during Windows Service shutdown.
+  - Escaped control characters and structured delimiters in `formatRecordText`
+    to prevent log injection, pooled 64 KiB SSPI handshake buffers with zeroing,
+    and added bounded concurrent CSR evaluation with inflight AD/DNS coalescing
+    in `pki.Validator`.
+
 ## 0.23.20 - 2026-12-20
 
 Tag: `v0.23.20` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.7`).

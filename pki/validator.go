@@ -22,6 +22,8 @@ const (
 	// requests processed per polling cycle.
 	DefaultValidatorBatchLimit uint32 = 100
 
+	maxValidatorConcurrency = 4
+
 	asn1SequenceTag byte = 0x30
 )
 
@@ -165,8 +167,10 @@ func valueAsBytes(v any) []byte {
 
 // ADComputerDirectory adapts an *adclient.Client to ComputerDirectory and
 // caches the domain's defaultNamingContext to avoid repeating RootDSE reads.
+// BaseDN may be pre-populated when the caller has already read RootDSE.
 type ADComputerDirectory struct {
 	Client *adclient.Client
+	BaseDN string
 	mu     sync.Mutex
 	baseDN string
 }
@@ -185,10 +189,13 @@ func (d *ADComputerDirectory) LookupComputer(ctx context.Context, samAccountName
 
 func (d *ADComputerDirectory) resolveBaseDN(ctx context.Context) (string, error) {
 	d.mu.Lock()
-	baseDN := d.baseDN
-	d.mu.Unlock()
-	if baseDN != "" {
-		return baseDN, nil
+	defer d.mu.Unlock()
+	if d.baseDN != "" {
+		return d.baseDN, nil
+	}
+	if preset := strings.TrimSpace(d.BaseDN); preset != "" {
+		d.baseDN = preset
+		return preset, nil
 	}
 	root, err := directory.ReadRootDSE(ctx, d.Client)
 	if err != nil {
@@ -197,10 +204,8 @@ func (d *ADComputerDirectory) resolveBaseDN(ctx context.Context) (string, error)
 	if root.DefaultNamingContext == "" {
 		return "", errors.New("RootDSE missing defaultNamingContext")
 	}
-	d.mu.Lock()
 	d.baseDN = root.DefaultNamingContext
-	d.mu.Unlock()
-	return root.DefaultNamingContext, nil
+	return d.baseDN, nil
 }
 
 // DefaultDNSVerifier checks that an alias DNS name either equals canonicalHost,
@@ -328,13 +333,33 @@ func NewValidator(store PendingRequestStore, dir ComputerDirectory, dnsVerifier 
 	}, nil
 }
 
+type cachedComputerCall struct {
+	done chan struct{}
+	info ComputerSPNInfo
+	err  error
+}
+
+type cachedDNSCall struct {
+	done chan struct{}
+	err  error
+}
+
 type cycleCache struct {
-	computers map[string]ComputerSPNInfo
-	dns       map[string]error
+	mu        sync.Mutex
+	computers map[string]*cachedComputerCall
+	dns       map[string]*cachedDNSCall
+}
+
+type evaluatedRequest struct {
+	req    PendingRequest
+	result CSRValidationResult
+	err    error
 }
 
 // ProcessOnce fetches the current pending queue and evaluates every request
-// matching the configured template(s).
+// matching the configured template(s). Evaluation (AD + DNS lookups) runs with
+// bounded concurrency and per-key request coalescing; CA Approve/Deny mutations
+// are applied sequentially in deterministic order.
 func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 	var stats ValidationStats
 	pending, err := v.store.ListPending(ctx, cmp.Or(v.cfg.BatchLimit, DefaultValidatorBatchLimit))
@@ -343,22 +368,79 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 	}
 	stats.Scanned = len(pending)
 
-	cache := &cycleCache{
-		computers: make(map[string]ComputerSPNInfo, min(len(pending), 16)),
-		dns:       make(map[string]error, min(len(pending), 16)),
-	}
-
+	matched := make([]PendingRequest, 0, len(pending))
 	for _, req := range pending {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return stats, fmt.Errorf("validation interrupted: %w", ctxErr)
-		}
 		if !v.matchesTemplate(req.CertificateTemplate) {
 			stats.Skipped++
 			continue
 		}
-		v.handleRequest(ctx, req, cache, &stats)
+		matched = append(matched, req)
+	}
+	if len(matched) == 0 {
+		return stats, nil
+	}
+
+	cache := &cycleCache{
+		computers: make(map[string]*cachedComputerCall, min(len(matched), 16)),
+		dns:       make(map[string]*cachedDNSCall, min(len(matched), 16)),
+	}
+	results := v.evaluateBatch(ctx, matched, cache)
+
+	for _, item := range results {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return stats, fmt.Errorf("validation interrupted: %w", ctxErr)
+		}
+		v.applyEvaluation(ctx, item, &stats)
 	}
 	return stats, nil
+}
+
+func (v *Validator) evaluateBatch(ctx context.Context, matched []PendingRequest, cache *cycleCache) []evaluatedRequest {
+	results := make([]evaluatedRequest, len(matched))
+	workers := min(len(matched), maxValidatorConcurrency)
+	if workers <= 1 {
+		for i, req := range matched {
+			if ctx.Err() != nil {
+				break
+			}
+			res, err := v.evaluateRequest(ctx, req, cache)
+			results[i] = evaluatedRequest{req: req, result: res, err: err}
+		}
+		return results
+	}
+
+	jobs := make(chan int, len(matched))
+	for i := range matched {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				results[idx] = v.evaluateRequestSafe(ctx, matched[idx], cache)
+			}
+		})
+	}
+	wg.Wait()
+	return results
+}
+
+func (v *Validator) evaluateRequestSafe(ctx context.Context, req PendingRequest, cache *cycleCache) evaluatedRequest {
+	out := evaluatedRequest{req: req}
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				out.err = fmt.Errorf("panic evaluating request %d: %v", req.RequestID, recovered)
+			}
+		}()
+		out.result, out.err = v.evaluateRequest(ctx, req, cache)
+	}()
+	return out
 }
 
 func (v *Validator) matchesTemplate(tpl string) bool {
@@ -366,23 +448,22 @@ func (v *Validator) matchesTemplate(tpl string) bool {
 	return ok
 }
 
-func (v *Validator) handleRequest(ctx context.Context, req PendingRequest, cache *cycleCache, stats *ValidationStats) {
-	result, err := v.evaluateRequest(ctx, req, cache)
-	if err != nil {
-		if errors.Is(err, ErrCSRValidation) {
-			v.handleViolation(ctx, req, err.Error(), stats)
+func (v *Validator) applyEvaluation(ctx context.Context, item evaluatedRequest, stats *ValidationStats) {
+	if item.err != nil {
+		if errors.Is(item.err, ErrCSRValidation) {
+			v.handleViolation(ctx, item.req, item.err.Error(), stats)
 			return
 		}
 		stats.Errors++
 		v.logger.Error("transient error evaluating pending request; leaving pending",
-			"request_id", req.RequestID,
-			"requester", req.RequesterName,
-			"template", req.CertificateTemplate,
-			"err", err,
+			"request_id", item.req.RequestID,
+			"requester", item.req.RequesterName,
+			"template", item.req.CertificateTemplate,
+			"err", item.err,
 		)
 		return
 	}
-	v.handleApproval(ctx, req, result, stats)
+	v.handleApproval(ctx, item.req, item.result, stats)
 }
 
 func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cache *cycleCache) (CSRValidationResult, error) {
@@ -434,29 +515,62 @@ func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cac
 
 func (v *Validator) lookupComputerCached(ctx context.Context, sam string, cache *cycleCache) (ComputerSPNInfo, error) {
 	key := strings.ToLower(sam)
-	if info, ok := cache.computers[key]; ok {
-		return info, nil
+	cache.mu.Lock()
+	if call, ok := cache.computers[key]; ok {
+		cache.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.info, call.err
+		case <-ctx.Done():
+			return ComputerSPNInfo{}, fmt.Errorf("wait for computer lookup %q: %w", sam, ctx.Err())
+		}
 	}
+	call := &cachedComputerCall{done: make(chan struct{})}
+	cache.computers[key] = call
+	cache.mu.Unlock()
+
 	info, err := v.directory.LookupComputer(ctx, sam)
 	if err != nil {
-		return ComputerSPNInfo{}, fmt.Errorf("lookup computer %q: %w", sam, err)
+		err = fmt.Errorf("lookup computer %q: %w", sam, err)
 	}
-	cache.computers[key] = info
-	return info, nil
+	call.info = info
+	call.err = err
+	if err != nil && !errors.Is(err, ErrComputerNotFound) {
+		cache.mu.Lock()
+		delete(cache.computers, key)
+		cache.mu.Unlock()
+	}
+	close(call.done)
+	return info, err
 }
 
 func (v *Validator) verifyDNSCached(ctx context.Context, alias, canonicalHost string, cache *cycleCache) error {
 	key := normalizeFQDN(alias) + "\x00" + normalizeFQDN(canonicalHost)
-	if err, ok := cache.dns[key]; ok {
-		return err
+	cache.mu.Lock()
+	if call, ok := cache.dns[key]; ok {
+		cache.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.err
+		case <-ctx.Done():
+			return fmt.Errorf("wait for DNS verification of %q: %w", alias, ctx.Err())
+		}
 	}
+	call := &cachedDNSCall{done: make(chan struct{})}
+	cache.dns[key] = call
+	cache.mu.Unlock()
+
 	err := v.dns.VerifyHostDNS(ctx, alias, canonicalHost)
 	if err != nil {
 		err = fmt.Errorf("verify DNS %q against %q: %w", alias, canonicalHost, err)
 	}
-	if err == nil || errors.Is(err, ErrCSRValidation) {
-		cache.dns[key] = err
+	call.err = err
+	if err != nil && !errors.Is(err, ErrCSRValidation) {
+		cache.mu.Lock()
+		delete(cache.dns, key)
+		cache.mu.Unlock()
 	}
+	close(call.done)
 	return err
 }
 

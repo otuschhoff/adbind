@@ -56,21 +56,30 @@ func startSystemdLifecycle(ctx context.Context, logger *slog.Logger, lastProgres
 	wdCtx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		ticker := time.NewTicker(max(interval/2, time.Second))
-		defer ticker.Stop()
-		for {
-			select {
-			case <-wdCtx.Done():
-				return
-			case <-ticker.C:
-				if lastProgress == nil || time.Since(lastProgress()) < interval {
-					_, _ = daemon.SdNotify(false, daemon.SdNotifyWatchdog)
-				}
-			}
-		}
+		runSystemdWatchdog(wdCtx, interval, logger, lastProgress)
 	})
 	return func() {
 		cancel()
 		wg.Wait()
+	}
+}
+
+func runSystemdWatchdog(ctx context.Context, interval time.Duration, logger *slog.Logger, lastProgress func() time.Time) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logger.Error("recovered panic in systemd watchdog goroutine", "panic", recovered)
+		}
+	}()
+	ticker := time.NewTicker(max(interval/2, time.Second))
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if lastProgress == nil || time.Since(lastProgress()) < interval {
+				_, _ = daemon.SdNotify(false, daemon.SdNotifyWatchdog)
+			}
+		}
 	}
 }

@@ -70,12 +70,12 @@ func (s *liveSession) Close(ctx context.Context) {
 	if s == nil {
 		return
 	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
+	defer cancel()
 	if s.csraSess != nil {
-		s.csraSess.Close(ctx)
+		s.csraSess.Close(closeCtx)
 	}
 	if s.adCli != nil {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
-		defer cancel()
 		_ = s.adCli.Close(closeCtx)
 	}
 	if s.krb != nil {
@@ -99,14 +99,14 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 	}
 	sess.krb = auth.krb
 
-	domain := cmp.Or(hostDomain, strings.ToLower(strings.TrimSuffix(auth.realm, ".")))
+	domain := cmp.Or(hostDomain, normalizeDomainToken(auth.realm))
 	adCli, err := openADClient(domain, auth, logger)
 	if err != nil {
 		return nil, err
 	}
 	sess.adCli = adCli
 
-	joinedDomain := resolveJoinedDomain(ctx, adCli, domain, logger)
+	joinedDomain, defaultNC := resolveJoinedDomain(ctx, adCli, domain, logger)
 	allowedDomains, err := resolveAllowedDomains(cfg.Policy.AllowedDomains, joinedDomain)
 	if err != nil {
 		return nil, err
@@ -151,7 +151,7 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 
 	validator, err := pki.NewValidator(
 		&pki.CSRAPendingStore{Session: csraSess},
-		&pki.ADComputerDirectory{Client: adCli},
+		&pki.ADComputerDirectory{Client: adCli, BaseDN: defaultNC},
 		dnsVerifier,
 		pki.ValidatorConfig{
 			Templates:                     expandedTemplates,
@@ -188,35 +188,38 @@ func openLiveSession(ctx context.Context, cfg Config, logger *slog.Logger) (*liv
 }
 
 func discoverLocalADDomain(ctx context.Context, adCfg ADConfig) string {
-	if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(adCfg.Domain), ".")); d != "" {
+	if d := normalizeDomainToken(adCfg.Domain); d != "" {
 		return d
 	}
 	if _, realm, err := splitPrincipal(adCfg.Principal); err == nil && realm != "" {
-		return strings.ToLower(strings.TrimSuffix(realm, "."))
+		return normalizeDomainToken(realm)
 	}
 	if dom, err := hostinfo.PlatformDomain(); err == nil {
-		if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dom), ".")); d != "" {
+		if d := normalizeDomainToken(dom); d != "" {
 			return d
 		}
 	}
 	if info, err := hostinfo.DiscoverHost(ctx, ""); err == nil {
-		if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(info.Domain), ".")); d != "" {
+		if d := normalizeDomainToken(info.Domain); d != "" {
 			return d
 		}
 	}
 	return ""
 }
 
-func resolveJoinedDomain(ctx context.Context, adCli *adclient.Client, fallback string, logger *slog.Logger) string {
+func resolveJoinedDomain(ctx context.Context, adCli *adclient.Client, fallback string, logger *slog.Logger) (string, string) {
 	root, err := directory.ReadRootDSE(ctx, adCli)
 	if err == nil && strings.TrimSpace(root.DefaultNamingContext) != "" {
-		if derived := domainDNToDNS(root.DefaultNamingContext); derived != "" {
-			return derived
+		defaultNC := strings.TrimSpace(root.DefaultNamingContext)
+		if derived := domainDNToDNS(defaultNC); derived != "" {
+			return derived, defaultNC
 		}
-	} else if err != nil {
+		return normalizeDomainToken(fallback), defaultNC
+	}
+	if err != nil {
 		logger.Debug("RootDSE lookup for joined domain failed; using local domain", "err", err)
 	}
-	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(fallback), "."))
+	return normalizeDomainToken(fallback), ""
 }
 
 func domainDNToDNS(dn string) string {
@@ -235,8 +238,8 @@ func domainDNToDNS(dn string) string {
 	return strings.Join(labels, ".")
 }
 
-func defaultKeytabCandidates() []string {
-	return []string{
+func defaultKeytabCandidates() [3]string {
+	return [3]string{
 		"/etc/adpki-validator/validator.keytab",
 		"/etc/adbind/krb5.keytab",
 		"/etc/krb5.keytab",
@@ -251,8 +254,9 @@ func isReadableFile(path string) bool {
 	if err != nil {
 		return false
 	}
-	_ = f.Close()
-	return true
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	return err == nil && info != nil && info.Mode().IsRegular()
 }
 
 func resolveCredentialPlans(
@@ -268,7 +272,7 @@ func resolveCredentialPlans(
 
 	switch src {
 	case credSourceSSPI:
-		if goos != "windows" {
+		if goos != osWindows {
 			return nil, errors.New("ad.source \"sspi\" is only supported on Windows")
 		}
 		return []credentialPlan{{source: credSourceSSPI}}, nil
@@ -309,7 +313,7 @@ func resolveAutoCredentialPlans(
 	}
 
 	var plans []credentialPlan
-	if goos == "windows" {
+	if goos == osWindows {
 		plans = append(plans, credentialPlan{source: credSourceSSPI})
 		if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), "FILE:"); envCC != "" && readable(envCC) {
 			plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: envCC})
@@ -493,7 +497,7 @@ func resolveCCachePathWithEnv(explicit, goos string, getenv func(string) string)
 	if raw != "" {
 		return raw
 	}
-	if goos == "windows" {
+	if goos == osWindows {
 		return filepath.Join(os.TempDir(), fmt.Sprintf("krb5cc_%d", os.Getuid()))
 	}
 	return fmt.Sprintf("/tmp/krb5cc_%d", os.Getuid())
@@ -538,7 +542,7 @@ func splitPrincipal(raw string) (string, string, error) {
 }
 
 func openADClient(domain string, auth resolvedAuth, logger *slog.Logger) (*adclient.Client, error) {
-	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	domain = normalizeDomainToken(domain)
 	if domain == "" {
 		return nil, errors.New("cannot determine AD domain (set ad.domain or run on a domain-joined host)")
 	}
