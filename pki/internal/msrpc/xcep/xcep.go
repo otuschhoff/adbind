@@ -79,7 +79,7 @@ func cloneDefaultTransport() *http.Transport {
 	}
 }
 
-// WithTLSConfig configures TLS on the default HTTP transport.
+// WithTLSConfig configures TLS on the default HTTP transport, enforcing TLS 1.2+.
 func WithTLSConfig(cfg *tls.Config) Option {
 	return func(c *Client) {
 		if c.httpClient == nil {
@@ -91,18 +91,25 @@ func WithTLSConfig(cfg *tls.Config) Option {
 			c.httpClient.Transport = tr
 		}
 		if cfg != nil {
-			tr.TLSClientConfig = cfg.Clone()
+			cloned := cfg.Clone()
+			if cloned.MinVersion < tls.VersionTLS12 {
+				cloned.MinVersion = tls.VersionTLS12
+			}
+			tr.TLSClientConfig = cloned
 		} else {
-			tr.TLSClientConfig = nil
+			tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 		}
 	}
 }
 
-// WithTimeout sets the HTTP client timeout.
+// WithTimeout sets the HTTP client timeout (non-positive values fall back to defaultTimeout).
 func WithTimeout(d time.Duration) Option {
 	return func(c *Client) {
 		if c.httpClient == nil {
 			c.httpClient = &http.Client{}
+		}
+		if d <= 0 {
+			d = defaultTimeout
 		}
 		c.httpClient.Timeout = d
 	}
@@ -276,6 +283,9 @@ type Extension struct {
 
 // OIDMap returns a lookup map from oIDReferenceID to OID.
 func (r *GetPoliciesResponse) OIDMap() map[int]OID {
+	if r == nil {
+		return nil
+	}
 	m := make(map[int]OID, len(r.OIDs))
 	for _, o := range r.OIDs {
 		m[o.ReferenceID] = o
@@ -285,6 +295,9 @@ func (r *GetPoliciesResponse) OIDMap() map[int]OID {
 
 // CAMap returns a lookup map from cAReferenceID to CA.
 func (r *GetPoliciesResponse) CAMap() map[int]CA {
+	if r == nil {
+		return nil
+	}
 	m := make(map[int]CA, len(r.CAs))
 	for _, ca := range r.CAs {
 		m[ca.CAReferenceID] = ca
@@ -294,6 +307,12 @@ func (r *GetPoliciesResponse) CAMap() map[int]CA {
 
 // GetPolicies invokes MS-XCEP IPolicy::GetPolicies and decodes the response.
 func (c *Client) GetPolicies(ctx context.Context, req GetPoliciesRequest) (*GetPoliciesResponse, error) {
+	if c == nil || c.httpClient == nil {
+		return nil, errors.New("xcep: client is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	body, err := BuildGetPoliciesEnvelope(c.endpoint, req)
 	if err != nil {
 		return nil, fmt.Errorf("xcep: build SOAP request: %w", err)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -26,6 +27,7 @@ const (
 	dnsTimeout         = 2 * time.Second
 	resolvConfPath     = "/etc/resolv.conf"
 	maxCNAMECandidates = 16
+	maxResolvConfBytes = 64 * 1024
 )
 
 // InitSPNEGO initializes a gokrb5 SPNEGO/Kerberos initiator for targetSPN.
@@ -50,6 +52,15 @@ func initSPNEGOWithResolver(
 	opts spnego.KRB5TokenAPREQOptions,
 	resolveCNAME cnameResolverFunc,
 ) (*spnego.SPNEGO, gssapi.ContextToken, string, error) {
+	if cl == nil {
+		return nil, nil, targetSPN, errors.New("spn: kerberos client is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, targetSPN, fmt.Errorf("spn: init SPNEGO canceled: %w", ctxErr)
+	}
 	s := spnego.NewInitiatorWithOptions(cl, targetSPN, opts)
 	tok, err := s.InitSecContext()
 	if err == nil {
@@ -134,6 +145,12 @@ func resolveCNAMEChainWithServers(
 	search []string,
 	fallback *net.Resolver,
 ) []string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	orig := normalizeDNSName(host)
 	if orig == "" {
 		return nil
@@ -155,6 +172,9 @@ func resolveCNAMEChainWithServers(
 
 	if len(servers) > 0 {
 		for _, qname := range queryNames {
+			if ctx.Err() != nil {
+				return chain
+			}
 			hops := walkCNAMEChain(ctx, qname, servers)
 			for _, h := range hops {
 				norm := normalizeDNSName(h)
@@ -175,7 +195,7 @@ func resolveCNAMEChainWithServers(
 
 	// Fallback / supplement using the OS resolver in case /etc/resolv.conf is
 	// unavailable or an alternate NSS/mDNS source provides the CNAME.
-	if fallback != nil {
+	if fallback != nil && ctx.Err() == nil {
 		lookupCtx, cancel := context.WithTimeout(ctx, dnsTimeout)
 		cname, err := fallback.LookupCNAME(lookupCtx, host)
 		cancel()
@@ -205,6 +225,9 @@ func walkCNAMEChain(ctx context.Context, start string, servers []string) []strin
 	}
 
 	for _, srv := range servers {
+		if ctx.Err() != nil {
+			return nil
+		}
 		queryCtx, cancel := context.WithTimeout(ctx, dnsTimeout)
 		reply, err := addns.Exchange(queryCtx, srv, question, nil)
 		cancel()
@@ -229,13 +252,13 @@ func walkCNAMEChain(ctx context.Context, start string, servers []string) []strin
 }
 
 func parseResolvConf(path string) (servers []string, search []string) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // Reads system /etc/resolv.conf or test fixture path.
 	if err != nil {
 		return nil, nil
 	}
 	defer func() { _ = f.Close() }()
 
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(io.LimitReader(f, maxResolvConfBytes))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {

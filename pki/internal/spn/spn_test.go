@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v9/messages"
+	"github.com/otuschhoff/gokrb5/v9/spnego"
 )
 
 func mustDNSName(t *testing.T, name string) dnsmessage.Name {
@@ -150,5 +151,17 @@ func TestSplitAndFormatSPN(t *testing.T) {
 	}
 	if got := formatSPN(svc, "ca01.example.com", port); got != "HOST/ca01.example.com:135" {
 		t.Fatalf("formatSPN(port) = %q", got)
+	}
+}
+
+func TestInitSPNEGOAndCNAMEGuards(t *testing.T) {
+	if _, _, _, err := initSPNEGOWithResolver(context.Background(), nil, "HOST/ca.example.com", spnego.KRB5TokenAPREQOptions{}, nil); err == nil {
+		t.Fatal("expected error for nil kerberos client")
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := resolveCNAMEChainWithServers(canceled, "pki.example.com", []string{"198.51.100.1:53"}, nil, nil); len(got) != 0 {
+		t.Fatalf("expected empty result on canceled context, got %v", got)
 	}
 }

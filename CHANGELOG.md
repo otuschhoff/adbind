@@ -6,6 +6,21 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.31 / PKI 0.2.14 - 2026-12-20
+
+Tags: `v0.23.31` (application) and `pki/v0.2.14` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.31+dev`; release builds inject `v0.23.31`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.14`.
+
+- **PKI internal transport hardening (`pki/internal/{xcep,spn,smb2}`)**:
+  - Enforced TLS 1.2+ floor in `xcep.WithTLSConfig`, clamped non-positive
+    `xcep.WithTimeout`, and added nil-receiver/nil-context guards in `xcep`.
+  - Guarded `spn.InitSPNEGO` and `ResolveCNAMEChain` against nil clients and
+    nil/canceled contexts, and bounded `/etc/resolv.conf` reads to 64 KiB.
+  - Added nil-option/nil-receiver guards in `smb2.NewDialer` and `NamedPipe`,
+    and synchronized `smb2.Initiator` mutable state with `sync.Mutex`.
+
 ## 0.23.30 / PKI 0.2.13 - 2026-12-20
 
 Tags: `v0.23.30` (application) and `pki/v0.2.13` (PKI module; AD SDK remains `ad/v0.65.15`).

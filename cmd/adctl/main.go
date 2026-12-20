@@ -7,7 +7,7 @@ import (
 	"github.com/otuschhoff/adbind/internal/adctl"
 )
 
-var version = "v0.23.30+dev"
+var version = "v0.23.31+dev"
 
 func main() {
 	os.Exit(adctl.Main(version))

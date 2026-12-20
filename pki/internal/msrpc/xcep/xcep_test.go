@@ -2,10 +2,12 @@ package xcep
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 const sampleXCEPResponse = `<?xml version="1.0" encoding="utf-8"?>
@@ -145,5 +147,31 @@ func TestParseSOAPFault(t *testing.T) {
 	_, err := ParseGetPoliciesResponse([]byte(faultXML))
 	if err == nil || !strings.Contains(err.Error(), "Access denied") {
 		t.Fatalf("ParseGetPoliciesResponse(fault) = %v, want Access denied", err)
+	}
+}
+
+func TestClientHardeningOptionsAndNilGuards(t *testing.T) {
+	cli, err := NewClient("https://ca.example.com/CEP", nil,
+		WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS10}), //nolint:gosec // Intentionally testing TLS 1.2 floor enforcement.
+		WithTimeout(-time.Second),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	tr, ok := cli.httpClient.Transport.(*http.Transport)
+	if !ok || tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion < tls.VersionTLS12 {
+		t.Fatalf("expected TLS 1.2+ floor, got %+v", tr.TLSClientConfig)
+	}
+	if cli.httpClient.Timeout != defaultTimeout {
+		t.Fatalf("expected non-positive timeout to clamp to %s, got %s", defaultTimeout, cli.httpClient.Timeout)
+	}
+
+	var nilClient *Client
+	if _, err := nilClient.GetPolicies(context.Background(), GetPoliciesRequest{}); err == nil {
+		t.Fatal("expected error from nil Client.GetPolicies")
+	}
+	var nilResp *GetPoliciesResponse
+	if nilResp.OIDMap() != nil || nilResp.CAMap() != nil {
+		t.Fatal("expected nil maps from nil GetPoliciesResponse")
 	}
 }

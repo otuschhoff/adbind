@@ -70,7 +70,9 @@ func WithKerberos(cl *client.Client, spn string, opts ...spnego.KRB5TokenAPREQOp
 func NewDialer(opts ...DialerOption) *smb2.Dialer {
 	d := &smb2.Dialer{}
 	for _, opt := range opts {
-		opt(d)
+		if opt != nil {
+			opt(d)
+		}
 	}
 	return d
 }
@@ -134,11 +136,17 @@ func (pipe *NamedPipe) dial(ctx context.Context, addr string) (net.Conn, error) 
 }
 
 func (pipe *NamedPipe) Connect(ctx context.Context) error {
+	if pipe == nil {
+		return errors.New("smb2: named pipe is nil")
+	}
 	if pipe.Dialer == nil {
 		return errors.New("smb2: dialer is nil")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if init, ok := pipe.Dialer.Initiator.(*Initiator); ok && init != nil {
-		init.ctx = ctx
+		init.setContext(ctx)
 	}
 
 	addr := net.JoinHostPort(pipe.Address, strconv.Itoa(pipe.Port))
@@ -195,6 +203,9 @@ func (pipe *NamedPipe) Connect(ctx context.Context) error {
 }
 
 func (pipe *NamedPipe) Close() error {
+	if pipe == nil {
+		return nil
+	}
 	var errs []error
 
 	if pipe.File != nil {

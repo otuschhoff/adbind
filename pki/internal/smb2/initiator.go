@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/otuschhoff/adbind/pki/internal/spn"
 	"github.com/otuschhoff/gokrb5/v9/client"
@@ -30,6 +31,7 @@ func KerberosInitiator(cl *client.Client, spn string, opts ...spnego.KRB5TokenAP
 const smb2SessionKeyLen = 16
 
 type Initiator struct {
+	mu     sync.Mutex
 	ctx    context.Context
 	client *client.Client
 	spn    string
@@ -37,7 +39,15 @@ type Initiator struct {
 	spnego *spnego.SPNEGO
 }
 
+func (i *Initiator) setContext(ctx context.Context) {
+	i.mu.Lock()
+	i.ctx = ctx
+	i.mu.Unlock()
+}
+
 func (i *Initiator) InitSecContext() ([]byte, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	if i.client == nil {
 		return nil, errors.New("smb2: kerberos client is nil")
 	}
@@ -74,6 +84,8 @@ func (i *Initiator) InitSecContext() ([]byte, error) {
 }
 
 func (i *Initiator) AcceptSecContext(b []byte) ([]byte, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	if i.spnego == nil {
 		return nil, errors.New("smb2: kerberos context not initialized")
 	}
@@ -99,10 +111,13 @@ func (i *Initiator) OID() asn1.ObjectIdentifier {
 }
 
 func (i *Initiator) Sum(b []byte) []byte {
-	if i.spnego == nil {
+	i.mu.Lock()
+	sp := i.spnego
+	i.mu.Unlock()
+	if sp == nil {
 		return nil
 	}
-	secCtx := i.spnego.SecurityContext()
+	secCtx := sp.SecurityContext()
 	if secCtx == nil {
 		return nil
 	}
@@ -114,10 +129,13 @@ func (i *Initiator) Sum(b []byte) []byte {
 }
 
 func (i *Initiator) SessionKey() []byte {
-	if i.spnego == nil {
+	i.mu.Lock()
+	sp := i.spnego
+	i.mu.Unlock()
+	if sp == nil {
 		return nil
 	}
-	key, ok := i.spnego.SessionKey()
+	key, ok := sp.SessionKey()
 	if !ok {
 		return nil
 	}
