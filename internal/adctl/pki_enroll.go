@@ -1,9 +1,11 @@
 package adctl
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -121,7 +123,7 @@ func runTopLevelPKIEnroll(cmd *cobra.Command, cfg *pkiConfig, opts pkiEnrollComm
 		return err
 	}
 
-	ctx := cmd.Context()
+	ctx := cmdContext(cmd)
 	pkiOpts, err := cfg.buildPKIOptions(ctx, true)
 	if err != nil {
 		return err
@@ -164,6 +166,14 @@ func prepareTopLevelPKIEnrollOptions(cmd *cobra.Command, cfg *pkiConfig, opts *p
 	}
 	if _, _, keyErr := pki.ValidateKeySpec(opts.spec, nil); keyErr != nil {
 		return nil, fmt.Errorf("validate key spec: %w", keyErr)
+	}
+	if opts.auto.wait {
+		if opts.auto.pollInterval <= 0 {
+			return nil, errors.New("--poll-interval must be positive")
+		}
+		if opts.auto.waitTimeout <= 0 {
+			return nil, errors.New("--wait-timeout must be positive")
+		}
 	}
 	return methods, nil
 }
@@ -266,7 +276,11 @@ func attemptPKIEnrollMethod(
 	if err != nil {
 		return false, err
 	}
-	defer client.close(ctx)
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
+		defer cancel()
+		client.close(closeCtx)
+	}()
 
 	if opts.auto.wait && opts.certOut != "" {
 		if handled, resumeErr := tryResumePendingEnroll(
@@ -304,7 +318,7 @@ func finalizePKIEnrollDisposition(
 	case pki.CRDispUnderSubmission:
 		if opts.auto.wait {
 			return true, persistAndPollPendingEnroll(
-				ctx, cmd.OutOrStdout(), client.poll, res.RequestID, opts.template, resolvedSpec, keyPEM, opts.keyOut, opts.certOut, opts.auto,
+				ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), client.poll, res.RequestID, opts.template, resolvedSpec, keyPEM, opts.keyOut, opts.certOut, opts.auto,
 			)
 		}
 		if opts.keyOut != "" {
@@ -322,12 +336,14 @@ func finalizePKIEnrollDisposition(
 }
 
 func loadPKIEnrollFileConfig(path string) (pkiEnrollFileConfig, error) {
-	data, err := readBoundedFile(path, maxExistingCertBytes)
+	data, err := readBoundedFile(path)
 	if err != nil {
 		return pkiEnrollFileConfig{}, fmt.Errorf("load PKI enroll config: %w", err)
 	}
 	var doc pkiEnrollYAMLDocument
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		return pkiEnrollFileConfig{}, fmt.Errorf("parse PKI enroll config %q: %w", path, err)
 	}
 	if doc.PKI != nil {

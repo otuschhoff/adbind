@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.28 - 2026-12-20
+
+Tag: `v0.23.28` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).
+
+CLI development defaults advance to `v0.23.28+dev`; release builds inject `v0.23.28`.
+
+- **`adctl` hardening, strict enroll config validation, and `adcli` reuse (`internal/adctl`)**:
+  - Added top-level panic recovery in `adctl.Main`, nil-context guards across
+    `spn` and `pki enroll` commands, and bounded `context.WithoutCancel` session
+    teardown on enrollment cancellation.
+  - Enforced `KnownFields(true)` when decoding `adctl pki enroll --config` YAML,
+    bounded staged key reads, made `.pending.json` persistence atomic via temp
+    file + rename, bounded `--reload-cmd` with a 30s timeout and Windows
+    `cmd /C` support, and validated positive `--poll-interval` / `--wait-timeout`.
+  - Replaced manual `adclient.ADOptions` assembly in `pki_auth.go` with
+    `adcli.ClientConfig.Build` and deduplicated domain normalization.
+
 ## 0.23.27 - 2026-12-20
 
 Tag: `v0.23.27` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).

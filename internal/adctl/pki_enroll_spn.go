@@ -1,7 +1,6 @@
 package adctl
 
 import (
-	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +26,7 @@ const (
 	defaultEnrollRenewBefore  = 30 * 24 * time.Hour
 	defaultEnrollPollInterval = 2 * time.Second
 	defaultEnrollWaitTimeout  = 60 * time.Second
+	defaultReloadCmdTimeout   = 30 * time.Second
 	maxExistingCertBytes      = 128 * 1024
 )
 
@@ -93,7 +94,7 @@ func (c *pkiConfig) populateSpecFromADSPNs(ctx context.Context, caHost string, s
 	}
 
 	if strings.TrimSpace(spec.CN) == "" {
-		cn := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(compInfo.DNSHostName), "."))
+		cn := normalizePKIDomain(compInfo.DNSHostName)
 		if cn != "" && slices.Contains(fqdns, cn) {
 			spec.CN = cn
 		} else {
@@ -135,7 +136,7 @@ func runWCCEEnrollWithAutoOptions(
 	keyOut, certOut string,
 	opts wcceAutoEnrollOptions,
 ) error {
-	ctx := cmd.Context()
+	ctx := cmdContext(cmd)
 	if opts.fromADSPNs {
 		if err := cfg.populateSpecFromADSPNs(ctx, sess.Host(), &spec, opts); err != nil {
 			return err
@@ -201,12 +202,12 @@ func submitAndFinalizeWCCEEnroll(
 		return writePKIEnrollResult(cmd.OutOrStdout(), res, certOut)
 	}
 
-	return persistAndPollPendingEnroll(ctx, cmd.OutOrStdout(), wccePollFunc(sess), res.RequestID, template, resolvedSpec, keyPEM, keyOut, certOut, opts)
+	return persistAndPollPendingEnroll(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), wccePollFunc(sess), res.RequestID, template, resolvedSpec, keyPEM, keyOut, certOut, opts)
 }
 
 func persistAndPollPendingEnroll(
 	ctx context.Context,
-	out io.Writer,
+	out, errOut io.Writer,
 	poll func(context.Context, uint32) (pki.EnrollResult, error),
 	requestID uint32,
 	template string,
@@ -228,8 +229,8 @@ func persistAndPollPendingEnroll(
 			Template:  template,
 			CN:        spec.CN,
 			DNSNames:  normalizedSortedDNS(spec.DNSNames),
-		}); saveErr != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "WARNING: failed to persist pending enrollment state %q: %v\n", statePath, saveErr)
+		}); saveErr != nil && errOut != nil {
+			_, _ = fmt.Fprintf(errOut, "WARNING: failed to persist pending enrollment state %q: %v\n", statePath, saveErr)
 		}
 	}
 
@@ -273,7 +274,7 @@ func tryResumePendingEnroll(
 	var stagedKey []byte
 	if pendingKeyPath != "" {
 		var err error
-		stagedKey, err = os.ReadFile(pendingKeyPath) //nolint:gosec // Staged key file path derived from operator --key-out flag.
+		stagedKey, err = readBoundedFile(pendingKeyPath)
 		if err != nil {
 			cleanupPendingFiles(statePath, pendingKeyPath)
 			return false, nil
@@ -312,7 +313,13 @@ func installIssuedCertAndReload(
 		return err
 	}
 	if strings.TrimSpace(reloadCmd) != "" {
-		cmd := exec.CommandContext(ctx, "sh", "-c", reloadCmd) //nolint:gosec // Operator-configured --reload-cmd hook.
+		hookCtx, cancel := context.WithTimeout(ctx, defaultReloadCmdTimeout)
+		defer cancel()
+		shell, flag := "sh", "-c"
+		if runtime.GOOS == osWindows {
+			shell, flag = "cmd", "/C"
+		}
+		cmd := exec.CommandContext(hookCtx, shell, flag, reloadCmd) //nolint:gosec // Operator-configured --reload-cmd hook.
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("reload command failed: %w (output: %s)", err, strings.TrimSpace(string(output)))
 		}
@@ -326,8 +333,14 @@ func waitForPendingIssuance(
 	interval, timeout time.Duration,
 	retrieve func(context.Context, uint32) (pki.EnrollResult, error),
 ) (pki.EnrollResult, error) {
-	pollInt := cmp.Or(interval, defaultEnrollPollInterval)
-	waitDur := cmp.Or(timeout, defaultEnrollWaitTimeout)
+	pollInt := interval
+	if pollInt <= 0 {
+		pollInt = defaultEnrollPollInterval
+	}
+	waitDur := timeout
+	if waitDur <= 0 {
+		waitDur = defaultEnrollWaitTimeout
+	}
 	deadline := time.Now().Add(waitDur)
 
 	for {
@@ -352,7 +365,7 @@ func waitForPendingIssuance(
 }
 
 func certNeedsRenewalOrSANChange(certPath string, desiredDNS []string, renewBefore time.Duration, now time.Time) (bool, string) {
-	data, err := readBoundedFile(certPath, maxExistingCertBytes)
+	data, err := readBoundedFile(certPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return true, "certificate file does not exist"
@@ -388,18 +401,18 @@ func parsePEMOrDERCert(data []byte) (*x509.Certificate, error) {
 	return cert, nil
 }
 
-func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // Operator-specified certificate file path.
+func readBoundedFile(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // Operator-specified certificate or key file path.
 	if err != nil {
 		return nil, fmt.Errorf("open %q: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxExistingCertBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %q: %w", path, err)
 	}
-	if int64(len(data)) > maxBytes {
-		return nil, fmt.Errorf("file %q exceeds %d bytes", path, maxBytes)
+	if int64(len(data)) > maxExistingCertBytes {
+		return nil, fmt.Errorf("file %q exceeds %d bytes", path, maxExistingCertBytes)
 	}
 	return data, nil
 }
@@ -407,8 +420,7 @@ func readBoundedFile(path string, maxBytes int64) ([]byte, error) {
 func normalizedSortedDNS(names []string) []string {
 	out := make([]string, 0, len(names))
 	for _, n := range names {
-		clean := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(n), "."))
-		if clean != "" {
+		if clean := normalizePKIDomain(n); clean != "" {
 			out = append(out, clean)
 		}
 	}
@@ -435,9 +447,32 @@ func savePendingState(path string, state pendingEnrollState) error {
 	if err != nil {
 		return fmt.Errorf("marshal pending state: %w", err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return fmt.Errorf("write pending state %q: %w", path, err)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".pending-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp pending state %q: %w", path, err)
 	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if chmodErr := tmp.Chmod(0o600); chmodErr != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp pending state %q: %w", path, chmodErr)
+	}
+	if _, writeErr := tmp.Write(data); writeErr != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp pending state %q: %w", path, writeErr)
+	}
+	if closeErr := tmp.Close(); closeErr != nil {
+		return fmt.Errorf("close temp pending state %q: %w", path, closeErr)
+	}
+	if renameErr := os.Rename(tmpName, path); renameErr != nil {
+		return fmt.Errorf("commit pending state %q: %w", path, renameErr)
+	}
+	cleanup = false
 	return nil
 }
 
@@ -445,7 +480,7 @@ func loadPendingState(path string) (pendingEnrollState, bool) {
 	if path == "" {
 		return pendingEnrollState{}, false
 	}
-	data, err := readBoundedFile(path, maxExistingCertBytes)
+	data, err := readBoundedFile(path)
 	if err != nil {
 		return pendingEnrollState{}, false
 	}

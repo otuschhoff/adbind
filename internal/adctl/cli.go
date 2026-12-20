@@ -3,7 +3,9 @@ package adctl
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -15,16 +17,31 @@ import (
 
 // Main executes the adctl CLI with the linked release version and returns the process exit code.
 func Main(version string) int {
+	exitCode := 0
 	logger := logging.NewStartupLogger(true)
-	defer logger.DrainStartup()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "Error: unexpected panic: %v\n", recovered)
+			exitCode = 1
+		}
+		logger.DrainStartup()
+	}()
 
-	return diagsignal.Run(func(ctx context.Context) int {
+	exitCode = diagsignal.Run(func(ctx context.Context) int {
 		if err := newControlCommandWithVersion(logger, version).ExecuteContext(ctx); err != nil {
 			log.Printf("Error: %v", err)
 			return commandExitCode(err)
 		}
 		return 0
 	})
+	return exitCode
+}
+
+func cmdContext(cmd *cobra.Command) context.Context {
+	if cmd != nil && cmd.Context() != nil {
+		return cmd.Context()
+	}
+	return context.Background()
 }
 
 func newControlCommand(appLogger *logging.Logger) *cobra.Command {

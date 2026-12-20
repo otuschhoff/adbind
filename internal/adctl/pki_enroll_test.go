@@ -276,3 +276,35 @@ func TestExecutePKIEnrollWithFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadPKIEnrollFileConfigRejectsUnknownField(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "typo.yaml")
+	if err := os.WriteFile(path, []byte("template: LinuxServer\nallowd_services: [HTTP]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPKIEnrollFileConfig(path); err == nil {
+		t.Fatal("expected unknown YAML field to fail")
+	}
+}
+
+func TestPrepareTopLevelPKIEnrollOptionsRejectsNonPositiveWaitBounds(t *testing.T) {
+	t.Parallel()
+
+	cfg := &pkiConfig{}
+	cmd := newPKIEnrollCmd(cfg)
+	opts := pkiEnrollCommandOptions{
+		template: "LinuxServer",
+		method:   pkiMethodWCCE,
+		auto:     wcceAutoEnrollOptions{wait: true, pollInterval: -time.Second, waitTimeout: time.Minute},
+	}
+	if _, err := prepareTopLevelPKIEnrollOptions(cmd, cfg, &opts); err == nil {
+		t.Fatal("expected negative --poll-interval to fail")
+	}
+	opts.auto.pollInterval = time.Second
+	opts.auto.waitTimeout = 0
+	if _, err := prepareTopLevelPKIEnrollOptions(cmd, cfg, &opts); err == nil {
+		t.Fatal("expected zero --wait-timeout to fail")
+	}
+}

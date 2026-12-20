@@ -63,14 +63,15 @@ This command requires the host to be already joined.`,
 			if opts.SPN == "" {
 				return errors.New("spn cannot be empty")
 			}
-			if err := cmd.Context().Err(); err != nil {
+			ctx := cmdContext(cmd)
+			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("add spn: %w", err)
 			}
 			if err := input.credentials(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
 			}
 
-			result, err := input.add(cmd.Context(), opts)
+			result, err := input.add(ctx, opts)
 			if err != nil {
 				return err
 			}
@@ -108,7 +109,8 @@ local keytab, highlighting any differences. Use --ad-only or --keytab-only to
 inspect only one source.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := cmd.Context().Err(); err != nil {
+			ctx := cmdContext(cmd)
+			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("list spns: %w", err)
 			}
 			if adOnly && keytabOnly {
@@ -117,7 +119,7 @@ inspect only one source.`,
 			opts.CheckAD = !keytabOnly
 			opts.CheckKeytab = !adOnly
 
-			result, err := input.list(cmd.Context(), opts)
+			result, err := input.list(ctx, opts)
 			if err != nil {
 				return err
 			}
@@ -253,14 +255,15 @@ This command requires the host to be already joined.`,
 			if opts.SPN == "" {
 				return errors.New("spn cannot be empty")
 			}
-			if err := cmd.Context().Err(); err != nil {
+			ctx := cmdContext(cmd)
+			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("delete spn: %w", err)
 			}
 			if err := input.credentials(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
 			}
 
-			result, err := input.del(cmd.Context(), opts)
+			result, err := input.del(ctx, opts)
 			if err != nil {
 				return err
 			}

@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/adcli"
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
 	adkrb "github.com/otuschhoff/adbind/ad/kerberos"
 	adkeytab "github.com/otuschhoff/adbind/ad/kerberos/keytab"
 	krbprompt "github.com/otuschhoff/adbind/ad/kerberos/prompt"
-	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/pki"
 	krbclient "github.com/otuschhoff/gokrb5/v9/client"
 	"github.com/otuschhoff/gokrb5/v9/config"
@@ -34,7 +34,12 @@ const (
 	krbTGTServiceName     = "krbtgt"
 	adProtectionGSSSeal   = "gss_seal"
 	adClientCloseTimeout  = 3 * time.Second
+	osWindows             = "windows"
 )
+
+func normalizePKIDomain(raw string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+}
 
 func (c *pkiConfig) newKerberosClient(ctx context.Context) (*krbclient.Client, error) {
 	krbConfPath := cmp.Or(c.krb5Conf, os.Getenv("KRB5_CONFIG"), defaultKRB5ConfPath)
@@ -161,7 +166,7 @@ func (c *pkiConfig) defaultCCacheName() string {
 	if cc := cmp.Or(c.ccache, os.Getenv("KRB5CCNAME")); cc != "" {
 		return cc
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == osWindows {
 		return ""
 	}
 	return fmt.Sprintf(defaultCCacheTemplate, os.Getuid())
@@ -208,7 +213,7 @@ func (c *pkiConfig) loginCCacheOrPrompt(ctx context.Context, krbCfg *config.Conf
 		return nil, fmt.Errorf("no usable keytab or ccache available (%s: %w); interactive prompt disabled (--no-prompt)", ccName, err)
 	}
 	if c.domain == "" && ccRealm != "" {
-		c.domain = strings.ToLower(strings.TrimSuffix(ccRealm, "."))
+		c.domain = normalizePKIDomain(ccRealm)
 	}
 
 	c.logger().Debug("no valid ccache available, falling back to interactive password prompt", "ccache", ccName, "err", err)
@@ -241,13 +246,13 @@ func (c *pkiConfig) resolveInteractiveDomain(ctx context.Context, krbCfg *config
 		if err != nil {
 			return "", "", fmt.Errorf("invalid --principal: %w", err)
 		}
-		return strings.ToLower(strings.TrimSuffix(realm, ".")), user + "@" + strings.ToUpper(realm), nil
+		return normalizePKIDomain(realm), user + "@" + strings.ToUpper(realm), nil
 	}
-	if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(c.domain), ".")); d != "" {
+	if d := normalizePKIDomain(c.domain); d != "" {
 		return d, "", nil
 	}
 	if krbCfg != nil && strings.TrimSpace(krbCfg.LibDefaults.DefaultRealm) != "" {
-		return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(krbCfg.LibDefaults.DefaultRealm), ".")), "", nil
+		return normalizePKIDomain(krbCfg.LibDefaults.DefaultRealm), "", nil
 	}
 	if host := pki.CanonicalLocalHost(ctx, ""); host != "" {
 		if _, dom, ok := strings.Cut(host, "."); ok && dom != "" {
@@ -339,9 +344,9 @@ func (c *pkiConfig) openADClient(ctx context.Context, realmHint string) (*adclie
 		return nil, err
 	}
 
-	domain := strings.TrimSpace(c.domain)
+	domain := normalizePKIDomain(c.domain)
 	if domain == "" {
-		domain = strings.ToLower(strings.TrimSuffix(realm, "."))
+		domain = normalizePKIDomain(realm)
 	}
 	if domain == "" {
 		return nil, errors.New("cannot determine AD DNS domain (specify --domain or configure default_realm in krb5.conf)")
@@ -350,20 +355,20 @@ func (c *pkiConfig) openADClient(ctx context.Context, realmHint string) (*adclie
 		credsOpts.Realm = strings.ToUpper(domain)
 	}
 
-	var hooks observe.Hooks
-	if c.debug {
-		hooks.Logger = c.logger()
+	clientCfg := adcli.ClientConfig{
+		Domain:     domain,
+		Protection: adProtectionGSSSeal,
 	}
+	if c.debug {
+		clientCfg.Logger = c.logger()
+	}
+	adOpts, err := clientCfg.Build(credsOpts)
+	if err != nil {
+		return nil, fmt.Errorf("build AD client options for domain %q: %w", domain, err)
+	}
+	adOpts.DNS.QualificationPolicy = addns.QualificationNamespaceOnly
 
-	adCli, err := adclient.NewAD(adclient.ADOptions{
-		DNS: addns.Options{
-			Domain:              domain,
-			QualificationPolicy: addns.QualificationNamespaceOnly,
-		},
-		Credentials: credsOpts,
-		Protection:  adProtectionGSSSeal,
-		Hooks:       hooks,
-	})
+	adCli, err := adclient.NewAD(adOpts)
 	if err != nil {
 		return nil, fmt.Errorf("create AD client for domain %q: %w", domain, err)
 	}
