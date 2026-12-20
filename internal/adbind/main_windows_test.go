@@ -55,13 +55,13 @@ func TestForegroundFailureAndCancellationReleaseResources(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if runPlatformCheckErr := runPlatformCheck(cancelled, state, cfg, io.Discard); !errors.Is(runPlatformCheckErr, context.Canceled) {
+	if runPlatformCheckErr := runQualification(cancelled, nil, state, cfg, io.Discard, defaultWindowsServiceName, false); !errors.Is(runPlatformCheckErr, context.Canceled) {
 		t.Fatal("pre-cancelled startup was accepted", runPlatformCheckErr)
 	}
 	if _, statErr := os.Stat(state); !os.IsNotExist(statErr) {
 		t.Fatal("pre-cancelled startup created state", statErr)
 	}
-	if runPlatformCheckErr := runPlatformCheck(context.Background(), state, cfg, failingWriter{}); runPlatformCheckErr == nil || !strings.Contains(runPlatformCheckErr.Error(), "synthetic output failure") {
+	if runPlatformCheckErr := runQualification(context.Background(), nil, state, cfg, failingWriter{}, defaultWindowsServiceName, false); runPlatformCheckErr == nil || !strings.Contains(runPlatformCheckErr.Error(), "synthetic output failure") {
 		t.Fatal("output failure ignored", runPlatformCheckErr)
 	}
 	owner, err := windowsplatform.OpenState(state)

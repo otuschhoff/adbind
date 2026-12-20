@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.27 - 2026-12-20
+
+Tag: `v0.23.27` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).
+
+CLI development defaults advance to `v0.23.27+dev`; release builds inject `v0.23.27`.
+
+- **Daemon CLI panic/context hardening and cleanups (`internal/adbind`)**:
+  - Switched `Main()` on Linux and Windows to `ExecuteContext(context.Background())`
+    with top-level panic recovery and nil-context guards in foreground and
+    qualification paths.
+  - Added proactive `kernel32.dll` / `SetConsoleCtrlHandler` proc loading,
+    eliminated double config loading on Windows foreground startup, closed
+    `qualificationEngine.done` via `sync.Once`, and switched shutdown drains to
+    `context.WithoutCancel`.
+  - Grouped `runLinuxRuntime` arguments into `linuxRuntimeInvocation`,
+    deduplicated profiler timeout constants, and cleaned up magic strings/numbers.
+
 ## 0.23.26 - 2026-12-20
 
 Tag: `v0.23.26` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.11`).

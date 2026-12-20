@@ -38,20 +38,32 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
+const (
+	defaultProfilerAddr   = "127.0.0.1:6060"
+	defaultStateDirectory = "/var/lib/adbind"
+)
+
 // Main executes the non-Windows adbind daemon CLI with the linked release version.
 func Main(version string) int {
+	exitCode := 0
 	logger := logging.NewStartupLogger(false)
-	defer logger.DrainStartup()
-	if err := newLinuxCommand(logger, version).Execute(); err != nil {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			fmt.Fprintf(os.Stderr, "Error: unexpected panic: %v\n", recovered)
+			exitCode = 1
+		}
+		logger.DrainStartup()
+	}()
+	if err := newLinuxCommand(logger, version).ExecuteContext(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		return 1
+		exitCode = 1
 	}
-	return 0
+	return exitCode
 }
 
 func configureLegacyProfiling(logger *logging.Logger, addr string, blockRate, mutexFraction int) string {
 	if addr == "" {
-		addr = "127.0.0.1:6060"
+		addr = defaultProfilerAddr
 	}
 	if blockRate > 0 {
 		runtime.SetBlockProfileRate(blockRate)
@@ -208,7 +220,7 @@ func newLinuxCommand(appLogger *logging.Logger, version string) *cobra.Command {
 	flags := rootCmd.Flags()
 	flags.StringVar(&opts.configPath, "config", "config.yaml", "Path to configuration file")
 	flags.BoolVar(&opts.checkConfig, "check-config", false, "Validate Linux policy and print non-secret JSON; no domain discovery, runtime or credential-file access")
-	flags.StringVar(&opts.stateDirectory, "state-directory", "/var/lib/adbind", "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
+	flags.StringVar(&opts.stateDirectory, "state-directory", defaultStateDirectory, "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
 	flags.BoolVar(&opts.ackAuthRace, "acknowledge-auth-race-risk", false, "Acknowledge opted-in LDAP Bind racing risks; does not change winbind/PAM authentication")
 	flags.BoolVar(&opts.ackPasswordCache, "acknowledge-password-cache-risk", false, "Acknowledge opted-in LDAP password caching risks at startup and reload")
 	flags.BoolVar(&opts.printLDAPCertificate, "print-ldap-certificate", false, "Print only the public LDAP certificate of a stopped Linux instance; no daemon startup")
@@ -307,29 +319,63 @@ func (opts *linuxCommandOptions) runSharedRuntime(cmd *cobra.Command, cfg *confi
 			return fmt.Errorf("resolve log file path: %w", err)
 		}
 	}
-	return runLinuxRuntime(opts.logger, cmd, opts.configPath, cfg, linuxRuntimeOptions{
-		StateDirectory: opts.stateDirectory, ObserveAddress: opts.observeAddr, RecordSocketDirectory: opts.recordSocketDir,
-		Logger: logging.Options{
-			Debug: opts.debugKrb5 || opts.debugKrb5Cache || opts.debugGSSAPI || opts.debugGSSAPISPN || opts.debugLDAP ||
-				opts.debugLDAPCache || opts.debugSocket || opts.debugSockRq || opts.debugDNSCache || opts.debugDNSLookups || opts.debugDNSMgr || opts.debugDCRouter,
-			MirrorFilePath: opts.logFile, AutoSuffixFile: opts.logFileAutoSuffix,
+	return runLinuxRuntime(linuxRuntimeInvocation{
+		appLogger: opts.logger,
+		cmd:       cmd,
+		path:      opts.configPath,
+		cfg:       cfg,
+		opts: linuxRuntimeOptions{
+			StateDirectory:        opts.stateDirectory,
+			ObserveAddress:        opts.observeAddr,
+			RecordSocketDirectory: opts.recordSocketDir,
+			Logger: logging.Options{
+				Debug:          opts.legacyDebugEnabled(),
+				MirrorFilePath: opts.logFile,
+				AutoSuffixFile: opts.logFileAutoSuffix,
+			},
+			DebugSocket:           opts.debugSocket,
+			DebugRequests:         opts.debugSockRq,
+			DebugLDAPCache:        opts.debugLDAPCache,
+			FlushLDAP:             opts.flushCache || opts.flushLDAPCache,
+			FlushDNS:              opts.flushCache || opts.flushDNSCache,
+			Profiler:              opts.pprofEnabled,
+			ProfilerAddress:       opts.pprofAddr,
+			ProfilerBlockRate:     opts.pprofBlockRate,
+			ProfilerMutexFraction: opts.pprofMutexFrac,
+			LogDCStats:            opts.logDCStats,
+			DCStatsInterval:       time.Duration(opts.logDCStatsIntvl) * time.Second,
 		},
-		DebugSocket: opts.debugSocket, DebugRequests: opts.debugSockRq, DebugLDAPCache: opts.debugLDAPCache,
-		FlushLDAP: opts.flushCache || opts.flushLDAPCache, FlushDNS: opts.flushCache || opts.flushDNSCache,
-		Profiler: opts.pprofEnabled, ProfilerAddress: opts.pprofAddr, ProfilerBlockRate: opts.pprofBlockRate, ProfilerMutexFraction: opts.pprofMutexFrac,
-		LogDCStats: opts.logDCStats, DCStatsInterval: time.Duration(opts.logDCStatsIntvl) * time.Second,
-	}, ldapclient.Config{
-		DebugKrb5: opts.debugKrb5, DebugKrb5Cache: opts.debugKrb5Cache, DebugGSSAPI: opts.debugGSSAPI,
-		DebugGSSAPISPNCandidates: opts.debugGSSAPISPN, DebugLDAP: opts.debugLDAP, DebugDNSCache: opts.debugDNSCache,
-		DebugDNSLookups: opts.debugDNSLookups, AllowAnonymousRootBind: opts.anonymousRootBind,
-	},
-		domain.BootstrapOptions{
-			DebugLDAP: opts.debugLDAP, DebugKrb5: opts.debugKrb5, DebugKrb5Cache: opts.debugKrb5Cache,
-			DebugGSSAPI: opts.debugGSSAPI, DebugGSSAPISPN: opts.debugGSSAPISPN, DebugDNSCache: opts.debugDNSCache,
-			DebugDNSLookups: opts.debugDNSLookups, DebugDNSMgr: opts.debugDNSMgr, DebugDCRouter: opts.debugDCRouter,
-			PollInterval: time.Minute, NoLDAPAutoRefresh: opts.noLDAPAutoRefresh,
+		template: ldapclient.Config{
+			DebugKrb5:                opts.debugKrb5,
+			DebugKrb5Cache:           opts.debugKrb5Cache,
+			DebugGSSAPI:              opts.debugGSSAPI,
+			DebugGSSAPISPNCandidates: opts.debugGSSAPISPN,
+			DebugLDAP:                opts.debugLDAP,
+			DebugDNSCache:            opts.debugDNSCache,
+			DebugDNSLookups:          opts.debugDNSLookups,
+			AllowAnonymousRootBind:   opts.anonymousRootBind,
 		},
-		opts.gssapiSPN, opts.dnsFallback, opts.ackAuthRace, opts.ackPasswordCache, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)
+		bootstrap: domain.BootstrapOptions{
+			DebugLDAP:         opts.debugLDAP,
+			DebugKrb5:         opts.debugKrb5,
+			DebugKrb5Cache:    opts.debugKrb5Cache,
+			DebugGSSAPI:       opts.debugGSSAPI,
+			DebugGSSAPISPN:    opts.debugGSSAPISPN,
+			DebugDNSCache:     opts.debugDNSCache,
+			DebugDNSLookups:   opts.debugDNSLookups,
+			DebugDNSMgr:       opts.debugDNSMgr,
+			DebugDCRouter:     opts.debugDCRouter,
+			PollInterval:      time.Minute,
+			NoLDAPAutoRefresh: opts.noLDAPAutoRefresh,
+		},
+		spn:           opts.gssapiSPN,
+		fallback:      opts.dnsFallback,
+		authRace:      opts.ackAuthRace,
+		passwordCache: opts.ackPasswordCache,
+		logDuration:   opts.logCallDuration,
+		logStats:      opts.logCallStats,
+		statsInterval: time.Duration(opts.logCallStatsIntvl) * time.Second,
+	})
 }
 
 func (opts *linuxCommandOptions) legacyDebugEnabled() bool {
@@ -426,13 +472,6 @@ func logLegacyStartup(cfg *config.Config, logger *logging.Logger, version string
 }
 
 func (opts *linuxCommandOptions) startLegacyProfiler(logger *logging.Logger) (func(), error) {
-	const (
-		profilerReadHeaderTimeout = 2 * time.Second
-		profilerReadTimeout       = 5 * time.Second
-		profilerWriteTimeout      = 60 * time.Second
-		profilerIdleTimeout       = 5 * time.Second
-		profilerMaxHeaderBytes    = 8192
-	)
 	addr := configureLegacyProfiling(logger, opts.pprofAddr, opts.pprofBlockRate, opts.pprofMutexFrac)
 	listener, statsListenLoopbackErr := stats.ListenLoopback(addr)
 	if statsListenLoopbackErr != nil {
@@ -440,7 +479,7 @@ func (opts *linuxCommandOptions) startLegacyProfiler(logger *logging.Logger) (fu
 	}
 	profiler := &http.Server{
 		Handler:           profilerHandler(),
-		ReadHeaderTimeout: profilerReadHeaderTimeout,
+		ReadHeaderTimeout: profilerHeaderTimeout,
 		ReadTimeout:       profilerReadTimeout,
 		WriteTimeout:      profilerWriteTimeout,
 		IdleTimeout:       profilerIdleTimeout,

@@ -84,51 +84,69 @@ func loadInitialLinuxSnapshot(
 	return startupSource, initial.Config, nil
 }
 
-func runLinuxRuntime(appLogger *logging.Logger, cmd *cobra.Command, path string, cfg *config.Config, opts linuxRuntimeOptions,
-	template ldapclient.Config, bootstrap domain.BootstrapOptions, spn, fallback string,
-	authRace, passwordCache, logDuration, logStats bool, statsInterval time.Duration,
-) (err error) {
-	path, err = filepath.Abs(path)
+type linuxRuntimeInvocation struct {
+	appLogger     *logging.Logger
+	cmd           *cobra.Command
+	path          string
+	cfg           *config.Config
+	opts          linuxRuntimeOptions
+	template      ldapclient.Config
+	bootstrap     domain.BootstrapOptions
+	spn           string
+	fallback      string
+	authRace      bool
+	passwordCache bool
+	logDuration   bool
+	logStats      bool
+	statsInterval time.Duration
+}
+
+func runLinuxRuntime(inv linuxRuntimeInvocation) (err error) {
+	path, err := filepath.Abs(inv.path)
 	if err != nil {
 		return fmt.Errorf("resolve daemon configuration path: %w", err)
 	}
-	opts.ConfigPath = path
-	opts.StartupLogger = appLogger
-	if valErr := validateLinuxRuntimeArgs(cfg, opts, template, logDuration, logStats); valErr != nil {
+	inv.opts.ConfigPath = path
+	inv.opts.StartupLogger = inv.appLogger
+	if valErr := validateLinuxRuntimeArgs(inv.cfg, inv.opts, inv.template, inv.logDuration, inv.logStats); valErr != nil {
 		return valErr
 	}
-	override := linuxRuntimeOverrides(spn, fallback, opts.Logger.MirrorFilePath)
-	override(cfg)
-	settings, err := cfg.EffectiveLinuxSettings()
+	override := linuxRuntimeOverrides(inv.spn, inv.fallback, inv.opts.Logger.MirrorFilePath)
+	override(inv.cfg)
+	settings, err := inv.cfg.EffectiveLinuxSettings()
 	if err != nil {
 		return fmt.Errorf("resolve Linux runtime settings: %w", err)
 	}
-	checkRisk := linuxRuntimeRiskCheck(authRace, passwordCache)
-	if checkRiskErr := checkRisk(cfg); checkRiskErr != nil {
+	checkRisk := linuxRuntimeRiskCheck(inv.authRace, inv.passwordCache)
+	if checkRiskErr := checkRisk(inv.cfg); checkRiskErr != nil {
 		return checkRiskErr
 	}
-	runCtx, stopSignals := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	parentCtx := context.Background()
+	if inv.cmd != nil && inv.cmd.Context() != nil {
+		parentCtx = inv.cmd.Context()
+	}
+	runCtx, stopSignals := signal.NotifyContext(parentCtx, os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	runtimeSource, loadedCfg, err := loadInitialLinuxSnapshot(runCtx, appLogger, path, cfg, override, checkRisk)
+	runtimeSource, loadedCfg, err := loadInitialLinuxSnapshot(runCtx, inv.appLogger, path, inv.cfg, override, checkRisk)
 	if err != nil {
 		return err
 	}
-	cfg = loadedCfg
-	bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
-	bootstrap.ExternalInfrastructure = true
-	opts.Source = func(ctx context.Context) (reconfigure.Snapshot, error) { return runtimeSource(ctx) }
-	opts.Factory = makeLinuxRuntimeFactory(path, override, checkRisk, &runtimeSource, template, bootstrap, logDuration, logStats, statsInterval)
+	cfg := loadedCfg
+	inv.bootstrap.DNSBootstrapFallback = cfg.DNSCache.DNSFallback
+	inv.bootstrap.ExternalInfrastructure = true
+	inv.opts.Source = func(ctx context.Context) (reconfigure.Snapshot, error) { return runtimeSource(ctx) }
+	inv.opts.Factory = makeLinuxRuntimeFactory(path, override, checkRisk, &runtimeSource, inv.template, inv.bootstrap, inv.logDuration, inv.logStats, inv.statsInterval)
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
 	reload := make(chan struct{}, 1)
-	opts.Reload = reload
-	engine, err := startLinuxEngine(runCtx, cfg, opts)
+	inv.opts.Reload = reload
+	engine, err := startLinuxEngine(runCtx, cfg, inv.opts)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		drain, cancel := context.WithTimeout(context.Background(), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
+		drain, cancel := context.WithTimeout(context.WithoutCancel(runCtx), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
 		defer cancel()
 		err = errors.Join(err, engine.Close(drain))
 	}()

@@ -146,7 +146,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	engine.ctx, engine.cancel = context.WithCancel(ctx)
 	defer func() {
 		if err != nil {
-			drain, cancel := context.WithTimeout(context.Background(), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
+			drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
 			defer cancel()
 			err = errors.Join(err, engine.Close(drain))
 		}
