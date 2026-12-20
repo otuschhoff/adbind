@@ -10,29 +10,14 @@ import (
 	"sync"
 	"unsafe"
 
+	"github.com/alexbrainman/sspi"
 	"golang.org/x/sys/windows"
 )
 
 const (
-	sspiSecPkgCredOutbound = 0x00000002
-	sspiSecNativeDataRep   = 0x00000010
-
-	sspiISCReqMutualAuth      = 0x00000002
-	sspiISCReqReplayDetect    = 0x00000004
-	sspiISCReqSequenceDetect  = 0x00000008
-	sspiISCReqConfidentiality = 0x00000010
-	sspiISCReqUseDCEStyle     = 0x00000200
-	sspiISCReqIntegrity       = 0x00010000
-
-	sspiSecEOK                = 0x00000000
-	sspiSecIContinueNeeded    = 0x00090312
-	sspiSecICompleteNeeded    = 0x00090313
-	sspiSecICompleteAndCont   = 0x00090314
+	// Win32 SSPI constants not exported by github.com/alexbrainman/sspi.
 	sspiSecPkgAttrSizes       = 0
 	sspiSecPkgAttrKeyInfo     = 5
-	sspiSecBufferVersion      = 0
-	sspiSecBufferData         = 1
-	sspiSecBufferToken        = 2
 	sspiSecBufferReadOnlyCsum = 0x10000000
 
 	sspiMaxTokenBytes = 65536
@@ -44,41 +29,14 @@ const (
 	sspiRC4TokenSize  = 32
 )
 
-var (
-	sspiDLL                  = windows.NewLazySystemDLL("secur32.dll")
-	sspiAcquireCredentials   = sspiDLL.NewProc("AcquireCredentialsHandleW")
-	sspiInitializeSecContext = sspiDLL.NewProc("InitializeSecurityContextW")
-	sspiCompleteAuthToken    = sspiDLL.NewProc("CompleteAuthToken")
-	sspiQueryContextAttrs    = sspiDLL.NewProc("QueryContextAttributesW")
-	sspiMakeSignature        = sspiDLL.NewProc("MakeSignature")
-	sspiVerifySignature      = sspiDLL.NewProc("VerifySignature")
-	sspiEncryptMessage       = sspiDLL.NewProc("EncryptMessage")
-	sspiDecryptMessage       = sspiDLL.NewProc("DecryptMessage")
-	sspiDeleteSecContext     = sspiDLL.NewProc("DeleteSecurityContext")
-	sspiFreeCredentials      = sspiDLL.NewProc("FreeCredentialsHandle")
-	sspiFreeContextBuffer    = sspiDLL.NewProc("FreeContextBuffer")
-
-	sspiTokenBufPool = sync.Pool{
-		New: func() any {
-			buf := make([]byte, sspiMaxTokenBytes)
-			return &buf
-		},
-	}
-)
+var sspiTokenBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, sspiMaxTokenBytes)
+		return &buf
+	},
+}
 
 type (
-	sspiSecHandle struct{ lower, upper uintptr }
-	sspiTimestamp struct{ low, high uint32 }
-	sspiSecBuffer struct {
-		size uint32
-		kind uint32
-		data unsafe.Pointer
-	}
-	sspiSecBufferDesc struct {
-		version uint32
-		count   uint32
-		buffers *sspiSecBuffer
-	}
 	sspiContextSizes struct {
 		maxToken        uint32
 		maxSignature    uint32
@@ -95,72 +53,30 @@ type (
 )
 
 type sspiContext struct {
-	cred        sspiSecHandle
-	ctx         sspiSecHandle
-	credOwned   bool
-	ctxOwned    bool
+	cred        *sspi.Credentials
+	ctx         *sspi.Context
 	maxSigSize  int
 	maxWrapSize int
 	established bool
 }
 
 func newSSPIContext() (*sspiContext, error) {
-	if err := sspiDLL.Load(); err != nil {
-		return nil, fmt.Errorf("load secur32.dll: %w", err)
-	}
-	for _, proc := range []*windows.LazyProc{
-		sspiAcquireCredentials,
-		sspiInitializeSecContext,
-		sspiCompleteAuthToken,
-		sspiQueryContextAttrs,
-		sspiMakeSignature,
-		sspiVerifySignature,
-		sspiEncryptMessage,
-		sspiDecryptMessage,
-		sspiDeleteSecContext,
-		sspiFreeCredentials,
-		sspiFreeContextBuffer,
-	} {
-		if err := proc.Find(); err != nil {
-			return nil, fmt.Errorf("find %s in secur32.dll: %w", proc.Name, err)
-		}
-	}
 	return &sspiContext{}, nil
 }
 
-func sspiStatus(r uintptr) uint32 {
-	return uint32(r & 0xffffffff)
-}
-
 func (s *sspiContext) acquire(authType AuthType) error {
-	if s.credOwned {
+	if s.cred != nil {
 		return nil
 	}
-	pkgName := "Kerberos"
+	pkgName := sspi.MICROSOFT_KERBEROS_NAME
 	if authType == AuthTypeGSSNegotiate {
-		pkgName = "Negotiate"
+		pkgName = sspi.NEGOSSP_NAME
 	}
-	pkgUTF16, err := windows.UTF16PtrFromString(pkgName)
+	cred, err := sspi.AcquireCredentials("", pkgName, sspi.SECPKG_CRED_OUTBOUND, nil)
 	if err != nil {
-		return fmt.Errorf("encode SSPI package %q: %w", pkgName, err)
+		return fmt.Errorf("SSPI AcquireCredentials(%s) failed: %w", pkgName, err)
 	}
-	var expiry sspiTimestamp
-	ret, _, _ := sspiAcquireCredentials.Call(
-		0,
-		uintptr(unsafe.Pointer(pkgUTF16)),
-		sspiSecPkgCredOutbound,
-		0,
-		0,
-		0,
-		0,
-		uintptr(unsafe.Pointer(&s.cred)),
-		uintptr(unsafe.Pointer(&expiry)),
-	)
-	runtime.KeepAlive(pkgUTF16)
-	if st := sspiStatus(ret); st != sspiSecEOK {
-		return fmt.Errorf("SSPI AcquireCredentialsHandleW(%s) failed: 0x%08x", pkgName, st)
-	}
-	s.credOwned = true
+	s.cred = cred
 	return nil
 }
 
@@ -174,37 +90,36 @@ func (s *sspiContext) init(ctx context.Context, authType AuthType, level AuthLev
 	if targetName == "" {
 		return nil, false, errors.New("SSPI init: target SPN is required")
 	}
+	if len(inToken) > sspiMaxTokenBytes {
+		return nil, false, fmt.Errorf("SSPI init: input token size %d exceeds maximum %d", len(inToken), sspiMaxTokenBytes)
+	}
 
 	targetUTF16, err := windows.UTF16PtrFromString(targetName)
 	if err != nil {
 		return nil, false, fmt.Errorf("encode SSPI target SPN %q: %w", targetName, err)
 	}
 
-	flags := uint32(sspiISCReqMutualAuth | sspiISCReqReplayDetect | sspiISCReqSequenceDetect)
-	if authType == AuthTypeKerberos {
-		flags |= sspiISCReqUseDCEStyle
-	}
-	switch level {
-	case AuthLevelPktPrivacy:
-		flags |= sspiISCReqConfidentiality | sspiISCReqIntegrity
-	case AuthLevelPktIntegrity, AuthLevelPkt, AuthLevelCall, AuthLevelDefault:
-		flags |= sspiISCReqIntegrity
+	if s.ctx == nil {
+		flags := uint32(sspi.ISC_REQ_MUTUAL_AUTH | sspi.ISC_REQ_REPLAY_DETECT | sspi.ISC_REQ_SEQUENCE_DETECT)
+		if authType == AuthTypeKerberos {
+			flags |= sspi.ISC_REQ_USE_DCE_STYLE
+		}
+		switch level {
+		case AuthLevelPktPrivacy:
+			flags |= sspi.ISC_REQ_CONFIDENTIALITY | sspi.ISC_REQ_INTEGRITY
+		case AuthLevelPktIntegrity, AuthLevelPkt, AuthLevelCall, AuthLevelDefault:
+			flags |= sspi.ISC_REQ_INTEGRITY
+		}
+		s.ctx = sspi.NewClientContext(s.cred, flags)
 	}
 
-	var inDescPtr uintptr
-	var inBuf sspiSecBuffer
-	var inDesc sspiSecBufferDesc
-	if len(inToken) > sspiMaxTokenBytes {
-		return nil, false, fmt.Errorf("SSPI init: input token size %d exceeds maximum %d", len(inToken), sspiMaxTokenBytes)
-	}
+	var inDescPtr *sspi.SecBufferDesc
+	var inBuf sspi.SecBuffer
+	var inDesc sspi.SecBufferDesc
 	if len(inToken) > 0 {
-		inBuf = sspiSecBuffer{
-			size: uint32(len(inToken)),
-			kind: sspiSecBufferToken,
-			data: unsafe.Pointer(&inToken[0]),
-		}
-		inDesc = sspiSecBufferDesc{version: sspiSecBufferVersion, count: 1, buffers: &inBuf}
-		inDescPtr = uintptr(unsafe.Pointer(&inDesc))
+		inBuf.Set(sspi.SECBUFFER_TOKEN, inToken)
+		inDesc = sspi.SecBufferDesc{Version: sspi.SECBUFFER_VERSION, BuffersCount: 1, Buffers: &inBuf}
+		inDescPtr = &inDesc
 	}
 
 	outBufPtr, _ := sspiTokenBufPool.Get().(*[]byte)
@@ -213,66 +128,37 @@ func (s *sspiContext) init(ctx context.Context, authType AuthType, level AuthLev
 		outBufPtr = &b
 	}
 	outStorage := (*outBufPtr)[:sspiMaxTokenBytes]
-	outBuf := sspiSecBuffer{
-		size: uint32(len(outStorage)),
-		kind: sspiSecBufferToken,
-		data: unsafe.Pointer(&outStorage[0]),
-	}
+	var outBuf sspi.SecBuffer
+	outBuf.Set(sspi.SECBUFFER_TOKEN, outStorage)
 	defer func() {
-		clear(outStorage[:min(int(outBuf.size), len(outStorage))])
+		clear(outStorage[:min(int(outBuf.BufferSize), len(outStorage))])
 		sspiTokenBufPool.Put(outBufPtr)
 	}()
-	outDesc := sspiSecBufferDesc{version: sspiSecBufferVersion, count: 1, buffers: &outBuf}
+	outDesc := sspi.SecBufferDesc{Version: sspi.SECBUFFER_VERSION, BuffersCount: 1, Buffers: &outBuf}
 
-	var ctxPtr uintptr
-	if s.ctxOwned {
-		ctxPtr = uintptr(unsafe.Pointer(&s.ctx))
-	}
-	var attrs uint32
-	var expiry sspiTimestamp
-
-	ret, _, _ := sspiInitializeSecContext.Call(
-		uintptr(unsafe.Pointer(&s.cred)),
-		ctxPtr,
-		uintptr(unsafe.Pointer(targetUTF16)),
-		uintptr(flags),
-		0,
-		sspiSecNativeDataRep,
-		inDescPtr,
-		0,
-		uintptr(unsafe.Pointer(&s.ctx)),
-		uintptr(unsafe.Pointer(&outDesc)),
-		uintptr(unsafe.Pointer(&attrs)),
-		uintptr(unsafe.Pointer(&expiry)),
-	)
+	st := s.ctx.Update(targetUTF16, &outDesc, inDescPtr)
 	runtime.KeepAlive(targetUTF16)
 	runtime.KeepAlive(inToken)
 	runtime.KeepAlive(outStorage)
 
-	st := sspiStatus(ret)
 	switch st {
-	case sspiSecEOK, sspiSecIContinueNeeded, sspiSecICompleteNeeded, sspiSecICompleteAndCont:
-		s.ctxOwned = true
+	case sspi.SEC_E_OK, sspi.SEC_I_CONTINUE_NEEDED, sspi.SEC_I_COMPLETE_NEEDED, sspi.SEC_I_COMPLETE_AND_CONTINUE:
 	default:
-		return nil, false, fmt.Errorf("SSPI InitializeSecurityContextW(%s) failed: 0x%08x", targetName, st)
+		return nil, false, fmt.Errorf("SSPI InitializeSecurityContext(%s) failed: %w", targetName, st)
 	}
 
-	if st == sspiSecICompleteNeeded || st == sspiSecICompleteAndCont {
-		cRet, _, _ := sspiCompleteAuthToken.Call(
-			uintptr(unsafe.Pointer(&s.ctx)),
-			uintptr(unsafe.Pointer(&outDesc)),
-		)
-		if cst := sspiStatus(cRet); cst != sspiSecEOK {
-			return nil, false, fmt.Errorf("SSPI CompleteAuthToken failed: 0x%08x", cst)
+	if st == sspi.SEC_I_COMPLETE_NEEDED || st == sspi.SEC_I_COMPLETE_AND_CONTINUE {
+		if cst := sspi.CompleteAuthToken(s.ctx.Handle, &outDesc); cst != sspi.SEC_E_OK {
+			return nil, false, fmt.Errorf("SSPI CompleteAuthToken failed: %w", cst)
 		}
 	}
 
 	var outToken []byte
-	if outBuf.size > 0 && int(outBuf.size) <= len(outStorage) {
-		outToken = append([]byte(nil), outStorage[:outBuf.size]...)
+	if outBuf.BufferSize > 0 && int(outBuf.BufferSize) <= len(outStorage) {
+		outToken = append([]byte(nil), outStorage[:outBuf.BufferSize]...)
 	}
 
-	if st == sspiSecEOK || st == sspiSecICompleteNeeded {
+	if st == sspi.SEC_E_OK || st == sspi.SEC_I_COMPLETE_NEEDED {
 		if err := s.querySizes(); err != nil {
 			return nil, false, err
 		}
@@ -283,29 +169,19 @@ func (s *sspiContext) init(ctx context.Context, authType AuthType, level AuthLev
 
 func (s *sspiContext) querySizes() error {
 	var sizes sspiContextSizes
-	ret, _, _ := sspiQueryContextAttrs.Call(
-		uintptr(unsafe.Pointer(&s.ctx)),
-		sspiSecPkgAttrSizes,
-		uintptr(unsafe.Pointer(&sizes)),
-	)
-	if st := sspiStatus(ret); st != sspiSecEOK {
-		return fmt.Errorf("SSPI QueryContextAttributesW(SIZES) failed: 0x%08x", st)
+	if st := sspi.QueryContextAttributes(s.ctx.Handle, sspiSecPkgAttrSizes, (*byte)(unsafe.Pointer(&sizes))); st != sspi.SEC_E_OK {
+		return fmt.Errorf("SSPI QueryContextAttributes(SIZES) failed: %w", st)
 	}
 	s.maxSigSize = int(sizes.maxSignature)
 	s.maxWrapSize = int(sizes.securityTrailer)
 
 	var ki sspiKeyInfo
-	kRet, _, _ := sspiQueryContextAttrs.Call(
-		uintptr(unsafe.Pointer(&s.ctx)),
-		sspiSecPkgAttrKeyInfo,
-		uintptr(unsafe.Pointer(&ki)),
-	)
-	if sspiStatus(kRet) == sspiSecEOK {
+	if st := sspi.QueryContextAttributes(s.ctx.Handle, sspiSecPkgAttrKeyInfo, (*byte)(unsafe.Pointer(&ki))); st == sspi.SEC_E_OK {
 		if ki.sigAlgName != nil {
-			_, _, _ = sspiFreeContextBuffer.Call(uintptr(unsafe.Pointer(ki.sigAlgName)))
+			_ = sspi.FreeContextBuffer((*byte)(unsafe.Pointer(ki.sigAlgName)))
 		}
 		if ki.encAlgName != nil {
-			_, _, _ = sspiFreeContextBuffer.Call(uintptr(unsafe.Pointer(ki.encAlgName)))
+			_ = sspi.FreeContextBuffer((*byte)(unsafe.Pointer(ki.encAlgName)))
 		}
 		switch ki.encryptAlgType {
 		case sspiETypeAES128, sspiETypeAES256:
@@ -322,26 +198,24 @@ func (s *sspiContext) querySizes() error {
 func (s *sspiContext) micSize() int  { return s.maxSigSize }
 func (s *sspiContext) wrapSize() int { return s.maxWrapSize }
 
-func sspiDataBuffer(kind uint32, b []byte) sspiSecBuffer {
-	var ptr unsafe.Pointer
-	if len(b) > 0 {
-		ptr = unsafe.Pointer(&b[0])
-	}
-	return sspiSecBuffer{size: uint32(len(b)), kind: kind, data: ptr}
+func sspiDataBuffer(kind uint32, b []byte) sspi.SecBuffer {
+	var buf sspi.SecBuffer
+	buf.Set(kind, b)
+	return buf
 }
 
-func buildSSPIPacketBuffers(pkt *Packet, signHeader bool, tokenBuf []byte) []sspiSecBuffer {
+func buildSSPIPacketBuffers(pkt *Packet, signHeader bool, tokenBuf []byte) []sspi.SecBuffer {
 	if !signHeader {
-		return []sspiSecBuffer{
-			sspiDataBuffer(sspiSecBufferData, pkt.StubDataBytes()),
-			sspiDataBuffer(sspiSecBufferToken, tokenBuf),
+		return []sspi.SecBuffer{
+			sspiDataBuffer(sspi.SECBUFFER_DATA, pkt.StubDataBytes()),
+			sspiDataBuffer(sspi.SECBUFFER_TOKEN, tokenBuf),
 		}
 	}
-	return []sspiSecBuffer{
-		sspiDataBuffer(sspiSecBufferData|sspiSecBufferReadOnlyCsum, pkt.HeaderBytes()),
-		sspiDataBuffer(sspiSecBufferData, pkt.StubDataBytes()),
-		sspiDataBuffer(sspiSecBufferData|sspiSecBufferReadOnlyCsum, pkt.SecurityTrailerBytes()),
-		sspiDataBuffer(sspiSecBufferToken, tokenBuf),
+	return []sspi.SecBuffer{
+		sspiDataBuffer(sspi.SECBUFFER_DATA|sspiSecBufferReadOnlyCsum, pkt.HeaderBytes()),
+		sspiDataBuffer(sspi.SECBUFFER_DATA, pkt.StubDataBytes()),
+		sspiDataBuffer(sspi.SECBUFFER_DATA|sspiSecBufferReadOnlyCsum, pkt.SecurityTrailerBytes()),
+		sspiDataBuffer(sspi.SECBUFFER_TOKEN, tokenBuf),
 	}
 }
 
@@ -351,20 +225,14 @@ func (s *sspiContext) getMIC(pkt *Packet, signHeader bool) ([]byte, error) {
 	}
 	sig := make([]byte, s.maxSigSize)
 	bufs := buildSSPIPacketBuffers(pkt, signHeader, sig)
-	desc := sspiSecBufferDesc{version: sspiSecBufferVersion, count: uint32(len(bufs)), buffers: &bufs[0]}
-	ret, _, _ := sspiMakeSignature.Call(
-		uintptr(unsafe.Pointer(&s.ctx)),
-		0,
-		uintptr(unsafe.Pointer(&desc)),
-		0,
-	)
+	desc := sspi.SecBufferDesc{Version: sspi.SECBUFFER_VERSION, BuffersCount: uint32(len(bufs)), Buffers: &bufs[0]}
+	st := sspi.MakeSignature(s.ctx.Handle, 0, &desc, 0)
 	runtime.KeepAlive(bufs)
 	runtime.KeepAlive(sig)
-	if st := sspiStatus(ret); st != sspiSecEOK {
-		return nil, fmt.Errorf("SSPI MakeSignature failed: 0x%08x", st)
+	if st != sspi.SEC_E_OK {
+		return nil, fmt.Errorf("SSPI MakeSignature failed: %w", st)
 	}
-	tokenIdx := len(bufs) - 1
-	return sig[:bufs[tokenIdx].size], nil
+	return sig[:bufs[len(bufs)-1].BufferSize], nil
 }
 
 func (s *sspiContext) verifyMIC(pkt *Packet, signHeader bool, sig []byte) error {
@@ -373,18 +241,13 @@ func (s *sspiContext) verifyMIC(pkt *Packet, signHeader bool, sig []byte) error 
 	}
 	sigCopy := append([]byte(nil), sig...)
 	bufs := buildSSPIPacketBuffers(pkt, signHeader, sigCopy)
-	desc := sspiSecBufferDesc{version: sspiSecBufferVersion, count: uint32(len(bufs)), buffers: &bufs[0]}
+	desc := sspi.SecBufferDesc{Version: sspi.SECBUFFER_VERSION, BuffersCount: uint32(len(bufs)), Buffers: &bufs[0]}
 	var qop uint32
-	ret, _, _ := sspiVerifySignature.Call(
-		uintptr(unsafe.Pointer(&s.ctx)),
-		uintptr(unsafe.Pointer(&desc)),
-		0,
-		uintptr(unsafe.Pointer(&qop)),
-	)
+	st := sspi.VerifySignature(s.ctx.Handle, &desc, 0, &qop)
 	runtime.KeepAlive(bufs)
 	runtime.KeepAlive(sigCopy)
-	if st := sspiStatus(ret); st != sspiSecEOK {
-		return fmt.Errorf("SSPI VerifySignature failed: 0x%08x", st)
+	if st != sspi.SEC_E_OK {
+		return fmt.Errorf("SSPI VerifySignature failed: %w", st)
 	}
 	return nil
 }
@@ -395,20 +258,14 @@ func (s *sspiContext) wrap(pkt *Packet, signHeader bool) ([]byte, error) {
 	}
 	token := make([]byte, s.maxWrapSize)
 	bufs := buildSSPIPacketBuffers(pkt, signHeader, token)
-	desc := sspiSecBufferDesc{version: sspiSecBufferVersion, count: uint32(len(bufs)), buffers: &bufs[0]}
-	ret, _, _ := sspiEncryptMessage.Call(
-		uintptr(unsafe.Pointer(&s.ctx)),
-		0,
-		uintptr(unsafe.Pointer(&desc)),
-		0,
-	)
+	desc := sspi.SecBufferDesc{Version: sspi.SECBUFFER_VERSION, BuffersCount: uint32(len(bufs)), Buffers: &bufs[0]}
+	st := sspi.EncryptMessage(s.ctx.Handle, 0, &desc, 0)
 	runtime.KeepAlive(bufs)
 	runtime.KeepAlive(token)
-	if st := sspiStatus(ret); st != sspiSecEOK {
-		return nil, fmt.Errorf("SSPI EncryptMessage failed: 0x%08x", st)
+	if st != sspi.SEC_E_OK {
+		return nil, fmt.Errorf("SSPI EncryptMessage failed: %w", st)
 	}
-	tokenIdx := len(bufs) - 1
-	return token[:bufs[tokenIdx].size], nil
+	return token[:bufs[len(bufs)-1].BufferSize], nil
 }
 
 func (s *sspiContext) unwrap(pkt *Packet, signHeader bool, token []byte) error {
@@ -417,18 +274,13 @@ func (s *sspiContext) unwrap(pkt *Packet, signHeader bool, token []byte) error {
 	}
 	tokenCopy := append([]byte(nil), token...)
 	bufs := buildSSPIPacketBuffers(pkt, signHeader, tokenCopy)
-	desc := sspiSecBufferDesc{version: sspiSecBufferVersion, count: uint32(len(bufs)), buffers: &bufs[0]}
+	desc := sspi.SecBufferDesc{Version: sspi.SECBUFFER_VERSION, BuffersCount: uint32(len(bufs)), Buffers: &bufs[0]}
 	var qop uint32
-	ret, _, _ := sspiDecryptMessage.Call(
-		uintptr(unsafe.Pointer(&s.ctx)),
-		uintptr(unsafe.Pointer(&desc)),
-		0,
-		uintptr(unsafe.Pointer(&qop)),
-	)
+	st := sspi.DecryptMessage(s.ctx.Handle, &desc, 0, &qop)
 	runtime.KeepAlive(bufs)
 	runtime.KeepAlive(tokenCopy)
-	if st := sspiStatus(ret); st != sspiSecEOK {
-		return fmt.Errorf("SSPI DecryptMessage failed: 0x%08x", st)
+	if st != sspi.SEC_E_OK {
+		return fmt.Errorf("SSPI DecryptMessage failed: %w", st)
 	}
 	return nil
 }
@@ -437,13 +289,15 @@ func (s *sspiContext) close() {
 	if s == nil {
 		return
 	}
-	if s.ctxOwned {
-		_, _, _ = sspiDeleteSecContext.Call(uintptr(unsafe.Pointer(&s.ctx)))
-		s.ctxOwned = false
+	if s.ctx != nil {
+		if s.ctx.Handle != nil {
+			_ = s.ctx.Release()
+		}
+		s.ctx = nil
 	}
-	if s.credOwned {
-		_, _, _ = sspiFreeCredentials.Call(uintptr(unsafe.Pointer(&s.cred)))
-		s.credOwned = false
+	if s.cred != nil {
+		_ = s.cred.Release()
+		s.cred = nil
 	}
 	s.established = false
 }

@@ -12,7 +12,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jcmturner/gofork v1.7.6
 	github.com/otuschhoff/adbind/ad v0.65.15
-	github.com/otuschhoff/adbind/pki v0.2.8
+	github.com/otuschhoff/adbind/pki v0.2.9
 	github.com/otuschhoff/gokrb5/v9 v9.7.12
 	github.com/otuschhoff/ldap/v3 v3.5.1
 	github.com/otuschhoff/tblx v0.7.0
@@ -27,6 +27,7 @@ require (
 )
 
 require (
+	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/geoffgarside/ber v1.2.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
@@ -40,6 +41,7 @@ require (
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/rogpeppe/go-internal v1.13.1 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/check.v1 v1.0.0-20201130134442-10cb98267c6c // indirect
 )

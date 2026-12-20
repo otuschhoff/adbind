@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/pki/internal/spn"
@@ -333,21 +335,17 @@ func NewValidator(store PendingRequestStore, dir ComputerDirectory, dnsVerifier 
 	}, nil
 }
 
-type cachedComputerCall struct {
-	done chan struct{}
+type cachedComputerResult struct {
 	info ComputerSPNInfo
-	err  error
-}
-
-type cachedDNSCall struct {
-	done chan struct{}
 	err  error
 }
 
 type cycleCache struct {
 	mu        sync.Mutex
-	computers map[string]*cachedComputerCall
-	dns       map[string]*cachedDNSCall
+	computers map[string]cachedComputerResult
+	dns       map[string]error
+	compSF    singleflight.Group
+	dnsSF     singleflight.Group
 }
 
 type evaluatedRequest struct {
@@ -381,8 +379,8 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 	}
 
 	cache := &cycleCache{
-		computers: make(map[string]*cachedComputerCall, min(len(matched), 16)),
-		dns:       make(map[string]*cachedDNSCall, min(len(matched), 16)),
+		computers: make(map[string]cachedComputerResult, min(len(matched), 16)),
+		dns:       make(map[string]error, min(len(matched), 16)),
 	}
 	results := v.evaluateBatch(ctx, matched, cache)
 
@@ -516,62 +514,52 @@ func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cac
 func (v *Validator) lookupComputerCached(ctx context.Context, sam string, cache *cycleCache) (ComputerSPNInfo, error) {
 	key := strings.ToLower(sam)
 	cache.mu.Lock()
-	if call, ok := cache.computers[key]; ok {
+	if res, ok := cache.computers[key]; ok {
 		cache.mu.Unlock()
-		select {
-		case <-call.done:
-			return call.info, call.err
-		case <-ctx.Done():
-			return ComputerSPNInfo{}, fmt.Errorf("wait for computer lookup %q: %w", sam, ctx.Err())
-		}
+		return res.info, res.err
 	}
-	call := &cachedComputerCall{done: make(chan struct{})}
-	cache.computers[key] = call
 	cache.mu.Unlock()
 
-	info, err := v.directory.LookupComputer(ctx, sam)
-	if err != nil {
-		err = fmt.Errorf("lookup computer %q: %w", sam, err)
-	}
-	call.info = info
-	call.err = err
-	if err != nil && !errors.Is(err, ErrComputerNotFound) {
-		cache.mu.Lock()
-		delete(cache.computers, key)
-		cache.mu.Unlock()
-	}
-	close(call.done)
-	return info, err
+	val, _, _ := cache.compSF.Do(key, func() (any, error) {
+		info, lookupErr := v.directory.LookupComputer(ctx, sam)
+		if lookupErr != nil {
+			lookupErr = fmt.Errorf("lookup computer %q: %w", sam, lookupErr)
+		}
+		res := cachedComputerResult{info: info, err: lookupErr}
+		if lookupErr == nil || errors.Is(lookupErr, ErrComputerNotFound) {
+			cache.mu.Lock()
+			cache.computers[key] = res
+			cache.mu.Unlock()
+		}
+		return res, nil
+	})
+	res, _ := val.(cachedComputerResult)
+	return res.info, res.err
 }
 
 func (v *Validator) verifyDNSCached(ctx context.Context, alias, canonicalHost string, cache *cycleCache) error {
 	key := normalizeFQDN(alias) + "\x00" + normalizeFQDN(canonicalHost)
 	cache.mu.Lock()
-	if call, ok := cache.dns[key]; ok {
+	if err, ok := cache.dns[key]; ok {
 		cache.mu.Unlock()
-		select {
-		case <-call.done:
-			return call.err
-		case <-ctx.Done():
-			return fmt.Errorf("wait for DNS verification of %q: %w", alias, ctx.Err())
-		}
+		return err
 	}
-	call := &cachedDNSCall{done: make(chan struct{})}
-	cache.dns[key] = call
 	cache.mu.Unlock()
 
-	err := v.dns.VerifyHostDNS(ctx, alias, canonicalHost)
-	if err != nil {
-		err = fmt.Errorf("verify DNS %q against %q: %w", alias, canonicalHost, err)
-	}
-	call.err = err
-	if err != nil && !errors.Is(err, ErrCSRValidation) {
-		cache.mu.Lock()
-		delete(cache.dns, key)
-		cache.mu.Unlock()
-	}
-	close(call.done)
-	return err
+	val, _, _ := cache.dnsSF.Do(key, func() (any, error) {
+		dnsErr := v.dns.VerifyHostDNS(ctx, alias, canonicalHost)
+		if dnsErr != nil {
+			dnsErr = fmt.Errorf("verify DNS %q against %q: %w", alias, canonicalHost, dnsErr)
+		}
+		if dnsErr == nil || errors.Is(dnsErr, ErrCSRValidation) {
+			cache.mu.Lock()
+			cache.dns[key] = dnsErr
+			cache.mu.Unlock()
+		}
+		return dnsErr, nil
+	})
+	dnsErr, _ := val.(error)
+	return dnsErr
 }
 
 func (v *Validator) handleViolation(ctx context.Context, req PendingRequest, reason string, stats *ValidationStats) {

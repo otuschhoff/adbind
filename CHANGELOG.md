@@ -6,6 +6,24 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.22 / PKI 0.2.9 - 2026-12-20
+
+Tags: `v0.23.22` (application) and `pki/v0.2.9` (PKI module; AD SDK remains `ad/v0.65.15`).
+
+CLI development defaults advance to `v0.23.22+dev`; release builds inject `v0.23.22`.
+Consumers can pin `github.com/otuschhoff/adbind/pki v0.2.9`.
+
+- **Reuse stdlib, `adbind/ad`, and standard Go libraries (`pki`, `cmd/adpki-validator`)**:
+  - Replaced raw `secur32.dll` Win32 syscalls in `pki/internal/dcerpc` with
+    `github.com/alexbrainman/sspi` while retaining the pooled/zeroed handshake
+    token buffer and input token bounds check.
+  - Replaced custom inflight request deduplication in `pki.Validator` with
+    `golang.org/x/sync/singleflight`.
+  - Replaced custom `fanoutHandler` with Go 1.26 stdlib `slog.NewMultiHandler`,
+    manual TLS CA bundle loading with `ad/adtls.LoadCABundle` + `PrepareTrust`,
+    and manual AD client/ccache wiring with `ad/adcli.ClientConfig` and
+    `ad/kerberos.ResolveFileCCacheFlag`.
+
 ## 0.23.21 / PKI 0.2.8 - 2026-12-20
 
 Tags: `v0.23.21` (application) and `pki/v0.2.8` (PKI module; AD SDK remains `ad/v0.65.15`).

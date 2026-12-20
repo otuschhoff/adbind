@@ -3,24 +3,20 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/adtls"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-const (
-	syslogDrainTimeout = 3 * time.Second
-	maxSyslogCABytes   = 1 << 20
-)
+const syslogDrainTimeout = 3 * time.Second
 
 func parseSlogLevel(raw string) (slog.Level, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -89,7 +85,7 @@ func newValidatorLogger(cfg LoggingConfig, w io.Writer, runningAsService bool) (
 	if len(handlers) == 1 {
 		return slog.New(handlers[0]), closeAll, nil
 	}
-	return slog.New(&fanoutHandler{handlers: handlers}), closeAll, nil
+	return slog.New(slog.NewMultiHandler(handlers...)), closeAll, nil
 }
 
 func newConsoleHandler(format string, lvl slog.Level, w io.Writer) (slog.Handler, error) {
@@ -165,79 +161,18 @@ func buildSyslogTLSConfig(caFile string) (*tls.Config, error) {
 	if strings.TrimSpace(caFile) == "" {
 		return &tls.Config{MinVersion: tls.VersionTLS12}, nil
 	}
-	pool, err := x509.SystemCertPool()
-	if err != nil || pool == nil {
-		pool = x509.NewCertPool()
-	}
-	f, err := os.Open(caFile) //nolint:gosec // Operator-configured CA bundle path for TLS syslog.
+	certs, err := adtls.LoadCABundle(caFile)
 	if err != nil {
-		return nil, fmt.Errorf("open syslog CA file %q: %w", caFile, err)
+		return nil, fmt.Errorf("load syslog CA bundle %q: %w", caFile, err)
 	}
-	defer func() { _ = f.Close() }()
-	pemBytes, err := io.ReadAll(io.LimitReader(f, maxSyslogCABytes+1))
+	trust, err := adtls.PrepareTrust(adtls.ServerTrust{
+		Mode:         adtls.RootsAppend,
+		Certificates: certs,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read syslog CA file %q: %w", caFile, err)
+		return nil, fmt.Errorf("prepare syslog CA trust %q: %w", caFile, err)
 	}
-	if len(pemBytes) > maxSyslogCABytes {
-		return nil, fmt.Errorf("syslog CA file %q exceeds %d bytes", caFile, maxSyslogCABytes)
-	}
-	if !pool.AppendCertsFromPEM(pemBytes) {
-		return nil, fmt.Errorf("no valid PEM certificates found in syslog CA file %q", caFile)
-	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}, nil
-}
-
-type fanoutHandler struct {
-	handlers []slog.Handler
-}
-
-func (f *fanoutHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	for _, h := range f.handlers {
-		if h.Enabled(ctx, level) {
-			return true
-		}
-	}
-	return false
-}
-
-func (f *fanoutHandler) Handle(ctx context.Context, rec slog.Record) error {
-	var err error
-	lastIdx := -1
-	for i, h := range f.handlers {
-		if h.Enabled(ctx, rec.Level) {
-			lastIdx = i
-		}
-	}
-	for i, h := range f.handlers {
-		if !h.Enabled(ctx, rec.Level) {
-			continue
-		}
-		if i == lastIdx {
-			err = errors.Join(err, h.Handle(ctx, rec))
-		} else {
-			err = errors.Join(err, h.Handle(ctx, rec.Clone()))
-		}
-	}
-	return err
-}
-
-func (f *fanoutHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	next := make([]slog.Handler, len(f.handlers))
-	for i, h := range f.handlers {
-		next[i] = h.WithAttrs(attrs)
-	}
-	return &fanoutHandler{handlers: next}
-}
-
-func (f *fanoutHandler) WithGroup(name string) slog.Handler {
-	if name == "" {
-		return f
-	}
-	next := make([]slog.Handler, len(f.handlers))
-	for i, h := range f.handlers {
-		next[i] = h.WithGroup(name)
-	}
-	return &fanoutHandler{handlers: next}
+	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: trust.CertPool()}, nil
 }
 
 type sinkSlogHandler struct {

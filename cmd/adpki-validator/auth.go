@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/adcli"
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -22,7 +23,6 @@ import (
 	adkrb "github.com/otuschhoff/adbind/ad/kerberos"
 	adkeytab "github.com/otuschhoff/adbind/ad/kerberos/keytab"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
-	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/pki"
 	krbclient "github.com/otuschhoff/gokrb5/v9/client"
 	"github.com/otuschhoff/gokrb5/v9/config"
@@ -405,18 +405,17 @@ func executeCredentialPlan(adCfg ADConfig, hostDomain string, plan credentialPla
 			},
 		}, nil
 	case credSourceCCache:
+		resolvedCCache, err := adkrb.ResolveFileCCacheFlag(plan.ccachePath)
+		if err != nil {
+			return resolvedAuth{}, fmt.Errorf("resolve ccache path %q: %w", plan.ccachePath, err)
+		}
 		krbCfg, err := loadOrSynthesizeKRB5Config(adCfg.KRB5Conf, realmHint)
 		if err != nil {
 			return resolvedAuth{}, err
 		}
-		krb, realm, err := loginWithCCache(plan.ccachePath, krbCfg)
+		krb, realm, err := loginWithCCache(resolvedCCache, krbCfg)
 		if err != nil {
 			return resolvedAuth{}, err
-		}
-		absCCache, err := filepath.Abs(plan.ccachePath)
-		if err != nil {
-			krb.Destroy()
-			return resolvedAuth{}, fmt.Errorf("resolve ccache path %q: %w", plan.ccachePath, err)
 		}
 		return resolvedAuth{
 			source: credSourceCCache,
@@ -424,7 +423,7 @@ func executeCredentialPlan(adCfg ADConfig, hostDomain string, plan credentialPla
 			realm:  realm,
 			adOpts: adkrb.Options{
 				Source: adkrb.SourceCCache,
-				CCache: absCCache,
+				CCache: resolvedCCache,
 				Realm:  cmp.Or(realmHint, realm),
 			},
 		}, nil
@@ -551,15 +550,17 @@ func openADClient(domain string, auth resolvedAuth, logger *slog.Logger) (*adcli
 		krbOpts.Realm = strings.ToUpper(domain)
 	}
 
-	adCli, err := adclient.NewAD(adclient.ADOptions{
-		DNS: addns.Options{
-			Domain:              domain,
-			QualificationPolicy: addns.QualificationNamespaceOnly,
-		},
-		Credentials: krbOpts,
-		Protection:  adProtectionGSSSeal,
-		Hooks:       observe.Hooks{Logger: logger},
-	})
+	adOpts, err := adcli.ClientConfig{
+		Domain:     domain,
+		Protection: adProtectionGSSSeal,
+		Logger:     logger,
+	}.Build(krbOpts)
+	if err != nil {
+		return nil, fmt.Errorf("build AD client options for %q: %w", domain, err)
+	}
+	adOpts.DNS.QualificationPolicy = addns.QualificationNamespaceOnly
+
+	adCli, err := adclient.NewAD(adOpts)
 	if err != nil {
 		return nil, fmt.Errorf("create AD client for %q: %w", domain, err)
 	}

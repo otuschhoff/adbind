@@ -3,11 +3,13 @@ module github.com/otuschhoff/adbind/pki
 go 1.26.12
 
 require (
+	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e
 	github.com/oiweiwei/go-math v1.0.0
 	github.com/oiweiwei/go-smb2.fork v1.1.0
 	github.com/otuschhoff/adbind/ad v0.65.11
 	github.com/otuschhoff/gokrb5/v9 v9.7.12
 	golang.org/x/net v0.65.0
+	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
