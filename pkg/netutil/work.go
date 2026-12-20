@@ -27,6 +27,13 @@ const (
 	FramedQuerySudoConnectionBytes   int64 = 8 << 20
 	InfoPipeRequestBytes             int64 = 2 << 20
 	UserDBConnectionBytes            int64 = 8 << 20
+
+	defaultMaxConnections        = 128
+	defaultMaxWorkers            = 64
+	defaultMaxBytes        int64 = 64 << 20
+	defaultIOTimeout             = 5 * time.Second
+	defaultRequestTimeout        = 5 * time.Second
+	defaultShutdownTimeout       = 10 * time.Second
 )
 
 // Limits sets connection, worker, and reserved-byte caps and the timeouts for
@@ -43,22 +50,22 @@ type Limits struct {
 // WithDefaults returns a copy with package defaults for nonpositive fields.
 func (limits Limits) WithDefaults() Limits {
 	if limits.MaxConnections <= 0 {
-		limits.MaxConnections = 128
+		limits.MaxConnections = defaultMaxConnections
 	}
 	if limits.MaxWorkers <= 0 {
-		limits.MaxWorkers = 64
+		limits.MaxWorkers = defaultMaxWorkers
 	}
 	if limits.MaxBytes <= 0 {
-		limits.MaxBytes = 64 << 20
+		limits.MaxBytes = defaultMaxBytes
 	}
 	if limits.IOTimeout <= 0 {
-		limits.IOTimeout = 5 * time.Second
+		limits.IOTimeout = defaultIOTimeout
 	}
 	if limits.RequestTimeout <= 0 {
-		limits.RequestTimeout = 5 * time.Second
+		limits.RequestTimeout = defaultRequestTimeout
 	}
 	if limits.ShutdownTimeout <= 0 {
-		limits.ShutdownTimeout = 10 * time.Second
+		limits.ShutdownTimeout = defaultShutdownTimeout
 	}
 	return limits
 }
@@ -93,6 +100,9 @@ func NewWork(limits Limits) *Work {
 // conn is not already tracked. After success, the caller must call [Work.Remove].
 // A rejection does not close conn.
 func (work *Work) Add(conn net.Conn) bool {
+	if work == nil || conn == nil {
+		return false
+	}
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	if work.stopped || len(work.connections) >= work.Limits.MaxConnections {
@@ -109,7 +119,12 @@ func (work *Work) Add(conn net.Conn) bool {
 
 // Remove closes conn, ignoring close errors, and releases its slot if tracked.
 func (work *Work) Remove(conn net.Conn) {
-	_ = conn.Close()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if work == nil || conn == nil {
+		return
+	}
 	work.mu.Lock()
 	_, exists := work.connections[conn]
 	delete(work.connections, conn)
@@ -123,6 +138,9 @@ func (work *Work) Remove(conn net.Conn) {
 // false after shutdown, for a negative size, or if either limit would be
 // exceeded. Pair each successful call with [Work.Release].
 func (work *Work) Acquire(size int64) bool {
+	if work == nil {
+		return false
+	}
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	if work.stopped || size < 0 || work.workers >= work.Limits.MaxWorkers || size > work.Limits.MaxBytes-work.bytes {
@@ -138,9 +156,16 @@ func (work *Work) Acquire(size int64) bool {
 // Release frees one worker slot and the bytes reserved by a successful
 // [Work.Acquire] call. Pass the same size exactly once.
 func (work *Work) Release(size int64) {
+	if work == nil || size < 0 {
+		return
+	}
 	work.mu.Lock()
+	if work.workers <= 0 {
+		work.mu.Unlock()
+		return
+	}
 	work.workers--
-	work.bytes -= size
+	work.bytes = max(work.bytes-size, 0)
 	work.mu.Unlock()
 	work.wg.Done()
 }
@@ -149,6 +174,9 @@ func (work *Work) Release(size int64) {
 // connections without waiting for connections and workers to drain.
 // It ignores close errors and can be called repeatedly.
 func (work *Work) Stop() {
+	if work == nil {
+		return
+	}
 	work.stopOnce.Do(func() {
 		work.mu.Lock()
 		work.stopped = true
@@ -168,6 +196,9 @@ func (work *Work) Stop() {
 // Wait calls [Work.Stop], then waits for all tracked connections and
 // reservations to drain. It returns an error if the shutdown timeout expires.
 func (work *Work) Wait() error {
+	if work == nil {
+		return nil
+	}
 	work.Stop()
 	select {
 	case <-work.done:
@@ -191,6 +222,9 @@ func (work *Work) WaitContext(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("work shutdown requires context")
 	}
+	if work == nil {
+		return nil
+	}
 	work.Stop()
 	select {
 	case <-work.done:
@@ -203,6 +237,9 @@ func (work *Work) WaitContext(ctx context.Context) error {
 // Snapshot returns the current connection count, worker count, and reserved
 // bytes, in that order.
 func (work *Work) Snapshot() (int, int, int64) {
+	if work == nil {
+		return 0, 0, 0
+	}
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	return len(work.connections), work.workers, work.bytes
@@ -222,6 +259,9 @@ type AdmissionSnapshot struct {
 
 // Admission returns a consistent snapshot of usage and rejection counters.
 func (work *Work) Admission() AdmissionSnapshot {
+	if work == nil {
+		return AdmissionSnapshot{Stopped: true}
+	}
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	return AdmissionSnapshot{Connections: len(work.connections), Workers: work.workers, ReservedBytes: work.bytes, RejectedConnections: work.rejectedConnections, RejectedWork: work.rejectedWork, Stopped: work.stopped}

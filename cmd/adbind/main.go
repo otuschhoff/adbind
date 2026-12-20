@@ -7,7 +7,7 @@ import (
 	"github.com/otuschhoff/adbind/internal/adbind"
 )
 
-var version = "v0.23.34+dev"
+var version = "v0.23.35+dev"
 
 func main() {
 	os.Exit(adbind.Main(version))

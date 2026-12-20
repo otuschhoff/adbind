@@ -6,6 +6,8 @@ import (
 	"net"
 )
 
+const ipv4RouteProbeAddress = "8.8.8.8:80"
+
 // IsValidIP returns true if s is a valid IPv4 or IPv6 address.
 func IsValidIP(s string) bool {
 	return net.ParseIP(s) != nil
@@ -13,7 +15,7 @@ func IsValidIP(s string) bool {
 
 // GetLocalIPv4 returns the local IPv4 address used for outbound traffic.
 func GetLocalIPv4() (net.IP, error) {
-	conn, err := net.Dial("udp", "8.8.8.8:80")
+	conn, err := net.Dial("udp", ipv4RouteProbeAddress)
 	if err != nil {
 		return nil, fmt.Errorf("determine outbound IPv4 address: %w", err)
 	}

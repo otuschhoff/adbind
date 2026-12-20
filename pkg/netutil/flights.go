@@ -41,6 +41,9 @@ func (f *Flights) initialize() {
 
 // Snapshot counts pending keys and their current waiters.
 func (f *Flights) Snapshot() (int, int) {
+	if f == nil {
+		return 0, 0
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var waiters int
@@ -55,6 +58,15 @@ func (f *Flights) Snapshot() (int, int) {
 //
 //nolint:revive // Preserve the established singleflight-style result order.
 func (f *Flights) Do(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) {
+	if f == nil {
+		return nil, errors.New("shared work owner is nil"), false
+	}
+	if ctx == nil {
+		return nil, errors.New("shared work requires context"), false
+	}
+	if fn == nil {
+		return nil, errors.New("shared work requires function"), false
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err, false //nolint:wrapcheck // Preserve the caller's exact context error.
 	}
@@ -121,6 +133,12 @@ func (f *Flights) run(ctx context.Context, current *flightCall, fn func(context.
 // Close stops admission, cancels owned producers, and waits for them to exit.
 // An expired context bounds the wait but does not reopen admission.
 func (f *Flights) Close(ctx context.Context) error {
+	if f == nil {
+		return nil
+	}
+	if ctx == nil {
+		return errors.New("shared work close requires context")
+	}
 	f.mu.Lock()
 	f.initialize()
 	if !f.closed {

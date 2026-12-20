@@ -14,7 +14,33 @@ import (
 // ownership or privacy. It rejects oversized files and can return bytes with
 // a read or close error.
 func ReadRegularFile(path string, maxBytes int64) ([]byte, error) {
-	return readInput(path, maxBytes)
+	if maxBytes < 1 {
+		return nil, errors.New("invalid file size limit")
+	}
+	file, err := openRegularInput(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("stat regular input: %w", err), file.Close())
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxBytes {
+		return nil, errors.Join(errors.New("input must be a bounded regular file"), file.Close())
+	}
+	body, readErr := io.ReadAll(io.LimitReader(file, inputReadLimit(maxBytes)))
+	closeErr := file.Close()
+	if int64(len(body)) > maxBytes {
+		clear(body)
+		return nil, errors.Join(errors.New("input exceeds file size limit"), closeErr)
+	}
+	if readErr != nil {
+		readErr = fmt.Errorf("read bounded regular input: %w", readErr)
+	}
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close regular input: %w", closeErr)
+	}
+	return body, errors.Join(readErr, closeErr)
 }
 
 // ReadPrivateFile reads at most maxBytes under the platform policy used by
@@ -80,36 +106,6 @@ func readOwnedFile(path string, maxBytes int64, open func(string) (*os.File, err
 		return body, fmt.Errorf("close controlled input: %w", closeErr)
 	}
 	return body, nil
-}
-
-func readInput(path string, maxBytes int64) ([]byte, error) {
-	if maxBytes < 1 {
-		return nil, errors.New("invalid file size limit")
-	}
-	file, err := openRegularInput(path)
-	if err != nil {
-		return nil, err
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("stat regular input: %w", err), file.Close())
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxBytes {
-		return nil, errors.Join(errors.New("input must be a bounded regular file"), file.Close())
-	}
-	body, readErr := io.ReadAll(io.LimitReader(file, inputReadLimit(maxBytes)))
-	closeErr := file.Close()
-	if int64(len(body)) > maxBytes {
-		clear(body)
-		return nil, errors.Join(errors.New("input exceeds file size limit"), closeErr)
-	}
-	if readErr != nil {
-		readErr = fmt.Errorf("read bounded regular input: %w", readErr)
-	}
-	if closeErr != nil {
-		closeErr = fmt.Errorf("close regular input: %w", closeErr)
-	}
-	return body, errors.Join(readErr, closeErr)
 }
 
 func inputReadLimit(maxBytes int64) int64 {

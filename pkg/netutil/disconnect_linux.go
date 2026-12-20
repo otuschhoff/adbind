@@ -20,6 +20,9 @@ const disconnectPollMilliseconds = 50
 // POLLRDHUP alone is deliberately ignored: a half-closed writer can still read
 // its pending reply. Non-Unix test transports retain lifecycle cancellation.
 func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Context, func() error, error) {
+	if parent == nil {
+		return nil, nil, errors.New("query disconnect monitor requires parent context")
+	}
 	socket, ok := conn.(*net.UnixConn)
 	if !ok {
 		return parent, func() error { return nil }, nil
@@ -54,6 +57,13 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 	var monitorErr error
 	go func() {
 		defer close(done)
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err := fmt.Errorf("query disconnect monitor panicked: %v", recovered)
+				monitorErr = err
+				cancel(err)
+			}
+		}()
 		monitorQueryDisconnect(ctx, raw, wakeupFD, func(cause, stopErr error) {
 			monitorErr = stopErr
 			cancel(cause)
@@ -108,11 +118,11 @@ func pollQueryDisconnect(raw syscall.RawConn, wakeupFD int32) queryDisconnectPol
 			result.pollErr = errors.New("query socket descriptor is out of poll range")
 			return
 		}
-		poll := []unix.PollFd{
+		poll := [2]unix.PollFd{
 			{Fd: int32(fd), Events: unix.POLLHUP | unix.POLLERR},
 			{Fd: wakeupFD, Events: unix.POLLIN},
 		}
-		_, result.pollErr = unix.Poll(poll, disconnectPollMilliseconds)
+		_, result.pollErr = unix.Poll(poll[:], disconnectPollMilliseconds)
 		result.disconnected = poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0
 	})
 	return result

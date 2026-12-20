@@ -54,27 +54,43 @@ func (g *LoopGuard) Control(_, address string, _ syscall.RawConn) error {
 		return nil
 	}
 	target = netip.AddrPortFrom(target.Addr().Unmap(), target.Port())
+	matched, checkUnspecified := g.matchRegistered(target)
+	if matched {
+		return fmt.Errorf("upstream %s would recurse through a configured local proxy", target)
+	}
+	if !checkUnspecified {
+		return nil
+	}
+	local, err := isLocalAddress(target.Addr())
+	if err != nil {
+		return err
+	}
+	if local {
+		return fmt.Errorf("upstream %s would recurse through a configured local proxy", target)
+	}
+	return nil
+}
+
+func (g *LoopGuard) matchRegistered(target netip.AddrPort) (bool, bool) {
+	var checkUnspecified bool
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	for endpoint := range g.refs {
 		if endpoint.Port() != target.Port() || endpoint.Addr().Is4() != target.Addr().Is4() {
 			continue
 		}
-		local, err := sameLocalAddress(endpoint.Addr(), target.Addr())
-		if err != nil {
-			return err
+		if endpoint.Addr().IsUnspecified() {
+			checkUnspecified = true
+			continue
 		}
-		if local {
-			return fmt.Errorf("upstream %s would recurse through a configured local proxy", target)
+		if endpoint.Addr() == target.Addr() {
+			return true, false
 		}
 	}
-	return nil
+	return false, checkUnspecified
 }
 
-func sameLocalAddress(listener, target netip.Addr) (bool, error) {
-	if !listener.IsUnspecified() {
-		return listener == target, nil
-	}
+func isLocalAddress(target netip.Addr) (bool, error) {
 	if target.IsLoopback() {
 		return true, nil
 	}

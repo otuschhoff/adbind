@@ -5,6 +5,7 @@ package ldaptransport
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -47,7 +48,11 @@ type (
 )
 
 // ProxyFrameLimit is the default maximum size in bytes for a bounded LDAP frame.
-const ProxyFrameLimit = sdkldap.ProxyFrameLimit
+const (
+	ProxyFrameLimit     = sdkldap.ProxyFrameLimit
+	defaultDialTimeout  = 2 * time.Second
+	defaultWriteTimeout = 2 * time.Second
+)
 
 var (
 	// ErrProtection classifies LDAP connection protection failures.
@@ -56,6 +61,8 @@ var (
 	ErrUnsupportedProtection = sdkldap.ErrUnsupportedProtection
 	// ErrProxyProtocol identifies an invalid frame or operation in bounded LDAP.
 	ErrProxyProtocol = sdkldap.ErrProxyProtocol
+
+	errDialRequiresContext = errors.New("LDAP dial requires context")
 )
 
 // Transport applies a runtime's loop guard to protected LDAP dials. Its zero
@@ -66,7 +73,7 @@ type Transport struct {
 
 func (t Transport) socketDialer(dialer Dialer, wrap func(net.Conn) net.Conn) sdkldap.SocketDialer {
 	if dialer == nil {
-		dialer = &net.Dialer{Timeout: 2 * time.Second, Control: t.LoopGuard.Control}
+		dialer = &net.Dialer{Timeout: defaultDialTimeout, Control: t.LoopGuard.Control}
 	}
 	return sdkldap.SocketDialer{
 		Dialer: dialer,
@@ -78,7 +85,7 @@ func (t Transport) socketDialer(dialer Dialer, wrap func(net.Conn) net.Conn) sdk
 			return nil
 		},
 		WrapWrite: func(conn net.Conn) net.Conn {
-			return &netutil.WriteDeadlineConn{Conn: conn, Timeout: 2 * time.Second}
+			return &netutil.WriteDeadlineConn{Conn: conn, Timeout: defaultWriteTimeout}
 		},
 	}
 }
@@ -102,6 +109,9 @@ func Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, 
 
 // Dial opens a TLS-protected LDAP connection with this transport's policy.
 func (t Transport) Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
+	if ctx == nil {
+		return nil, nil, errDialRequiresContext
+	}
 	conn, raw, err := t.socketDialer(dialer, wrap).DialTLS(ctx, server, trust, sdkldap.TLSUnbounded)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open TLS-protected LDAP connection: %w", err)
@@ -118,6 +128,9 @@ func DialSealed(ctx context.Context, server string, trust *tls.Config, dialer Di
 
 // DialSealed opens a GSSAPI-sealed LDAP connection with this transport's policy.
 func (t Transport) DialSealed(ctx context.Context, server string, _ *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind SealedBind) (*ldap.Conn, net.Conn, error) {
+	if ctx == nil {
+		return nil, nil, errDialRequiresContext
+	}
 	conn, raw, err := t.socketDialer(dialer, wrap).DialSealed(ctx, server, bind)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open GSSAPI-sealed LDAP connection: %w", err)
@@ -128,7 +141,15 @@ func (t Transport) DialSealed(ctx context.Context, server string, _ *tls.Config,
 // DialMachine completes a machine bind before starting the LDAP reader. The
 // bind must explicitly select native SASL over verified TLS or GSS-only sealing.
 func DialMachine(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind MachineBind) (*ldap.Conn, net.Conn, error) {
-	conn, raw, err := (Transport{}).socketDialer(dialer, wrap).DialMachine(ctx, server, trust, bind)
+	return (Transport{}).DialMachine(ctx, server, trust, dialer, wrap, bind)
+}
+
+// DialMachine opens an authenticated machine LDAP connection with this transport's policy.
+func (t Transport) DialMachine(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind MachineBind) (*ldap.Conn, net.Conn, error) {
+	if ctx == nil {
+		return nil, nil, errDialRequiresContext
+	}
+	conn, raw, err := t.socketDialer(dialer, wrap).DialMachine(ctx, server, trust, bind)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open authenticated machine LDAP connection: %w", err)
 	}
@@ -143,6 +164,9 @@ func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 
 // DialProxy opens a bounded LDAP proxy connection with this transport's policy.
 func (t Transport) DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
+	if ctx == nil {
+		return nil, nil, errDialRequiresContext
+	}
 	conn, raw, err := t.socketDialer(dialer, wrap).DialTLS(ctx, server, trust, sdkldap.TLSProxy)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open LDAP proxy connection: %w", err)
@@ -158,6 +182,9 @@ func DialAdministrative(ctx context.Context, server string, trust *tls.Config, d
 
 // DialAdministrative opens a bounded provisioning connection with this transport's policy.
 func (t Transport) DialAdministrative(ctx context.Context, server string, trust *tls.Config, dialer Dialer) (*ldap.Conn, net.Conn, error) {
+	if ctx == nil {
+		return nil, nil, errDialRequiresContext
+	}
 	conn, raw, err := t.socketDialer(dialer, nil).DialTLS(ctx, server, trust, sdkldap.TLSAdministrative)
 	if err != nil {
 		return conn, raw, fmt.Errorf("open administrative LDAP connection: %w", err)
@@ -177,7 +204,11 @@ func ValidatePolicy(policy Policy) error {
 // NewTrust snapshots host trust and loads the optional CA file specified by
 // policy. It logs host trust warnings and returns configuration or load errors.
 func NewTrust(appLogger *logging.Logger, policy Policy) (*Trust, error) {
-	return NewTrustWithDiagnostics(policy, appLogger.Warnf)
+	var warnf func(string, ...any)
+	if appLogger != nil {
+		warnf = appLogger.Warnf
+	}
+	return NewTrustWithDiagnostics(policy, warnf)
 }
 
 // NewTrustWithDiagnostics snapshots trust using a caller-owned warning callback.
@@ -192,7 +223,11 @@ func NewTrustWithDiagnostics(policy Policy, warnf func(string, ...any)) (*Trust,
 // NewTrustFromPEM snapshots host trust and uses the supplied CA bytes instead
 // of opening the policy's CA file. The bytes contribute to the trust fingerprint.
 func NewTrustFromPEM(appLogger *logging.Logger, policy Policy, body []byte) (*Trust, error) {
-	trust, err := sdkldap.NewTrustFromPEMWithDiagnostics(policy, body, appLogger.Warnf)
+	var warnf func(string, ...any)
+	if appLogger != nil {
+		warnf = appLogger.Warnf
+	}
+	trust, err := sdkldap.NewTrustFromPEMWithDiagnostics(policy, body, warnf)
 	if err != nil {
 		return trust, fmt.Errorf("load LDAP trust from PEM: %w", err)
 	}

@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.35 - 2026-12-21
+
+Tag: `v0.23.35` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.35+dev`; release builds inject `v0.23.35`.
+
+- **Network utility and LDAP transport hardening (`pkg/netutil`, `pkg/ldaptransport`)**:
+  - Added nil-receiver, nil-connection, nil-context, and underflow guards across
+    `Work`, `Flights`, `CloseOnCancel`, `WriteDeadlineConn`, `ListenerDrain`,
+    and `QueryConnectionContext`, plus panic recovery in `CloseOnCancel` and
+    the Linux disconnect monitor goroutine.
+  - Replaced the per-poll `[]unix.PollFd` slice allocation in
+    `pollQueryDisconnect` with a stack-allocated `[2]unix.PollFd` array, moved
+    `net.InterfaceAddrs()` outside `LoopGuard`'s `RLock` at most once per dial,
+    extracted named default constants, and inlined single-caller `readInput`.
+  - Added `(Transport).DialMachine` so machine binds enforce `LoopGuard`
+    consistently with the other `Dial*` methods, guarded `Dial*` against nil
+    contexts and `NewTrust`/`NewTrustFromPEM` against nil loggers, and
+    extracted default dial/write timeout constants.
+
 ## 0.23.34 - 2026-12-21
 
 Tag: `v0.23.34` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
