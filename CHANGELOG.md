@@ -6,6 +6,30 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.64 - 2026-12-21
+
+Tag: `v0.23.64` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.64+dev`; release builds inject `v0.23.64`.
+
+- **Daemon runtime and CLI entry-point hardening (`internal/adbind`)**:
+  - Fixed `Main` panic recovery on Linux and Windows to use a named return so
+    recovered panics return exit code `1` instead of `0`.
+  - Moved the InfoPipe platform-availability gate outside the identity-query
+    loop in `validateLinuxEndpointAvailability` so it is enforced even when no
+    identity query endpoints are configured, and added short-write checking and
+    deferred secret clearing in `certificate_nonwindows.go`.
+  - Added nil guards across `Snapshot`, `applyWindowsCommandDefaults`,
+    `runQualification`, `linuxProxyMachineConfig`, `linuxProxyMachineReady`,
+    `runtimeTopology`, `renderHostPlan`, `reloadDomainReady`, `queryResponder`,
+    `checkLinuxProxyConfig`, `previewHostConfig`, `writeHostConfigPlan`, and
+    `cmd.Context()` checks, and propagated `cmd.Context()` into `runLegacy`.
+  - Replaced per-scrape `map[dcrouter.DCRole]bool` readiness tracking with a
+    zero-allocation `dcrouter.DCRole` bitmask, switched topology/endpoint
+    collections to preallocated slices and `slices.Sort`/`slices.SortFunc`,
+    used `strings.Builder` for runtime-gate formatting, and consolidated shared
+    profiler setup and named constants.
+
 ## 0.23.63 - 2026-12-21
 
 Tag: `v0.23.63` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

@@ -34,10 +34,14 @@ ldap_proxy: {machine_protection: gss_seal}
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfgTrust := cfg.LDAPTrust()
+	if cfgTrust == nil {
+		t.Fatal("expected LDAP trust on config")
+	}
 	if base != before || proxy.Server != path || proxy.KerberosPrincipal != base.KerberosPrincipal ||
 		proxy.KerberosKeytab != base.KerberosKeytab || proxy.UseTLS || !proxy.Isolated || !proxy.ProxySearch ||
 		proxy.Protection != "gss_seal" || proxy.Trust.Policy().Protection != "gss_seal" ||
-		proxy.Trust.Fingerprint() != cfg.LDAPTrust().Fingerprint() || cfg.LDAP.Protection != "tls" || !cfg.LDAP.UseTLS {
+		proxy.Trust.Fingerprint() != cfgTrust.Fingerprint() || cfg.LDAP.Protection != "tls" || !cfg.LDAP.UseTLS {
 		t.Fatal("machine configuration leaked into TLS owners", base, proxy)
 	}
 }

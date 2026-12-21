@@ -3,12 +3,13 @@
 package adbind
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,13 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
+const (
+	maxBootstrapLDAPIPs            = 2
+	maxReloadKRBCandidates         = 64
+	reloadSSHRecoveryTimeout       = 5 * time.Second
+	reloadProxyProbeTimeoutSeconds = 2
+)
+
 func runtimeTopology(routing *dcrouter.Owner) any {
 	if routing == nil {
 		return nil
@@ -45,23 +53,26 @@ func runtimeTopology(routing *dcrouter.Owner) any {
 		Routing   any
 	}
 	domains := routing.GetKnownDomains()
-	sort.Strings(domains)
-	var snapshots []topology
+	slices.Sort(domains)
+	snapshots := make([]topology, 0, len(domains))
 	for _, name := range domains {
 		router := routing.GetDomainRouter(name)
+		if router == nil {
+			continue
+		}
 		dcs := router.GetAllDCs()
-		sort.Slice(dcs, func(left, right int) bool { return dcs[left].FQDN < dcs[right].FQDN })
+		slices.SortFunc(dcs, func(left, right dcrouter.DC) int { return cmp.Compare(left.FQDN, right.FQDN) })
 		for index := range dcs {
-			sort.Slice(dcs[index].IPs, func(left, right int) bool { return dcs[index].IPs[left].Less(dcs[index].IPs[right]) })
+			slices.SortFunc(dcs[index].IPs, netip.Addr.Compare)
 		}
 		snapshots = append(snapshots, topology{Domain: name, Site: routing.GetDomainSite(name), MatchedIP: routing.GetDomainSiteMatchedIP(name), DCs: dcs, Routing: router.RoutingIdentity()})
 	}
 	addresses, _ := net.InterfaceAddrs()
-	var local []string
+	local := make([]string, 0, len(addresses))
 	for _, address := range addresses {
 		local = append(local, address.String())
 	}
-	sort.Strings(local)
+	slices.Sort(local)
 	return struct {
 		Domains    []topology
 		Interfaces []string
@@ -70,7 +81,13 @@ func runtimeTopology(routing *dcrouter.Owner) any {
 
 func (g reloadGeneration) renderHostPlan(cfg *config.Config) ([]hostconfig.Change, error) {
 	infrastructure := g.infrastructure
-	return g.renderHostPlanWithReadiness(cfg, infrastructure != nil && infrastructure.DNS != nil, infrastructure != nil && infrastructure.Kerberos != nil && len(g.options.Routing.GetDomainRouter(cfg.Domain.DNSDomain).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0)
+	kerberosReady := false
+	if infrastructure != nil && infrastructure.Kerberos != nil && g.options.Routing != nil {
+		if router := g.options.Routing.GetDomainRouter(cfg.Domain.DNSDomain); router != nil {
+			kerberosReady = len(router.GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0
+		}
+	}
+	return g.renderHostPlanWithReadiness(cfg, infrastructure != nil && infrastructure.DNS != nil, kerberosReady)
 }
 
 func (g reloadGeneration) renderHostPlanWithReadiness(cfg *config.Config, dnsReady, kerberosReady bool) ([]hostconfig.Change, error) {
@@ -130,7 +147,7 @@ func resolveReloadLDAPController(ctx context.Context, logger *logging.Logger, ho
 	}
 	controller := dcrouter.DC{FQDN: host}
 	for _, raw := range addresses {
-		if address, err := netip.ParseAddr(raw); err == nil && len(controller.IPs) < 2 {
+		if address, err := netip.ParseAddr(raw); err == nil && len(controller.IPs) < maxBootstrapLDAPIPs {
 			controller.IPs = append(controller.IPs, address)
 		}
 	}
@@ -156,7 +173,7 @@ func applyReloadHostPlan(ctx context.Context, owner *hostconfig.Manager, plan []
 	if err := owner.ApplyValidated(plan, validate); err != nil {
 		applyErr := fmt.Errorf("apply reload host configuration: %w", err)
 		if reloadSSH {
-			recoveryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			recoveryCtx, cancel := context.WithTimeout(context.Background(), reloadSSHRecoveryTimeout)
 			defer cancel()
 			return errors.Join(applyErr, hostconfig.ValidateAndReloadSSH(recoveryCtx))
 		}
@@ -228,7 +245,7 @@ func (g reloadGeneration) prepareLDAP(cfg *config.Config) (ldapclient.Config, do
 			return ldapclient.Config{}, domain.BootstrapOptions{}, false, err
 		}
 		identityReads := cfg.WinbindEnabled() || cfg.ReadOnlyQueriesEnabled()
-		separateProxy = identityReads && proxyConfig.Protection == "gss_seal"
+		separateProxy = identityReads && proxyConfig.Protection == protectionModeGSSSeal
 		if !identityReads {
 			ldapConfig = proxyConfig
 			generationOptions.ProxyMachine = true
@@ -378,7 +395,7 @@ func (g reloadGeneration) prepareForwarders(cfg *config.Config) (func(context.Co
 		var candidates []string
 		for _, dc := range g.options.Routing.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB) {
 			for _, address := range dc.IPs {
-				if len(candidates) < 64 {
+				if len(candidates) < maxReloadKRBCandidates {
 					candidates = append(candidates, net.JoinHostPort(address.String(), strconv.Itoa(serviceport.Kerberos)))
 				}
 			}
@@ -528,7 +545,10 @@ func (g reloadGeneration) commit(cfg *config.Config, handler *handlers.Handler) 
 }
 
 func reloadDomainReady(current *domain.Domain) bool {
-	for _, role := range []dcrouter.DCRole{dcrouter.DCRoleLDAP, dcrouter.DCRoleKRB} {
+	if current == nil {
+		return false
+	}
+	for _, role := range [...]dcrouter.DCRole{dcrouter.DCRoleLDAP, dcrouter.DCRoleKRB} {
 		health := current.RuntimeHealth(role).Status
 		if health == dcrouter.HealthUnavailable || health == dcrouter.HealthStopped {
 			return false
@@ -590,7 +610,7 @@ func (s *reloadProxySetup) startMachineDomain(ctx context.Context) (*domain.Doma
 	if err != nil {
 		return nil, fmt.Errorf("open reload proxy client: %w", err)
 	}
-	probe := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
+	probe := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, reloadProxyProbeTimeoutSeconds, false,
 		"(objectClass=*)", []string{schema.RootDSEDefaultNamingContext}, nil)
 	if _, probeErr := client.ProxyReadContext(ctx, probe); probeErr != nil {
 		client.Close()

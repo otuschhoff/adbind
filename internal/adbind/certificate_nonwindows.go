@@ -3,11 +3,13 @@
 package adbind
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -54,12 +56,12 @@ func loadCertificateListenerSettings(appLogger *logging.Logger, path string) (*c
 	if err != nil {
 		return nil, fmt.Errorf("resolve certificate configuration path: %w", err)
 	}
-	body, err := netutil.ReadControlledFile(path, 1<<20)
+	body, err := netutil.ReadControlledFile(path, maxConfigReadBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read certificate configuration: %w", err)
 	}
+	defer clear(body)
 	cfg, err := config.ParseOfflineConfigPlan(appLogger, body)
-	clear(body)
 	if err != nil {
 		return nil, fmt.Errorf("parse certificate configuration: %w", err)
 	}
@@ -106,10 +108,10 @@ func publishLDAPCertificate(cmd *cobra.Command, state string, settings *config.L
 		return fmt.Errorf("provision LDAP certificate: %w", err)
 	}
 	if _, fprintfErr := fmt.Fprintf(cmd.ErrOrStderr(), "LDAP certificate SHA256=%s expires=%s renewal_due=%t; client trust/pins require explicit approval\n",
-		material.Fingerprint, material.Expires.UTC().Format("2006-01-02T15:04:05Z"), material.RenewalDue); fprintfErr != nil {
+		material.Fingerprint, material.Expires.UTC().Format(time.RFC3339), material.RenewalDue); fprintfErr != nil {
 		return fmt.Errorf("write LDAP certificate summary: %w", fprintfErr)
 	}
-	if _, writeErr := cmd.OutOrStdout().Write(material.PublicPEM); writeErr != nil {
+	if _, writeErr := bytes.NewReader(material.PublicPEM).WriteTo(cmd.OutOrStdout()); writeErr != nil {
 		return fmt.Errorf("write LDAP public certificate: %w", writeErr)
 	}
 	return nil
@@ -119,12 +121,12 @@ func validateSuppliedLDAPCertificate(opts ldapcert.Options) error {
 	if err := netutil.ValidateOwnedParents(opts.KeyFile); err != nil {
 		return fmt.Errorf("validate LDAP private key directory ownership: %w", err)
 	}
-	public, err := netutil.ReadTrustedFile(opts.CertificateFile, 1<<20)
+	public, err := netutil.ReadTrustedFile(opts.CertificateFile, maxConfigReadBytes)
 	if err != nil {
 		return fmt.Errorf("read LDAP certificate: %w", err)
 	}
 	defer clear(public)
-	private, err := netutil.ReadPrivateFile(opts.KeyFile, 1<<20)
+	private, err := netutil.ReadPrivateFile(opts.KeyFile, maxConfigReadBytes)
 	if err != nil {
 		return fmt.Errorf("read LDAP private key: %w", err)
 	}

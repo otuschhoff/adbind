@@ -39,13 +39,21 @@ import (
 )
 
 const (
-	defaultProfilerAddr   = "127.0.0.1:6060"
-	defaultStateDirectory = "/var/lib/adbind"
+	defaultProfilerAddr         = "127.0.0.1:6060"
+	defaultStateDirectory       = "/var/lib/adbind"
+	defaultStatsIntervalSeconds = 60
+	legacyDiscoveryTimeout      = 5 * time.Second
+	legacyShutdownTimeout       = 5 * time.Second
+	legacyDrainTimeout          = 20 * time.Second
+	legacyReloadAttempts        = 3
+	domainIndexCachePrefix      = "domain:idx:"
+	maxConfigReadBytes          = 1 << 20
 )
 
 // Main executes the non-Windows adbind daemon CLI with the linked release version.
-func Main(version string) int {
-	exitCode := 0
+//
+//nolint:nonamedreturns // Named return lets deferred panic recovery set exitCode = 1.
+func Main(version string) (exitCode int) {
 	logger := logging.NewStartupLogger(false)
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -86,6 +94,17 @@ func profilerHandler() http.Handler {
 	return mux
 }
 
+func newProfilerServer() *http.Server {
+	return &http.Server{
+		Handler:           profilerHandler(),
+		ReadHeaderTimeout: profilerHeaderTimeout,
+		ReadTimeout:       profilerReadTimeout,
+		WriteTimeout:      profilerWriteTimeout,
+		IdleTimeout:       profilerIdleTimeout,
+		MaxHeaderBytes:    profilerMaxHeaderBytes,
+	}
+}
+
 func initializeLegacyCache(logger *logging.Logger, flushLDAP, flushDNS bool, writer ldapcache.Writer) bool {
 	store, err := writer.State.Persistence().Open("", persist.WithHealth(writer.Health))
 	if err != nil {
@@ -112,7 +131,7 @@ func flushLegacyLDAPCache(logger *logging.Logger, store *persist.Store, writer l
 	} else {
 		logger.Infof("Flushed LDAP object cache at startup")
 	}
-	if err := store.DeletePrefix("domain:idx:"); err != nil {
+	if err := store.DeletePrefix(domainIndexCachePrefix); err != nil {
 		logger.Warnf("Failed to flush domain index cache at startup: %v", err)
 	} else {
 		logger.Infof("Flushed domain index cache at startup")
@@ -249,12 +268,12 @@ func (opts *linuxCommandOptions) registerDiagnosticFlags(flags *pflag.FlagSet) {
 	flags.BoolVar(&opts.debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
 	flags.BoolVar(&opts.logCallDuration, "log-call-duration", false, "Append call duration breakdown (total/cache/ldap) to response logs")
 	flags.BoolVar(&opts.logCallStats, "log-wb-stats", false, "Periodically print per-command call count and avg durations (total/cache/ldap)")
-	flags.IntVar(&opts.logCallStatsIntvl, "log-wb-stats-interval", 60, "Winbind stats print interval in seconds")
+	flags.IntVar(&opts.logCallStatsIntvl, "log-wb-stats-interval", defaultStatsIntervalSeconds, "Winbind stats print interval in seconds")
 	flags.BoolVar(&opts.logDCStats, "log-dc-stats", false, "Periodically print per-DC operation stats (TCP/KRB/DNS/LDAP)")
-	flags.IntVar(&opts.logDCStatsIntvl, "log-dc-stats-interval", 60, "DC stats print interval in seconds")
+	flags.IntVar(&opts.logDCStatsIntvl, "log-dc-stats-interval", defaultStatsIntervalSeconds, "DC stats print interval in seconds")
 	flags.BoolVar(&opts.logCallStats, "log-call-stats", false, "Deprecated: use --log-wb-stats")
 	_ = flags.MarkDeprecated("log-call-stats", "use --log-wb-stats instead")
-	flags.IntVar(&opts.logCallStatsIntvl, "log-call-stats-interval", 60, "Deprecated: use --log-wb-stats-interval")
+	flags.IntVar(&opts.logCallStatsIntvl, "log-call-stats-interval", defaultStatsIntervalSeconds, "Deprecated: use --log-wb-stats-interval")
 	_ = flags.MarkDeprecated("log-call-stats-interval", "use --log-wb-stats-interval instead")
 	flags.BoolVar(&opts.debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	flags.BoolVar(&opts.debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
@@ -264,7 +283,7 @@ func (opts *linuxCommandOptions) registerDiagnosticFlags(flags *pflag.FlagSet) {
 	flags.BoolVar(&opts.debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
 	flags.BoolVar(&opts.debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
 	flags.BoolVar(&opts.pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
-	flags.StringVar(&opts.pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
+	flags.StringVar(&opts.pprofAddr, "pprof-addr", defaultProfilerAddr, "pprof listen address (localhost recommended)")
 	flags.IntVar(&opts.pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
 	flags.IntVar(&opts.pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
 }
@@ -280,8 +299,10 @@ func (opts *linuxCommandOptions) run(cmd *cobra.Command, _ []string) error {
 		return manageLinuxLDAPCertificate(opts.logger, cmd, opts.configPath, opts.stateDirectory, opts.renewLDAPCertificate)
 	}
 	if opts.hostConfigDryRun {
-		if err := cmd.Context().Err(); err != nil {
-			return fmt.Errorf("%w", err)
+		if ctx := cmd.Context(); ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("%w", err)
+			}
 		}
 		return previewHostConfig(opts.logger, opts.configPath, cmd.OutOrStdout())
 	}
@@ -292,7 +313,7 @@ func (opts *linuxCommandOptions) run(cmd *cobra.Command, _ []string) error {
 	if cfg.HasLinuxRuntimeOptions() || cmd.Flags().Changed("state-directory") {
 		return opts.runSharedRuntime(cmd, cfg)
 	}
-	return opts.runLegacy(cfg)
+	return opts.runLegacy(cmd.Context(), cfg)
 }
 
 func checkLinuxCommandConfig(appLogger *logging.Logger, cmd *cobra.Command, configPath string) error {
@@ -305,8 +326,10 @@ func checkLinuxCommandConfig(appLogger *logging.Logger, cmd *cobra.Command, conf
 	if incompatible != "" {
 		return fmt.Errorf("--%s cannot be combined with --check-config; configure the policy in YAML", incompatible)
 	}
-	if err := cmd.Context().Err(); err != nil {
-		return fmt.Errorf("%w", err)
+	if ctx := cmd.Context(); ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%w", err)
+		}
 	}
 	return checkLinuxProxyConfig(appLogger, configPath, cmd.OutOrStdout())
 }
@@ -384,7 +407,7 @@ func (opts *linuxCommandOptions) legacyDebugEnabled() bool {
 		opts.debugDNSCache || opts.debugDNSLookups || opts.debugDNSMgr || opts.debugDCRouter
 }
 
-func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
+func (opts *linuxCommandOptions) runLegacy(parentCtx context.Context, cfg *config.Config) (runErr error) {
 	if opts.flushCache {
 		opts.flushLDAPCache = true
 		opts.flushDNSCache = true
@@ -420,7 +443,10 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 	if cfgValidateErr := cfg.Validate(); cfgValidateErr != nil {
 		return fmt.Errorf("invalid configuration: %w", cfgValidateErr)
 	}
-	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	runCtx, stopSignals := signal.NotifyContext(parentCtx, os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 
 	effectiveDNSFallback := strings.TrimSpace(opts.dnsFallback)
@@ -447,8 +473,7 @@ func (opts *linuxCommandOptions) runLegacy(cfg *config.Config) (runErr error) {
 }
 
 func shutdownLegacyKerberos(owner *krb5.Owner) {
-	const shutdownTimeout = 5 * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), legacyShutdownTimeout)
 	defer cancel()
 	if err := owner.Service().Shutdown(ctx); err != nil {
 		log.Printf("Kerberos resource drain failed: %v", err)
@@ -477,14 +502,7 @@ func (opts *linuxCommandOptions) startLegacyProfiler(logger *logging.Logger) (fu
 	if statsListenLoopbackErr != nil {
 		return nil, fmt.Errorf("pprof listener: %w", statsListenLoopbackErr)
 	}
-	profiler := &http.Server{
-		Handler:           profilerHandler(),
-		ReadHeaderTimeout: profilerHeaderTimeout,
-		ReadTimeout:       profilerReadTimeout,
-		WriteTimeout:      profilerWriteTimeout,
-		IdleTimeout:       profilerIdleTimeout,
-		MaxHeaderBytes:    profilerMaxHeaderBytes,
-	}
+	profiler := newProfilerServer()
 	stop := func() {
 		if closeErr := profiler.Close(); closeErr != nil {
 			logger.Warnf("Profiler close failed: %v", closeErr)
@@ -607,7 +625,7 @@ func (opts *linuxCommandOptions) runLegacyDomain(runCtx context.Context, cfg *co
 		return runtimeFactory(logger, ldapConfig, bootstrapOptions, infrastructure, hostOwner, opts.logCallDuration, opts.logCallStats, time.Duration(opts.logCallStatsIntvl)*time.Second)(ctx, next)
 	}, reconfigure.WithRequestCounters(&requestCounters))
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), legacyDrainTimeout)
 		defer cancel()
 		if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
 			logger.Warnf("Generation owner close failed: %v", managerCloseErr)
@@ -725,7 +743,7 @@ func runLegacyReconciliation(runCtx context.Context, cfg *config.Config, logger 
 			<-reloadDone
 		}
 		stopSocket()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), legacyDrainTimeout)
 		defer cancel()
 		if managerCloseErr := manager.Close(ctx); managerCloseErr != nil {
 			logger.Warnf("Generation drain failed: %v", managerCloseErr)
@@ -785,13 +803,13 @@ func relayLegacyReloads(ctx context.Context, hup <-chan os.Signal, reload chan<-
 }
 
 func loadLegacyGeneration(runCtx context.Context, cfg *config.Config, logger *logging.Logger, manager *reconfigure.Manager, source reconfigure.Source, ldapConfig *ldapclient.Config) error {
-	discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
+	discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, legacyDiscoveryTimeout)
 	if dcrouterDiscoverDomainContextErr := ldapConfig.Routing.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain, ldapConfig.Resolver); dcrouterDiscoverDomainContextErr != nil {
 		logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", dcrouterDiscoverDomainContextErr)
 	}
 	cancelDiscovery()
 	var err error
-	for attempt := range 3 {
+	for attempt := range legacyReloadAttempts {
 		err = manager.Reload(runCtx, source, attempt > 0)
 		if !errors.Is(err, reconfigure.ErrChanged) {
 			break

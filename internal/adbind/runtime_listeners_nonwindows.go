@@ -34,7 +34,7 @@ func (engine *linuxEngine) startQueryListeners(cfg *config.Config, settings conf
 			return fmt.Errorf("configure legacy winbind socket recording: %w", winbindSetRecordSocketDirErr)
 		}
 	}
-	var endpoints []server.QueryEndpoint
+	endpoints := make([]server.QueryEndpoint, 0, len(settings.IdentityQueries))
 	for _, endpoint := range settings.IdentityQueries {
 		if !endpoint.Enabled {
 			continue
@@ -98,6 +98,9 @@ func (engine *linuxEngine) buildQueryEndpoint(cfg *config.Config, settings confi
 func (engine *linuxEngine) queryResponder(cfg *config.Config, settings config.LinuxSettings, endpoint config.EffectiveQueryEndpoint) (server.QueryAdapter, []string, queryaccess.Policy, error) {
 	switch {
 	case endpoint.Legacy:
+		if engine.winbind == nil {
+			return server.QueryAdapter{}, nil, queryaccess.Policy{}, fmt.Errorf("legacy winbind responder is not initialized for endpoint %s", endpoint.Name)
+		}
 		return engine.winbind.QueryAdapter(), nil, queryaccess.Policy{}, nil
 	case endpoint.Kind == "sssd-sudo":
 		return engine.buildSSSDSudoResponder(settings, endpoint)

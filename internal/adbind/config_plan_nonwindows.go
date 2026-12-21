@@ -27,6 +27,9 @@ type linuxProxyPlan struct {
 }
 
 func checkLinuxProxyConfig(appLogger *logging.Logger, path string, output io.Writer) error {
+	if output == nil {
+		return errors.New("configuration check requires an output writer")
+	}
 	cfg, err := loadOfflineConfigPlan(appLogger, path)
 	if err != nil {
 		return err
@@ -38,21 +41,25 @@ func checkLinuxProxyConfig(appLogger *logging.Logger, path string, output io.Wri
 	if err != nil {
 		return fmt.Errorf("resolve Linux policy settings: %w", err)
 	}
-	available, gate := true, ""
+	available := true
+	var gate strings.Builder
 	if settings.InfoPipe != nil && !config.InfoPipeRuntimeAvailable() {
-		available, gate = false, "InfoPipe server is qualified only on Linux amd64"
+		available = false
+		gate.WriteString("InfoPipe server is qualified only on Linux amd64")
 	}
 	for _, endpoint := range settings.IdentityQueries {
 		if endpoint.Enabled && !endpoint.CodecAvailable {
 			available = false
-			if gate != "" {
-				gate += "; "
+			if gate.Len() > 0 {
+				gate.WriteString("; ")
 			}
-			gate += endpoint.Name + ": " + endpoint.RuntimeGate
+			gate.WriteString(endpoint.Name)
+			gate.WriteString(": ")
+			gate.WriteString(endpoint.RuntimeGate)
 		}
 	}
 	body, err := json.Marshal(linuxProxyPlan{
-		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: available, RuntimeGate: gate,
+		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: available, RuntimeGate: gate.String(),
 		Settings: settings, ServiceLimits: cfg.ServiceLimits.WithDefaults(), CacheLimits: cfg.CacheLimits,
 	})
 	if err != nil {
@@ -65,7 +72,7 @@ func checkLinuxProxyConfig(appLogger *logging.Logger, path string, output io.Wri
 }
 
 func loadOfflineConfigPlan(appLogger *logging.Logger, path string) (*config.Config, error) {
-	body, err := netutil.ReadRegularFile(path, 1<<20)
+	body, err := netutil.ReadRegularFile(path, maxConfigReadBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read offline configuration: %w", err)
 	}
@@ -78,6 +85,9 @@ func loadOfflineConfigPlan(appLogger *logging.Logger, path string) (*config.Conf
 }
 
 func previewHostConfig(appLogger *logging.Logger, path string, output io.Writer) error {
+	if output == nil {
+		return errors.New("host configuration preview requires an output writer")
+	}
 	cfg, err := loadOfflineConfigPlan(appLogger, path)
 	if err != nil {
 		return err
@@ -85,7 +95,7 @@ func previewHostConfig(appLogger *logging.Logger, path string, output io.Writer)
 	policy := cfg.HostIntegration.WithDefaults()
 	var baseline []byte
 	if policy.Resolver {
-		baseline, err = netutil.ReadRegularFile(policy.ResolverPath, 1<<20)
+		baseline, err = netutil.ReadRegularFile(policy.ResolverPath, maxConfigReadBytes)
 		if err != nil {
 			return fmt.Errorf("read resolver baseline: %w", err)
 		}
@@ -100,6 +110,9 @@ func previewHostConfig(appLogger *logging.Logger, path string, output io.Writer)
 }
 
 func writeHostConfigPlan(output io.Writer, plan []hostconfig.Change) error {
+	if output == nil {
+		return errors.New("host configuration preview requires an output writer")
+	}
 	if _, err := strings.NewReader("Dry run only: no listeners, writes or service reloads; application requires validated readiness and ownership.\n").WriteTo(output); err != nil {
 		return fmt.Errorf("write host configuration preview: %w", err)
 	}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/adbind/internal/proxywiring"
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/internal/shutdown"
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -48,6 +49,7 @@ const (
 	profilerWriteTimeout          = 60 * time.Second
 	profilerIdleTimeout           = 5 * time.Second
 	profilerMaxHeaderBytes        = 8192
+	defaultSystemBusSocket        = "/run/dbus/system_bus_socket"
 )
 
 type linuxRuntimeOptions struct {
@@ -220,12 +222,12 @@ func resolveLinuxEngineSettings(ctx context.Context, cfg *config.Config, opts li
 }
 
 func validateLinuxEndpointAvailability(settings config.LinuxSettings) error {
+	if settings.InfoPipe != nil && !config.InfoPipeRuntimeAvailable() {
+		return errors.New("InfoPipe server is qualified only on Linux amd64")
+	}
 	for _, endpoint := range settings.IdentityQueries {
 		if endpoint.Enabled && !endpoint.CodecAvailable {
 			return fmt.Errorf("identity query endpoint %s unavailable: %s; keep new endpoints disabled", endpoint.Name, endpoint.RuntimeGate)
-		}
-		if settings.InfoPipe != nil && !config.InfoPipeRuntimeAvailable() {
-			return errors.New("InfoPipe server is qualified only on Linux amd64")
 		}
 	}
 	return nil
@@ -300,7 +302,7 @@ func (engine *linuxEngine) configureRuntimeCaches(cfg *config.Config, opts linux
 		if flushErr := (ldapcache.Writer{State: engine.ldapCache, Health: engine.persistenceHealth}).FlushAll(); flushErr != nil {
 			return fmt.Errorf("flush Linux LDAP cache: %w", flushErr)
 		}
-		if indexesErr := engine.stores.Active().DeletePrefix("domain:idx:"); indexesErr != nil {
+		if indexesErr := engine.stores.Active().DeletePrefix(domainIndexCachePrefix); indexesErr != nil {
 			return fmt.Errorf("flush Linux domain indexes: %w", indexesErr)
 		}
 	}
@@ -465,7 +467,7 @@ func (engine *linuxEngine) startInfoPipe(socket string) error {
 		return nil
 	}
 	if socket == "" {
-		socket = "/run/dbus/system_bus_socket"
+		socket = defaultSystemBusSocket
 	}
 	policy, err := engine.settings.QueryAccess.Policy(queryaccess.InfoPipe)
 	if err != nil {
@@ -497,10 +499,7 @@ func (engine *linuxEngine) startProfiler(opts linuxRuntimeOptions) error {
 	if err != nil {
 		return fmt.Errorf("listen for linux runtime profiling: %w", err)
 	}
-	engine.profiler = &http.Server{
-		Handler: profilerHandler(), ReadHeaderTimeout: profilerHeaderTimeout,
-		ReadTimeout: profilerReadTimeout, WriteTimeout: profilerWriteTimeout, IdleTimeout: profilerIdleTimeout, MaxHeaderBytes: profilerMaxHeaderBytes,
-	}
+	engine.profiler = newProfilerServer()
 	if opts.ProfilerBlockRate > 0 {
 		runtime.SetBlockProfileRate(opts.ProfilerBlockRate)
 	}
@@ -556,7 +555,7 @@ func validateLinuxHostListeners(cfg *config.Config, settings config.LinuxSetting
 		return endpoint.Enabled && endpoint.Address == "127.0.0.1" && endpoint.Port == port &&
 			slices.Contains(endpoint.Transports, "tcp") && slices.Contains(endpoint.Transports, "udp")
 	}
-	if policy.Resolver && !complete(settings.Proxy.DNS, 53) || policy.Kerberos && !complete(settings.Proxy.Kerberos, 88) {
+	if policy.Resolver && !complete(settings.Proxy.DNS, serviceport.DNS) || policy.Kerberos && !complete(settings.Proxy.Kerberos, serviceport.Kerberos) {
 		return errors.New("host resolver/Kerberos integration requires enabled default loopback endpoints with both TCP and UDP")
 	}
 	return nil
@@ -604,7 +603,7 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 			result.Policy = settings
 		}
 		result.DCs, result.LDAP = candidate.ProxyHealth()
-		result.DirectoryReady = candidate.Ready() && (!cfg.LinuxLDAPProxyEnabled() || candidate.LDAP.HasBackend())
+		result.DirectoryReady = candidate.Ready() && (!cfg.LinuxLDAPProxyEnabled() || (candidate.LDAP != nil && candidate.LDAP.HasBackend()))
 	}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
 		result.ReloadError = "runtime_inspection_unavailable"
 	}
@@ -632,21 +631,17 @@ func (engine *linuxEngine) updateReadiness(result *linuxRuntimeSnapshot) {
 	}
 }
 
-func linuxDirectoryRolesReady(result *linuxRuntimeSnapshot, roles map[dcrouter.DCRole]bool) bool {
+func linuxDirectoryRolesReady(result *linuxRuntimeSnapshot, required dcrouter.DCRole) bool {
+	if required == 0 {
+		return true
+	}
+	var healthy dcrouter.DCRole
 	for _, dc := range result.DCs {
-		if dc.Status != dcrouter.HealthHealthy {
-			continue
-		}
-		for role := range roles {
-			roles[role] = roles[role] || dc.Role&role != 0
+		if dc.Status == dcrouter.HealthHealthy {
+			healthy |= dc.Role
 		}
 	}
-	for _, ready := range roles {
-		if !ready {
-			return false
-		}
-	}
-	return true
+	return healthy&required == required
 }
 
 func (engine *linuxEngine) acquireActivations(legacyOnly bool) error {
@@ -686,22 +681,22 @@ func (engine *linuxEngine) acquireActivations(legacyOnly bool) error {
 	return nil
 }
 
-func (engine *linuxEngine) listenerReadiness(result *linuxRuntimeSnapshot) (int, int, map[dcrouter.DCRole]bool) {
+func (engine *linuxEngine) listenerReadiness(result *linuxRuntimeSnapshot) (int, int, dcrouter.DCRole) {
 	enabled, bound := 0, 0
-	roles := make(map[dcrouter.DCRole]bool)
+	var roles dcrouter.DCRole
 	if engine.settings.InfoPipe != nil {
 		enabled++
 		if result.InfoPipe != nil && result.InfoPipe.Connected {
 			bound++
 		}
-		roles[dcrouter.DCRoleLDAP] = false
+		roles |= dcrouter.DCRoleLDAP
 	}
 	for _, endpoint := range result.IdentityQueries {
 		enabled++
 		if endpoint.Bound {
 			bound++
 		}
-		roles[dcrouter.DCRoleLDAP] = false
+		roles |= dcrouter.DCRoleLDAP
 	}
 	for _, endpoint := range result.Listeners.Endpoints {
 		if endpoint.State == "disabled" {
@@ -713,11 +708,11 @@ func (engine *linuxEngine) listenerReadiness(result *linuxRuntimeSnapshot) (int,
 		}
 		switch endpoint.Service {
 		case "dns":
-			roles[dcrouter.DCRoleDNS] = false
+			roles |= dcrouter.DCRoleDNS
 		case "kerberos":
-			roles[dcrouter.DCRoleKRB] = false
+			roles |= dcrouter.DCRoleKRB
 		case "ldap":
-			roles[dcrouter.DCRoleLDAP] = false
+			roles |= dcrouter.DCRoleLDAP
 		}
 	}
 	return enabled, bound, roles

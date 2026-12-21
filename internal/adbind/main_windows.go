@@ -34,8 +34,9 @@ var (
 )
 
 // Main executes the Windows adbind proxy service CLI with the linked release version.
-func Main(version string) int {
-	exitCode := 0
+//
+//nolint:nonamedreturns // Named return lets deferred panic recovery set exitCode = 1.
+func Main(version string) (exitCode int) {
 	logger := logging.NewStartupLogger(false)
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -209,7 +210,10 @@ func loadWindowsCommandPlan(appLogger *logging.Logger, configPath string, paths 
 }
 
 func applyWindowsCommandDefaults(cfg *config.Config, paths windowsplatform.Paths) {
-	if cfg.Kerberos.Keytab == "" {
+	if cfg == nil {
+		return
+	}
+	if cfg.Kerberos != nil && cfg.Kerberos.Keytab == "" {
 		cfg.Kerberos.Keytab = paths.Keytab
 	}
 	if cfg.Logging == nil {
@@ -254,7 +258,24 @@ func (e *qualificationEngine) Close(context.Context) error {
 	return nil
 }
 
+func qualificationFactory(output io.Writer, stateDir, keytabPath string, service bool) windowsservice.Factory {
+	return func(context.Context) (windowsservice.Engine, error) {
+		if !service {
+			if _, fprintfErr := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C or authenticated service stop ends qualification.\n", stateDir, keytabPath); fprintfErr != nil {
+				return nil, fmt.Errorf("write platform qualification status: %w", fprintfErr)
+			}
+		}
+		return &qualificationEngine{done: make(chan error)}, nil
+	}
+}
+
 func runQualification(ctx context.Context, startup *logging.Logger, stateDir string, cfg *config.Config, output io.Writer, name string, service bool) error {
+	if cfg == nil {
+		return errors.New("platform qualification requires configuration")
+	}
+	if !service && output == nil {
+		return errors.New("foreground platform qualification requires an output writer")
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -269,14 +290,7 @@ func runQualification(ctx context.Context, startup *logging.Logger, stateDir str
 		return fmt.Errorf("resolve qualification settings: %w", err)
 	}
 	opts := windowsservice.Options{Name: name, StateDirectory: stateDir, Logger: startup, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout}
-	factory := func(context.Context) (windowsservice.Engine, error) {
-		if !service {
-			if _, fprintfErr := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C or authenticated service stop ends qualification.\n", stateDir, settings.KeytabPath); fprintfErr != nil {
-				return nil, fmt.Errorf("write platform qualification status: %w", fprintfErr)
-			}
-		}
-		return &qualificationEngine{done: make(chan error)}, nil
-	}
+	factory := qualificationFactory(output, stateDir, settings.KeytabPath, service)
 	if service {
 		if err := windowsservice.RunSCM(opts, factory); err != nil {
 			return fmt.Errorf("run SCM platform qualification: %w", err)
