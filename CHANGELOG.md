@@ -6,6 +6,22 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.47 - 2026-12-21
+
+Tag: `v0.23.47` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.47+dev`; release builds inject `v0.23.47`.
+
+- **Automount worker and systemd lifecycle hardening (`pkg/automount`)**:
+  - Added panic recovery around worker synchronization cycles (`runCycleSafe`)
+    and backend teardown (`closeWorkerBackend`), guarded `Worker` methods
+    (`Snapshot`, `Retry`, `Close`) against nil receivers, clamped retry waits
+    to a positive minimum, and extracted timing/jitter constants.
+  - Added nil context, receiver, trust, bus-connection, and `len(m.buses) < 2`
+    guards across `ReadLiveGeneration`, `SystemdLifecycleManager`, and
+    `planManager`, switched SRV priority sorting to `cmp.Compare`, and
+    extracted shared D-Bus/SRV constants.
+
 ## 0.23.46 - 2026-12-21
 
 Tag: `v0.23.46` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

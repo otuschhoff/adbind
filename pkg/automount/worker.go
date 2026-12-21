@@ -7,11 +7,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+)
+
+const (
+	defaultWorkerInterval = 5 * time.Minute
+	initialWorkerBackoff  = time.Second
+	minWorkerRetryWait    = 10 * time.Millisecond
+	workerJitterBase      = 0.9
+	workerJitterSpan      = 0.2
 )
 
 // CycleLease pins the configuration revision and machine session provider for
@@ -118,7 +127,7 @@ func StartWorker(ctx context.Context, deps WorkerDependencies) (*Worker, error) 
 		cancel()
 		return nil, errors.New("automount worker backend is missing")
 	}
-	deps.ProtectedPaths = append([]string(nil), deps.ProtectedPaths...)
+	deps.ProtectedPaths = slices.Clone(deps.ProtectedPaths)
 	w := &Worker{
 		cancel: cancel, done: make(chan struct{}), retry: make(chan struct{}, 1), deps: deps,
 		status: WorkerStatus{Enabled: true, State: "initializing"},
@@ -130,6 +139,9 @@ func StartWorker(ctx context.Context, deps WorkerDependencies) (*Worker, error) 
 // Snapshot returns a synchronized copy of the current status, computing
 // success age at the time of the call.
 func (w *Worker) Snapshot() WorkerStatus {
+	if w == nil {
+		return WorkerStatus{State: "stopped"}
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s := w.status
@@ -142,6 +154,9 @@ func (w *Worker) Snapshot() WorkerStatus {
 // Retry queues an unscheduled refresh without blocking. Multiple pending
 // requests coalesce and do not count as scheduled removal confirmations.
 func (w *Worker) Retry() {
+	if w == nil {
+		return
+	}
 	select {
 	case w.retry <- struct{}{}:
 	default:
@@ -151,6 +166,9 @@ func (w *Worker) Retry() {
 // Close cancels the worker and waits for the backend close result. If ctx
 // expires, it stops waiting without reversing the cancellation.
 func (w *Worker) Close(ctx context.Context) error {
+	if w == nil {
+		return nil
+	}
 	if ctx == nil {
 		return errors.New("automount shutdown context is required")
 	}
@@ -180,7 +198,7 @@ type workerCycle struct {
 func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 	defer close(w.done)
 	defer func() {
-		w.closeErr = backend.Close()
+		w.closeErr = closeWorkerBackend(backend)
 		w.mu.Lock()
 		w.status.State = "stopped"
 		w.status.NextRetry = time.Time{}
@@ -189,8 +207,8 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 		}
 		w.mu.Unlock()
 	}()
-	cycle := workerCycle{interval: 5 * time.Minute}
-	backoff := time.Second
+	cycle := workerCycle{interval: defaultWorkerInterval}
+	backoff := initialWorkerBackoff
 	scheduled := true
 	for ctx.Err() == nil {
 		changes := w.deps.Changes()
@@ -200,7 +218,7 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 		w.status.LastAttempt, w.status.NextRetry = started, time.Time{}
 		w.status.State, w.status.Error = "syncing", ""
 		w.mu.Unlock()
-		result, err := w.runCycle(ctx, backend, &cycle, scheduled)
+		result, err := w.runCycleSafe(ctx, backend, &cycle, scheduled)
 		w.record(result)
 		wait := w.scheduleRetry(started, result, err, cycle.reader, cycle.interval, &backoff)
 		timer := time.NewTimer(wait)
@@ -215,6 +233,29 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 		}
 		timer.Stop()
 	}
+}
+
+func closeWorkerBackend(backend WorkerBackend) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("automount worker backend close panicked: %v", recovered)
+		}
+	}()
+	return backend.Close() //nolint:wrapcheck // Preserve backend close error unchanged.
+}
+
+func (w *Worker) runCycleSafe(ctx context.Context, backend WorkerBackend, cycle *workerCycle, scheduled bool) (ReconcileResult, error) {
+	var result ReconcileResult
+	var err error
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				err = fmt.Errorf("automount worker cycle panicked: %v", recovered)
+			}
+		}()
+		result, err = w.runCycle(ctx, backend, cycle, scheduled)
+	}()
+	return result, err
 }
 
 func (w *Worker) runCycle(ctx context.Context, backend WorkerBackend, cycle *workerCycle, scheduled bool) (ReconcileResult, error) {
@@ -344,7 +385,7 @@ func (w *Worker) scheduleRetry(started time.Time, result ReconcileResult, err er
 	wait := interval
 	switch err {
 	case nil:
-		*backoff = time.Second
+		*backoff = initialWorkerBackoff
 		w.status.LastSuccess = time.Now()
 	default:
 		w.status.Error = workerError(err)
@@ -361,7 +402,7 @@ func (w *Worker) scheduleRetry(started time.Time, result ReconcileResult, err er
 			*backoff = min(*backoff*2, interval)
 		}
 	}
-	wait = jitterRetry(wait)
+	wait = max(jitterRetry(wait), minWorkerRetryWait)
 	w.status.NextRetry = time.Now().Add(wait)
 	return wait
 }
@@ -369,9 +410,9 @@ func (w *Worker) scheduleRetry(started time.Time, result ReconcileResult, err er
 // Jitter is bounded to +/-10%, including failures.
 func jitterRetry(wait time.Duration) time.Duration {
 	var random [8]byte
-	rand.Read(random[:])
+	_, _ = rand.Read(random[:])
 	fraction := float64(binary.LittleEndian.Uint64(random[:])>>11) / (1 << 53)
-	return time.Duration(float64(wait) * (0.9 + 0.2*fraction))
+	return time.Duration(float64(wait) * (workerJitterBase + workerJitterSpan*fraction))
 }
 
 func hashText(h [32]byte) string {

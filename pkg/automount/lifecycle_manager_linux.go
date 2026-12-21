@@ -13,6 +13,13 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+const (
+	systemBusSocketPath      = "/run/dbus/system_bus_socket"
+	dbusGetNameOwnerMethod   = "org.freedesktop.DBus.GetNameOwner"
+	maxLifecycleOwnerLen     = 255
+	lifecycleJobPollInterval = 25 * time.Millisecond
+)
+
 // SystemdLifecycleManager owns the bus connections for automount lifecycle jobs.
 type SystemdLifecycleManager struct {
 	conn   *systemdbus.Conn
@@ -24,10 +31,13 @@ type SystemdLifecycleManager struct {
 // OpenLifecycleManager connects to the host system bus and subscribes to
 // systemd job completion signals before returning. The caller must close it.
 func OpenLifecycleManager(ctx context.Context) (*SystemdLifecycleManager, error) {
-	return openLifecycleBus(ctx, "/run/dbus/system_bus_socket")
+	return openLifecycleBus(ctx, systemBusSocketPath)
 }
 
 func openLifecycleBus(ctx context.Context, socket string) (_ *SystemdLifecycleManager, err error) {
+	if ctx == nil {
+		return nil, errors.New("systemd lifecycle bus requires context")
+	}
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	m := &SystemdLifecycleManager{cancel: cancel}
 	defer func() {
@@ -45,10 +55,13 @@ func openLifecycleBus(ctx context.Context, socket string) (_ *SystemdLifecycleMa
 	if err != nil {
 		return nil, &operationError{"connect lifecycle system bus", err}
 	}
+	if len(m.buses) < 2 {
+		return nil, errors.New("systemd lifecycle manager did not establish control and signal buses")
+	}
 	// go-systemd installs the completion listener before returning. Check its
 	// match explicitly and subscribe on that same signal connection before jobs.
 	signals := m.buses[1]
-	if err := m.buses[0].BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&m.owner); err != nil {
+	if err := m.buses[0].BusObject().CallWithContext(ctx, dbusGetNameOwnerMethod, 0, systemdBusName).Store(&m.owner); err != nil {
 		return nil, &operationError{"identify systemd manager owner", err}
 	}
 	if !validLifecycleOwner(m.owner) {
@@ -69,7 +82,7 @@ func openLifecycleBus(ctx context.Context, socket string) (_ *SystemdLifecycleMa
 }
 
 func validLifecycleOwner(owner string) bool {
-	if len(owner) > 255 || !strings.HasPrefix(owner, ":") || !strings.Contains(owner, ".") {
+	if len(owner) > maxLifecycleOwnerLen || !strings.HasPrefix(owner, ":") || !strings.Contains(owner, ".") {
 		return false
 	}
 	for _, b := range owner[1:] {
@@ -84,16 +97,26 @@ func validLifecycleOwner(owner string) bool {
 
 // Close releases the bus connections and cancels the manager's context.
 func (m *SystemdLifecycleManager) Close() error {
+	if m == nil {
+		return nil
+	}
 	var err error
 	for _, bus := range m.buses {
-		err = errors.Join(err, bus.Close())
+		if bus != nil {
+			err = errors.Join(err, bus.Close())
+		}
 	}
-	m.cancel()
+	if m.cancel != nil {
+		m.cancel()
+	}
 	return err
 }
 
 // Inspect reads the current state from the subscribed systemd owner.
 func (m *SystemdLifecycleManager) Inspect(ctx context.Context) (*SystemdView, error) {
+	if m == nil || ctx == nil {
+		return nil, errors.New("systemd lifecycle inspection requires manager and context")
+	}
 	if err := m.checkOwner(ctx); err != nil {
 		return nil, err
 	}
@@ -108,8 +131,11 @@ func (m *SystemdLifecycleManager) Inspect(ctx context.Context) (*SystemdView, er
 }
 
 func (m *SystemdLifecycleManager) checkOwner(ctx context.Context) error {
+	if m == nil || len(m.buses) == 0 || m.buses[0] == nil {
+		return errors.New("systemd lifecycle manager is not connected")
+	}
 	var owner string
-	if err := m.buses[0].BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&owner); err != nil {
+	if err := m.buses[0].BusObject().CallWithContext(ctx, dbusGetNameOwnerMethod, 0, systemdBusName).Store(&owner); err != nil {
 		return &operationError{"check systemd manager owner", err}
 	}
 	if owner != m.owner {
@@ -120,6 +146,9 @@ func (m *SystemdLifecycleManager) checkOwner(ctx context.Context) error {
 
 // Reload reloads systemd's unit definitions.
 func (m *SystemdLifecycleManager) Reload(ctx context.Context) error {
+	if m == nil || ctx == nil {
+		return errors.New("systemd lifecycle reload requires manager and context")
+	}
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
 	if err := m.checkOwner(ctx); err != nil {
@@ -132,6 +161,9 @@ func (m *SystemdLifecycleManager) Reload(ctx context.Context) error {
 }
 
 func (m *SystemdLifecycleManager) job(ctx context.Context, name string, start bool) error {
+	if m == nil || ctx == nil {
+		return errors.New("systemd lifecycle job requires manager and context")
+	}
 	_, kind, valid := unitTarget(name)
 	if !valid || kind != unitSuffixAutomount {
 		return ErrPolicy
@@ -155,7 +187,7 @@ func (m *SystemdLifecycleManager) job(ctx context.Context, name string, start bo
 }
 
 func (m *SystemdLifecycleManager) waitForJob(ctx context.Context, done <-chan string) error {
-	ticker := time.NewTicker(25 * time.Millisecond)
+	ticker := time.NewTicker(lifecycleJobPollInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -189,6 +221,9 @@ func (m *SystemdLifecycleManager) StopAutomount(ctx context.Context, name string
 
 // Observe reports the requested units' state, optionally loading absent units.
 func (m *SystemdLifecycleManager) Observe(ctx context.Context, names []string, load bool) ([]UnitObservation, error) {
+	if m == nil || ctx == nil {
+		return nil, errors.New("systemd lifecycle observation requires manager and context")
+	}
 	if err := m.checkOwner(ctx); err != nil {
 		return nil, err
 	}

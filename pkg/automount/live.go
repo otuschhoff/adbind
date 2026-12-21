@@ -1,6 +1,7 @@
 package automount
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/ldap/v3"
 )
+
+const maxLiveLDAPSRVRecords = 64
 
 type liveMachineSession struct {
 	client   *ldapclient.ADClient
@@ -36,6 +39,9 @@ func (s *liveMachineSession) Search(ctx context.Context, r *ldap.SearchRequest) 
 // ReadLiveGeneration uses isolated protected machine authentication, without
 // starting listeners, persistent caches, discovery owners or host integration.
 func ReadLiveGeneration(ctx context.Context, appLogger *logging.Logger, cfg *config.Config, protectedPaths ...string) (*Generation, error) {
+	if ctx == nil {
+		return nil, errors.New("live automount plan requires context")
+	}
 	cfg = cfg.Snapshot()
 	if cfg == nil || !cfg.AutomountSyncEnabled() {
 		return nil, errors.New("live automount plan requires enabled policy")
@@ -50,7 +56,11 @@ func ReadLiveGeneration(ctx context.Context, appLogger *logging.Logger, cfg *con
 	if err != nil {
 		return nil, &operationError{"resolve live LDAP proxy settings", err}
 	}
-	trust, err := cfg.LDAPTrust().WithProtection(settings.LDAPProxy.Protection)
+	baseTrust := cfg.LDAPTrust()
+	if baseTrust == nil {
+		return nil, ErrSession
+	}
+	trust, err := baseTrust.WithProtection(settings.LDAPProxy.Protection)
 	if err != nil {
 		return nil, &operationError{"configure live LDAP transport protection", err}
 	}
@@ -85,7 +95,7 @@ func liveLDAPServer(ctx context.Context, configured, domain string) (string, err
 	if err != nil {
 		return "", &operationError{"discover live automount LDAP controller", err}
 	}
-	if len(records) == 0 || len(records) > 64 {
+	if len(records) == 0 || len(records) > maxLiveLDAPSRVRecords {
 		return "", ErrLimit
 	}
 	for _, record := range records {
@@ -93,7 +103,7 @@ func liveLDAPServer(ctx context.Context, configured, domain string) (string, err
 			return "", ErrSession
 		}
 	}
-	slices.SortStableFunc(records, func(a, b *net.SRV) int { return int(a.Priority) - int(b.Priority) })
+	slices.SortStableFunc(records, func(a, b *net.SRV) int { return cmp.Compare(a.Priority, b.Priority) })
 	controller := records[0]
 	if controller == nil {
 		return "", ErrSession

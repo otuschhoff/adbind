@@ -9,6 +9,8 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+const planUnitBudgetOverhead = 128
+
 // Unlike the lifecycle adapter, planning never subscribes to manager events
 // or sets up job listeners. Only loaded-unit enumeration/property reads occur.
 type planManager struct {
@@ -17,24 +19,30 @@ type planManager struct {
 }
 
 func openPlanManager(ctx context.Context) (*planManager, error) {
-	return openPlanManagerSocket(ctx, "/run/dbus/system_bus_socket")
+	return openPlanManagerSocket(ctx, systemBusSocketPath)
 }
 
 func openPlanManagerSocket(ctx context.Context, socket string) (*planManager, error) {
+	if ctx == nil {
+		return nil, errors.New("systemd plan manager requires context")
+	}
 	conn, err := connectInspectionBus(ctx, socket)
 	if err != nil {
 		return nil, err
 	}
 	m := &planManager{conn: conn}
-	if err := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&m.owner); err != nil {
+	if err := conn.BusObject().CallWithContext(ctx, dbusGetNameOwnerMethod, 0, systemdBusName).Store(&m.owner); err != nil {
 		return nil, &operationError{"resolve systemd manager bus owner", errors.Join(err, conn.Close())}
 	}
 	return m, nil
 }
 
 func (m *planManager) checkOwner(ctx context.Context) error {
+	if m == nil || m.conn == nil {
+		return errors.New("systemd plan manager is not connected")
+	}
 	var owner string
-	if err := m.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&owner); err != nil {
+	if err := m.conn.BusObject().CallWithContext(ctx, dbusGetNameOwnerMethod, 0, systemdBusName).Store(&owner); err != nil {
 		return &operationError{"verify systemd manager bus owner", err}
 	}
 	if owner != m.owner {
@@ -116,7 +124,7 @@ func (m *planManager) observeListed(ctx context.Context, wanted map[string]bool,
 		if err != nil {
 			return nil, err
 		}
-		budget += len(u.Name) + len(u.LoadState) + len(u.ActiveState) + len(u.SubState) + len(u.Where) + 128
+		budget += len(u.Name) + len(u.LoadState) + len(u.ActiveState) + len(u.SubState) + len(u.Where) + planUnitBudgetOverhead
 		if budget > MaxSnapshotBytes {
 			return nil, ErrLimit
 		}
@@ -148,6 +156,9 @@ func (m *planManager) Reload(context.Context) error                 { return Err
 func (m *planManager) StartAutomount(context.Context, string) error { return ErrUnsupported }
 func (m *planManager) StopAutomount(context.Context, string) error  { return ErrUnsupported }
 func (m *planManager) Close() error {
+	if m == nil || m.conn == nil {
+		return nil
+	}
 	if err := m.conn.Close(); err != nil {
 		return &operationError{"close systemd plan connection", err}
 	}
