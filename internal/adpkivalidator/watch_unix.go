@@ -22,6 +22,15 @@ func startPlatformEventWatcher(
 	if strings.EqualFold(strings.TrimSpace(cfg.Enabled), modeTrue) {
 		return false, nil, errors.New("poll.event_watch.enabled=true requires Windows Event Log (EvtSubscribe); on Linux use SIGUSR1 wake-up with poll.event_watch.enabled=auto or false")
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	if wake == nil {
+		wake = func() {}
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGUSR1)

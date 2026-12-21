@@ -60,14 +60,14 @@ func newPlatformServiceCmd(configPath *string, serviceName *string) *cobra.Comma
 			Use:   "start",
 			Short: "Start the registered adpki-validator Windows Service",
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				return controlWindowsService(*serviceName, true, cmd.OutOrStdout())
+				return controlWindowsService(cmd.Context(), *serviceName, true, cmd.OutOrStdout())
 			},
 		},
 		&cobra.Command{
 			Use:   "stop",
 			Short: "Stop the running adpki-validator Windows Service",
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				return controlWindowsService(*serviceName, false, cmd.OutOrStdout())
+				return controlWindowsService(cmd.Context(), *serviceName, false, cmd.OutOrStdout())
 			},
 		},
 	)
@@ -148,7 +148,10 @@ func uninstallWindowsService(serviceName string, out io.Writer) error {
 	})
 }
 
-func controlWindowsService(serviceName string, start bool, out io.Writer) error {
+func controlWindowsService(ctx context.Context, serviceName string, start bool, out io.Writer) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return withWindowsService(serviceName, func(name string, s *mgr.Service) error {
 		if start {
 			if startErr := s.Start(); startErr != nil {
@@ -157,24 +160,36 @@ func controlWindowsService(serviceName string, start bool, out io.Writer) error 
 			_, _ = fmt.Fprintf(out, "Started Windows service %q\n", name)
 			return nil
 		}
-
-		status, err := s.Control(svc.Stop)
-		if err != nil {
-			return fmt.Errorf("stop windows service %q: %w", name, err)
-		}
-		deadline := time.Now().Add(windowsServiceStopTimeout)
-		for status.State != svc.Stopped && time.Now().Before(deadline) {
-			time.Sleep(windowsServicePollInterval)
-			if status, err = s.Query(); err != nil {
-				return fmt.Errorf("query windows service %q: %w", name, err)
-			}
-		}
-		if status.State != svc.Stopped {
-			return fmt.Errorf("timed out after %s waiting for windows service %q to stop (state=%d)", windowsServiceStopTimeout, name, status.State)
+		if err := stopWindowsService(ctx, name, s); err != nil {
+			return err
 		}
 		_, _ = fmt.Fprintf(out, "Stopped Windows service %q\n", name)
 		return nil
 	})
+}
+
+func stopWindowsService(ctx context.Context, name string, s *mgr.Service) error {
+	status, err := s.Control(svc.Stop)
+	if err != nil {
+		return fmt.Errorf("stop windows service %q: %w", name, err)
+	}
+	deadline := time.Now().Add(windowsServiceStopTimeout)
+	for status.State != svc.Stopped && time.Now().Before(deadline) {
+		timer := time.NewTimer(windowsServicePollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("canceled waiting for windows service %q to stop: %w", name, ctx.Err())
+		case <-timer.C:
+		}
+		if status, err = s.Query(); err != nil {
+			return fmt.Errorf("query windows service %q: %w", name, err)
+		}
+	}
+	if status.State != svc.Stopped {
+		return fmt.Errorf("timed out after %s waiting for windows service %q to stop (state=%d)", windowsServiceStopTimeout, name, status.State)
+	}
+	return nil
 }
 
 type windowsValidatorService struct {
@@ -248,6 +263,9 @@ func (s *windowsValidatorService) awaitShutdown(done <-chan error, status chan<-
 }
 
 func runDaemonPlatform(ctx context.Context, cfg Config, logger *slog.Logger, serviceName string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	isSvc, err := svc.IsWindowsService()
 	if err != nil {
 		return fmt.Errorf("detect windows service session: %w", err)

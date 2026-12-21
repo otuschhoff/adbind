@@ -145,6 +145,9 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					if strings.HasPrefix(line, "  ldap:") {
 						lines[i] = fmt.Sprintf("  ldap: {enabled: true, address: '%s', port: %d}", ldapHost, ldapPort)
 					}
+					if strings.HasPrefix(line, "service_limits:") {
+						lines[i] = "service_limits: {shutdown_timeout: 5s, request_timeout: 100ms, io_timeout: 500ms}"
+					}
 				}
 				lines = append(lines,
 					fmt.Sprintf("ldap: {server: '%s', tls_ca_file: '%s'}", upstream.URL, caPath),

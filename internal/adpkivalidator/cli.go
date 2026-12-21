@@ -1,6 +1,7 @@
 package adpkivalidator
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,12 +11,20 @@ import (
 )
 
 // Main executes the adpki-validator CLI and returns the process exit code.
-func Main() int {
+//
+//nolint:nonamedreturns // Named return lets deferred panic recovery set exitCode = 1.
+func Main() (exitCode int) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "adpki-validator: unexpected panic: %v\n", recovered)
+			exitCode = 1
+		}
+	}()
 	if err := newRootCmd().Execute(); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "adpki-validator: %v\n", err)
-		return 1
+		exitCode = 1
 	}
-	return 0
+	return exitCode
 }
 
 type rootFlags struct {
@@ -151,11 +160,15 @@ func runRootCmd(cmd *cobra.Command, flags rootFlags) error {
 	}
 	defer func() { _ = closeLogger() }()
 
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if flags.once {
-		_, runErr := NewDaemon(cfg, logger).RunOnce(cmd.Context())
+		_, runErr := NewDaemon(cfg, logger).RunOnce(ctx)
 		return runErr
 	}
-	return runDaemonPlatform(cmd.Context(), cfg, logger, flags.serviceName)
+	return runDaemonPlatform(ctx, cfg, logger, flags.serviceName)
 }
 
 func newValidateConfigCmd(configPath *string) *cobra.Command {

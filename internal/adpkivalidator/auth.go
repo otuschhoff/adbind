@@ -31,9 +31,11 @@ import (
 )
 
 const (
-	defaultKRB5ConfPath  = "/etc/krb5.conf"
-	adProtectionGSSSeal  = "gss_seal"
-	adClientCloseTimeout = 3 * time.Second
+	defaultKRB5ConfPath   = "/etc/krb5.conf"
+	defaultCCacheTemplate = "/tmp/krb5cc_%d"
+	ccacheFilePrefix      = "FILE:"
+	adProtectionGSSSeal   = "gss_seal"
+	adClientCloseTimeout  = 3 * time.Second
 )
 
 type credentialPlan struct {
@@ -59,6 +61,9 @@ type liveSession struct {
 }
 
 func (s *liveSession) ProcessOnce(ctx context.Context) (pki.ValidationStats, error) {
+	if s == nil || s.validator == nil {
+		return pki.ValidationStats{}, errors.New("validator session is not initialized")
+	}
 	stats, err := s.validator.ProcessOnce(ctx)
 	if err != nil {
 		return stats, fmt.Errorf("validator process once: %w", err)
@@ -69,6 +74,9 @@ func (s *liveSession) ProcessOnce(ctx context.Context) (pki.ValidationStats, err
 func (s *liveSession) Close(ctx context.Context) {
 	if s == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
 	defer cancel()
@@ -227,8 +235,9 @@ func domainDNToDNS(dn string) string {
 	if err != nil {
 		return ""
 	}
-	var labels []string
-	for _, rdn := range parsed.RDNs() {
+	rdns := parsed.RDNs()
+	labels := make([]string, 0, len(rdns))
+	for _, rdn := range rdns {
 		for _, attr := range rdn.Attributes {
 			if strings.EqualFold(attr.Type, "DC") && strings.TrimSpace(attr.Value) != "" {
 				labels = append(labels, strings.ToLower(strings.TrimSpace(attr.Value)))
@@ -309,19 +318,19 @@ func resolveAutoCredentialPlans(
 		return []credentialPlan{{source: credSourceKeytab, keytabPath: kt}}
 	}
 	if cc := strings.TrimSpace(adCfg.CCache); cc != "" {
-		return []credentialPlan{{source: credSourceCCache, ccachePath: strings.TrimPrefix(cc, "FILE:")}}
+		return []credentialPlan{{source: credSourceCCache, ccachePath: strings.TrimPrefix(cc, ccacheFilePrefix)}}
 	}
 
 	var plans []credentialPlan
 	if goos == osWindows {
 		plans = append(plans, credentialPlan{source: credSourceSSPI})
-		if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), "FILE:"); envCC != "" && readable(envCC) {
+		if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), ccacheFilePrefix); envCC != "" && readable(envCC) {
 			plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: envCC})
 		}
 		return plans
 	}
 
-	if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), "FILE:"); envCC != "" && readable(envCC) {
+	if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), ccacheFilePrefix); envCC != "" && readable(envCC) {
 		plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: envCC})
 	}
 	for _, cand := range defaultKeytabCandidates() {
@@ -347,7 +356,7 @@ func acquireValidatorAuth(ctx context.Context, adCfg ADConfig, hostDomain string
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return resolvedAuth{}, fmt.Errorf("credential discovery canceled: %w", ctxErr)
 		}
-		auth, attemptErr := executeCredentialPlan(adCfg, hostDomain, plan, logger)
+		auth, attemptErr := executeCredentialPlan(ctx, adCfg, hostDomain, plan, logger)
 		if attemptErr == nil {
 			return auth, nil
 		}
@@ -363,7 +372,7 @@ func acquireValidatorAuth(ctx context.Context, adCfg ADConfig, hostDomain string
 	return resolvedAuth{}, fmt.Errorf("no usable credentials found: %w", errors.Join(failures...))
 }
 
-func executeCredentialPlan(adCfg ADConfig, hostDomain string, plan credentialPlan, logger *slog.Logger) (resolvedAuth, error) {
+func executeCredentialPlan(ctx context.Context, adCfg ADConfig, hostDomain string, plan credentialPlan, logger *slog.Logger) (resolvedAuth, error) {
 	realmHint := strings.ToUpper(strings.TrimSpace(hostDomain))
 	switch plan.source {
 	case credSourceSSPI:
@@ -413,7 +422,7 @@ func executeCredentialPlan(adCfg ADConfig, hostDomain string, plan credentialPla
 		if err != nil {
 			return resolvedAuth{}, err
 		}
-		krb, realm, err := loginWithCCache(resolvedCCache, krbCfg)
+		krb, realm, err := loginWithCCache(ctx, resolvedCCache, krbCfg)
 		if err != nil {
 			return resolvedAuth{}, err
 		}
@@ -478,8 +487,8 @@ func loginWithKeytab(adCfg ADConfig, krbCfg *config.Config, logger *slog.Logger)
 	return cl, realm, user, nil
 }
 
-func loginWithCCache(ccPath string, krbCfg *config.Config) (*krbclient.Client, string, error) {
-	cc, err := credentials.LoadCCache(ccPath)
+func loginWithCCache(ctx context.Context, ccPath string, krbCfg *config.Config) (*krbclient.Client, string, error) {
+	cc, err := credentials.LoadCCacheContext(ctx, ccPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("load kerberos ccache %q: %w", ccPath, err)
 	}
@@ -492,14 +501,14 @@ func loginWithCCache(ccPath string, krbCfg *config.Config) (*krbclient.Client, s
 
 func resolveCCachePathWithEnv(explicit, goos string, getenv func(string) string) string {
 	raw := cmp.Or(strings.TrimSpace(explicit), strings.TrimSpace(getenv("KRB5CCNAME")))
-	raw = strings.TrimPrefix(raw, "FILE:")
+	raw = strings.TrimPrefix(raw, ccacheFilePrefix)
 	if raw != "" {
 		return raw
 	}
 	if goos == osWindows {
 		return filepath.Join(os.TempDir(), fmt.Sprintf("krb5cc_%d", os.Getuid()))
 	}
-	return fmt.Sprintf("/tmp/krb5cc_%d", os.Getuid())
+	return fmt.Sprintf(defaultCCacheTemplate, os.Getuid())
 }
 
 func resolveKeytabPrincipal(adCfg ADConfig, logger *slog.Logger) (string, string, error) {

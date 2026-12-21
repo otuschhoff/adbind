@@ -21,6 +21,8 @@ import (
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v9/crypto"
+	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/messages"
 	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
@@ -32,6 +34,23 @@ func TestADKerberosAcquisitionWithMalformedAAAA(t *testing.T) {
 	testADExchangeHookReachesComposedDNSAndKerberosOwners(t, true)
 }
 
+func listenSyntheticTCPOnlyKDC(t *testing.T) (net.Listener, net.PacketConn) {
+	t.Helper()
+	for range 32 {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		udpConn, udpErr := net.ListenPacket("udp", listener.Addr().String())
+		if udpErr == nil {
+			return listener, udpConn
+		}
+		_ = listener.Close()
+	}
+	t.Fatal("unable to reserve matching TCP and UDP ports for synthetic KDC")
+	return nil, nil
+}
+
 func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malformedAAAA bool) {
 	t.Helper()
 	const secret = "synthetic password"
@@ -39,11 +58,31 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 	if keyErr != nil {
 		t.Fatal(keyErr)
 	}
-	listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
-	if listenErr != nil {
-		t.Fatal(listenErr)
+	listener, udpConn := listenSyntheticTCPOnlyKDC(t)
+	tooBigErr := messages.NewKRBError(
+		types.NewPrincipalName(2, "krbtgt/EXAMPLE.TEST"),
+		"EXAMPLE.TEST",
+		errorcode.KRB_ERR_RESPONSE_TOO_BIG,
+		"use TCP",
+	)
+	tooBigReply, marshalErr := tooBigErr.Marshal()
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
 	}
 	var peers sync.WaitGroup
+	peers.Go(func() {
+		buf := make([]byte, 4096)
+		for {
+			_, addr, err := udpConn.ReadFrom(buf)
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			if err != nil {
+				return
+			}
+			_, _ = udpConn.WriteTo(tooBigReply, addr)
+		}
+	})
 	peers.Go(func() {
 		for {
 			peer, err := listener.Accept()
@@ -78,6 +117,9 @@ func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malform
 		}
 	})
 	t.Cleanup(func() {
+		if err := udpConn.Close(); err != nil {
+			t.Error(err)
+		}
 		if err := listener.Close(); err != nil {
 			t.Error(err)
 		}

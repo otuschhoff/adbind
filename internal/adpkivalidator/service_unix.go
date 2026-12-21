@@ -23,6 +23,9 @@ func newPlatformServiceCmd(_ *string, _ *string) *cobra.Command {
 }
 
 func runDaemonPlatform(ctx context.Context, cfg Config, logger *slog.Logger, _ string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

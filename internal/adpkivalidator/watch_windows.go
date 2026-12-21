@@ -33,7 +33,7 @@ func checkWevtapiProcs() error {
 	if err := wevtapiDLL.Load(); err != nil {
 		return fmt.Errorf("load wevtapi.dll: %w", err)
 	}
-	for _, proc := range []*windows.LazyProc{evtSubscribe, evtNext, evtClose} {
+	for _, proc := range [...]*windows.LazyProc{evtSubscribe, evtNext, evtClose} {
 		if err := proc.Find(); err != nil {
 			return fmt.Errorf("find %s in wevtapi.dll: %w", proc.Name, err)
 		}
@@ -50,6 +50,15 @@ func startPlatformEventWatcher(
 	mode := cmp.Or(strings.ToLower(strings.TrimSpace(cfg.Enabled)), modeAuto)
 	if mode == modeFalse {
 		return false, func() {}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	if wake == nil {
+		wake = func() {}
 	}
 
 	channel := cmp.Or(strings.TrimSpace(cfg.Channel), defaultEventWatchChannel)
@@ -151,9 +160,9 @@ func openWindowsEventSubscription(channel string, eventID uint32) (uintptr, wind
 }
 
 func runWindowsEventLoop(sub uintptr, signalEvent, stopEvent windows.Handle, logger *slog.Logger, wake func()) {
-	handles := []windows.Handle{stopEvent, signalEvent}
+	handles := [2]windows.Handle{stopEvent, signalEvent}
 	for {
-		waitRes, err := windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
+		waitRes, err := windows.WaitForMultipleObjects(handles[:], false, windows.INFINITE)
 		if err != nil {
 			logger.Error("Windows Event Log wait failed", "err", err)
 			return

@@ -6,6 +6,34 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.67 - 2026-12-21
+
+Tag: `v0.23.67` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.67+dev`; release builds inject `v0.23.67`.
+
+- **AD PKI validator daemon hardening (`internal/adpkivalidator`)**:
+  - Added top-level panic recovery with a named return in `Main()` so recovered
+    panics exit with code `1`, and added nil context/receiver/callback guards
+    across `runRootCmd`, `Config.ApplyDefaults`/`Validate`/`DenyInvalidEnabled`,
+    `liveSession.ProcessOnce`/`Close`, `Daemon.LastProgress`/`RunOnce`/`Run`,
+    `sinkSlogHandler.Handle`, `runDaemonPlatform`, and `startPlatformEventWatcher`.
+  - Enforced regular-file checks, deferred buffer clearing, and single-document
+    YAML validation in `LoadConfig` / `ParseConfig`, switched `loginWithCCache`
+    to context-aware `credentials.LoadCCacheContext`, and made Windows service
+    stop polling context-cancellable (`stopWindowsService`).
+  - Hoisted `journalFields` outside the per-log journald closure, preallocated
+    `labels` in `domainDNToDNS`, replaced per-call slice literals with stack
+    arrays in `watch_windows.go`, and extracted named ccache and ASCII constants.
+- **CI test flake fixes (`ad/adclient`, `internal/adbind`)**:
+  - Fixed Windows ephemeral UDP port collision in
+    `TestADExchangeHookReachesComposedDNSAndKerberosOwners` by reserving
+    matching TCP and UDP sockets and returning `KRB_ERR_RESPONSE_TOO_BIG` on UDP
+    so TCP fallback is deterministic.
+  - Increased `service_limits.shutdown_timeout` to `5s` in
+    `TestLinuxProtectedLDAPExecutable` so draining active TLS user connections
+    and reloaded generation scanners under `-race` does not exceed the budget.
+
 ## 0.23.66 - 2026-12-21
 
 Tag: `v0.23.66` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

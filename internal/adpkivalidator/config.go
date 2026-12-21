@@ -142,10 +142,18 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, fmt.Errorf("open config %q: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return Config{}, fmt.Errorf("stat config %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return Config{}, fmt.Errorf("config %q must be a regular file", path)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxValidatorConfigBytes+1))
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
 	}
+	defer clear(data)
 	if len(data) > maxValidatorConfigBytes {
 		return Config{}, fmt.Errorf("config file %q exceeds %d bytes", path, maxValidatorConfigBytes)
 	}
@@ -160,6 +168,10 @@ func ParseConfig(data []byte) (Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("parse config YAML: %w", err)
 	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return Config{}, errors.New("config file must contain a single YAML document")
+	}
 	cfg.ApplyDefaults()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -169,6 +181,9 @@ func ParseConfig(data []byte) (Config, error) {
 
 // ApplyDefaults populates omitted optional fields with safe production defaults.
 func (c *Config) ApplyDefaults() {
+	if c == nil {
+		return
+	}
 	c.CA.Auth = cmp.Or(strings.TrimSpace(c.CA.Auth), string(pki.AuthKerberos))
 	c.CA.Level = cmp.Or(strings.TrimSpace(c.CA.Level), string(pki.AuthLevelPrivacy))
 	c.CA.Timeout = cmp.Or(c.CA.Timeout, defaultRPCTimeout)
@@ -207,6 +222,9 @@ func (c *Config) ApplyDefaults() {
 
 // Validate checks that required fields are present and well-formed.
 func (c *Config) Validate() error {
+	if c == nil {
+		return errors.New("configuration is required")
+	}
 	if _, err := pki.ParseAuthProvider(c.CA.Auth); err != nil {
 		return fmt.Errorf("invalid ca.auth: %w", err)
 	}
@@ -379,7 +397,7 @@ func validateTriState(field, value string) error {
 
 // DenyInvalidEnabled returns the effective policy.deny_invalid boolean.
 func (c *Config) DenyInvalidEnabled() bool {
-	if c.Policy.DenyInvalid == nil {
+	if c == nil || c.Policy.DenyInvalid == nil {
 		return true
 	}
 	return *c.Policy.DenyInvalid

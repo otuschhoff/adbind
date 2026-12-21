@@ -16,7 +16,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-const syslogDrainTimeout = 3 * time.Second
+const (
+	syslogDrainTimeout = 3 * time.Second
+	asciiMinPrintable  = 0x20
+	asciiDEL           = 0x7f
+)
 
 func parseSlogLevel(raw string) (slog.Level, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -211,7 +215,7 @@ func (h *sinkSlogHandler) WithGroup(name string) slog.Handler {
 }
 
 func (h *sinkSlogHandler) Handle(_ context.Context, rec slog.Record) error {
-	if rec.Level < h.minLevel {
+	if h == nil || h.write == nil || rec.Level < h.minLevel {
 		return nil
 	}
 	return h.write(rec.Level, rec.Time, formatRecordText(rec, h.groupPrefix, h.attrs))
@@ -278,7 +282,7 @@ func writeSafeLogToken(b *strings.Builder, s string, quoteSpaces bool) {
 	needsQuote := false
 	for i := range len(s) {
 		c := s[i]
-		if c < 0x20 || c == 0x7f || (quoteSpaces && (c == ' ' || c == '=' || c == '"')) {
+		if c < asciiMinPrintable || c == asciiDEL || (quoteSpaces && (c == ' ' || c == '=' || c == '"')) {
 			needsQuote = true
 			break
 		}

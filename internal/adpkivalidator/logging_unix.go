@@ -40,12 +40,13 @@ func openPlatformNativeHandler(cfg LoggingConfig, lvl slog.Level, runningAsServi
 		return nil, nil, false, nil
 	}
 
+	journalFields := map[string]string{
+		"SYSLOG_IDENTIFIER": defaultServiceName,
+	}
 	handler := &sinkSlogHandler{
 		minLevel: lvl,
 		write: func(level slog.Level, _ time.Time, msg string) error {
-			if err := journal.Send(msg, slogLevelToJournalPriority(level), map[string]string{
-				"SYSLOG_IDENTIFIER": defaultServiceName,
-			}); err != nil {
+			if err := journal.Send(msg, slogLevelToJournalPriority(level), journalFields); err != nil {
 				return fmt.Errorf("send systemd journal entry: %w", err)
 			}
 			return nil

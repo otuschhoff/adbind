@@ -2,6 +2,7 @@ package adpkivalidator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -76,6 +77,9 @@ func (d *Daemon) Wake() {
 // WatchdogSec does not kill a healthy idle daemon; an actively hung cycle still
 // stalls LastProgress and triggers the watchdog.
 func (d *Daemon) LastProgress() time.Time {
+	if d == nil {
+		return time.Time{}
+	}
 	if d.waiting.Load() {
 		return time.Now()
 	}
@@ -84,6 +88,12 @@ func (d *Daemon) LastProgress() time.Time {
 
 // RunOnce opens a session, processes one pending-queue batch, and closes cleanly.
 func (d *Daemon) RunOnce(ctx context.Context) (pki.ValidationStats, error) {
+	if d == nil {
+		return pki.ValidationStats{}, errors.New("validator daemon is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cycleCtx, cancel := context.WithTimeout(ctx, max(d.cfg.CA.Timeout*cycleTimeoutFactor, minCycleTimeout))
 	defer cancel()
 
@@ -114,6 +124,12 @@ type stepState struct {
 // incoming events. Transient RPC or LDAP failures trigger a session reset and
 // retry after poll.error_backoff.
 func (d *Daemon) Run(ctx context.Context) error {
+	if d == nil {
+		return errors.New("validator daemon is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	idleInterval := d.cfg.Poll.Interval
 	if d.startWatch != nil {
 		pushActive, stopWatch, err := d.startWatch(ctx, d.cfg.Poll.EventWatch, d.logger, d.Wake)
