@@ -404,6 +404,14 @@ func (api *eventAPI) renderHistoryEvent(handle uintptr, source string, bookmark 
 	return event, errors.Join(err, api.closeEvent(handle))
 }
 
+func eventBytes(e logging.Event) int {
+	r, err := logging.EncodeEvent(e)
+	if err != nil {
+		return logging.MaxEventBytes
+	}
+	return len(r.Line)
+}
+
 func (api *eventAPI) startSubscription(ctx context.Context, source string, filter channelQuery, signal windows.Handle, bookmark uintptr, haveBookmark bool) (uintptr, error) {
 	flags := uint32(evtSubscribeStartAtOldest | evtSubscribeStrict)
 	start := uintptr(0)

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/netip"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -119,10 +119,12 @@ func Render(policy Policy, input RenderInput) ([]Change, error) {
 }
 
 func renderDomains(domain string, trustedDomains []string) ([]string, error) {
-	domains := []string{domain}
-	seen := map[string]bool{domain: true}
-	trusted := append([]string(nil), trustedDomains...)
-	sort.Strings(trusted)
+	domains := make([]string, 1, 1+len(trustedDomains))
+	domains[0] = domain
+	seen := make(map[string]bool, 1+len(trustedDomains))
+	seen[domain] = true
+	trusted := slices.Clone(trustedDomains)
+	slices.Sort(trusted)
 	for _, raw := range trusted {
 		normalized := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
 		if !validDomain(normalized) {

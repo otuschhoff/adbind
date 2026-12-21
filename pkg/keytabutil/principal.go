@@ -49,13 +49,21 @@ func ParsePrincipal(explicit, realm string) ([]string, error) {
 
 // MachineEntryIndexes returns the distinct KVNO/key-type indexes for a machine principal.
 func MachineEntryIndexes(kt *vendorkeytab.Keytab, realm, account string) []int {
-	indexes := make([]int, 0)
-	seen := make(map[string]struct{})
+	if kt == nil {
+		return []int{}
+	}
+	type entryKey struct {
+		kvno    uint32
+		enctype int32
+	}
+	indexes := make([]int, 0, len(kt.Entries))
+	seen := make(map[entryKey]struct{}, len(kt.Entries))
+	target := []string{account}
 	for index, entry := range kt.Entries {
-		if !Matches(entry.Principal.Realm, entry.Principal.Components, realm, []string{account}) {
+		if !Matches(entry.Principal.Realm, entry.Principal.Components, realm, target) {
 			continue
 		}
-		key := fmt.Sprintf("%d:%d", entry.KVNO, entry.Key.KeyType)
+		key := entryKey{kvno: entry.KVNO, enctype: entry.Key.KeyType}
 		if _, found := seen[key]; found {
 			continue
 		}

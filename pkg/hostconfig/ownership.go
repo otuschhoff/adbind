@@ -50,18 +50,18 @@ func Open(dir string) (*Manager, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, errors.New("host journal directory must be absolute")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, journalDirMode); err != nil {
 		return nil, fmt.Errorf("create host ownership journal directory: %w", err)
 	}
 	info, err := os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+	if err != nil || !info.IsDir() || info.Mode().Perm() != journalDirMode {
 		return nil, errors.New("host journal directory must be a private regular directory")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(stat.Uid) != os.Geteuid() {
 		return nil, errors.New("host journal directory has unexpected owner")
 	}
-	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, uint32(journalFileMode))
 	if err != nil {
 		return nil, fmt.Errorf("open host ownership lock: %w", err)
 	}
@@ -90,10 +90,10 @@ func Open(dir string) (*Manager, error) {
 }
 
 func (manager *Manager) validateJournal() error {
-	if manager.state.Version != 1 || len(manager.state.Records) > 8 {
+	if manager.state.Version != 1 || len(manager.state.Records) > maxJournalRecords {
 		return errors.New("invalid host journal schema or size")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(manager.state.Records))
 	for _, entry := range manager.state.Records {
 		if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path || seen[entry.Path] || len(entry.Original) > maxFileBytes || len(entry.Applied) > maxFileBytes || len(entry.Pending) > maxFileBytes || entry.Mode.Perm() != entry.Mode || entry.UID < 0 || entry.GID < 0 {
 			return errors.New("invalid host journal record")
@@ -110,12 +110,15 @@ func (manager *Manager) Apply(changes []Change) error {
 
 // ApplyValidated publishes a plan and rolls it back if post-publication validation fails.
 func (manager *Manager) ApplyValidated(changes []Change, validate func() error) error {
+	if manager == nil {
+		return errors.New("host owner is nil")
+	}
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	if manager.closed {
 		return errors.New("host owner is closed")
 	}
-	if len(changes) > 8 {
+	if len(changes) > maxJournalRecords {
 		return errors.New("too many host configuration files")
 	}
 	previous := append([]record(nil), manager.state.Records...)
@@ -139,9 +142,9 @@ func (manager *Manager) ApplyValidated(changes []Change, validate func() error) 
 }
 
 func validateChanges(changes []Change) error {
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(changes))
 	for _, change := range changes {
-		if !filepath.IsAbs(change.Path) || filepath.Clean(change.Path) != change.Path || seen[change.Path] || len(change.Content) > maxFileBytes || change.Mode.Perm() != change.Mode || change.Mode&0o022 != 0 {
+		if !filepath.IsAbs(change.Path) || filepath.Clean(change.Path) != change.Path || seen[change.Path] || len(change.Content) > maxFileBytes || change.Mode.Perm() != change.Mode || change.Mode&groupOtherWriteMask != 0 {
 			return errors.New("invalid host configuration plan")
 		}
 		seen[change.Path] = true

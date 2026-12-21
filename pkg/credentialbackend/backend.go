@@ -3,8 +3,9 @@ package credentialbackend
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
-	"fmt"
+	"strconv"
 )
 
 // Kind identifies the configured machine credential backend.
@@ -55,9 +56,19 @@ type Identity struct {
 
 // Scope returns a deterministic identifier derived from the non-secret identity fields.
 func (i Identity) Scope() string {
-	body := []byte(fmt.Sprintf("%d:%s%d:%s", len(i.Backend), i.Backend, len(i.Principal), i.Principal))
+	var scratch [256]byte
+	body := appendScopeField(scratch[:0], string(i.Backend))
+	body = appendScopeField(body, i.Principal)
 	if i.ObjectSID != "" || i.ObjectGUID != "" {
-		body = append(body, []byte(fmt.Sprintf("%d:%s%d:%s", len(i.ObjectSID), i.ObjectSID, len(i.ObjectGUID), i.ObjectGUID))...)
+		body = appendScopeField(body, i.ObjectSID)
+		body = appendScopeField(body, i.ObjectGUID)
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(body))
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func appendScopeField(dst []byte, value string) []byte {
+	dst = strconv.AppendInt(dst, int64(len(value)), 10)
+	dst = append(dst, ':')
+	return append(dst, value...)
 }

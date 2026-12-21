@@ -11,12 +11,18 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+const (
+	readDirBatchSize         = 128
+	compressedFileSlackBytes = 1 << 20
+	snapshotRetryPause       = 25 * time.Millisecond
+	maxSnapshotAttempts      = 3
 )
 
 type member struct {
@@ -31,7 +37,7 @@ type cursor struct {
 	member
 	info   os.FileInfo
 	bytes  int64
-	digest [32]byte
+	digest [sha256.Size]byte
 }
 
 var errSnapshotChanged = errors.New("log family changed while being read")
@@ -63,7 +69,7 @@ func family(ctx context.Context, path string) (_ []member, err error) {
 	for _, m := range files {
 		result = append(result, m)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].key < result[j].key })
+	slices.SortFunc(result, func(a, b member) int { return strings.Compare(a.key, b.key) })
 	return result, nil
 }
 
@@ -73,7 +79,7 @@ func readFamily(ctx context.Context, dir *os.File, dirPath, base, prefix, ext st
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("enumerate log family: %w", err)
 		}
-		entries, readErr := dir.ReadDir(128)
+		entries, readErr := dir.ReadDir(readDirBatchSize)
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return nil, fmt.Errorf("enumerate log family: %w", readErr)
 		}
@@ -169,7 +175,7 @@ func scan(ctx context.Context, m member, previous []cursor, f filter, initial bo
 	compressed := strings.HasSuffix(m.path, ".gz")
 	inputLimit := int64(MaxFileBytes)
 	if compressed {
-		inputLimit += 1 << 20
+		inputLimit += compressedFileSlackBytes
 	}
 	if info.Size() > inputLimit {
 		return cursor{}, -1, nil, ErrLimit
@@ -232,18 +238,17 @@ func scanRecords(reader *bufio.Reader, c cursor, previous []cursor, f filter, in
 			return c, state.matched, nil, ErrLimit
 		}
 		_, _ = hash.Write(line)
-		copy(c.digest[:], hash.Sum(nil))
-		e, decodeErr := decode(line)
+		hash.Sum(c.digest[:0])
+		e, size, decodeErr := decodeWithSize(line)
 		if decodeErr != nil {
 			return c, state.matched, nil, decodeErr
 		}
-		size := eventBytes(e)
 		if err := state.accept(c, previous, exact, f, initial, history, selected{e, size}); err != nil {
 			return c, state.matched, nil, err
 		}
 	}
 	if c.bytes == 0 {
-		copy(c.digest[:], hash.Sum(nil))
+		hash.Sum(c.digest[:0])
 	}
 	return c, state.matched, state.pending, nil
 }
@@ -432,10 +437,10 @@ func emitSnapshot(ctx context.Context, path string, f filter, previous []cursor,
 		if !retrySnapshot(err, f.opts.Follow) {
 			return nil, err
 		}
-		if pauseErr := pause(ctx, 25*time.Millisecond); pauseErr != nil {
+		if pauseErr := pause(ctx, snapshotRetryPause); pauseErr != nil {
 			return nil, pauseErr
 		}
-		if attempt == 3 {
+		if attempt == maxSnapshotAttempts {
 			if errors.Is(err, errSnapshotChanged) {
 				return nil, errors.Join(ErrGap, err)
 			}

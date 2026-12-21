@@ -31,13 +31,16 @@ func ValidateIncludes(policy Policy) error {
 	return nil
 }
 
+const sshReloadTimeout = 5 * time.Second
+
 func validateInclude(parent, include string, ssh bool) error {
 	body, _, _, _, err := readFile(parent)
 	if err != nil {
 		return err
 	}
 	for line := range strings.SplitSeq(string(body), "\n") {
-		fields := strings.Fields(strings.SplitN(line, "#", 2)[0])
+		active, _, _ := strings.Cut(line, "#")
+		fields := strings.Fields(active)
 		if ssh && len(fields) > 0 && sshSection(fields[0]) {
 			break
 		}
@@ -80,7 +83,10 @@ func matchesInclude(fields []string, include string, ssh bool) bool {
 
 // ValidateAndReloadSSH validates sshd configuration and reloads the SSH service.
 func ValidateAndReloadSSH(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, sshReloadTimeout)
 	defer cancel()
 	validate := exec.CommandContext(ctx, "sshd", "-t")
 	if validate.Err != nil {

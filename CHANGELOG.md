@@ -6,6 +6,29 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.58 - 2026-12-21
+
+Tag: `v0.23.58` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.58+dev`; release builds inject `v0.23.58`.
+
+- **Credential backend, host config, keytab, and service log hardening (`pkg/credentialbackend`, `pkg/hostconfig`, `pkg/keytabutil`, `pkg/servicelog`)**:
+  - Replaced `fmt.Sprintf` + `[]byte` allocations in `credentialbackend.Identity.Scope`
+    with a stack-backed byte buffer and `hex.EncodeToString`.
+  - Added nil `ctx`/`Manager` guards and short-write verification in
+    `pkg/hostconfig`, replaced `strings.SplitN` with `strings.Cut` in
+    `validateInclude`, preallocated `seen`/`domains` collections with
+    `slices.Sort`, and extracted named mode/limit/timeout constants.
+  - Added a nil `kt` guard and replaced per-entry slice/`fmt.Sprintf`
+    allocations with a comparable struct key in
+    `keytabutil.MachineEntryIndexes`, and shared `maxJoinMetadataBytes` and
+    SID/GUID constants across join identity/pending markers.
+  - Eliminated double `logging.EncodeEvent` calls and per-line `hash.Sum(nil)`
+    allocations in `servicelog.scanRecords` via `decodeWithSize` and
+    `hash.Sum(c.digest[:0])`, replaced `priority`'s per-call map with a
+    `switch`, switched `family` sorting to `slices.SortFunc`, and extracted
+    named file-scan/retry/tail constants.
+
 ## 0.23.57 - 2026-12-21
 
 Tag: `v0.23.57` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

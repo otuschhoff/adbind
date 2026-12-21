@@ -17,6 +17,12 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
+const (
+	maxJoinMetadataBytes = 16 << 10
+	guidByteLen          = 16
+	machineSIDParts      = 8
+)
+
 // JoinIdentity records the verified directory identity and key version of a joined host.
 type JoinIdentity struct {
 	Version    int    `json:"version"`
@@ -42,8 +48,8 @@ func (identity JoinIdentity) Validate() error {
 	sidParts := strings.Split(identity.ObjectSID, "-")
 	if identity.Version != 1 || err != nil || len(parts) != 1 || !strings.HasSuffix(parts[0], "$") ||
 		identity.Domain == "" || identity.FQDN == "" || identity.KVNO == 0 ||
-		!strings.HasPrefix(identity.ObjectSID, "S-1-5-21-") || guidErr != nil || len(guid) != 16 ||
-		dnErr != nil || len(dn.RDNs) == 0 || len(sidParts) != 8 {
+		!strings.HasPrefix(identity.ObjectSID, "S-1-5-21-") || guidErr != nil || len(guid) != guidByteLen ||
+		dnErr != nil || len(dn.RDNs) == 0 || len(sidParts) != machineSIDParts {
 		return errors.New("invalid joined machine ownership metadata")
 	}
 	for _, part := range sidParts[4:] {
@@ -86,7 +92,7 @@ func ReadJoinIdentityFile(keytabPath, identityPath string) (*JoinIdentity, error
 	} else if err != nil {
 		return nil, fmt.Errorf("inspect join identity: %w", err)
 	}
-	body, readErr := netutil.ReadRootControlledFile(path, 16<<10)
+	body, readErr := netutil.ReadRootControlledFile(path, maxJoinMetadataBytes)
 	if readErr != nil {
 		return nil, fmt.Errorf("read root-controlled join identity %s: %w", path, readErr)
 	}

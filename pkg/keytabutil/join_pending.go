@@ -30,7 +30,7 @@ func CheckJoinPending(keytabPath string) error {
 	} else if err != nil {
 		return fmt.Errorf("inspect pending join marker: %w", err)
 	}
-	body, readErr := netutil.ReadRootControlledFile(path, 16<<10)
+	body, readErr := netutil.ReadRootControlledFile(path, maxJoinMetadataBytes)
 	if readErr != nil {
 		return fmt.Errorf("unsafe pending join marker; refuse machine startup: %w", readErr)
 	}

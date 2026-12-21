@@ -157,23 +157,23 @@ func parseTime(value string, now time.Time) (time.Time, error) {
 
 func priority(value string) (int, error) {
 	const syslogPriorityNotice = 5
-	names := map[string]int{
-		"emerg":         int(logging.SevEmerg),
-		"panic":         int(logging.SevEmerg),
-		"alert":         int(logging.SevAlert),
-		"crit":          int(logging.SevCrit),
-		"critical":      int(logging.SevCrit),
-		"err":           int(logging.SevError),
-		"error":         int(logging.SevError),
-		"warning":       int(logging.SevWarn),
-		"warn":          int(logging.SevWarn),
-		"notice":        syslogPriorityNotice,
-		"info":          int(logging.SevInfo),
-		"informational": int(logging.SevInfo),
-		"debug":         int(logging.SevDebug),
-	}
-	if p, ok := names[strings.ToLower(value)]; ok {
-		return p, nil
+	switch strings.ToLower(value) {
+	case "emerg", "panic":
+		return int(logging.SevEmerg), nil
+	case "alert":
+		return int(logging.SevAlert), nil
+	case "crit", "critical":
+		return int(logging.SevCrit), nil
+	case "err", "error":
+		return int(logging.SevError), nil
+	case "warning", "warn":
+		return int(logging.SevWarn), nil
+	case "notice":
+		return syslogPriorityNotice, nil
+	case "info", "informational":
+		return int(logging.SevInfo), nil
+	case "debug":
+		return int(logging.SevDebug), nil
 	}
 	if len(value) == 1 {
 		if p, err := strconv.Atoi(value); err == nil && p >= int(logging.SevEmerg) && p <= int(logging.SevDebug) {
@@ -193,35 +193,29 @@ func (f filter) match(e logging.Event) bool {
 }
 
 func decode(data []byte) (logging.Event, error) {
+	event, _, err := decodeWithSize(data)
+	return event, err
+}
+
+func decodeWithSize(data []byte) (logging.Event, int, error) {
 	var e logging.Event
 	if len(data) > logging.MaxEventBytes || !utf8.Valid(data) {
-		return e, fmt.Errorf("%w: oversized or non-UTF8 event", ErrCorrupt)
+		return e, 0, fmt.Errorf("%w: oversized or non-UTF8 event", ErrCorrupt)
 	}
 	if err := json.Unmarshal(data, &e); err != nil {
-		return e, fmt.Errorf("%w: invalid JSON: %w", ErrCorrupt, err)
+		return e, 0, fmt.Errorf("%w: invalid JSON: %w", ErrCorrupt, err)
 	}
 	if e.SchemaVersion != 1 || e.Timestamp.IsZero() || e.ID == 0 ||
-		e.Severity < 0 || e.Severity > 7 || e.Duration < 0 || e.OriginalBytes < 0 {
-		return e, fmt.Errorf("%w: invalid event schema", ErrCorrupt)
+		e.Severity < logging.SevEmerg || e.Severity > logging.SevDebug || e.Duration < 0 || e.OriginalBytes < 0 {
+		return e, 0, fmt.Errorf("%w: invalid event schema", ErrCorrupt)
 	}
 	// The writer's shared encoder is also the redaction boundary. It leaves
 	// valid writer-produced fields intact, including truncation/loss metadata.
 	record, err := logging.EncodeEvent(e)
 	if err != nil {
-		return e, fmt.Errorf("%w: %w", ErrCorrupt, err)
+		return e, 0, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
-	return record.Event, nil
-}
-
-func eventBytes(e logging.Event) int {
-	// Count the complete redacted output schema, including JSON escaping,
-	// rather than trusting a potentially sparse input JSON representation.
-	r, err := logging.EncodeEvent(e)
-	if err != nil {
-		// All callers have already passed decode's shared encoder validation.
-		return logging.MaxEventBytes
-	}
-	return len(r.Line)
+	return record.Event, len(record.Line), nil
 }
 
 // Query validates and reads a bounded log source, passing each matching event to emit.
