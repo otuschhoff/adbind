@@ -33,6 +33,8 @@ const (
 	MaxScans = 4
 	// MaxDNBytes bounds directory names accepted from LDAP responses and configuration.
 	MaxDNBytes = 4096
+
+	guidByteLen = 16
 )
 
 var (
@@ -91,6 +93,9 @@ func (s searcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error
 }
 
 func (s searcher) SearchContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if ctx == nil || s.session == nil {
+		return nil, errors.New("directory query search requires context and session")
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("start directory query search: %w", ctxErr)
 	}
@@ -114,14 +119,18 @@ func ValidateBase(baseDN, domain string) error {
 		return errors.New("directory query base_dn must be an explicit bounded LDAP DN")
 	}
 	domain = strings.TrimSuffix(strings.TrimSpace(domain), ".")
-	var parts []string
+	var rootBuilder strings.Builder
 	for label := range strings.SplitSeq(domain, ".") {
 		if label == "" {
 			return errors.New("directory query provider requires a DNS domain")
 		}
-		parts = append(parts, "DC="+ldap.EscapeDN(label))
+		if rootBuilder.Len() > 0 {
+			rootBuilder.WriteByte(',')
+		}
+		rootBuilder.WriteString("DC=")
+		rootBuilder.WriteString(ldap.EscapeDN(label))
 	}
-	root, err := ldap.ParseDN(strings.Join(parts, ","))
+	root, err := ldap.ParseDN(rootBuilder.String())
 	if err != nil || !root.EqualFold(base) && !root.AncestorOfFold(base) || !strings.EqualFold(ldapcache.DomainForDN(baseDN), domain) {
 		return errors.New("directory query base_dn must belong to the configured AD domain")
 	}
@@ -193,7 +202,7 @@ func schemaExpectations(profile Profile) (map[string]string, map[string]Attribut
 }
 
 func verifySchemaEntries(entries []*ldap.Entry, base *ldap.DN, className string, schemaAttributes []string, expected map[string]string, expectedTypes map[string]AttributeType) error {
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if !validSchemaEntryLocation(entry, base, schemaAttributes) {
 			return ErrSchema
@@ -231,7 +240,7 @@ func validSchemaEntryLocation(entry *ldap.Entry, base *ldap.DN, schemaAttributes
 	if entry == nil || len(entry.DN) > MaxDNBytes {
 		return false
 	}
-	attributes := map[string]bool{}
+	attributes := make(map[string]bool, len(entry.Attributes))
 	for _, attribute := range entry.Attributes {
 		if attribute == nil {
 			return false
@@ -247,12 +256,15 @@ func validSchemaEntryLocation(entry *ldap.Entry, base *ldap.DN, schemaAttributes
 }
 
 func matchesAttributeType(entry *ldap.Entry, expected AttributeType) bool {
-	for field, want := range map[string]string{
-		"attributeSyntax": expected.Syntax,
-		"oMSyntax":        expected.OMSyntax,
-		"isSingleValued":  strings.ToUpper(strconv.FormatBool(expected.Single)),
-	} {
-		if value, err := ldapattr.SingleAttribute(entry, field); err != nil || value != want {
+	checks := [...]struct {
+		field, want string
+	}{
+		{"attributeSyntax", expected.Syntax},
+		{"oMSyntax", expected.OMSyntax},
+		{"isSingleValued", strings.ToUpper(strconv.FormatBool(expected.Single))},
+	}
+	for _, check := range checks {
+		if value, err := ldapattr.SingleAttribute(entry, check.field); err != nil || value != check.want {
 			return false
 		}
 	}
@@ -285,7 +297,8 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 		return invalid()
 	}
 	guid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
-	if len(guid) != 1 || len(guid[0]) != 16 || bytes.Equal(guid[0], make([]byte, 16)) {
+	var zeroGUID [guidByteLen]byte
+	if len(guid) != 1 || len(guid[0]) != guidByteLen || bytes.Equal(guid[0], zeroGUID[:]) {
 		return invalid()
 	}
 	usn, err := ldapattr.SingleAttribute(entry, "uSNChanged")
@@ -299,11 +312,15 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 }
 
 func matchesEntryProfile(entry *ldap.Entry, profile Profile) bool {
-	allowed := map[string]bool{"objectclass": true, "objectguid": true, "usnchanged": true, "cn": true}
+	allowed := make(map[string]bool, 4+len(profile.Attributes))
+	allowed["objectclass"] = true
+	allowed["objectguid"] = true
+	allowed["usnchanged"] = true
+	allowed["cn"] = true
 	for name := range profile.Attributes {
 		allowed[strings.ToLower(name)] = true
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(entry.Attributes))
 	for _, attribute := range entry.Attributes {
 		if attribute == nil {
 			return false
@@ -417,7 +434,7 @@ func censusRequest(baseDN string, profile Profile) func() *ldap.SearchRequest {
 }
 
 func scanCensus[T any](ctx context.Context, current func() bool, search func() ([]*ldap.Entry, error), base *ldap.DN, profile Profile, project func(*ldap.Entry) (T, error)) ([]T, error) {
-	var previous [32]byte
+	var previous [sha256.Size]byte
 	for scan := range MaxScans {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("start directory census scan: %w", err)
@@ -443,24 +460,24 @@ func scanCensus[T any](ctx context.Context, current func() bool, search func() (
 	return nil, ErrUnstable
 }
 
-func readCensusPass[T any](search func() ([]*ldap.Entry, error), base *ldap.DN, profile Profile, project func(*ldap.Entry) (T, error)) ([]record[T], [32]byte, error) {
+func readCensusPass[T any](search func() ([]*ldap.Entry, error), base *ldap.DN, profile Profile, project func(*ldap.Entry) (T, error)) ([]record[T], [sha256.Size]byte, error) {
 	entries, err := search()
 	if err != nil {
-		return nil, [32]byte{}, fmt.Errorf("read directory census pages: %w", err)
+		return nil, [sha256.Size]byte{}, fmt.Errorf("read directory census pages: %w", err)
 	}
 	records, err := projectCensus(entries, base, profile, project)
 	if err != nil {
-		return nil, [32]byte{}, err
+		return nil, [sha256.Size]byte{}, err
 	}
 	hash, err := censusHash(records)
 	return records, hash, err
 }
 
-func censusHash[T any](records []record[T]) ([32]byte, error) {
+func censusHash[T any](records []record[T]) ([sha256.Size]byte, error) {
 	slices.SortFunc(records, func(a, b record[T]) int { return strings.Compare(a.DN, b.DN) })
 	body, err := json.Marshal(records)
 	if err != nil {
-		return [32]byte{}, fmt.Errorf("encode directory census record: %w", err)
+		return [sha256.Size]byte{}, fmt.Errorf("encode directory census record: %w", err)
 	}
 	return sha256.Sum256(body), nil
 }
@@ -475,7 +492,8 @@ func censusValues[T any](records []record[T]) []T {
 
 func projectCensus[T any](entries []*ldap.Entry, base *ldap.DN, profile Profile, project func(*ldap.Entry) (T, error)) ([]record[T], error) {
 	records := make([]record[T], 0, len(entries))
-	dns, guids := map[string]bool{}, map[string]bool{}
+	dns := make(map[string]bool, len(entries))
+	guids := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		id, err := ValidateEntry(entry, base, profile)
 		if err != nil {

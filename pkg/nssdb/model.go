@@ -17,6 +17,10 @@ const (
 	MaxRecords   = directoryquery.MaxRecords
 	MaxBytes     = directoryquery.MaxBytes
 	MaxNameBytes = 1024
+
+	recordNameOverheadBytes = 128
+	addressOverheadBytes    = 64
+	aliasOverheadBytes      = 32
 )
 
 var (
@@ -53,7 +57,8 @@ func ValidName(name string) bool {
 	if name == "" || len(name) > MaxNameBytes {
 		return false
 	}
-	for _, c := range []byte(name) {
+	for i := range len(name) {
+		c := name[i]
 		if c <= ' ' || c >= 127 || strings.ContainsRune(",()\\/@", rune(c)) {
 			return false
 		}
@@ -62,22 +67,23 @@ func ValidName(name string) bool {
 }
 
 func names(name string, aliases []string) ([]string, int, error) {
-	if len(aliases) > MaxBytes/32 {
+	if len(aliases) > MaxBytes/aliasOverheadBytes {
 		return nil, 0, ErrTooLarge
 	}
 	if !ValidName(name) {
 		return nil, 0, ErrInvalid
 	}
 	result := slices.Clone(aliases)
-	seen := map[string]bool{strings.ToLower(name): true}
-	size := len(name) + 128
+	seen := make(map[string]bool, 1+len(result))
+	seen[strings.ToLower(name)] = true
+	size := len(name) + recordNameOverheadBytes
 	for _, alias := range result {
 		key := strings.ToLower(alias)
 		if !ValidName(alias) || seen[key] {
 			return nil, 0, ErrInvalid
 		}
 		seen[key] = true
-		size += len(alias) + 32
+		size += len(alias) + aliasOverheadBytes
 		if size > MaxBytes {
 			return nil, 0, ErrTooLarge
 		}
@@ -92,7 +98,7 @@ func ValidateServices(records []Service) ([]Service, error) {
 		return nil, ErrTooLarge
 	}
 	result := make([]Service, len(records))
-	keys := map[string]bool{}
+	keys := make(map[string]bool, len(records)*2)
 	size := 0
 	for i, record := range records {
 		aliases, n, err := names(record.Name, record.Aliases)
@@ -122,13 +128,23 @@ func ValidateServices(records []Service) ([]Service, error) {
 	return result, nil
 }
 
+func reserveServiceNameKey(keys map[string]bool, name, protocol string) error {
+	key := "name:" + strings.ToLower(name) + "/" + protocol
+	if keys[key] {
+		return fmt.Errorf("%w: service name/protocol collision", ErrInvalid)
+	}
+	keys[key] = true
+	return nil
+}
+
 func reserveServiceKeys(keys map[string]bool, record Service) error {
-	for _, name := range append([]string{record.Name}, record.Aliases...) {
-		key := "name:" + strings.ToLower(name) + "/" + record.Protocol
-		if keys[key] {
-			return fmt.Errorf("%w: service name/protocol collision", ErrInvalid)
+	if err := reserveServiceNameKey(keys, record.Name, record.Protocol); err != nil {
+		return err
+	}
+	for _, alias := range record.Aliases {
+		if err := reserveServiceNameKey(keys, alias, record.Protocol); err != nil {
+			return err
 		}
-		keys[key] = true
 	}
 	key := fmt.Sprintf("port:%d/%s", record.Port, record.Protocol)
 	if keys[key] {
@@ -144,8 +160,8 @@ func ValidateHosts(records []Host) ([]Host, error) {
 		return nil, ErrTooLarge
 	}
 	result := make([]Host, len(records))
-	keys := map[string]bool{}
-	addresses := map[netip.Addr]bool{}
+	keys := make(map[string]bool, len(records))
+	addresses := make(map[netip.Addr]bool, len(records))
 	size := 0
 	for i, record := range records {
 		aliases, n, err := names(record.Name, record.Aliases)
@@ -155,7 +171,7 @@ func ValidateHosts(records []Host) ([]Host, error) {
 		if len(record.Addresses) == 0 {
 			return nil, ErrInvalid
 		}
-		if len(record.Addresses) > MaxBytes/64 {
+		if len(record.Addresses) > MaxBytes/addressOverheadBytes {
 			return nil, ErrTooLarge
 		}
 		record.Aliases = aliases
@@ -163,7 +179,7 @@ func ValidateHosts(records []Host) ([]Host, error) {
 		if err := reserveHostKeys(keys, addresses, record); err != nil {
 			return nil, err
 		}
-		size += n + len(record.Addresses)*64
+		size += n + len(record.Addresses)*addressOverheadBytes
 		if size > MaxBytes {
 			return nil, ErrTooLarge
 		}
@@ -174,13 +190,30 @@ func ValidateHosts(records []Host) ([]Host, error) {
 	return result, nil
 }
 
-func reserveHostKeys(keys map[string]bool, addresses map[netip.Addr]bool, record Host) error {
-	for _, name := range append([]string{record.Name}, record.Aliases...) {
-		key := strings.ToLower(name)
-		if keys[key] {
-			return fmt.Errorf("%w: host name collision", ErrInvalid)
+func reserveUniqueName(keys map[string]bool, name, kind string) error {
+	key := strings.ToLower(name)
+	if keys[key] {
+		return fmt.Errorf("%w: %s name collision", ErrInvalid, kind)
+	}
+	keys[key] = true
+	return nil
+}
+
+func reserveUniqueNames(keys map[string]bool, name string, aliases []string, kind string) error {
+	if err := reserveUniqueName(keys, name, kind); err != nil {
+		return err
+	}
+	for _, alias := range aliases {
+		if err := reserveUniqueName(keys, alias, kind); err != nil {
+			return err
 		}
-		keys[key] = true
+	}
+	return nil
+}
+
+func reserveHostKeys(keys map[string]bool, addresses map[netip.Addr]bool, record Host) error {
+	if err := reserveUniqueNames(keys, record.Name, record.Aliases, "host"); err != nil {
+		return err
 	}
 	for _, address := range record.Addresses {
 		if !address.IsValid() || address.Zone() != "" || addresses[address] {
@@ -197,8 +230,8 @@ func ValidateNetworks(records []Network) ([]Network, error) {
 		return nil, ErrTooLarge
 	}
 	result := make([]Network, len(records))
-	keys := map[string]bool{}
-	addresses := map[netip.Addr]bool{}
+	keys := make(map[string]bool, len(records))
+	addresses := make(map[netip.Addr]bool, len(records))
 	size := 0
 	for i, record := range records {
 		aliases, n, err := names(record.Name, record.Aliases)
@@ -210,14 +243,10 @@ func ValidateNetworks(records []Network) ([]Network, error) {
 		}
 		addresses[record.Address] = true
 		record.Aliases = aliases
-		for _, name := range append([]string{record.Name}, aliases...) {
-			key := strings.ToLower(name)
-			if keys[key] {
-				return nil, fmt.Errorf("%w: network name collision", ErrInvalid)
-			}
-			keys[key] = true
+		if err := reserveUniqueNames(keys, record.Name, aliases, "network"); err != nil {
+			return nil, err
 		}
-		size += n + 64
+		size += n + addressOverheadBytes
 		if size > MaxBytes {
 			return nil, ErrTooLarge
 		}
@@ -233,17 +262,20 @@ func ParseNetwork(value string) (netip.Addr, error) {
 	if len(value) == 0 || len(value) > len("255.255.255.255") {
 		return netip.Addr{}, ErrInvalid
 	}
-	parts := strings.Split(value, ".")
-	if len(parts) > 4 {
-		return netip.Addr{}, ErrInvalid
-	}
-	var result [4]byte
-	for i, part := range parts {
+	var octets [4]byte
+	count := 0
+	for part := range strings.SplitSeq(value, ".") {
+		if count >= len(octets) {
+			return netip.Addr{}, ErrInvalid
+		}
 		n, err := strconv.ParseUint(part, 10, 8)
 		if err != nil || strconv.FormatUint(n, 10) != part {
 			return netip.Addr{}, ErrInvalid
 		}
-		result[4-len(parts)+i] = byte(n)
+		octets[count] = byte(n)
+		count++
 	}
+	var result [4]byte
+	copy(result[len(result)-count:], octets[:count])
 	return netip.AddrFrom4(result), nil
 }

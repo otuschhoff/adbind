@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.56 - 2026-12-21
+
+Tag: `v0.23.56` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.56+dev`; release builds inject `v0.23.56`.
+
+- **Directory query, automount map, certificate mapping, netgroup, and NSS DB hardening (`pkg/automountmap`, `pkg/certmapping`, `pkg/directoryquery`, `pkg/netgroup`, `pkg/nssdb`)**:
+  - Guarded `ctx == nil || s.session == nil` in `directoryquery` search context,
+    replaced per-entry zero-GUID slice and schema-check map allocations with
+    stack arrays, built root DNs with `strings.Builder`, preallocated census
+    maps, and replaced raw `[32]byte` with `[sha256.Size]byte`.
+  - Eliminated per-entry wrapper slices, redundant `ValidateEntry` calls, and
+    string-concatenation triple sorting in `pkg/netgroup`, avoided `[]byte(s)`
+    and `strings.Split` in `ValidName`/`validField`/`ParseTriple`, and extracted
+    DFS visit-state and accounting overhead constants.
+  - Removed per-record `append([]string{...})` allocations in `pkg/nssdb`,
+    preallocated validation maps and reader slices, switched `ParseNetwork` to
+    `strings.SplitSeq` into a stack `[4]byte`, and extracted accounting overhead
+    constants across `pkg/automountmap`, `pkg/certmapping`, `pkg/netgroup`, and
+    `pkg/nssdb`.
+
 ## 0.23.55 - 2026-12-21
 
 Tag: `v0.23.55` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

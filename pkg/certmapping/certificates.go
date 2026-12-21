@@ -23,6 +23,9 @@ const (
 	MaxBytes        = directoryquery.MaxBytes
 	MaxName         = 1024
 	MaxMatches      = 256
+
+	recordOverheadBytes      = 80
+	certificateOverheadBytes = 24
 )
 
 // Validation distinguishes malformed mappings from projections that exceed a bound.
@@ -55,9 +58,9 @@ type Record struct {
 
 // AccountedBytes includes the name, DN, certificate payloads, and fixed overhead.
 func (r Record) AccountedBytes() int {
-	size := len(r.Name) + len(r.OwnerDN) + 80
+	size := len(r.Name) + len(r.OwnerDN) + recordOverheadBytes
 	for _, der := range r.Certificates {
-		size += len(der) + 24
+		size += len(der) + certificateOverheadBytes
 	}
 	return size
 }
@@ -73,23 +76,26 @@ func Validate(records []Record) ([]Record, error) {
 		if len(record.Certificates) > MaxCertificates {
 			return nil, ErrTooLarge
 		}
-		if record.AccountedBytes() > MaxBytes-size {
+		accounted := record.AccountedBytes()
+		if accounted > MaxBytes-size {
 			return nil, ErrTooLarge
 		}
-		size += record.AccountedBytes()
+		size += accounted
 	}
 	result := make([]Record, 0, len(records))
-	owners, names := map[string]bool{}, map[string]bool{}
+	owners := make(map[string]bool, len(records))
+	names := make(map[string]bool, len(records))
 	size = 0
 	for _, record := range records {
 		projected, err := projectRecord(record, owners, names)
 		if err != nil {
 			return nil, err
 		}
-		if projected.AccountedBytes() > MaxBytes-size {
+		accounted := projected.AccountedBytes()
+		if accounted > MaxBytes-size {
 			return nil, ErrTooLarge
 		}
-		size += projected.AccountedBytes()
+		size += accounted
 		slices.SortFunc(projected.Certificates, bytes.Compare)
 		result = append(result, projected)
 	}
@@ -113,7 +119,11 @@ func projectRecord(record Record, owners, names map[string]bool) (Record, error)
 		return Record{}, ErrInvalid
 	}
 	owners[key], names[name] = true, true
-	projected := Record{Name: strings.Clone(record.Name), OwnerDN: strings.Clone(dn.String())}
+	projected := Record{
+		Name:         strings.Clone(record.Name),
+		OwnerDN:      strings.Clone(dn.String()),
+		Certificates: make([][]byte, 0, len(record.Certificates)),
+	}
 	if len(projected.OwnerDN) > directoryquery.MaxDNBytes {
 		return Record{}, ErrInvalid
 	}

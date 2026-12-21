@@ -57,11 +57,15 @@ func ReadServices(ctx context.Context, appLogger *logging.Logger, session direct
 	if err != nil {
 		return nil, fmt.Errorf("read directory service census: %w", err)
 	}
-	var result []Service
+	total := 0
 	for _, group := range groups {
-		if len(group) > MaxRecords-len(result) {
+		if len(group) > MaxRecords-total {
 			return nil, ErrTooLarge
 		}
+		total += len(group)
+	}
+	result := make([]Service, 0, total)
+	for _, group := range groups {
 		result = append(result, group...)
 	}
 	return ValidateServices(result)
@@ -101,8 +105,9 @@ func ReadHosts(ctx context.Context, appLogger *logging.Logger, session directory
 		if err != nil {
 			return Host{}, err
 		}
-		record := Host{Name: name, Aliases: aliases}
-		for _, value := range entry.GetEqualFoldAttributeValues("ipHostNumber") {
+		rawAddresses := entry.GetEqualFoldAttributeValues("ipHostNumber")
+		record := Host{Name: name, Aliases: aliases, Addresses: make([]netip.Addr, 0, len(rawAddresses))}
+		for _, value := range rawAddresses {
 			address, err := netip.ParseAddr(value)
 			if err != nil || address.Zone() != "" {
 				return Host{}, ErrInvalid

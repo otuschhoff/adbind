@@ -20,6 +20,8 @@ const (
 	MaxKey = 4096
 	// MaxValue is the maximum entry information length in bytes.
 	MaxValue = 64 << 10
+
+	accountingOverheadBytes = 64
 )
 
 var (
@@ -99,7 +101,7 @@ func Validate(maps []Map) ([]Map, error) {
 			return nil, ErrTooLarge
 		}
 		objects += len(m.Entries)
-		entries, nextSize, err := validateEntries(m.Entries, size+len(m.Name)+64)
+		entries, nextSize, err := validateEntries(m.Entries, size+len(m.Name)+accountingOverheadBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +126,7 @@ func validateEntries(entries []Entry, size int) ([]Entry, int, error) {
 		if err := ValidateInformation(entry.Information); err != nil {
 			return nil, 0, err
 		}
-		size += len(entry.Key) + len(entry.Information) + 64
+		size += len(entry.Key) + len(entry.Information) + accountingOverheadBytes
 		if size > MaxBytes {
 			return nil, 0, ErrTooLarge
 		}

@@ -33,21 +33,11 @@ func Read(ctx context.Context, appLogger *logging.Logger, session Session, baseD
 	}
 	dc, identity := session.DC(), session.Identity()
 	profile := sourceProfile()
-	records, err := directoryquery.Read(ctx, appLogger, session, baseDN, profile, func(entry *ldap.Entry) (sourceEntry, error) {
-		records, parseErr := parseEntries([]*ldap.Entry{entry}, base, profile)
-		if parseErr != nil {
-			return sourceEntry{}, parseErr
-		}
-		return records[0], nil
-	})
+	records, err := directoryquery.Read(ctx, appLogger, session, baseDN, profile, projectDefinition)
 	if err != nil {
 		return nil, sourceError(err)
 	}
-	definitions := make([]Definition, len(records))
-	for i := range records {
-		definitions[i] = records[i].Definition
-	}
-	result, err := Resolve(definitions, name)
+	result, err := Resolve(records, name)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("complete netgroup projection: %w", ctxErr)
 	}
@@ -57,9 +47,33 @@ func Read(ctx context.Context, appLogger *logging.Logger, session Session, baseD
 	return result, err
 }
 
+func projectDefinition(entry *ldap.Entry) (Definition, error) {
+	name, err := ldapattr.SingleAttribute(entry, "cn")
+	if err != nil {
+		return Definition{}, fmt.Errorf("read netgroup name: %w", err)
+	}
+	rawTriples := entry.GetEqualFoldAttributeValues("nisNetgroupTriple")
+	definition := Definition{
+		Name:    name,
+		Triples: make([]Triple, 0, len(rawTriples)),
+		Members: slices.Clone(entry.GetEqualFoldAttributeValues("memberNisNetgroup")),
+	}
+	for _, value := range rawTriples {
+		triple, err := ParseTriple(value)
+		if err != nil {
+			return Definition{}, err
+		}
+		definition.Triples = append(definition.Triples, triple)
+	}
+	slices.Sort(definition.Members)
+	slices.SortFunc(definition.Triples, compareTriple)
+	return definition, nil
+}
+
 func parseEntries(entries []*ldap.Entry, base *ldap.DN, profile directoryquery.Profile) ([]sourceEntry, error) {
 	result := make([]sourceEntry, 0, len(entries))
-	dns, guids := map[string]bool{}, map[string]bool{}
+	dns := make(map[string]bool, len(entries))
+	guids := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		id, err := directoryquery.ValidateEntry(entry, base, profile)
 		if err != nil {
@@ -69,24 +83,11 @@ func parseEntries(entries []*ldap.Entry, base *ldap.DN, profile directoryquery.P
 			return nil, invalid("duplicate netgroup source identity")
 		}
 		dns[id.DN], guids[id.GUID] = true, true
-		name, err := ldapattr.SingleAttribute(entry, "cn")
+		definition, err := projectDefinition(entry)
 		if err != nil {
-			return nil, fmt.Errorf("read netgroup name: %w", err)
+			return nil, err
 		}
-		record := sourceEntry{Definition: Definition{Name: name}, DN: id.DN, GUID: id.GUID, USN: id.USN}
-		for _, value := range entry.GetEqualFoldAttributeValues("nisNetgroupTriple") {
-			triple, err := ParseTriple(value)
-			if err != nil {
-				return nil, err
-			}
-			record.Triples = append(record.Triples, triple)
-		}
-		record.Members = slices.Clone(entry.GetEqualFoldAttributeValues("memberNisNetgroup"))
-		slices.Sort(record.Members)
-		slices.SortFunc(record.Triples, func(a, b Triple) int {
-			return strings.Compare(a.Host+"\x00"+a.User+"\x00"+a.Domain, b.Host+"\x00"+b.User+"\x00"+b.Domain)
-		})
-		result = append(result, record)
+		result = append(result, sourceEntry{Definition: definition, DN: id.DN, GUID: id.GUID, USN: id.USN})
 	}
 	slices.SortFunc(result, func(a, b sourceEntry) int { return strings.Compare(a.DN, b.DN) })
 	return result, nil

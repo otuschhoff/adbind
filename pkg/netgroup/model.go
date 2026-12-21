@@ -20,6 +20,12 @@ const (
 	MaxDepth       = 32
 	MaxNameBytes   = 1024
 	PageSize       = directoryquery.PageSize
+
+	definitionOverheadBytes       = 128
+	tripleOverheadBytes           = 64
+	memberOverheadBytes           = 32
+	visitInProgress         uint8 = 1
+	visitDone               uint8 = 2
 )
 
 var (
@@ -36,6 +42,16 @@ type Triple struct {
 	Host, User, Domain string
 }
 
+func compareTriple(a, b Triple) int {
+	if n := strings.Compare(a.Host, b.Host); n != 0 {
+		return n
+	}
+	if n := strings.Compare(a.User, b.User); n != 0 {
+		return n
+	}
+	return strings.Compare(a.Domain, b.Domain)
+}
+
 // Definition contains a netgroup's direct triples and nested member names.
 type Definition struct {
 	Name    string
@@ -48,7 +64,8 @@ func ValidName(name string) bool {
 	if name == "" || len(name) > MaxNameBytes {
 		return false
 	}
-	for _, c := range []byte(name) {
+	for i := range len(name) {
+		c := name[i]
 		if c <= ' ' || c >= 127 || strings.ContainsRune(",()\\/@", rune(c)) {
 			return false
 		}
@@ -64,7 +81,8 @@ func validField(field string) bool {
 	if len(field) > MaxNameBytes {
 		return false
 	}
-	for _, c := range []byte(field) {
+	for i := range len(field) {
+		c := field[i]
 		if c <= ' ' || c >= 127 || strings.ContainsRune(",()", rune(c)) {
 			return false
 		}
@@ -77,17 +95,22 @@ func ParseTriple(value string) (Triple, error) {
 	if len(value) < 4 || len(value) > 3*MaxNameBytes+4 || value[0] != '(' || value[len(value)-1] != ')' {
 		return Triple{}, invalid("nisNetgroupTriple")
 	}
-	fields := strings.Split(value[1:len(value)-1], ",")
-	if len(fields) != 3 {
+	inner := value[1 : len(value)-1]
+	host, rest, ok := strings.Cut(inner, ",")
+	if !ok {
 		return Triple{}, invalid("nisNetgroupTriple")
 	}
-	for index, field := range fields {
-		fields[index] = strings.Trim(field, " \t")
-		if !validField(fields[index]) {
-			return Triple{}, invalid("nisNetgroupTriple")
-		}
+	user, domain, ok := strings.Cut(rest, ",")
+	if !ok || strings.ContainsRune(domain, ',') {
+		return Triple{}, invalid("nisNetgroupTriple")
 	}
-	return Triple{fields[0], fields[1], fields[2]}, nil
+	host = strings.Trim(host, " \t")
+	user = strings.Trim(user, " \t")
+	domain = strings.Trim(domain, " \t")
+	if !validField(host) || !validField(user) || !validField(domain) {
+		return Triple{}, invalid("nisNetgroupTriple")
+	}
+	return Triple{Host: host, User: user, Domain: domain}, nil
 }
 
 // ValidateBase verifies that baseDN belongs to the explicit domain search authority.
@@ -124,15 +147,7 @@ func Resolve(definitions []Definition, name string) ([]Triple, error) {
 	if err := closure.flatten(key); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(closure.triples, func(a, b Triple) int {
-		if n := strings.Compare(a.Host, b.Host); n != 0 {
-			return n
-		}
-		if n := strings.Compare(a.User, b.User); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Domain, b.Domain)
-	})
+	slices.SortFunc(closure.triples, compareTriple)
 	return closure.triples, nil
 }
 
@@ -156,12 +171,12 @@ func indexDefinitions(definitions []Definition) (map[string]Definition, error) {
 }
 
 func accountDefinition(definition Definition, bytes *int) error {
-	*bytes += len(definition.Name) + 128
+	*bytes += len(definition.Name) + definitionOverheadBytes
 	for _, triple := range definition.Triples {
 		if !validField(triple.Host) || !validField(triple.User) || !validField(triple.Domain) {
 			return invalid("nisNetgroupTriple")
 		}
-		*bytes += len(triple.Host) + len(triple.User) + len(triple.Domain) + 64
+		*bytes += len(triple.Host) + len(triple.User) + len(triple.Domain) + tripleOverheadBytes
 		if *bytes > MaxBytes {
 			return ErrTooLarge
 		}
@@ -170,7 +185,7 @@ func accountDefinition(definition Definition, bytes *int) error {
 		if !ValidName(member) {
 			return invalid("memberNisNetgroup")
 		}
-		*bytes += len(member) + 32
+		*bytes += len(member) + memberOverheadBytes
 		if *bytes > MaxBytes {
 			return ErrTooLarge
 		}
@@ -208,12 +223,12 @@ func (g *graphValidation) validate(key string, level int) (int, error) {
 		return 0, invalid("missing memberNisNetgroup")
 	}
 	switch g.states[key] {
-	case 1:
+	case visitInProgress:
 		return 0, invalid("cyclic memberNisNetgroup")
-	case 2:
+	case visitDone:
 		return g.depths[key], nil
 	}
-	g.states[key] = 1
+	g.states[key] = visitInProgress
 	depth := 1
 	for _, member := range definition.Members {
 		nested, err := g.validate(strings.ToLower(member), level+1)
@@ -225,7 +240,7 @@ func (g *graphValidation) validate(key string, level int) (int, error) {
 		}
 		depth = max(depth, nested+1)
 	}
-	g.states[key], g.depths[key] = 2, depth
+	g.states[key], g.depths[key] = visitDone, depth
 	return depth, nil
 }
 
