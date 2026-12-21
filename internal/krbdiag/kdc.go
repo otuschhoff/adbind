@@ -21,6 +21,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v9/config"
 	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/iana/etypeid"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 	"github.com/otuschhoff/gokrb5/v9/messages"
 	"github.com/otuschhoff/gokrb5/v9/types"
@@ -31,8 +32,6 @@ const (
 	diagnosticKDCMax         = 16 << 20 // Also the pinned client's KKDCP response limit.
 	diagnosticKDCTimeout     = 5 * time.Second
 	defaultRenewLifetime     = 24 * time.Hour
-	enctypeAES256            = 18
-	enctypeAES128            = 17
 	tcpFrameHeaderSize       = 4
 	diagnosticKDCUDPMaxBytes = 4096
 )
@@ -57,7 +56,7 @@ func configureDiagnosticProfile(cfg *krbconfig.Config) {
 		return
 	}
 	enctypes := []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
-	enctypeIDs := []int32{enctypeAES256, enctypeAES128}
+	enctypeIDs := []int32{etypeid.AES256_CTS_HMAC_SHA1_96, etypeid.AES128_CTS_HMAC_SHA1_96}
 	cfg.LibDefaults.AllowWeakCrypto = false
 	cfg.LibDefaults.DefaultTGSEnctypes = enctypes
 	cfg.LibDefaults.DefaultTktEnctypes = append([]string(nil), enctypes...)

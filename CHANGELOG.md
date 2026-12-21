@@ -6,6 +6,24 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.68 - 2026-12-21
+
+Tag: `v0.23.68` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.68+dev`; release builds inject `v0.23.68`.
+
+- **Deduplicate Kerberos defaults, ccache resolution, and enctype constants (`internal/adpkivalidator`, `internal/adctl`, `internal/krbdiag`, `pkg/join`)**:
+  - Replaced hand-rolled `/tmp/krb5cc_%d`, `FILE:` prefix, `/etc/krb5.conf`,
+    and `gss_seal` constants in `internal/adpkivalidator/auth.go` and
+    `internal/adctl/pki_auth.go` with `ad/kerberos.ResolveFileCCache` /
+    `ResolveFileCCacheFlag`, `gokrb5/v9/credentials.CCacheSchemeFile`,
+    `gokrb5/v9/config.DefaultPaths()`, and `ad/adcli.ClientConfig`'s default
+    protection.
+  - Replaced local AES enctype ID constants (`18`/`17`) in
+    `internal/krbdiag/kdc.go` and `pkg/join/keytab_artifacts.go` with
+    `gokrb5/v9/iana/etypeid.AES256_CTS_HMAC_SHA1_96` and
+    `AES128_CTS_HMAC_SHA1_96`.
+
 ## 0.23.67 - 2026-12-21
 
 Tag: `v0.23.67` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -29,12 +28,9 @@ import (
 )
 
 const (
-	defaultKRB5ConfPath   = "/etc/krb5.conf"
-	defaultCCacheTemplate = "/tmp/krb5cc_%d"
-	krbTGTServiceName     = "krbtgt"
-	adProtectionGSSSeal   = "gss_seal"
-	adClientCloseTimeout  = 3 * time.Second
-	osWindows             = "windows"
+	krbTGTServiceName    = "krbtgt"
+	adClientCloseTimeout = 3 * time.Second
+	osWindows            = "windows"
 )
 
 func normalizePKIDomain(raw string) string {
@@ -42,7 +38,12 @@ func normalizePKIDomain(raw string) string {
 }
 
 func (c *pkiConfig) newKerberosClient(ctx context.Context) (*krbclient.Client, error) {
-	krbConfPath := cmp.Or(c.krb5Conf, os.Getenv("KRB5_CONFIG"), defaultKRB5ConfPath)
+	krbConfPath := strings.TrimSpace(c.krb5Conf)
+	if krbConfPath == "" {
+		if defaults := config.DefaultPaths(); len(defaults) > 0 {
+			krbConfPath = defaults[0]
+		}
+	}
 	krbCfg, err := config.Load(krbConfPath)
 	if err != nil {
 		return nil, fmt.Errorf("load krb5 config %q: %w", krbConfPath, err)
@@ -162,20 +163,10 @@ func (c *pkiConfig) loginPasswordEnv(krbCfg *config.Config) (*krbclient.Client, 
 	return cl, nil
 }
 
-func (c *pkiConfig) defaultCCacheName() string {
-	if cc := cmp.Or(c.ccache, os.Getenv("KRB5CCNAME")); cc != "" {
-		return cc
-	}
-	if runtime.GOOS == osWindows {
-		return ""
-	}
-	return fmt.Sprintf(defaultCCacheTemplate, os.Getuid())
-}
-
-func loadValidPKICCache(ctx context.Context, ccName string) (*credentials.CCache, string, string, error) {
-	absCCache, err := normalizePKICCachePath(ccName)
+func loadValidPKICCache(ctx context.Context, override string) (*credentials.CCache, string, string, error) {
+	absCCache, err := adkrb.ResolveFileCCacheFlag(strings.TrimSpace(override))
 	if err != nil {
-		return nil, "", "", fmt.Errorf("resolve ccache path %q: %w", ccName, err)
+		return nil, "", "", fmt.Errorf("resolve ccache path %q: %w", override, err)
 	}
 	cc, err := credentials.LoadCCacheContext(ctx, absCCache)
 	if err != nil || cc == nil {
@@ -196,8 +187,7 @@ func (c *pkiConfig) loginCCacheOrPrompt(ctx context.Context, krbCfg *config.Conf
 		return c.promptedClient, nil
 	}
 
-	ccName := c.defaultCCacheName()
-	cc, _, ccRealm, err := loadValidPKICCache(ctx, ccName)
+	cc, absCCache, ccRealm, err := loadValidPKICCache(ctx, c.ccache)
 	if err == nil {
 		cl, initErr := krbclient.NewFromCCache(cc, krbCfg)
 		if initErr == nil {
@@ -206,17 +196,18 @@ func (c *pkiConfig) loginCCacheOrPrompt(ctx context.Context, krbCfg *config.Conf
 		err = fmt.Errorf("init ccache client: %w", initErr)
 	}
 
+	ccLabel := cmp.Or(strings.TrimSpace(c.ccache), absCCache)
 	if c.ccache != "" {
-		return nil, fmt.Errorf("load ccache %q: %w", ccName, err)
+		return nil, fmt.Errorf("load ccache %q: %w", ccLabel, err)
 	}
 	if c.noPrompt {
-		return nil, fmt.Errorf("no usable keytab or ccache available (%s: %w); interactive prompt disabled (--no-prompt)", ccName, err)
+		return nil, fmt.Errorf("no usable keytab or ccache available (%s: %w); interactive prompt disabled (--no-prompt)", ccLabel, err)
 	}
 	if c.domain == "" && ccRealm != "" {
 		c.domain = normalizePKIDomain(ccRealm)
 	}
 
-	c.logger().Debug("no valid ccache available, falling back to interactive password prompt", "ccache", ccName, "err", err)
+	c.logger().Debug("no valid ccache available, falling back to interactive password prompt", "ccache", ccLabel, "err", err)
 	return c.loginInteractivePassword(ctx, krbCfg)
 }
 
@@ -362,8 +353,7 @@ func (c *pkiConfig) openADClient(ctx context.Context, realmHint string) (*adclie
 	}
 
 	clientCfg := adcli.ClientConfig{
-		Domain:     domain,
-		Protection: adProtectionGSSSeal,
+		Domain: domain,
 	}
 	if c.debug {
 		clientCfg.Logger = c.logger()
@@ -432,8 +422,7 @@ func (c *pkiConfig) adCCacheOrPromptOptions(ctx context.Context, realm string) (
 		}, effRealm, nil
 	}
 
-	ccName := c.defaultCCacheName()
-	cc, absCCache, ccRealm, loadErr := loadValidPKICCache(ctx, ccName)
+	cc, absCCache, ccRealm, loadErr := loadValidPKICCache(ctx, c.ccache)
 	if loadErr == nil {
 		effRealm := cmp.Or(realm, strings.ToUpper(ccRealm))
 		principal := ""
@@ -448,7 +437,7 @@ func (c *pkiConfig) adCCacheOrPromptOptions(ctx context.Context, realm string) (
 		}, effRealm, nil
 	}
 	if c.ccache != "" || c.noPrompt {
-		return adkrb.Options{}, "", fmt.Errorf("load ccache %q: %w", ccName, loadErr)
+		return adkrb.Options{}, "", fmt.Errorf("load ccache %q: %w", cmp.Or(strings.TrimSpace(c.ccache), absCCache), loadErr)
 	}
 	if _, err := c.newKerberosClient(ctx); err != nil {
 		return adkrb.Options{}, "", err
@@ -544,28 +533,6 @@ func (c *pkiConfig) inferADDomain(caHost string) string {
 		return dom
 	}
 	return ""
-}
-
-func normalizePKICCachePath(ccName string) (string, error) {
-	trimmed := strings.TrimSpace(ccName)
-	if trimmed == "" {
-		return "", nil
-	}
-	if prefix, rest, hasScheme := strings.Cut(trimmed, ":"); hasScheme {
-		if strings.EqualFold(prefix, "FILE") {
-			abs, err := filepath.Abs(rest)
-			if err != nil {
-				return "", fmt.Errorf("resolve ccache file path: %w", err)
-			}
-			return "FILE:" + abs, nil
-		}
-		return trimmed, nil
-	}
-	abs, err := filepath.Abs(trimmed)
-	if err != nil {
-		return "", fmt.Errorf("resolve ccache path: %w", err)
-	}
-	return abs, nil
 }
 
 func splitPKIPrincipal(p string) (string, string, error) {

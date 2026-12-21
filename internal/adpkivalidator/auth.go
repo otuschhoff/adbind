@@ -30,13 +30,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
-const (
-	defaultKRB5ConfPath   = "/etc/krb5.conf"
-	defaultCCacheTemplate = "/tmp/krb5cc_%d"
-	ccacheFilePrefix      = "FILE:"
-	adProtectionGSSSeal   = "gss_seal"
-	adClientCloseTimeout  = 3 * time.Second
-)
+const adClientCloseTimeout = 3 * time.Second
 
 type credentialPlan struct {
 	source     string
@@ -314,23 +308,24 @@ func resolveAutoCredentialPlans(
 	getenv func(string) string,
 	readable func(string) bool,
 ) []credentialPlan {
+	filePrefix := credentials.CCacheSchemeFile + ":"
 	if kt := strings.TrimSpace(adCfg.Keytab); kt != "" {
 		return []credentialPlan{{source: credSourceKeytab, keytabPath: kt}}
 	}
 	if cc := strings.TrimSpace(adCfg.CCache); cc != "" {
-		return []credentialPlan{{source: credSourceCCache, ccachePath: strings.TrimPrefix(cc, ccacheFilePrefix)}}
+		return []credentialPlan{{source: credSourceCCache, ccachePath: strings.TrimPrefix(cc, filePrefix)}}
 	}
 
 	var plans []credentialPlan
 	if goos == osWindows {
 		plans = append(plans, credentialPlan{source: credSourceSSPI})
-		if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), ccacheFilePrefix); envCC != "" && readable(envCC) {
+		if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), filePrefix); envCC != "" && readable(envCC) {
 			plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: envCC})
 		}
 		return plans
 	}
 
-	if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), ccacheFilePrefix); envCC != "" && readable(envCC) {
+	if envCC := strings.TrimPrefix(strings.TrimSpace(getenv("KRB5CCNAME")), filePrefix); envCC != "" && readable(envCC) {
 		plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: envCC})
 	}
 	for _, cand := range defaultKeytabCandidates() {
@@ -339,7 +334,7 @@ func resolveAutoCredentialPlans(
 		}
 	}
 	defaultCC := resolveCCachePathWithEnv("", goos, getenv)
-	if len(plans) == 0 || readable(defaultCC) {
+	if len(plans) == 0 || (defaultCC != "" && readable(defaultCC)) {
 		plans = append(plans, credentialPlan{source: credSourceCCache, ccachePath: defaultCC})
 	}
 	return plans
@@ -450,8 +445,10 @@ func loadOrSynthesizeKRB5Config(explicitPath, realmHint string) (*config.Config,
 		}
 		return krbCfg, nil
 	}
-	if krbCfg, err := config.Load(defaultKRB5ConfPath); err == nil {
-		return krbCfg, nil
+	for _, candidate := range config.DefaultPaths() {
+		if krbCfg, err := config.Load(candidate); err == nil {
+			return krbCfg, nil
+		}
 	}
 	var b strings.Builder
 	b.WriteString("[libdefaults]\n\tdns_lookup_kdc = true\n\tdns_lookup_realm = false\n")
@@ -501,14 +498,18 @@ func loginWithCCache(ctx context.Context, ccPath string, krbCfg *config.Config) 
 
 func resolveCCachePathWithEnv(explicit, goos string, getenv func(string) string) string {
 	raw := cmp.Or(strings.TrimSpace(explicit), strings.TrimSpace(getenv("KRB5CCNAME")))
-	raw = strings.TrimPrefix(raw, ccacheFilePrefix)
+	raw = strings.TrimPrefix(raw, credentials.CCacheSchemeFile+":")
 	if raw != "" {
 		return raw
 	}
 	if goos == osWindows {
-		return filepath.Join(os.TempDir(), fmt.Sprintf("krb5cc_%d", os.Getuid()))
+		return ""
 	}
-	return fmt.Sprintf(defaultCCacheTemplate, os.Getuid())
+	resolved, err := adkrb.ResolveFileCCache("")
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 func resolveKeytabPrincipal(adCfg ADConfig, logger *slog.Logger) (string, string, error) {
@@ -560,9 +561,8 @@ func openADClient(domain string, auth resolvedAuth, logger *slog.Logger) (*adcli
 	}
 
 	adOpts, err := adcli.ClientConfig{
-		Domain:     domain,
-		Protection: adProtectionGSSSeal,
-		Logger:     logger,
+		Domain: domain,
+		Logger: logger,
 	}.Build(krbOpts)
 	if err != nil {
 		return nil, fmt.Errorf("build AD client options for %q: %w", domain, err)

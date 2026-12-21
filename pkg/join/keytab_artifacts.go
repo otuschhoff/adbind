@@ -10,12 +10,8 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/gokrb5/v9/iana/etypeid"
 	"github.com/otuschhoff/gokrb5/v9/keytab"
-)
-
-const (
-	aes128Etype int32 = 17
-	aes256Etype int32 = 18
 )
 
 func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
@@ -38,7 +34,7 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 	defer clear(computerPassword)
 	salt := strings.ToUpper(opts.Realm) + "host" + strings.ToLower(opts.FQDN)
 	now := time.Now().UTC()
-	encTypes := [...]int32{aes256Etype, aes128Etype}
+	encTypes := [...]int32{etypeid.AES256_CTS_HMAC_SHA1_96, etypeid.AES128_CTS_HMAC_SHA1_96}
 	for _, principal := range opts.KeytabPrincipals {
 		for _, encType := range encTypes {
 			if err := merged.AddEntryWithSalt(principal, opts.Realm, computerPassword, salt, "", now, uint32(kvno), encType); err != nil {
