@@ -28,6 +28,9 @@ type CachingResolver struct {
 
 // NewResolver creates a new DNS resolver with caching and fallback timing.
 func NewResolver(cache Cache, hostCache HostCache, tiers *ServerTierManager, cfg *Config) *CachingResolver {
+	if cfg == nil {
+		cfg = &Config{}
+	}
 	return &CachingResolver{
 		guard:     cfg.LoopGuard,
 		topology:  cfg.Topology,
@@ -53,11 +56,17 @@ func (r *CachingResolver) LoopGuard() *netutil.LoopGuard {
 
 // PrimaryDomain returns the resolver's configured DNS suffix.
 func (r *CachingResolver) PrimaryDomain() string {
+	if r == nil {
+		return ""
+	}
 	return r.primary
 }
 
 // ObserveDiscovery records an SRV discovery outcome on the resolver's runtime.
 func (r *CachingResolver) ObserveDiscovery(domain string, elapsed time.Duration, err error) {
+	if r == nil {
+		return
+	}
 	r.metrics.ObserveDCDNSQuery(domain, "", "", elapsed, err)
 }
 
@@ -79,7 +88,7 @@ func (r *CachingResolver) LookupAddr(ctx context.Context, ipAddr string) ([]stri
 
 // SetDefaultLookupDomain selects the server tier for queries without a domain match.
 func (r *CachingResolver) SetDefaultLookupDomain(domain string) {
-	if r.tiers != nil {
+	if r != nil && r.tiers != nil {
 		r.tiers.SetDefaultLookupDomain(domain)
 	}
 }

@@ -2,6 +2,7 @@ package dns
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -26,7 +27,16 @@ import (
 const (
 	defaultResolverServiceAddr = "127.0.0.1:53"
 	defaultAnswerTTL           = 30
+	maxUDPPacketBytes          = 65535
+	tcpFrameLengthBytes        = 2
+	dnsHeaderQDCountOffset     = 4
+	dnsHeaderQDCountEnd        = 6
 )
+
+//nolint:gochecknoglobals // Shared reader pool avoids per-connection bufio.Reader allocations.
+var tcpReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReader(nil) },
+}
 
 // ResolverService exposes adbind's internal DNS resolver as a local UDP/TCP DNS service.
 type ResolverService struct {
@@ -58,6 +68,9 @@ type wireQuestionResolver interface {
 // StartResolverEndpoint owns exactly one transport without changing legacy
 // resolver/host integration state. Configuration is validated before binding.
 func StartResolverEndpoint(ctx context.Context, appLogger *logging.Logger, endpoint listeners.Endpoint, limits netutil.Limits, guard *netutil.LoopGuard, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+	if ctx == nil {
+		return nil, errors.New("DNS endpoint requires context")
+	}
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
 		return nil, fmt.Errorf("validate DNS endpoint: %w", err)
 	}
@@ -108,7 +121,12 @@ func (s *ResolverService) startUDPEndpoint(packet net.PacketConn) error {
 }
 
 // Done returns the endpoint failure channel, or nil for a legacy dual-listener service.
-func (s *ResolverService) Done() <-chan error { return s.failed }
+func (s *ResolverService) Done() <-chan error {
+	if s == nil {
+		return nil
+	}
+	return s.failed
+}
 
 func (s *ResolverService) terminal(err error) bool {
 	if s.endpoint == nil {
@@ -171,16 +189,20 @@ func startResolverServiceWithHandler(appLogger *logging.Logger, addr string, lim
 	if service.udpConn != nil {
 		service.wg.Add(1)
 		go service.serveUDP()
-		appLogger.Infof("[DNS-SVC] UDP resolver service listening on %s", service.udpConn.LocalAddr().String())
-	} else {
+		if appLogger != nil {
+			appLogger.Infof("[DNS-SVC] UDP resolver service listening on %s", service.udpConn.LocalAddr().String())
+		}
+	} else if appLogger != nil {
 		appLogger.Warnf("[DNS-SVC] UDP resolver service failed to bind %s", addr)
 	}
 
 	if service.tcpLn != nil {
 		service.wg.Add(1)
 		go service.serveTCP()
-		appLogger.Infof("[DNS-SVC] TCP resolver service listening on %s", service.tcpLn.Addr().String())
-	} else {
+		if appLogger != nil {
+			appLogger.Infof("[DNS-SVC] TCP resolver service listening on %s", service.tcpLn.Addr().String())
+		}
+	} else if appLogger != nil {
 		appLogger.Warnf("[DNS-SVC] TCP resolver service failed to bind %s", addr)
 	}
 
@@ -245,6 +267,9 @@ func bindResolverUDPFirst(addr string) (net.Listener, *net.UDPConn, error) {
 
 // Close stops all resolver service listeners.
 func (s *ResolverService) Close() error {
+	if s == nil {
+		return nil
+	}
 	s.running.Store(false)
 	if err := s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister); err != nil {
 		return fmt.Errorf("drain DNS listeners: %w", err)
@@ -252,11 +277,36 @@ func (s *ResolverService) Close() error {
 	return nil
 }
 
-const requestBytes = 4*65535 + 4096
+func (s *ResolverService) warnf(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Warnf(format, args...)
+	}
+}
+
+func (s *ResolverService) debugf(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Debugf(format, args...)
+	}
+}
+
+func (s *ResolverService) errorf(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Errorf(format, args...)
+	}
+}
+
+const requestBytes = 4*maxUDPPacketBytes + 4096
 
 func (s *ResolverService) serveUDP() {
 	defer s.wg.Done()
-	buf := make([]byte, 65535)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err := fmt.Errorf("DNS UDP server panicked: %v", recovered)
+			s.errorf("[DNS-SVC] %v", err)
+			s.terminal(err)
+		}
+	}()
+	buf := make([]byte, maxUDPPacketBytes)
 
 	for {
 		n, remoteAddr, err := s.udpConn.ReadFromUDP(buf)
@@ -264,7 +314,7 @@ func (s *ResolverService) serveUDP() {
 			if s.terminal(err) || isClosedNetErr(err) {
 				return
 			}
-			s.logger.Warnf("[DNS-SVC] UDP read error: %v", err)
+			s.warnf("[DNS-SVC] UDP read error: %v", err)
 			continue
 		}
 		if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
@@ -274,7 +324,7 @@ func (s *ResolverService) serveUDP() {
 		if !s.work.Acquire(requestBytes) {
 			continue
 		}
-		query := append([]byte(nil), buf[:n]...)
+		query := bytes.Clone(buf[:n])
 		go s.handleUDPPacket(query, remoteAddr)
 	}
 }
@@ -282,22 +332,29 @@ func (s *ResolverService) serveUDP() {
 func (s *ResolverService) handleUDPPacket(data []byte, addr *net.UDPAddr) {
 	defer s.work.Release(requestBytes)
 	defer func() {
-		if recover() != nil {
-			s.logger.Error("[DNS-SVC] recovered panic in UDP packet handler")
+		if recovered := recover(); recovered != nil {
+			s.errorf("[DNS-SVC] recovered panic in UDP packet handler: %v", recovered)
 		}
 	}()
 	response, err := s.queryPacket(data)
 	if err != nil {
-		s.logger.Debugf("[DNS-SVC] UDP query handling failed: %v", err)
+		s.debugf("[DNS-SVC] UDP query handling failed: %v", err)
 		return
 	}
 	if _, err := s.udpConn.WriteToUDP(response, addr); err != nil && !isClosedNetErr(err) {
-		s.logger.Warnf("[DNS-SVC] UDP write error: %v", err)
+		s.warnf("[DNS-SVC] UDP write error: %v", err)
 	}
 }
 
 func (s *ResolverService) serveTCP() {
 	defer s.wg.Done()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err := fmt.Errorf("DNS TCP server panicked: %v", recovered)
+			s.errorf("[DNS-SVC] %v", err)
+			s.terminal(err)
+		}
+	}()
 
 	for {
 		conn, err := s.tcpLn.Accept()
@@ -305,7 +362,7 @@ func (s *ResolverService) serveTCP() {
 			if s.terminal(err) || isClosedNetErr(err) {
 				return
 			}
-			s.logger.Warnf("[DNS-SVC] TCP accept error: %v", err)
+			s.warnf("[DNS-SVC] TCP accept error: %v", err)
 			continue
 		}
 		if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
@@ -325,7 +382,7 @@ func (s *ResolverService) serveTCP() {
 }
 
 func closeUnadmittedTCPClient(appLogger *logging.Logger, conn net.Conn, disposition string) {
-	if err := conn.Close(); err != nil && !isClosedNetErr(err) {
+	if err := conn.Close(); err != nil && !isClosedNetErr(err) && appLogger != nil {
 		appLogger.Warnf("[DNS-SVC] %s TCP client close failed: %v", disposition, err)
 	}
 }
@@ -336,11 +393,20 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 	}
 	defer s.work.Release(requestBytes)
 	defer func() {
-		if recover() != nil {
-			s.logger.Error("[DNS-SVC] recovered panic in TCP connection handler")
+		if recovered := recover(); recovered != nil {
+			s.errorf("[DNS-SVC] recovered panic in TCP connection handler: %v", recovered)
 		}
 	}()
-	reader := bufio.NewReader(conn)
+	reader, ok := tcpReaderPool.Get().(*bufio.Reader)
+	if !ok || reader == nil {
+		reader = bufio.NewReader(conn)
+	} else {
+		reader.Reset(conn)
+	}
+	defer func() {
+		reader.Reset(nil)
+		tcpReaderPool.Put(reader)
+	}()
 	for {
 		msg := s.readTCPQuery(conn, reader)
 		if msg == nil {
@@ -349,7 +415,7 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 
 		response, err := s.queryPacket(msg)
 		if err != nil {
-			s.logger.Debugf("[DNS-SVC] TCP query handling failed: %v", err)
+			s.debugf("[DNS-SVC] TCP query handling failed: %v", err)
 			continue
 		}
 
@@ -362,14 +428,14 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 func (s *ResolverService) readTCPQuery(conn net.Conn, reader *bufio.Reader) []byte {
 	if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 		if !isClosedNetErr(err) {
-			s.logger.Debugf("[DNS-SVC] TCP read deadline setup failed: %v", err)
+			s.debugf("[DNS-SVC] TCP read deadline setup failed: %v", err)
 		}
 		return nil
 	}
-	var lengthBuf [2]byte
+	var lengthBuf [tcpFrameLengthBytes]byte
 	if _, err := io.ReadFull(reader, lengthBuf[:]); err != nil {
 		if err != io.EOF && !isClosedNetErr(err) {
-			s.logger.Debugf("[DNS-SVC] TCP length read error: %v", err)
+			s.debugf("[DNS-SVC] TCP length read error: %v", err)
 		}
 		return nil
 	}
@@ -379,7 +445,7 @@ func (s *ResolverService) readTCPQuery(conn net.Conn, reader *bufio.Reader) []by
 	}
 	msg := make([]byte, msgLen)
 	if _, err := io.ReadFull(reader, msg); err != nil {
-		s.logger.Debugf("[DNS-SVC] TCP payload read error: %v", err)
+		s.debugf("[DNS-SVC] TCP payload read error: %v", err)
 		return nil
 	}
 	return msg
@@ -392,14 +458,14 @@ func (s *ResolverService) writeTCPResponse(conn net.Conn, response []byte) bool 
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 		if !isClosedNetErr(err) {
-			s.logger.Debugf("[DNS-SVC] TCP write deadline setup failed: %v", err)
+			s.debugf("[DNS-SVC] TCP write deadline setup failed: %v", err)
 		}
 		return false
 	}
 	err := writeFramedTCPResponse(conn, response)
 	if err != nil {
 		if !isClosedNetErr(err) {
-			s.logger.Debugf("[DNS-SVC] TCP write error: %v", err)
+			s.debugf("[DNS-SVC] TCP write error: %v", err)
 		}
 		return false
 	}
@@ -409,7 +475,7 @@ func (s *ResolverService) writeTCPResponse(conn net.Conn, response []byte) bool 
 func writeFramedTCPResponse(conn net.Conn, response []byte) error {
 	responseLen := len(response)
 	if tcp, ok := conn.(*net.TCPConn); ok {
-		var header [2]byte
+		var header [tcpFrameLengthBytes]byte
 		binary.BigEndian.PutUint16(header[:], uint16(responseLen)) //nolint:gosec // Caller bounds responseLen <= math.MaxUint16.
 		bufs := net.Buffers{header[:], response}
 		written, err := bufs.WriteTo(tcp)
@@ -421,9 +487,9 @@ func writeFramedTCPResponse(conn net.Conn, response []byte) error {
 		}
 		return nil
 	}
-	out := make([]byte, 2+responseLen)
-	binary.BigEndian.PutUint16(out[:2], uint16(responseLen)) //nolint:gosec // Caller bounds responseLen <= math.MaxUint16.
-	copy(out[2:], response)
+	out := make([]byte, tcpFrameLengthBytes+responseLen)
+	binary.BigEndian.PutUint16(out[:tcpFrameLengthBytes], uint16(responseLen)) //nolint:gosec // Caller bounds responseLen <= math.MaxUint16.
+	copy(out[tcpFrameLengthBytes:], response)
 	written, err := conn.Write(out)
 	if err != nil {
 		return fmt.Errorf("write TCP DNS response: %w", err)
@@ -466,6 +532,9 @@ func (s *ResolverService) handleDNSQuery(query []byte) ([]byte, error) {
 
 // QueryWithResolver decodes a DNS wire request and answers it with resolver.
 func QueryWithResolver(ctx context.Context, appLogger *logging.Logger, resolver Resolver, query []byte) ([]byte, error) {
+	if ctx == nil {
+		return nil, errors.New("DNS query requires context")
+	}
 	if resolver == nil {
 		return nil, errors.New("validated DNS resolver is required")
 	}
@@ -478,7 +547,7 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 	if err != nil {
 		return nil, fmt.Errorf("parse DNS query header: %w", err)
 	}
-	if binary.BigEndian.Uint16(query[4:6]) != 1 {
+	if len(query) < dnsHeaderQDCountEnd || binary.BigEndian.Uint16(query[dnsHeaderQDCountOffset:dnsHeaderQDCountEnd]) != 1 {
 		header.Response = true
 		header.RCode = dnsmessage.RCodeFormatError
 		packet, packErr := (&dnsmessage.Message{Header: header}).Pack()

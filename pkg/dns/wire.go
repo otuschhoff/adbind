@@ -14,7 +14,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
-const wirePrefix = core.Prefix
+const (
+	wirePrefix                 = core.Prefix
+	defaultUpstreamDialTimeout = 2 * time.Second
+)
+
+var errResolverNil = errors.New("DNS resolver is nil")
 
 const (
 	// DefaultCacheMaxEntries is the default maximum number of persisted wire-cache entries.
@@ -148,7 +153,7 @@ func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Du
 }
 
 func (r *CachingResolver) dialUpstream(ctx context.Context, network, address string) (net.Conn, error) {
-	dialer := net.Dialer{Timeout: 2 * time.Second, Control: r.LoopGuard().Control}
+	dialer := net.Dialer{Timeout: defaultUpstreamDialTimeout, Control: r.LoopGuard().Control}
 	conn, err := dialer.DialContext(ctx, network, address)
 	if err != nil {
 		return nil, fmt.Errorf("dial DNS upstream: %w", err)
@@ -187,6 +192,9 @@ func (r *CachingResolver) dnsCore() *core.Resolver {
 
 // ResolveDNS resolves a wire-format question using the configured server plan and cache.
 func (r *CachingResolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
+	if r == nil {
+		return nil, errResolverNil
+	}
 	reply, err := r.dnsCore().ResolveDNS(ctx, question)
 	if err != nil {
 		return reply, fmt.Errorf("resolve DNS question: %w", err)
@@ -195,6 +203,9 @@ func (r *CachingResolver) ResolveDNS(ctx context.Context, question dnsmessage.Qu
 }
 
 func (r *CachingResolver) resolveName(ctx context.Context, name string, kind dnsmessage.Type) (*dnsmessage.Message, error) {
+	if r == nil {
+		return nil, errResolverNil
+	}
 	reply, err := r.dnsCore().ResolveName(ctx, name, kind)
 	if err != nil {
 		return reply, fmt.Errorf("resolve DNS name: %w", err)
@@ -203,6 +214,9 @@ func (r *CachingResolver) resolveName(ctx context.Context, name string, kind dns
 }
 
 func (r *CachingResolver) lookupWireSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
+	if r == nil {
+		return "", nil, errResolverNil
+	}
 	cname, records, err := r.dnsCore().LookupSRV(ctx, name)
 	if err != nil {
 		return cname, records, fmt.Errorf("look up DNS service records: %w", err)
@@ -211,6 +225,9 @@ func (r *CachingResolver) lookupWireSRV(ctx context.Context, name string) (strin
 }
 
 func (r *CachingResolver) lookupWireHost(ctx context.Context, name string) ([]string, error) {
+	if r == nil {
+		return nil, errResolverNil
+	}
 	addrs, err := r.dnsCore().LookupHost(ctx, name)
 	if err != nil {
 		return addrs, fmt.Errorf("look up DNS address records: %w", err)
@@ -219,6 +236,9 @@ func (r *CachingResolver) lookupWireHost(ctx context.Context, name string) ([]st
 }
 
 func (r *CachingResolver) lookupWireAddr(ctx context.Context, address string) ([]string, error) {
+	if r == nil {
+		return nil, errResolverNil
+	}
 	names, err := r.dnsCore().LookupAddr(ctx, address)
 	if err != nil {
 		return names, fmt.Errorf("look up DNS pointer records: %w", err)

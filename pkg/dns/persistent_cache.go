@@ -3,6 +3,7 @@ package dns
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -145,12 +146,13 @@ func (c *PersistentSRVCache) hydrate() {
 	if c.store == nil {
 		return
 	}
+	now := time.Now()
 	err := c.store.IterateCBORPrefix(dnsSRVPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
 		entry, ok := value.(*persistedDNSEntry)
-		if !ok || entry == nil || !validPersistedDNSEntry(*entry) {
+		if !ok || entry == nil || !validPersistedDNSEntryAt(*entry, now) {
 			return persist.ErrCorrupt
 		}
-		if entry.ExpiresAt.IsZero() || time.Now().After(entry.ExpiresAt) {
+		if entry.ExpiresAt.IsZero() || now.After(entry.ExpiresAt) {
 			return nil
 		}
 		cacheKey := strings.TrimPrefix(key, dnsSRVPrefix)
@@ -168,7 +170,7 @@ func (c *PersistentSRVCache) hydrate() {
 		return nil
 	})
 	c.store.ReportFailure(persist.DNSSRV, persist.Hydrate, err)
-	if err == nil && c.mem.debug {
+	if err == nil && c.mem.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Hydrated persistent SRV cache")
 	}
 }
@@ -186,7 +188,7 @@ func (c *PersistentHostCache) Set(hostname string, addresses []string, ttl time.
 		return
 	}
 	now := time.Now()
-	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: false, Addresses: append([]string(nil), addresses...)}
+	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: false, Addresses: slices.Clone(addresses)}
 	c.store.ReportFailure(persist.DNSHost, persist.Write, c.store.SetCBORWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt))
 }
 
@@ -221,12 +223,13 @@ func (c *PersistentHostCache) hydrate() {
 	if c.store == nil {
 		return
 	}
+	now := time.Now()
 	err := c.store.IterateCBORPrefix(dnsHostPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
 		entry, ok := value.(*persistedDNSEntry)
-		if !ok || entry == nil || !validPersistedDNSEntry(*entry) {
+		if !ok || entry == nil || !validPersistedDNSEntryAt(*entry, now) {
 			return persist.ErrCorrupt
 		}
-		if entry.ExpiresAt.IsZero() || time.Now().After(entry.ExpiresAt) {
+		if entry.ExpiresAt.IsZero() || now.After(entry.ExpiresAt) {
 			return nil
 		}
 		host := strings.TrimPrefix(key, dnsHostPrefix)
@@ -236,16 +239,16 @@ func (c *PersistentHostCache) hydrate() {
 			c.mem.data[host] = &hostCacheEntry{addresses: nil, expiry: entry.ExpiresAt, negative: true}
 			return nil
 		}
-		c.mem.data[host] = &hostCacheEntry{addresses: append([]string(nil), entry.Addresses...), expiry: entry.ExpiresAt, negative: false}
+		c.mem.data[host] = &hostCacheEntry{addresses: slices.Clone(entry.Addresses), expiry: entry.ExpiresAt, negative: false}
 		return nil
 	})
 	c.store.ReportFailure(persist.DNSHost, persist.Hydrate, err)
-	if err == nil && c.mem.debug {
+	if err == nil && c.mem.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Hydrated persistent host cache")
 	}
 }
 
-func validPersistedDNSEntry(entry persistedDNSEntry) bool {
-	return !entry.CreatedAt.IsZero() && !entry.CreatedAt.After(time.Now()) &&
+func validPersistedDNSEntryAt(entry persistedDNSEntry, now time.Time) bool {
+	return !entry.CreatedAt.IsZero() && !entry.CreatedAt.After(now) &&
 		entry.TTL > 0 && entry.ExpiresAt.Equal(entry.CreatedAt.Add(entry.TTL))
 }

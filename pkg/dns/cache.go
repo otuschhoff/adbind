@@ -4,6 +4,7 @@ package dns
 import (
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,6 +51,9 @@ func NewMemoryHostCache(appLogger *logging.Logger, negativeTTL time.Duration) *M
 
 // SetDebug enables debug logging for cache operations.
 func (c *MemoryCache) SetDebug(enabled bool) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.debug = enabled
@@ -57,6 +61,9 @@ func (c *MemoryCache) SetDebug(enabled bool) {
 
 // SetDebug enables debug logging for host cache operations.
 func (c *MemoryHostCache) SetDebug(enabled bool) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.debug = enabled
@@ -68,6 +75,9 @@ func (c *MemoryHostCache) SetDebug(enabled bool) {
 // - isNegativeHit: true if negative cache hit (lookup failed)
 // - isExpired: true if entry exists but is expired
 func (c *MemoryCache) Get(key string) ([]*net.SRV, bool, bool) {
+	if c == nil {
+		return nil, false, false
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -83,14 +93,14 @@ func (c *MemoryCache) Get(key string) ([]*net.SRV, bool, bool) {
 
 	// Positive cache hit
 	if !entry.negative {
-		if c.debug {
+		if c.debug && c.logger != nil {
 			c.logger.Infof("[DNS-CACHE] Positive cache hit: %s (%d records)", key, len(entry.records))
 		}
-		return entry.records, false, false
+		return slices.Clone(entry.records), false, false
 	}
 
 	// Negative cache hit
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Negative cache hit: %s (will return NXDOMAIN)", key)
 	}
 	return nil, true, false
@@ -98,21 +108,27 @@ func (c *MemoryCache) Get(key string) ([]*net.SRV, bool, bool) {
 
 // Set stores SRV records in cache with TTL.
 func (c *MemoryCache) Set(key string, records []*net.SRV, ttl time.Duration) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.data[key] = &cacheEntry{
-		records:  records,
+		records:  slices.Clone(records),
 		expiry:   time.Now().Add(ttl),
 		negative: false,
 	}
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Cached %d records for %s (TTL: %v)", len(records), key, formatDuration(ttl))
 	}
 }
 
 // SetNegative stores a negative lookup result in cache.
 func (c *MemoryCache) SetNegative(key string, ttl time.Duration) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -121,13 +137,16 @@ func (c *MemoryCache) SetNegative(key string, ttl time.Duration) {
 		expiry:   time.Now().Add(ttl),
 		negative: true,
 	}
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Cached negative result for %s (TTL: %v)", key, formatDuration(ttl))
 	}
 }
 
 // Remove deletes an entry from cache.
 func (c *MemoryCache) Remove(key string) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.data, key)
@@ -135,16 +154,22 @@ func (c *MemoryCache) Remove(key string) {
 
 // Clear removes all entries from cache.
 func (c *MemoryCache) Clear() {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.data = make(map[string]*cacheEntry)
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Cache cleared")
 	}
 }
 
 // Get retrieves cached A/AAAA records.
 func (c *MemoryHostCache) Get(hostname string) ([]string, bool, bool) {
+	if c == nil {
+		return nil, false, false
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -160,14 +185,14 @@ func (c *MemoryHostCache) Get(hostname string) ([]string, bool, bool) {
 
 	// Positive cache hit
 	if !entry.negative {
-		if c.debug {
+		if c.debug && c.logger != nil {
 			c.logger.Infof("[DNS-CACHE] Positive host cache hit: %s (%d addresses)", hostname, len(entry.addresses))
 		}
-		return entry.addresses, false, false
+		return slices.Clone(entry.addresses), false, false
 	}
 
 	// Negative cache hit
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Negative host cache hit: %s", hostname)
 	}
 	return nil, true, false
@@ -175,21 +200,27 @@ func (c *MemoryHostCache) Get(hostname string) ([]string, bool, bool) {
 
 // Set stores A/AAAA records in cache with TTL.
 func (c *MemoryHostCache) Set(hostname string, addresses []string, ttl time.Duration) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.data[hostname] = &hostCacheEntry{
-		addresses: addresses,
+		addresses: slices.Clone(addresses),
 		expiry:    time.Now().Add(ttl),
 		negative:  false,
 	}
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Cached %d addresses for %s (TTL: %v)", len(addresses), hostname, formatDuration(ttl))
 	}
 }
 
 // SetNegative stores a negative host lookup result.
 func (c *MemoryHostCache) SetNegative(hostname string, ttl time.Duration) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -198,13 +229,16 @@ func (c *MemoryHostCache) SetNegative(hostname string, ttl time.Duration) {
 		expiry:    time.Now().Add(ttl),
 		negative:  true,
 	}
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Cached negative host result for %s (TTL: %v)", hostname, formatDuration(ttl))
 	}
 }
 
 // Remove deletes an entry from host cache.
 func (c *MemoryHostCache) Remove(hostname string) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.data, hostname)
@@ -212,10 +246,13 @@ func (c *MemoryHostCache) Remove(hostname string) {
 
 // Clear removes all entries from host cache.
 func (c *MemoryHostCache) Clear() {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.data = make(map[string]*hostCacheEntry)
-	if c.debug {
+	if c.debug && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Host cache cleared")
 	}
 }

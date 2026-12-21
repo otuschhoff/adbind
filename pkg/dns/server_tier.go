@@ -40,6 +40,9 @@ type lookupPlans interface {
 // NewServerTierManager creates a server-tier manager using the package logger and fallback delay.
 func NewServerTierManager(appLogger *logging.Logger, fallbackWait time.Duration) *ServerTierManager {
 	tiers := core.NewTiers(fallbackWait, func(level, format string, args ...any) {
+		if appLogger == nil {
+			return
+		}
 		if level == "debug" {
 			appLogger.Debugf(format, args...)
 		} else {

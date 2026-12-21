@@ -6,6 +6,22 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.40 - 2026-12-21
+
+Tag: `v0.23.40` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.40+dev`; release builds inject `v0.23.40`.
+
+- **DNS resolver service and cache hardening (`pkg/dns`)**:
+  - Added nil-receiver, nil-context, nil-config, and nil-logger guards across
+    `ResolverService`, `CachingResolver`, `ServerTierManager`, `MemoryCache`,
+    `MemoryHostCache`, and `Persistent*Cache`.
+  - Added panic recovery to `serveUDP` and `serveTCP` (propagating terminal
+    errors), logged recovered panic values in `handleUDPPacket` and
+    `handleTCPConnection`, pooled per-connection `*bufio.Reader` instances via
+    `sync.Pool`, cloned cached slices via `slices.Clone`, hoisted `time.Now()`
+    out of cache hydration loops, and extracted wire/timeout constants.
+
 ## 0.23.39 - 2026-12-21
 
 Tag: `v0.23.39` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
