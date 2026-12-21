@@ -49,12 +49,16 @@ func encodeEndpointBinding(state *tls.ConnectionState, host string) ([]byte, err
 		return nil, errors.New("SSPI TLS channel binding certificate signature hash is unsupported")
 	}
 
-	const prefix = "tls-server-end-point:"
-	const headerLen = 32
+	const (
+		prefix                          = "tls-server-end-point:"
+		headerLen                       = 32
+		secChannelBindingsAppDataLenOff = 24
+		secChannelBindingsAppDataOff    = 28
+	)
 	binding := make([]byte, headerLen+len(prefix)+len(digest))
 	//nolint:gosec // The fixed prefix and supported hash sizes bound the conversion.
-	binary.LittleEndian.PutUint32(binding[24:], uint32(len(prefix)+len(digest)))
-	binary.LittleEndian.PutUint32(binding[28:], headerLen)
+	binary.LittleEndian.PutUint32(binding[secChannelBindingsAppDataLenOff:], uint32(len(prefix)+len(digest)))
+	binary.LittleEndian.PutUint32(binding[secChannelBindingsAppDataOff:], headerLen)
 	copy(binding[headerLen:], prefix)
 	copy(binding[headerLen+len(prefix):], digest)
 	return binding, nil

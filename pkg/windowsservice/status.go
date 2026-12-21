@@ -75,8 +75,13 @@ type Status struct {
 	RetiredGenerations  int                         `json:"retired_generations,omitempty"`
 }
 
+const (
+	maxServiceNameLen = 64
+	maxStatusDCs      = 64
+)
+
 func validName(name string) error {
-	if len(name) > 64 || name != "adbind" && !strings.HasPrefix(name, "adbind-") {
+	if len(name) > maxServiceNameLen || name != "adbind" && !strings.HasPrefix(name, "adbind-") {
 		return errors.New("service name must be adbind or a bounded adbind- instance")
 	}
 	for _, c := range name {
@@ -91,15 +96,17 @@ func validName(name string) error {
 
 func makeStatus(name, instance, phase string, report Report) Status {
 	status := Status{
-		SchemaVersion: 1, Name: name, Instance: instance, ProcessID: os.Getpid(),
+		SchemaVersion: controlSchemaVersion, Name: name, Instance: instance, ProcessID: os.Getpid(),
 		ProcessState: phase, Readiness: "unavailable", Generation: report.Generation,
 		Logging: report.Logging, CredentialsVerified: report.CredentialsVerified, ServiceSID: report.ServiceSID,
 		LDAPMetrics: report.LDAPMetrics,
+		DCs:         make([]DCStatus, 0, min(len(report.DCs), maxStatusDCs)),
+		Listeners:   make([]EndpointStatus, 0, len(report.Listeners.Endpoints)),
 	}
 	status.Policy, status.Revision = report.Policy, report.Revision
 	status.ReloadPreparing, status.ReloadFailed, status.RetiredGenerations = report.ReloadPreparing, report.ReloadFailed, report.RetiredGenerations
 	for _, dc := range report.DCs {
-		if len(status.DCs) == 64 {
+		if len(status.DCs) == maxStatusDCs {
 			status.DCsOmitted++
 			continue
 		}
@@ -121,7 +128,7 @@ func makeStatus(name, instance, phase string, report Report) Status {
 
 func appendListenerStatus(status *Status, health listeners.Health) (int, int, map[dcrouter.DCRole]bool) {
 	bound, enabled := 0, 0
-	roles := make(map[dcrouter.DCRole]bool)
+	roles := make(map[dcrouter.DCRole]bool, 3)
 	for _, endpoint := range health.Endpoints {
 		status.Listeners = append(status.Listeners, EndpointStatus{
 			Service: endpoint.Service, Address: endpoint.Address,

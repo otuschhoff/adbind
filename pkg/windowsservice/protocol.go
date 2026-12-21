@@ -12,7 +12,13 @@ import (
 )
 
 // MaxControlBytes bounds a single service control request or response frame.
-const MaxControlBytes = 64 << 10
+const (
+	MaxControlBytes          = 64 << 10
+	controlSchemaVersion     = 1
+	maxControlFields         = 32
+	controlFrameHeaderBytes  = 4
+	controlConnectionTimeout = 2 * time.Second
+)
 
 // Request is a versioned operation sent to the local service control endpoint.
 type Request struct {
@@ -34,7 +40,7 @@ type subject struct {
 }
 
 func readFrame(reader io.Reader, target any) error {
-	var prefix [4]byte
+	var prefix [controlFrameHeaderBytes]byte
 	if _, err := io.ReadFull(reader, prefix[:]); err != nil {
 		return fmt.Errorf("read control frame length: %w", err)
 	}
@@ -51,11 +57,11 @@ func readFrame(reader io.Reader, target any) error {
 	if err != nil || first != json.Delim('{') {
 		return errors.New("control frame must contain an object")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, 4)
 	for keys.More() {
 		token, err := keys.Token()
 		key, ok := token.(string)
-		if err != nil || !ok || seen[key] || len(seen) >= 32 {
+		if err != nil || !ok || seen[key] || len(seen) >= maxControlFields {
 			return errors.New("invalid or duplicate control field")
 		}
 		seen[key] = true
@@ -76,12 +82,12 @@ func readFrame(reader io.Reader, target any) error {
 }
 
 func validateResponse(request Request, response Response, name string, pid uint32) error {
-	if response.SchemaVersion != 1 || response.OK && response.ErrorCode != "" ||
+	if response.SchemaVersion != controlSchemaVersion || response.OK && response.ErrorCode != "" ||
 		!response.OK && (response.ErrorCode == "" || response.Status != nil) {
 		return errors.New("invalid control response schema")
 	}
 	if response.OK && request.Operation == "status" {
-		if response.Status == nil || response.Status.SchemaVersion != 1 || response.Status.Name != name ||
+		if response.Status == nil || response.Status.SchemaVersion != controlSchemaVersion || response.Status.Name != name ||
 			int64(response.Status.ProcessID) != int64(pid) {
 			return errors.New("invalid control status identity/schema")
 		}
@@ -100,9 +106,9 @@ func writeFrame(writer io.Writer, value any) error {
 	if size == 0 || size > MaxControlBytes {
 		return errors.New("control response exceeds bounded frame")
 	}
-	var prefix [4]byte
-	binary.BigEndian.PutUint32(prefix[:], uint32(size))
-	data := append(prefix[:], body...)
+	data := make([]byte, controlFrameHeaderBytes+size)
+	binary.BigEndian.PutUint32(data[:controlFrameHeaderBytes], uint32(size))
+	copy(data[controlFrameHeaderBytes:], body)
 	n, err := writer.Write(data)
 	if err != nil {
 		return fmt.Errorf("write control frame: %w", err)
@@ -114,10 +120,10 @@ func writeFrame(writer io.Writer, value any) error {
 }
 
 func (r *runtimeOwner) handle(connection net.Conn, authenticate func(net.Conn) (subject, error)) error {
-	if err := connection.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := connection.SetDeadline(time.Now().Add(controlConnectionTimeout)); err != nil {
 		return fmt.Errorf("set service control connection deadline: %w", err)
 	}
-	response := Response{SchemaVersion: 1}
+	response := Response{SchemaVersion: controlSchemaVersion}
 	var request Request
 	if err := readFrame(connection, &request); err != nil {
 		response.ErrorCode = "invalid_request"
@@ -130,7 +136,7 @@ func (r *runtimeOwner) handle(connection net.Conn, authenticate func(net.Conn) (
 	}
 	stop := false
 	switch {
-	case request.SchemaVersion != 1:
+	case request.SchemaVersion != controlSchemaVersion:
 		response.ErrorCode = "unsupported_schema"
 	case !peer.reader && !peer.admin:
 		response.ErrorCode = "access_denied"

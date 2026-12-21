@@ -48,12 +48,17 @@ func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, gen
 
 // Snapshot captures current listener, domain, logging, and generation health.
 func (e *ProxyEngine) Snapshot() Report {
+	if e == nil {
+		return Report{}
+	}
+	roles := [...]dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP}
 	report := Report{
 		Generation: e.generation(), Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
 		LDAPMetrics: e.service.LDAPMetrics(),
+		DCs:         make([]dcrouter.HealthSnapshot, 0, len(e.domains)*len(roles)),
 	}
 	for _, item := range e.domains {
-		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
+		for _, role := range roles {
 			report.DCs = append(report.DCs, item.RuntimeHealth(role))
 		}
 	}
@@ -61,13 +66,29 @@ func (e *ProxyEngine) Snapshot() Report {
 }
 
 // Done returns the channel closed with the listener service's terminal result.
-func (e *ProxyEngine) Done() <-chan error { return e.done }
+func (e *ProxyEngine) Done() <-chan error {
+	if e == nil {
+		return nil
+	}
+	return e.done
+}
 
 // DiagnosticLogger returns the logger retained for lifecycle diagnostics.
-func (e *ProxyEngine) DiagnosticLogger() *logging.Logger { return e.logger }
+func (e *ProxyEngine) DiagnosticLogger() *logging.Logger {
+	if e == nil {
+		return nil
+	}
+	return e.logger
+}
 
 // Close drains the engine's owned resources, subject to the supplied context.
 func (e *ProxyEngine) Close(ctx context.Context) error {
+	if e == nil {
+		return nil
+	}
+	if ctx == nil {
+		return errors.New("shutdown context is required")
+	}
 	e.once.Do(func() {
 		go func() {
 			e.closeErr = e.service.Close()

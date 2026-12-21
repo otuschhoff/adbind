@@ -36,6 +36,13 @@ type Options struct {
 	Logger          *logging.Logger
 }
 
+const (
+	defaultServiceTimeout = 10 * time.Second
+	maxServiceTimeout     = 30 * time.Second
+	maxReaderSIDs         = 16
+	instanceIDBytes       = 16
+)
+
 func normalize(opts Options) (Options, error) {
 	if opts.Name == "" {
 		opts.Name = "adbind"
@@ -44,13 +51,13 @@ func normalize(opts Options) (Options, error) {
 		return opts, err
 	}
 	if opts.StartTimeout == 0 {
-		opts.StartTimeout = 10 * time.Second
+		opts.StartTimeout = defaultServiceTimeout
 	}
 	if opts.ShutdownTimeout == 0 {
-		opts.ShutdownTimeout = 10 * time.Second
+		opts.ShutdownTimeout = defaultServiceTimeout
 	}
-	if opts.StartTimeout < time.Millisecond || opts.StartTimeout > 30*time.Second ||
-		opts.ShutdownTimeout < time.Millisecond || opts.ShutdownTimeout > 30*time.Second || len(opts.ReaderSIDs) > 16 {
+	if opts.StartTimeout < time.Millisecond || opts.StartTimeout > maxServiceTimeout ||
+		opts.ShutdownTimeout < time.Millisecond || opts.ShutdownTimeout > maxServiceTimeout || len(opts.ReaderSIDs) > maxReaderSIDs {
 		return opts, errors.New("service lifecycle limits exceed supported bounds")
 	}
 	opts.ReaderSIDs = append([]string(nil), opts.ReaderSIDs...)
@@ -96,6 +103,9 @@ func (r *runtimeOwner) snapshot() Status {
 type acquire func(*runtimeOwner) (io.Closer, error)
 
 func run(ctx context.Context, opts Options, factory Factory, open acquire, changed func(string)) error {
+	if ctx == nil {
+		return errors.New("service lifecycle requires a context")
+	}
 	opts, err := normalize(opts)
 	if err != nil {
 		return err
@@ -106,7 +116,7 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("before starting service runtime: %w", contextErr)
 	}
-	var id [16]byte
+	var id [instanceIDBytes]byte
 	if _, randomErr := rand.Read(id[:]); randomErr != nil {
 		return fmt.Errorf("generate service instance identity: %w", randomErr)
 	}
@@ -153,11 +163,18 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 func startEngine(ctx context.Context, factory Factory) <-chan preparedEngine {
 	started := make(chan preparedEngine, 1)
 	go func() {
+		var result preparedEngine
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				result = preparedEngine{err: fmt.Errorf("panic in service engine factory: %v", recovered)}
+			}
+			started <- result
+		}()
 		engine, err := factory(ctx)
 		if engine == nil && err == nil {
 			err = errors.New("engine factory returned no owner")
 		}
-		started <- preparedEngine{engine: engine, err: err}
+		result = preparedEngine{engine: engine, err: err}
 	}()
 	return started
 }

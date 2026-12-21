@@ -28,11 +28,18 @@ const (
 	sspiGUIDBytes           = 16
 	sspiDomainSIDBytes      = 28
 	sspiMaxIdentityAttrs    = 16
+	sspiMaxDNBytes          = 2048
+	sspiMaxAttrLen          = 128
+	sspiUACAccountDisable   = 0x0002
+	sspiUACNormalAccount    = 0x0200
 	sspiUACWorkstationTrust = 0x1000
 	sspiUACServerTrust      = 0x2000
 )
 
 func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *Client) error {
+	if ctx == nil || conn == nil || owner == nil {
+		return errors.New("SSPI directory verification requires context, connection and client")
+	}
 	bounded, cancel := context.WithTimeout(ctx, sspiVerifyTimeout)
 	defer cancel()
 	stop := netutil.CloseOnCancel(bounded, raw)
@@ -158,7 +165,7 @@ func (c *Client) confirmDirectory(entry *ldap.Entry) error {
 	fail := func() error {
 		return c.fail(&ldaptransport.ProtectionError{Host: c.options.DC, Err: errors.New("SSPI directory object does not confirm an enabled machine account")})
 	}
-	if c.state != negotiated || !time.Now().Before(c.expires) || entry == nil || len(entry.DN) > 2048 {
+	if c.state != negotiated || !time.Now().Before(c.expires) || entry == nil || len(entry.DN) > sspiMaxDNBytes {
 		return fail()
 	}
 	if err := validateIdentityAttributes(entry); err != nil {
@@ -188,13 +195,14 @@ func confirmedMachineIDs(entry *ldap.Entry, computerName string) (string, string
 	uac := entry.GetEqualFoldAttributeValues(schema.AttrUserAccountControl)
 	guids := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
 	sids := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectSID)
+	var zeroGUID [sspiGUIDBytes]byte
 	if len(accounts) != 1 || !strings.EqualFold(accounts[0], computerName+"$") || len(uac) != 1 || len(uac[0]) > 10 ||
-		len(guids) != 1 || len(guids[0]) != sspiGUIDBytes || bytes.Equal(guids[0], make([]byte, sspiGUIDBytes)) || len(sids) != 1 || len(sids[0]) != sspiDomainSIDBytes {
+		len(guids) != 1 || len(guids[0]) != sspiGUIDBytes || bytes.Equal(guids[0], zeroGUID[:]) || len(sids) != 1 || len(sids[0]) != sspiDomainSIDBytes {
 		return "", "", false
 	}
 	flags, err := strconv.ParseUint(uac[0], 10, 32)
 	trust := flags & (sspiUACWorkstationTrust | sspiUACServerTrust)
-	if err != nil || flags&2 != 0 || (trust != sspiUACWorkstationTrust && trust != sspiUACServerTrust) || flags&0x200 != 0 {
+	if err != nil || flags&sspiUACAccountDisable != 0 || (trust != sspiUACWorkstationTrust && trust != sspiUACServerTrust) || flags&sspiUACNormalAccount != 0 {
 		return "", "", false
 	}
 	computer := false
@@ -212,10 +220,10 @@ func validateIdentityAttributes(entry *ldap.Entry) error {
 	if len(entry.Attributes) > sspiMaxIdentityAttrs {
 		return errors.New("SSPI identity response exceeds its attribute bound")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(entry.Attributes))
 	for _, attribute := range entry.Attributes {
-		if attribute == nil || len(attribute.Name) == 0 || len(attribute.Name) > 128 ||
-			len(attribute.Values) > 128 || len(attribute.ByteValues) > 128 {
+		if attribute == nil || len(attribute.Name) == 0 || len(attribute.Name) > sspiMaxAttrLen ||
+			len(attribute.Values) > sspiMaxAttrLen || len(attribute.ByteValues) > sspiMaxAttrLen {
 			return errors.New("SSPI identity attribute is malformed or exceeds its bound")
 		}
 		name := strings.ToLower(attribute.Name)

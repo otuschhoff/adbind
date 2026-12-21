@@ -46,6 +46,9 @@ type InstalledOptions struct {
 // PrepareInstalled accepts immutable, ownership-validated installation inputs.
 // Managed changes remain transactions through service enable, not file polling.
 func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOptions) (*GenerationEngine, error) {
+	if ctx == nil {
+		return nil, errors.New("installed proxy requires a context")
+	}
 	if cfg == nil || cfg.Profile() != config.WindowsProxyProfile || opts.Generation == 0 || opts.ServiceSID == "" {
 		return nil, errors.New("installed proxy requires a managed Windows identity and generation")
 	}
@@ -107,7 +110,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	}
 	defer func() {
 		if err != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), proxyCleanupTimeout)
 			defer cancel()
 			noticeErr := logger.Emit(logging.Event{
 				ID: logging.EventLegacy, Severity: logging.SevError,
@@ -132,7 +135,7 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 	manager := newInstalledProxyManager(cfg, opts, logger, routing, resolver)
 	defer func() {
 		if err != nil {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), proxyCleanupTimeout)
 			defer cancel()
 			err = errors.Join(err, manager.Close(cleanup))
 		}
@@ -215,7 +218,7 @@ func startInstalledListeners(ctx context.Context, cfg *config.Config, stateDir s
 	forwarders := proxywiring.Forwarders(manager, guard, stateDir)
 	forwarders.LDAPMetrics = func() *proxylisteners.LDAPMetrics {
 		var metrics *proxylisteners.LDAPMetrics
-		inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		inspection, cancel := context.WithTimeout(context.Background(), proxyInspectTimeout)
 		defer cancel()
 		if inspectProxyErr := manager.InspectProxy(inspection, func(_ *config.Config, candidate reconfigure.Candidate, _ uint64) {
 			_, metrics = candidate.ProxyHealth()

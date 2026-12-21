@@ -9,6 +9,9 @@ import (
 
 func diagnosticTo(logger *logging.Logger, code string) {
 	fmt.Fprintf(os.Stderr, "adbind service diagnostic: code=%s\n", code)
+	if logger == nil {
+		return
+	}
 	event := logging.Event{
 		ID: logging.EventSink, Severity: logging.SevError,
 		Component: "windowsservice", ErrorCode: code,

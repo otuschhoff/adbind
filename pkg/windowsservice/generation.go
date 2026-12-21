@@ -54,6 +54,11 @@ func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger
 	return engine
 }
 
+const (
+	proxyInspectTimeout = 100 * time.Millisecond
+	proxyCleanupTimeout = 5 * time.Second
+)
+
 func (e *GenerationEngine) watch(source reconfigure.Source) {
 	if source == nil {
 		close(e.watching)
@@ -61,6 +66,11 @@ func (e *GenerationEngine) watch(source reconfigure.Source) {
 	}
 	go func() {
 		defer close(e.watching)
+		defer func() {
+			if recover() != nil {
+				diagnosticTo(e.logger, "reload_watcher_panic")
+			}
+		}()
 		e.manager.Run(e.monitor, source, nil, func(status reconfigure.Status, err error) {
 			event := logging.Event{
 				ID: logging.EventLegacy, Severity: logging.SevInfo,
@@ -78,13 +88,16 @@ func (e *GenerationEngine) watch(source reconfigure.Source) {
 
 // Snapshot reports listener and generation health with a bounded policy inspection.
 func (e *GenerationEngine) Snapshot() Report {
+	if e == nil {
+		return Report{}
+	}
 	report := Report{
 		Generation: e.opts.Generation, Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
 		CredentialsVerified: e.opts.VerifyCredentials, ServiceSID: e.opts.ServiceSID,
 	}
 	status := e.manager.Status()
 	report.ReloadPreparing, report.ReloadFailed, report.RetiredGenerations = status.Preparing, status.LastError != "", status.Retired
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), proxyInspectTimeout)
 	defer cancel()
 	if err := e.manager.InspectProxy(ctx, func(cfg *config.Config, candidate reconfigure.Candidate, revision uint64) {
 		report.Revision = revision
@@ -117,13 +130,26 @@ func (e *GenerationEngine) Snapshot() Report {
 }
 
 // Done returns the listener service's terminal notification channel.
-func (e *GenerationEngine) Done() <-chan error { return e.done }
+func (e *GenerationEngine) Done() <-chan error {
+	if e == nil {
+		return nil
+	}
+	return e.done
+}
 
 // DiagnosticLogger returns the generation-owned logger.
-func (e *GenerationEngine) DiagnosticLogger() *logging.Logger { return e.logger }
+func (e *GenerationEngine) DiagnosticLogger() *logging.Logger {
+	if e == nil {
+		return nil
+	}
+	return e.logger
+}
 
 // Close starts shutdown once; ctx limits the caller's wait, not the drain.
 func (e *GenerationEngine) Close(ctx context.Context) error {
+	if e == nil {
+		return nil
+	}
 	if ctx == nil {
 		return errors.New("shutdown context is required")
 	}

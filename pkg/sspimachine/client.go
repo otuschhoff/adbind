@@ -18,7 +18,20 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/iana/flags"
 )
 
-const maxToken = 1 << 20
+const (
+	maxToken             = 1 << 20
+	maxServiceNameLen    = 64
+	maxDNSNameLen        = 253
+	maxDNSLabelLen       = 63
+	sspiAcquireTimeout   = 5 * time.Second
+	maxSSPIExchangeSteps = 8
+	sspiMinAESKeyBits    = 128
+	sspiMaxAESKeyBits    = 256
+	saslOfferBytes       = 4
+	saslLayerNone        = byte(1)
+	saslLayerConf        = byte(4)
+	saslLayerMask        = byte(7)
+)
 
 // Options identifies the Windows domain, service account, DC, and required protection.
 type Options struct {
@@ -103,6 +116,9 @@ var _ ldaptransport.MachineClient = (*Client)(nil)
 // New remains fail-closed until actual-identity W19 qualification is recorded.
 // There is deliberately no runtime flag that bypasses this release gate.
 func New(ctx context.Context, opts Options, _ *tls.ConnectionState) (*Client, error) {
+	if ctx == nil {
+		return nil, errors.New("SSPI client requires a context")
+	}
 	if err := validateOptions(opts); err != nil {
 		return nil, err
 	}
@@ -116,7 +132,7 @@ func validateOptions(opts Options) error {
 	if !dnsName(opts.Domain) || !dnsName(opts.DC) {
 		return errors.New("SSPI requires canonical domain and pinned DC DNS names")
 	}
-	if opts.ServiceName == "" || len(opts.ServiceName) > 64 {
+	if opts.ServiceName == "" || len(opts.ServiceName) > maxServiceNameLen {
 		return errors.New("SSPI requires an explicit virtual service account")
 	}
 	for _, char := range opts.ServiceName {
@@ -133,11 +149,11 @@ func validateOptions(opts Options) error {
 }
 
 func dnsName(name string) bool {
-	if len(name) == 0 || len(name) > 253 || name != strings.ToLower(name) || !strings.Contains(name, ".") || net.ParseIP(name) != nil {
+	if len(name) == 0 || len(name) > maxDNSNameLen || name != strings.ToLower(name) || !strings.Contains(name, ".") || net.ParseIP(name) != nil {
 		return false
 	}
 	for label := range strings.SplitSeq(name, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		if len(label) == 0 || len(label) > maxDNSLabelLen || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}
 		for _, char := range label {
@@ -152,6 +168,9 @@ func dnsName(name string) bool {
 }
 
 func acquire[T any, S sessionPointer[T]](ctx context.Context, opts Options, tlsState *tls.ConnectionState, source provider[S]) (*Client, error) {
+	if ctx == nil {
+		return nil, errors.New("SSPI acquisition requires a context")
+	}
 	if validateErr := validateOptions(opts); validateErr != nil {
 		return nil, validateErr
 	}
@@ -160,7 +179,7 @@ func acquire[T any, S sessionPointer[T]](ctx context.Context, opts Options, tlsS
 		return nil, err
 	}
 	defer clear(binding)
-	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, sspiAcquireTimeout)
 	owned := false
 	defer func() {
 		if !owned {
@@ -211,6 +230,9 @@ func acquireBounded[T any, S sessionPointer[T]](
 
 // RequireConfidentiality requests GSS confidentiality before context initialization.
 func (c *Client) RequireConfidentiality() error {
+	if c == nil {
+		return errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != fresh || c.options.Protection != "gss_seal" {
@@ -227,6 +249,9 @@ func (c *Client) InitSecContext(target string, input []byte) ([]byte, bool, erro
 
 // InitSecContextWithOptions performs a bounded token exchange with explicit mutual-auth options.
 func (c *Client) InitSecContextWithOptions(target string, input []byte, options []int) ([]byte, bool, error) {
+	if c == nil {
+		return nil, false, errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	fail := func(err error) ([]byte, bool, error) { return nil, false, c.fail(err) }
@@ -271,7 +296,7 @@ func (c *Client) validateContextStep(target string, input []byte, options []int)
 			return errors.New("SSPI accepts only explicitly mutual Kerberos contexts")
 		}
 	}
-	if len(options) == 0 || target != expected || len(input) > maxToken || c.steps >= 8 ||
+	if len(options) == 0 || target != expected || len(input) > maxToken || c.steps >= maxSSPIExchangeSteps ||
 		(c.state != fresh && c.state != continuing) || (c.state == fresh && len(input) != 0) ||
 		(c.state == continuing && len(input) == 0) || (c.options.Protection == "gss_seal" && !c.confidential) {
 		return errors.New("invalid SSPI target, options, token, state or continuation limit")
@@ -291,7 +316,7 @@ func (c *Client) establishContext() error {
 	if !strings.EqualFold(proof.Package, "Kerberos") || !c.identity.matches(proof.Client) ||
 		server != "ldap/"+c.options.DC || proof.Delegated || !proof.Mutual || !proof.Replay || !proof.Sequence || !proof.Integrity ||
 		(c.confidential && !proof.Confidential) || !proof.Expires.After(time.Now()) ||
-		(proof.KeyBits != 128 && proof.KeyBits != 256) ||
+		(proof.KeyBits != sspiMinAESKeyBits && proof.KeyBits != sspiMaxAESKeyBits) ||
 		proof.Trailer <= 0 || proof.Block < 0 || proof.Trailer > maxToken/2 || proof.Block > maxToken/2 {
 		return errors.New("SSPI context did not prove Kerberos machine identity, mutual target and required protection")
 	}
@@ -301,6 +326,9 @@ func (c *Client) establishContext() error {
 
 // NegotiateSaslAuth selects the required SASL protection layer from a server offer.
 func (c *Client) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
+	if c == nil {
+		return nil, errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != established || !time.Now().Before(c.expires) || authzid != "" || len(input) == 0 || len(input) > maxToken {
@@ -318,27 +346,14 @@ func (c *Client) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error)
 		return nil, c.fail(err)
 	}
 	c.receiver++
-	if len(offer) != 4 || offer[0]&^byte(7) != 0 {
-		return nil, c.fail(errors.New("SSPI SASL security-layer offer is malformed"))
-	}
-	layer := byte(1)
-	selection := []byte{1, 0, 0, 0}
-	if c.confidential {
-		layer = 4
-		peerLimit := int(offer[1])<<16 | int(offer[2])<<8 | int(offer[3])
-		c.sendLimit = min(peerLimit, maxToken)
-		if c.sendLimit <= c.overhead {
-			return nil, c.fail(errors.New("SSPI peer confidentiality frame limit is unusable"))
-		}
-		selection = []byte{4, byte(maxToken >> 16), byte((maxToken >> 8) & 255), byte(maxToken & 255)}
-	}
-	if offer[0]&layer == 0 {
-		return nil, c.fail(errors.New("SSPI server did not offer the required SASL protection layer"))
+	selection, err := c.selectSaslLayer(offer)
+	if err != nil {
+		return nil, c.fail(err)
 	}
 	if c.sender > uint64(^uint32(0)) {
 		return nil, c.fail(errors.New("SSPI send sequence exceeds protocol range"))
 	}
-	output, err := c.session.wrap(selection, false, uint32(c.sender))
+	output, err := c.session.wrap(selection[:], false, uint32(c.sender))
 	if err != nil {
 		clear(output)
 		return nil, c.fail(err)
@@ -354,8 +369,32 @@ func (c *Client) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error)
 	return output, nil
 }
 
+func (c *Client) selectSaslLayer(offer []byte) ([saslOfferBytes]byte, error) {
+	if len(offer) != saslOfferBytes || offer[0]&^saslLayerMask != 0 {
+		return [saslOfferBytes]byte{}, errors.New("SSPI SASL security-layer offer is malformed")
+	}
+	layer := saslLayerNone
+	selection := [saslOfferBytes]byte{saslLayerNone, 0, 0, 0}
+	if c.confidential {
+		layer = saslLayerConf
+		peerLimit := int(offer[1])<<16 | int(offer[2])<<8 | int(offer[3])
+		c.sendLimit = min(peerLimit, maxToken)
+		if c.sendLimit <= c.overhead {
+			return [saslOfferBytes]byte{}, errors.New("SSPI peer confidentiality frame limit is unusable")
+		}
+		selection = [saslOfferBytes]byte{saslLayerConf, byte(maxToken >> 16), byte((maxToken >> 8) & 255), byte(maxToken & 255)}
+	}
+	if offer[0]&layer == 0 {
+		return [saslOfferBytes]byte{}, errors.New("SSPI server did not offer the required SASL protection layer")
+	}
+	return selection, nil
+}
+
 // ConfirmBind completes SASL negotiation and marks the bind as protected.
 func (c *Client) ConfirmBind() error {
+	if c == nil {
+		return errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != selected || !time.Now().Before(c.expires) {
@@ -371,6 +410,9 @@ func (c *Client) ConfirmBind() error {
 
 // SealLimits returns the negotiated send and receive confidentiality payload limits.
 func (c *Client) SealLimits() (int, int, error) {
+	if c == nil {
+		return 0, 0, errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != negotiated || !c.confidential {
@@ -381,6 +423,9 @@ func (c *Client) SealLimits() (int, int, error) {
 
 // Wrap encrypts and integrity-protects a message within negotiated bounds.
 func (c *Client) Wrap(message []byte) ([]byte, error) {
+	if c == nil {
+		return nil, errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.session == nil || c.state != negotiated || !c.confidential || !time.Now().Before(c.expires) || c.sender > math.MaxUint32 ||
@@ -398,6 +443,9 @@ func (c *Client) Wrap(message []byte) ([]byte, error) {
 
 // Unwrap verifies and decrypts a message while enforcing negotiated bounds.
 func (c *Client) Unwrap(token []byte) ([]byte, error) {
+	if c == nil {
+		return nil, errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.session == nil || c.state != negotiated || !c.confidential || !time.Now().Before(c.expires) || c.receiver > math.MaxUint32 ||
@@ -437,6 +485,9 @@ func (c *Client) dispose() error {
 
 // DeleteSecContext releases the native SSPI credential context.
 func (c *Client) DeleteSecContext() error {
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.dispose()
@@ -444,6 +495,9 @@ func (c *Client) DeleteSecContext() error {
 
 // Identity returns the machine identity proven by the completed protected bind.
 func (c *Client) Identity() (credentialbackend.Identity, error) {
+	if c == nil {
+		return credentialbackend.Identity{}, errors.New("SSPI client is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != negotiated || c.objectSID == "" || c.objectGUID == "" {

@@ -18,6 +18,9 @@ import (
 // Dial is wired to the release-gated constructor, never a keytab/NTLM fallback.
 // Even TLS/network work remains blocked until native qualification is complete.
 func Dial(ctx context.Context, opts Options, server string, trust *tls.Config, dialer ldaptransport.Dialer, proxy bool) (*ldap.Conn, net.Conn, error) {
+	if ctx == nil {
+		return nil, nil, errors.New("SSPI LDAP dial requires a context")
+	}
 	if err := validateOptions(opts); err != nil {
 		return nil, nil, err
 	}
@@ -97,10 +100,16 @@ type ownedConnection struct {
 }
 
 func (c *ownedConnection) Close() error {
+	if c == nil {
+		return nil
+	}
 	c.once.Do(func() {
-		err := c.Conn.Close()
-		if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
-			err = nil
+		var err error
+		if c.Conn != nil {
+			err = c.Conn.Close()
+			if errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+				err = nil
+			}
 		}
 		c.err = errors.Join(err, closeLDAP(c.ldap), c.owner.DeleteSecContext())
 	})
@@ -108,6 +117,9 @@ func (c *ownedConnection) Close() error {
 }
 
 func closeLDAP(conn *ldap.Conn) error {
+	if conn == nil {
+		return nil
+	}
 	if err := conn.Close(); err != nil {
 		// The transport may already be closed by cancellation or the connection owner.
 		if !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {

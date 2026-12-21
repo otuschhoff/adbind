@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.59 - 2026-12-21
+
+Tag: `v0.23.59` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.59+dev`; release builds inject `v0.23.59`.
+
+- **SSPI machine transport and Windows service lifecycle hardening (`pkg/sspimachine`, `pkg/windowsservice`)**:
+  - Added nil `ctx`, receiver, connection, and native session guards across
+    `pkg/sspimachine` (`New`, `acquire`, `Dial`, `verifyDirectory`, `Client`,
+    `ownedConnection`, `closeLDAP`, and `nativeSession`).
+  - Eliminated unnecessary heap allocations in `sspimachine` using stack-backed
+    buffers for SASL layer selection, zero-GUID checks, and UTF-16 `nativeString`
+    decoding, preallocated attribute-uniqueness maps, and extracted named
+    channel-binding, DNS/service, AES/SASL, and UAC constants.
+  - Added panic recovery to `GenerationEngine.watch` and `startEngine`, guarded
+    nil `ctx`, `logger`, and engine receivers across `pkg/windowsservice`,
+    consolidated single-allocation frame writes in `writeFrame`, preallocated
+    status/snapshot slices and maps, and extracted named timeout, schema, and
+    capacity constants.
+
 ## 0.23.58 - 2026-12-21
 
 Tag: `v0.23.58` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
