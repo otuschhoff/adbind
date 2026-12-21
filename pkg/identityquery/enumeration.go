@@ -2,9 +2,10 @@ package identityquery
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
-	"sort"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -187,14 +188,14 @@ func (s *Service) encodeEnumeration(ctx context.Context, encoder EnumerationEnco
 		if err != nil {
 			return err
 		}
-		sort.Slice(users, func(i, j int) bool { return users[i].UID < users[j].UID })
+		slices.SortFunc(users, func(a, b *ldapattr.UserInfo) int { return cmp.Compare(a.UID, b.UID) })
 		return encodeEnumerationRecords(ctx, users, encoder.User, add)
 	}
 	groups, err := s.groups(ctx, true, true)
 	if err != nil {
 		return err
 	}
-	sort.Slice(groups, func(i, j int) bool { return groups[i].GID < groups[j].GID })
+	slices.SortFunc(groups, func(a, b *ldapattr.GroupInfo) int { return cmp.Compare(a.GID, b.GID) })
 	return encodeEnumerationRecords(ctx, groups, encoder.Group, add)
 }
 
@@ -238,6 +239,9 @@ func (e *Enumeration) close() {
 // AccountedBytes reports the retained snapshot size, including per-record
 // overhead, or zero after the lease closes.
 func (e *Enumeration) AccountedBytes() int {
+	if e == nil {
+		return 0
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.bytes
@@ -255,6 +259,9 @@ func (e *Enumeration) PageAt(ctx context.Context, owner *Service, index uint32, 
 }
 
 func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, count uint32, maxBytes int) ([]EnumerationRecord, error) {
+	if e == nil {
+		return nil, failure(Busy, errors.New("enumeration lease is nil; reset required"))
+	}
 	if ctx == nil {
 		return nil, failure(InvalidRequest, errors.New("enumeration context is required"))
 	}
@@ -339,7 +346,7 @@ type enumerationCursor struct {
 // group positions are independent, including implicit initial enumeration.
 type EnumerationSession struct {
 	users, groups enumerationCursor
-	databases     [3]enumerationCursor
+	databases     [databaseKindCount]enumerationCursor
 }
 
 func (s *EnumerationSession) cursor(users bool) *enumerationCursor {
@@ -352,6 +359,9 @@ func (s *EnumerationSession) cursor(users bool) *enumerationCursor {
 // End releases the user cursor (users is true) or group cursor (users is false)
 // and allows the next request for that cursor to start a new enumeration.
 func (s *EnumerationSession) End(users bool) {
+	if s == nil {
+		return
+	}
 	cursor := s.cursor(users)
 	cursor.lease.Close()
 	*cursor = enumerationCursor{}
@@ -360,6 +370,9 @@ func (s *EnumerationSession) End(users bool) {
 // Fail releases the selected user or group cursor and puts it in the failed
 // state. Next returns Busy for that cursor until it is reset or cleared.
 func (s *EnumerationSession) Fail(users bool) {
+	if s == nil {
+		return
+	}
 	cursor := s.cursor(users)
 	cursor.lease.Close()
 	*cursor = enumerationCursor{failed: true}
@@ -367,9 +380,12 @@ func (s *EnumerationSession) Fail(users bool) {
 
 // Close releases all POSIX and NSS leases and clears all cursor state.
 func (s *EnumerationSession) Close() {
+	if s == nil {
+		return
+	}
 	s.End(true)
 	s.End(false)
-	for kind := ServicesDatabase; kind <= NetworksDatabase; kind++ {
+	for kind := range s.databases {
 		cursor := &s.databases[kind]
 		cursor.lease.Close()
 		*cursor = enumerationCursor{}
@@ -379,7 +395,7 @@ func (s *EnumerationSession) Close() {
 // EndDatabase releases and clears the cursor for kind so the next request can
 // start a new enumeration. An unknown kind returns InvalidRequest.
 func (s *EnumerationSession) EndDatabase(kind DatabaseKind) error {
-	if kind > NetworksDatabase {
+	if s == nil || int(kind) >= len(s.databases) {
 		return failure(InvalidRequest, errors.New("unknown database cursor"))
 	}
 	cursor := &s.databases[kind]
@@ -392,7 +408,7 @@ func (s *EnumerationSession) EndDatabase(kind DatabaseKind) error {
 // NextDatabase returns Busy until reset or cleared. An unknown kind returns
 // InvalidRequest.
 func (s *EnumerationSession) FailDatabase(kind DatabaseKind) error {
-	if kind > NetworksDatabase {
+	if s == nil || int(kind) >= len(s.databases) {
 		return failure(InvalidRequest, errors.New("unknown database cursor"))
 	}
 	cursor := &s.databases[kind]
@@ -419,7 +435,7 @@ func (s *EnumerationSession) ResetDatabase(ctx context.Context, owner *Service, 
 // cursor is unset. EnumerationEnd preserves the cursor; other page errors
 // leave it failed.
 func (s *EnumerationSession) NextDatabase(ctx context.Context, owner *Service, kind DatabaseKind, encoder DatabaseEncoder, count uint32, maxBytes int) ([]EnumerationRecord, error) {
-	if kind > NetworksDatabase || count == 0 {
+	if s == nil || int(kind) >= len(s.databases) || count == 0 {
 		return nil, failure(InvalidRequest, errors.New("invalid database page request"))
 	}
 	cursor := &s.databases[kind]
@@ -441,6 +457,9 @@ func (s *EnumerationSession) NextDatabase(ctx context.Context, owner *Service, k
 // Reset replaces the user cursor if encoder.User is set and the group cursor
 // otherwise. If snapshot creation fails, the selected cursor remains failed.
 func (s *EnumerationSession) Reset(ctx context.Context, owner *Service, encoder EnumerationEncoder) error {
+	if s == nil {
+		return failure(InvalidRequest, errors.New("enumeration session is nil"))
+	}
 	cursor := s.cursor(encoder.User != nil)
 	cursor.lease.Close()
 	*cursor = enumerationCursor{failed: true}
@@ -456,7 +475,7 @@ func (s *EnumerationSession) Reset(ctx context.Context, owner *Service, encoder 
 // is set and the group cursor otherwise. An unset cursor starts an enumeration.
 // EnumerationEnd preserves the cursor; other page errors leave it failed.
 func (s *EnumerationSession) Next(ctx context.Context, owner *Service, encoder EnumerationEncoder, count uint32, maxBytes int) ([]EnumerationRecord, error) {
-	if count == 0 {
+	if s == nil || count == 0 {
 		return nil, failure(InvalidRequest, errors.New("zero enumeration page size"))
 	}
 	cursor := s.cursor(encoder.User != nil)

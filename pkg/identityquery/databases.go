@@ -22,6 +22,8 @@ const (
 	NetworksDatabase
 )
 
+const databaseKindCount = int(NetworksDatabase) + 1
+
 func databaseFailure(err error) error {
 	switch {
 	case errors.Is(err, directoryquery.ErrSchema):

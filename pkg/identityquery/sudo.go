@@ -21,11 +21,13 @@ func sudoFailure(err error) error {
 	}
 }
 
+const invalidSudoUID = ^uint32(0)
+
 // SudoRules returns time-filtered rule candidates from the user's domain,
 // not an authorization decision. A UID mismatch returns Denied. Set defaults
 // to request defaults rather than ordinary rules.
 func (s *Service) SudoRules(ctx context.Context, name string, uid uint32, defaults bool) ([]sudorules.Rule, error) {
-	if s == nil || ctx == nil || s.lifetime == nil || uid == ^uint32(0) || !sudorules.ValidText(name, sudorules.MaxName) || strings.ContainsFunc(name, unicode.IsSpace) {
+	if s == nil || ctx == nil || s.lifetime == nil || uid == invalidSudoUID || !sudorules.ValidText(name, sudorules.MaxName) || strings.ContainsFunc(name, unicode.IsSpace) {
 		return nil, failure(InvalidRequest, errors.New("sudo query requires service, context and bounded user name"))
 	}
 	if err := ctx.Err(); err != nil {
@@ -90,8 +92,10 @@ func (s *Service) readSudoCandidates(
 	if err != nil {
 		return nil, sudoFailure(err)
 	}
-	names := []string{user.Username, name}
-	for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {
+	names := make([]string, 2, 2+2*(1+len(scope.Aliases)))
+	names[0], names[1] = user.Username, name
+	names = append(names, scope.DNSName+"\\"+user.Username, user.Username+"@"+scope.DNSName)
+	for _, alias := range scope.Aliases {
 		names = append(names, alias+"\\"+user.Username, user.Username+"@"+alias)
 	}
 	records = sudorules.Candidates(records, names, uid, defaults, time.Now())

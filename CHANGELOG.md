@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.45 - 2026-12-21
+
+Tag: `v0.23.45` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.45+dev`; release builds inject `v0.23.45`.
+
+- **Identity query service and enumeration hardening (`pkg/identityquery`)**:
+  - Added nil-receiver guards across `Service` (`EnumerationUsage`, `Retire`,
+    `QualifiedName`, `execute`), `Enumeration` (`AccountedBytes`, `page`),
+    `EnumerationSession` (all cursor lifecycle/paging methods), and `Error`.
+  - Replaced hardcoded `[3]enumerationCursor` with `[databaseKindCount]`,
+    preallocated `openSession` backend/fence slices and `readSudoCandidates`
+    names, removed temporary alias slices in `registerAliases` and sudo
+    candidate collection, reused `checkAutomountPublication` in
+    `EnumerateAutomount`, extracted `invalidSudoUID`, and modernized
+    enumeration sorting to `slices.SortFunc`.
+
 ## 0.23.44 - 2026-12-21
 
 Tag: `v0.23.44` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

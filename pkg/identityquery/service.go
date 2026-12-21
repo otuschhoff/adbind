@@ -134,25 +134,40 @@ func NewWithEnumeration(scopes []Scope, accounting *EnumerationAccounting) (*Ser
 }
 
 // EnumerationUsage reports live leases for the service's accounting owner.
-func (s *Service) EnumerationUsage() EnumerationStats { return s.enumeration.Usage() }
+func (s *Service) EnumerationUsage() EnumerationStats {
+	if s == nil {
+		return EnumerationStats{}
+	}
+	return s.enumeration.Usage()
+}
 
 func (s *Service) registerAliases(index int, scope Scope) error {
-	for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {
-		key := strings.ToLower(strings.TrimSpace(alias))
-		if key == "" || strings.ContainsAny(key, "\\/@\x00\r\n") {
-			return failure(InvalidRequest, errors.New("invalid query domain alias"))
-		}
-		if previous, ok := s.aliases[key]; ok && previous != index {
-			return failure(Ambiguous, errors.New("query domain alias collision"))
-		}
-		s.aliases[key] = index
+	if err := s.registerAlias(index, scope.DNSName); err != nil {
+		return err
 	}
+	for _, alias := range scope.Aliases {
+		if err := s.registerAlias(index, alias); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) registerAlias(index int, alias string) error {
+	key := strings.ToLower(strings.TrimSpace(alias))
+	if key == "" || strings.ContainsAny(key, "\\/@\x00\r\n") {
+		return failure(InvalidRequest, errors.New("invalid query domain alias"))
+	}
+	if previous, ok := s.aliases[key]; ok && previous != index {
+		return failure(Ambiguous, errors.New("query domain alias collision"))
+	}
+	s.aliases[key] = index
 	return nil
 }
 
 // Retire releases enumeration leases without retaining a generation borrow.
 func (s *Service) Retire() {
-	if s.retire != nil {
+	if s != nil && s.retire != nil {
 		s.retire()
 	}
 }
@@ -192,6 +207,9 @@ func (s *Service) parseName(name string) (string, []int, error) {
 // QualifiedName returns name in account@DNS-domain form without looking it up.
 // An existing qualifier must select the same scope as selector.
 func (s *Service) QualifiedName(selector, name string) (string, error) {
+	if s == nil {
+		return "", failure(Unavailable, errors.New("query service is nil"))
+	}
 	domain, err := s.selectDomain(selector)
 	if err != nil {
 		return "", err
@@ -254,6 +272,9 @@ func (dst *queryResult[T]) execute(ctx context.Context, s *Service, query func(s
 }
 
 func execute(ctx context.Context, s *Service, query func(session) error) error {
+	if s == nil {
+		return failure(Unavailable, errors.New("query service is nil"))
+	}
 	if ctx == nil {
 		return failure(InvalidRequest, errors.New("query context is required"))
 	}
@@ -309,7 +330,10 @@ func executeFencedQuery(ctx context.Context, s *Service, query func(session) err
 }
 
 func (s *Service) openSession(ctx context.Context) (session, error) {
-	view := session{}
+	view := session{
+		backends: make([]Backend, 0, len(s.scopes)),
+		fences:   make([]func() error, 0, len(s.scopes)),
+	}
 	for _, scope := range s.scopes {
 		backend, fence := scope.Open(ctx)
 		if err := ctx.Err(); err != nil {

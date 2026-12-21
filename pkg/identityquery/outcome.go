@@ -37,8 +37,19 @@ type Error struct {
 	Cause error
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("identity query %s: %v", e.Code, e.Cause) }
-func (e *Error) Unwrap() error { return e.Cause }
+func (e *Error) Error() string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("identity query %s: %v", e.Code, e.Cause)
+}
+
+func (e *Error) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
 
 // CodeOf returns Found for nil and Unavailable for unrecognized errors.
 // Context cancellation, deadlines, and identity changes take precedence over

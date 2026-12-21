@@ -182,16 +182,8 @@ func (s *Service) EnumerateAutomount(ctx context.Context, name string, encode fu
 		size += n
 		records = append(records, EnumerationRecord{Data: bytes.Clone(data)})
 	}
-	for _, check := range checks {
-		if err := check(ctx); err != nil {
-			return nil, automountFailure(err)
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, classified(err)
-	}
-	if s.lifetime.Err() != nil {
-		return nil, failure(Busy, errors.New("automount generation retired before lease publication"))
+	if err := s.checkAutomountPublication(ctx, checks); err != nil {
+		return nil, err
 	}
 	return s.newEnumeration(records, size, checks), nil
 }
