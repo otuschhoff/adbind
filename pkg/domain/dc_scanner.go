@@ -50,9 +50,14 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 
 	d.dcScanOnce.Do(func() {
 		d.wg.Go(func() {
-			d.logger.Infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					d.errorf("[DOMAIN] DC lookup scanner panicked: %v", recovered)
+				}
+			}()
+			d.infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
 			d.RefreshDomainDCs()
-			d.logger.Infof("[DOMAIN] Initial DC lookup scan completed (domain=%s)", d.dnsDomain)
+			d.infof("[DOMAIN] Initial DC lookup scan completed (domain=%s)", d.dnsDomain)
 
 			ticker := time.NewTicker(rescanInterval)
 			defer ticker.Stop()
@@ -61,7 +66,7 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 				case <-ticker.C:
 					d.RefreshDomainDCs()
 				case <-d.stopCh:
-					d.logger.Infof("[DOMAIN] Stopping DC lookup scanner")
+					d.infof("[DOMAIN] Stopping DC lookup scanner")
 					return
 				}
 			}
@@ -158,10 +163,7 @@ func (d *Domain) DCSnapshot(domain string) []CachedDC {
 
 	d.dcCacheMu.RLock()
 	defer d.dcCacheMu.RUnlock()
-	entries := d.dcCache[domain]
-	result := make([]CachedDC, len(entries))
-	copy(result, entries)
-	return result
+	return slices.Clone(d.dcCache[domain])
 }
 
 // GetDCs returns cached DCs for a request domain, applying domain normalization and fallback.
@@ -230,6 +232,9 @@ func (d *Domain) UpsertDomainDCs(domain string, entries []CachedDC) {
 	copyEntries := slices.Clone(entries)
 
 	d.dcCacheMu.Lock()
+	if d.dcCache == nil {
+		d.dcCache = make(map[string][]CachedDC)
+	}
 	d.dcCache[key] = copyEntries
 	d.dcCacheAt = time.Now().UTC()
 	d.dcCacheMu.Unlock()
@@ -260,13 +265,7 @@ func (d *Domain) copyDCCache() map[string][]CachedDC {
 
 	result := make(map[string][]CachedDC, len(d.dcCache))
 	for domain, entries := range d.dcCache {
-		if len(entries) == 0 {
-			result[domain] = nil
-			continue
-		}
-		copyEntries := make([]CachedDC, len(entries))
-		copy(copyEntries, entries)
-		result[domain] = copyEntries
+		result[domain] = slices.Clone(entries)
 	}
 	return result
 }
@@ -295,7 +294,7 @@ func (d *Domain) updateDCRouters(oldCache, newCache map[string][]CachedDC, domai
 
 		oldDCs := oldCache[domain]
 		if dcSetChanged(oldDCs, newDCs) {
-			d.logger.Infof("[DOMAIN] DC set changed for %s: was %d now %d", domain, len(oldDCs), len(newDCs))
+			d.infof("[DOMAIN] DC set changed for %s: was %d now %d", domain, len(oldDCs), len(newDCs))
 		}
 	}
 }

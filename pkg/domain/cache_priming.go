@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -27,10 +28,10 @@ func (d *Domain) UpsertObjectRecord(dn string, attrs map[string][]string) {
 			continue
 		}
 		lowerName := strings.ToLower(name)
-		normalizedAttrs[lowerName] = append([]string(nil), values...)
+		normalizedAttrs[lowerName] = slices.Clone(values)
 		entry.Attributes = append(entry.Attributes, &ldap.EntryAttribute{
 			Name:   name,
-			Values: append([]string(nil), values...),
+			Values: slices.Clone(values),
 		})
 	}
 

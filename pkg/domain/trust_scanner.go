@@ -33,9 +33,14 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 
 	d.trustScanOnce.Do(func() {
 		d.wg.Go(func() {
-			d.logger.Infof("[DOMAIN] Starting trust domain scanner (interval=%s)", rescanInterval)
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					d.errorf("[DOMAIN] trust domain scanner panicked: %v", recovered)
+				}
+			}()
+			d.infof("[DOMAIN] Starting trust domain scanner (interval=%s)", rescanInterval)
 			d.RefreshTrustedDomains()
-			d.logger.Infof("[DOMAIN] Initial trust domain scan completed (domain=%s)", d.dnsDomain)
+			d.infof("[DOMAIN] Initial trust domain scan completed (domain=%s)", d.dnsDomain)
 
 			ticker := time.NewTicker(rescanInterval)
 			defer ticker.Stop()
@@ -44,7 +49,7 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 				case <-ticker.C:
 					d.RefreshTrustedDomains()
 				case <-d.stopCh:
-					d.logger.Infof("[DOMAIN] Stopping trust domain scanner")
+					d.infof("[DOMAIN] Stopping trust domain scanner")
 					return
 				}
 			}
@@ -145,7 +150,7 @@ func (d *Domain) RefreshTrustedDomains() {
 	trusted, err := client.ListTrustedDomains()
 	release()
 	if err != nil {
-		d.logger.Infof("[DOMAIN] Failed trusted-domain refresh for %s: %v", d.dnsDomain, err)
+		d.infof("[DOMAIN] Failed trusted-domain refresh for %s: %v", d.dnsDomain, err)
 		return
 	}
 

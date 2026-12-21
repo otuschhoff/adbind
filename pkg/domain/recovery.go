@@ -109,9 +109,10 @@ func (d *Domain) ldapRecoveryNeeded() bool {
 		return true
 	}
 	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
+		host := strings.ToLower(dc.FQDN)
 		d.mu.RLock()
-		connected := d.dcClients[strings.ToLower(dc.FQDN)] != nil
-		endpoint := d.ldapEndpoints[strings.ToLower(dc.FQDN)]
+		connected := d.dcClients[host] != nil
+		endpoint := d.ldapEndpoints[host]
 		d.mu.RUnlock()
 		if connected && endpoint != endpointSignature(toAdDC(dc, "")) {
 			return true
@@ -192,11 +193,18 @@ func (d *Domain) retireLDAPClientLocked(client *ldapclient.ADClient) bool {
 }
 
 func (d *Domain) closeRetiredLDAPClient(client *ldapclient.ADClient) {
-	client.Close()
-	d.mu.Lock()
-	delete(d.ldapRetired, client)
-	d.notifyLDAPDrainLocked()
-	d.mu.Unlock()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			d.errorf("[DOMAIN] closing retired LDAP client panicked: %v", recovered)
+		}
+		d.mu.Lock()
+		delete(d.ldapRetired, client)
+		d.notifyLDAPDrainLocked()
+		d.mu.Unlock()
+	}()
+	if client != nil {
+		client.Close()
+	}
 }
 
 func (d *Domain) notifyLDAPDrainLocked() {

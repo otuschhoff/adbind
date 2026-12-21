@@ -2,6 +2,7 @@ package domain
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,14 @@ import (
 )
 
 func (d *Domain) pollUSNLoop(interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			d.errorf("[DOMAIN] USN poll loop panicked: %v", recovered)
+		}
+	}()
 	t := time.NewTicker(interval)
 	defer t.Stop()
 
@@ -34,7 +43,7 @@ func (d *Domain) pollOnce() {
 			continue
 		}
 		if err := d.refreshDC(d.queryContext(), fqdn, c); err != nil {
-			d.logger.Debugf("[DOMAIN] refresh failed dc=%s err=%v", fqdn, err)
+			d.debugf("[DOMAIN] refresh failed dc=%s err=%v", fqdn, err)
 		}
 	}
 }
@@ -71,7 +80,7 @@ func entryAttrsToLowerMap(e *ldap.Entry) map[string][]string {
 			}
 			continue
 		}
-		m[name] = append([]string(nil), a.Values...)
+		m[name] = slices.Clone(a.Values)
 	}
 	return m
 }

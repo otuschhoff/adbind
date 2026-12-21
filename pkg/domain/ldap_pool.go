@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -17,6 +18,32 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/ldap/v3"
 )
+
+const maxRetiredLDAPClients = 16
+
+func (d *Domain) infof(format string, args ...any) {
+	if d != nil && d.logger != nil {
+		d.logger.Infof(format, args...)
+	}
+}
+
+func (d *Domain) debugf(format string, args ...any) {
+	if d != nil && d.logger != nil {
+		d.logger.Debugf(format, args...)
+	}
+}
+
+func (d *Domain) warnf(format string, args ...any) {
+	if d != nil && d.logger != nil {
+		d.logger.Warnf(format, args...)
+	}
+}
+
+func (d *Domain) errorf(format string, args ...any) {
+	if d != nil && d.logger != nil {
+		d.logger.Errorf(format, args...)
+	}
+}
 
 type ldapClientCandidate struct {
 	fqdn   string
@@ -35,6 +62,9 @@ func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
 }
 
 func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	if d.lifecycleCtx != nil {
@@ -73,7 +103,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		if client != nil {
 			client.Close()
 		}
-		d.logger.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
+		d.debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
 		return
 	}
 	if !d.installLDAPConnection(ctx, fqdn, dc, generation, previous, client) {
@@ -108,7 +138,7 @@ func (d *Domain) reserveLDAPConnection(ctx context.Context, fqdn string, dc AdDC
 	default:
 	}
 	previous := d.dcClients[fqdn]
-	if len(d.ldapRetired) >= 16 {
+	if len(d.ldapRetired) >= maxRetiredLDAPClients {
 		d.mu.Unlock()
 		return nil, nil, 0
 	}
@@ -143,7 +173,7 @@ func (d *Domain) reserveLDAPConnection(ctx context.Context, fqdn string, dc AdDC
 }
 
 func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fqdn string) (*ldapclient.ADClient, error) {
-	server := fmt.Sprintf("ldap://%s:389", fqdn)
+	server := fmt.Sprintf("ldap://%s:%d", fqdn, serviceport.LDAP)
 	if endpoint, err := ldaptransport.Endpoint(cfg.LDAPServer); cfg.LDAPServer != "" && err == nil &&
 		strings.EqualFold(strings.TrimSuffix(endpoint.Hostname(), "."), fqdn) {
 		server = cfg.LDAPServer
@@ -222,7 +252,7 @@ func (d *Domain) installLDAPConnection(ctx context.Context, fqdn string, dc AdDC
 }
 
 func (d *Domain) ldapConnectionReady(client *ldapclient.ADClient, fqdn string) {
-	d.logger.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
+	d.infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
 	if client.LDAPConn() == nil {
 		return
 	}
@@ -242,7 +272,7 @@ func (d *Domain) triggerJoinedDomainWarmup(client *ldapclient.ADClient, dcFQDN s
 		return
 	}
 	d.joinedWarmup.Do(func() {
-		d.logger.Infof("[DOMAIN] Starting joined-domain LDAP ticket warmup (dc=%s)", dcFQDN)
+		d.infof("[DOMAIN] Starting joined-domain LDAP ticket warmup (dc=%s)", dcFQDN)
 		client.WarmupJoinedDomainLDAPTickets()
 	})
 }
@@ -253,10 +283,10 @@ func (d *Domain) triggerDomainDNSOptimization(client *ldapclient.ADClient, dcFQD
 	}
 	d.dnsOptimize.Do(func() {
 		if err := client.OptimizeDNSServersForDomain(); err != nil {
-			d.logger.Warnf("[DOMAIN] DNS optimization skipped for %s via %s: %v", d.dnsDomain, dcFQDN, err)
+			d.warnf("[DOMAIN] DNS optimization skipped for %s via %s: %v", d.dnsDomain, dcFQDN, err)
 			return
 		}
-		d.logger.Infof("[DOMAIN] DNS optimization applied for %s via %s", d.dnsDomain, dcFQDN)
+		d.infof("[DOMAIN] DNS optimization applied for %s via %s", d.dnsDomain, dcFQDN)
 	})
 }
 

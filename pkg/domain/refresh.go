@@ -18,7 +18,11 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
-const checkpointPrefix = "ldap:checkpoint:v2:"
+const (
+	checkpointPrefix         = "ldap:checkpoint:v2:"
+	refreshCheckpointVersion = 2
+	refreshDCTimeout         = 5 * time.Second
+)
 
 func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
 	store := d.identityStore()
@@ -31,7 +35,7 @@ func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
 		store.ReportFailure(persist.DomainIndex, persist.Read, err)
 		return time.Time{}, fmt.Errorf("read last full refresh checkpoint: %w", err)
 	}
-	if !found || checkpoint.Version != 2 || checkpoint.LastFullAt.IsZero() || checkpoint.LastFullAt.After(time.Now()) {
+	if !found || checkpoint.Version != refreshCheckpointVersion || checkpoint.LastFullAt.IsZero() || checkpoint.LastFullAt.After(time.Now()) {
 		return time.Time{}, errors.New("missing full refresh checkpoint")
 	}
 	return checkpoint.LastFullAt, nil
@@ -73,7 +77,7 @@ func refreshProjection() []string {
 
 func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.ADClient) error {
 	_, err, _ := d.refreshFlights.Do(ctx, host, func(work context.Context) (any, error) {
-		work, cancel := context.WithTimeout(work, 5*time.Second)
+		work, cancel := context.WithTimeout(work, refreshDCTimeout)
 		defer cancel()
 		if d.lifecycleCtx != nil {
 			stop := context.AfterFunc(d.lifecycleCtx, cancel)

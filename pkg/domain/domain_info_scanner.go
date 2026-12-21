@@ -45,9 +45,11 @@ func (d *Domain) StartDomainInfoScanner(opts InfoScannerOptions) {
 	d.startDomainInfoScanner(opts, d.refreshDomainInfo)
 }
 
+const defaultSiteRefreshInterval = 24 * time.Hour
+
 func (d *Domain) startDomainInfoScanner(opts InfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
 	if opts.SiteRefreshInterval <= 0 {
-		opts.SiteRefreshInterval = 24 * time.Hour
+		opts.SiteRefreshInterval = defaultSiteRefreshInterval
 	}
 
 	d.mu.Lock()
@@ -63,6 +65,11 @@ func (d *Domain) startDomainInfoScanner(opts InfoScannerOptions, refresh func(co
 }
 
 func (d *Domain) runDomainInfoScanner(opts InfoScannerOptions, refresh func(context.Context, time.Duration, bool)) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			d.errorf("[DOMAIN] domain info scanner panicked: %v", recovered)
+		}
+	}()
 	parent := d.lifecycleCtx
 	if d.requestCtx != nil || parent == nil {
 		parent = d.queryContext()
@@ -80,13 +87,13 @@ func (d *Domain) runDomainInfoScanner(opts InfoScannerOptions, refresh func(cont
 	if ctx.Err() != nil {
 		return
 	}
-	d.logger.Infof("[DOMAIN] Starting domain info scanner (interval=%s)", interval)
-	defer d.logger.Infof("[DOMAIN] Stopping domain info scanner")
+	d.infof("[DOMAIN] Starting domain info scanner (interval=%s)", interval)
+	defer d.infof("[DOMAIN] Stopping domain info scanner")
 	refresh(ctx, interval, opts.EnableCLDAP)
 	if ctx.Err() != nil {
 		return
 	}
-	d.logger.Infof("[DOMAIN] Initial domain info scan completed (domain=%s)", d.dnsDomain)
+	d.infof("[DOMAIN] Initial domain info scan completed (domain=%s)", d.dnsDomain)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for d.waitForDomainInfoScan(ctx, ticker.C) {
@@ -141,6 +148,9 @@ func (d *Domain) UpsertDomainInfo(domain string, info Info) {
 	copyInfo.Sites = slices.Clone(info.Sites)
 
 	d.domainInfoCacheMu.Lock()
+	if d.domainInfoCache == nil {
+		d.domainInfoCache = make(map[string]*Info)
+	}
 	d.domainInfoCache[key] = &copyInfo
 	d.domainInfoCacheMu.Unlock()
 }

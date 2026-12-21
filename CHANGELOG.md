@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.43 - 2026-12-21
+
+Tag: `v0.23.43` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.43+dev`; release builds inject `v0.23.43`.
+
+- **Domain scanner, LDAP pool, and retirement hardening (`pkg/domain`)**:
+  - Added panic recovery to background scanner and polling goroutines
+    (`StartDomainDCScanner`, `StartTrustDomainScanner`, `runDomainInfoScanner`,
+    and `pollUSNLoop`, plus an `interval <= 0` guard) and wrapped
+    `closeRetiredLDAPClient` with deferred `recover()` and retirement drain
+    cleanup so a panicking `Close()` cannot deadlock shutdown.
+  - Added nil-safe logging helpers on `Domain`, guarded `connectLDAPDCContext`
+    against nil contexts and `UpsertDomainDCs`/`UpsertDomainInfo` against nil
+    maps, extracted named pool/scanner/checkpoint constants (`serviceport.LDAP`,
+    `maxRetiredLDAPClients`, `defaultSiteRefreshInterval`,
+    `refreshCheckpointVersion`, `refreshDCTimeout`), and modernized slice copies
+    to `slices.Clone`.
+
 ## 0.23.42 - 2026-12-21
 
 Tag: `v0.23.42` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
