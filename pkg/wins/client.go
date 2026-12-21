@@ -106,6 +106,9 @@ func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query d
 	if dialErr != nil {
 		return nil, networkFailure(ctx, fmt.Errorf("dial WINS server: %w", dialErr))
 	}
+	if conn == nil {
+		return nil, errors.Join(ErrUnavailable, errors.New("WINS dialer returned nil connection"))
+	}
 	closed := make(chan error, 1)
 	stop := context.AfterFunc(ctx, func() { closed <- conn.Close() })
 	reply, exchangeErr := exchange(ctx, conn, packet, id, query)

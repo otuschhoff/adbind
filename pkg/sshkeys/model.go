@@ -17,15 +17,17 @@ import (
 
 // Limits bound key projections, names and aliases, and individual key encodings.
 const (
-	MaxRecords     = 4096
-	MaxBytes       = 512 << 10
-	MaxName        = 1024
-	MaxKeys        = 64
-	MaxAliases     = 64
-	MaxKeyBytes    = 16 << 10
-	MaxTextBytes   = 24 << 10
-	recordOverhead = 64
-	valueOverhead  = 32
+	MaxRecords      = 4096
+	MaxBytes        = 512 << 10
+	MaxName         = 1024
+	MaxKeys         = 64
+	MaxAliases      = 64
+	MaxKeyBytes     = 16 << 10
+	MaxTextBytes    = 24 << 10
+	recordOverhead  = 64
+	valueOverhead   = 32
+	maxHostNameLen  = 253
+	maxHostLabelLen = 63
 )
 
 // Validation distinguishes malformed projections from those that exceed a bound.
@@ -70,7 +72,7 @@ func ValidHost(name string) bool {
 		return address.Zone() == ""
 	}
 	name = strings.TrimSuffix(name, ".")
-	if len(name) == 0 || len(name) > 253 {
+	if len(name) == 0 || len(name) > maxHostNameLen {
 		return false
 	}
 	for label := range strings.SplitSeq(name, ".") {
@@ -82,7 +84,7 @@ func ValidHost(name string) bool {
 }
 
 func validHostLabel(label string) bool {
-	if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+	if len(label) == 0 || len(label) > maxHostLabelLen || label[0] == '-' || label[len(label)-1] == '-' {
 		return false
 	}
 	for _, r := range label {
@@ -102,8 +104,11 @@ func ValidateHosts(records []Record) ([]Record, error) {
 		return nil, err
 	}
 	for _, record := range result {
-		for _, name := range append([]string{record.Name}, record.Aliases...) {
-			if !ValidHost(name) {
+		if !ValidHost(record.Name) {
+			return nil, ErrInvalid
+		}
+		for _, alias := range record.Aliases {
+			if !ValidHost(alias) {
 				return nil, ErrInvalid
 			}
 		}
@@ -139,7 +144,7 @@ func Validate(records []Record) ([]Record, error) {
 		return nil, ErrTooLarge
 	}
 	size := 0
-	names := make(map[string]bool)
+	names := make(map[string]bool, len(records))
 	result := make([]Record, 0, len(records))
 	for _, record := range records {
 		if !ValidName(record.Name) {
@@ -172,24 +177,34 @@ func Validate(records []Record) ([]Record, error) {
 	return result, nil
 }
 
+func accountName(name string, names map[string]bool, size *int) error {
+	key := ldapcache.EqualFoldKey(name)
+	if !ValidName(name) || names[key] {
+		return ErrInvalid
+	}
+	names[key] = true
+	*size += len(name) + valueOverhead
+	if *size > MaxBytes {
+		return ErrTooLarge
+	}
+	return nil
+}
+
 func accountNames(record Record, names map[string]bool, size *int) error {
-	for _, name := range append([]string{record.Name}, record.Aliases...) {
-		key := ldapcache.EqualFoldKey(name)
-		if !ValidName(name) || names[key] {
-			return ErrInvalid
-		}
-		names[key] = true
-		*size += len(name) + valueOverhead
-		if *size > MaxBytes {
-			return ErrTooLarge
+	if err := accountName(record.Name, names, size); err != nil {
+		return err
+	}
+	for _, alias := range record.Aliases {
+		if err := accountName(alias, names, size); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func validatedKeys(input [][]byte, size *int) ([][]byte, error) {
-	var keys [][]byte
-	seen := make(map[string]bool)
+	keys := make([][]byte, 0, len(input))
+	seen := make(map[string]bool, len(input))
 	for _, data := range input {
 		if len(data) > MaxKeyBytes {
 			return nil, ErrTooLarge

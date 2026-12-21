@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.57 - 2026-12-21
+
+Tag: `v0.23.57` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.57+dev`; release builds inject `v0.23.57`.
+
+- **SSH config, SSH keys, subordinate ID ranges, sudo rules, and WINS hardening (`pkg/sshconfig`, `pkg/sshkeys`, `pkg/subidranges`, `pkg/sudorules`, `pkg/wins`)**:
+  - Replaced per-call maps in `pkg/sshconfig` with ordered package-level
+    directive tables (`sshdDirectives`, `sshClientDirectives`) for deterministic
+    OpenSSH rendering without map allocations.
+  - Eliminated per-record `append([]string{...})` allocations in
+    `pkg/sshkeys`, reused a single scratch slice for UID/GID overlap checks in
+    `pkg/subidranges`, replaced per-call attribute/layout slices with immutable
+    package-level arrays in `pkg/sudorules`, and preallocated validation maps
+    and slices across all packages.
+  - Added a nil-connection guard for custom dialers in `pkg/wins`, avoided
+    `[]byte(name)` in `ValidateName`, computed `query.Name.String()` once in
+    `readResponseRecord`, and extracted named host, overhead, sudo time, and
+    NBNS wire flag/mask constants.
+
 ## 0.23.56 - 2026-12-21
 
 Tag: `v0.23.56` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

@@ -78,17 +78,23 @@ const (
 	attrOrder      = "sudoOrder"
 	attrNotBefore  = "sudoNotBefore"
 	attrNotAfter   = "sudoNotAfter"
+	sudoTimeLayout = "20060102150405Z"
+	maxZoneHour    = 23
+	maxZoneMinute  = 59
+	maxTimeYear    = 9999
 )
 
-func attributeNames() [attributeCount]string {
-	return [...]string{
-		"cn", "sudoUser", "sudoHost", "sudoCommand", "sudoRunAs", "sudoOption", "sudoRunAsUser", "sudoRunAsGroup",
-		attrNotBefore, attrNotAfter, attrOrder,
-	}
+//nolint:gochecknoglobals // Immutable canonical sudo attribute table.
+var sudoAttributeNames = [attributeCount]string{
+	"cn", "sudoUser", "sudoHost", "sudoCommand", "sudoRunAs", "sudoOption", "sudoRunAsUser", "sudoRunAsGroup",
+	attrNotBefore, attrNotAfter, attrOrder,
 }
 
+//nolint:gochecknoglobals // Immutable sudo generalized-time parse layouts.
+var sudoTimeLayouts = [...]string{"20060102150405Z0700", "200601021504Z0700", "2006010215Z0700"}
+
 func canonicalAttribute(name string) string {
-	for _, candidate := range attributeNames() {
+	for _, candidate := range sudoAttributeNames {
 		if strings.EqualFold(name, candidate) {
 			return candidate
 		}
@@ -105,12 +111,12 @@ func parseTime(text string) (time.Time, error) {
 		zone := text[len(text)-4:]
 		hour, _ := strconv.Atoi(zone[:2])
 		minute, _ := strconv.Atoi(zone[2:])
-		if hour > 23 || minute > 59 {
+		if hour > maxZoneHour || minute > maxZoneMinute {
 			return time.Time{}, ErrInvalid
 		}
 	}
-	for _, layout := range []string{"20060102150405Z0700", "200601021504Z0700", "2006010215Z0700"} {
-		if value, err := time.Parse(layout, text); err == nil && value.UTC().Year() > 0 && value.UTC().Year() <= 9999 {
+	for _, layout := range sudoTimeLayouts {
+		if value, err := time.Parse(layout, text); err == nil && value.UTC().Year() > 0 && value.UTC().Year() <= maxTimeYear {
 			return value.UTC(), nil
 		}
 	}
@@ -128,7 +134,7 @@ func bound(values []string, earliest bool) (string, error) {
 			selected = stamp
 		}
 	}
-	return selected.Format("20060102150405Z"), nil
+	return selected.Format(sudoTimeLayout), nil
 }
 
 // Validate canonicalizes and bounds a complete sudo candidate projection.
@@ -137,13 +143,14 @@ func Validate(records []Rule) ([]Rule, error) {
 		return nil, ErrTooLarge
 	}
 	result := make([]Rule, 0, len(records))
-	names := make(map[string]bool)
+	names := make(map[string]bool, len(records))
 	total := 0
 	for _, record := range records {
-		if !ValidText(record.Name, MaxName) || names[ldapcache.EqualFoldKey(record.Name)] {
+		key := ldapcache.EqualFoldKey(record.Name)
+		if !ValidText(record.Name, MaxName) || names[key] {
 			return nil, ErrInvalid
 		}
-		names[ldapcache.EqualFoldKey(record.Name)] = true
+		names[key] = true
 		item, err := canonicalRule(record, MaxBytes-total)
 		if err != nil {
 			return nil, err
@@ -163,8 +170,8 @@ func canonicalRule(record Rule, budget int) (Rule, error) {
 	if len(record.Attributes) > attributeCount {
 		return Rule{}, ErrTooLarge
 	}
-	item := Rule{Name: strings.Clone(record.Name), Attributes: nil}
-	seen := make(map[string]bool)
+	item := Rule{Name: strings.Clone(record.Name), Attributes: make([]Attribute, 0, len(record.Attributes)+1)}
+	seen := make(map[string]bool, len(record.Attributes)+1)
 	size := recordOverhead + len(record.Name)
 	for _, attr := range record.Attributes {
 		name := canonicalAttribute(attr.Name)
@@ -205,7 +212,7 @@ func checkAttribute(name string, values []string, seen map[string]bool) error {
 
 func copyAttributeValues(raw []string, size, budget int) ([]string, int, error) {
 	values := make([]string, 0, len(raw))
-	distinct := make(map[string]bool)
+	distinct := make(map[string]bool, len(raw))
 	for _, value := range raw {
 		if len(value) > MaxValue {
 			return nil, 0, ErrTooLarge
@@ -287,7 +294,7 @@ func ruleOrder(rule Rule) uint64 {
 func Candidates(records []Rule, names []string, uid uint32, defaults bool, now time.Time) []Rule {
 	var result []Rule
 	numeric := "#" + strconv.FormatUint(uint64(uid), 10)
-	stamp := now.UTC().Format("20060102150405Z")
+	stamp := now.UTC().Format(sudoTimeLayout)
 	for _, record := range records {
 		if strings.EqualFold(record.Name, "defaults") != defaults {
 			continue

@@ -16,9 +16,10 @@ import (
 
 // MaxRecords is the maximum number of subordinate ID records accepted.
 const (
-	MaxRecords = directoryquery.MaxRecords
-	MaxBytes   = directoryquery.MaxBytes
-	MaxName    = 256
+	MaxRecords          = directoryquery.MaxRecords
+	MaxBytes            = directoryquery.MaxBytes
+	MaxName             = 256
+	recordOverheadBytes = 80
 )
 
 var (
@@ -55,7 +56,7 @@ type Record struct {
 }
 
 // AccountedBytes estimates the bounded-memory cost of a record.
-func (r Record) AccountedBytes() int { return len(r.OwnerDN) + 80 }
+func (r Record) AccountedBytes() int { return len(r.OwnerDN) + recordOverheadBytes }
 
 // Validate canonicalizes a complete nonoverlapping subordinate ID inventory.
 func Validate(records []Record) ([]Record, error) {
@@ -64,10 +65,11 @@ func Validate(records []Record) ([]Record, error) {
 	}
 	size := 0
 	for _, record := range records {
-		if record.AccountedBytes() > MaxBytes-size {
+		accounted := record.AccountedBytes()
+		if accounted > MaxBytes-size {
 			return nil, ErrTooLarge
 		}
-		size += record.AccountedBytes()
+		size += accounted
 	}
 	result := make([]Record, 0, len(records))
 	owners := make(map[string]bool, len(records))
@@ -78,16 +80,16 @@ func Validate(records []Record) ([]Record, error) {
 			return nil, err
 		}
 		record.OwnerDN = owner
-		if record.AccountedBytes() > MaxBytes-size {
+		accounted := record.AccountedBytes()
+		if accounted > MaxBytes-size {
 			return nil, ErrTooLarge
 		}
-		size += record.AccountedBytes()
+		size += accounted
 		result = append(result, record)
 	}
-	for _, uid := range []bool{true, false} {
-		if rangesOverlap(result, uid) {
-			return nil, ErrInvalid
-		}
+	scratch := make([]Range, len(result))
+	if rangesOverlap(result, true, scratch) || rangesOverlap(result, false, scratch) {
+		return nil, ErrInvalid
 	}
 	slices.SortFunc(result, func(a, b Record) int { return strings.Compare(a.OwnerDN, b.OwnerDN) })
 	return result, nil
@@ -113,8 +115,7 @@ func canonicalOwner(record Record, owners map[string]bool) (string, error) {
 	return owner, nil
 }
 
-func rangesOverlap(records []Record, uid bool) bool {
-	ranges := make([]Range, len(records))
+func rangesOverlap(records []Record, uid bool, ranges []Range) bool {
 	for i, record := range records {
 		ranges[i] = record.GID
 		if uid {

@@ -112,6 +112,7 @@ func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate 
 	if len(values) > MaxKeys {
 		return projectedRecord{}, ErrTooLarge
 	}
+	item.Keys = make([][]byte, 0, len(values))
 	for _, value := range values {
 		key, parseErr := Parse(value)
 		if parseErr != nil {

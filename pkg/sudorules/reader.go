@@ -26,8 +26,8 @@ func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 		if err != nil {
 			return Rule{}, fmt.Errorf("read directory sudo rule name: %w", err)
 		}
-		item := Rule{Name: name}
-		for _, attribute := range attributeNames() {
+		item := Rule{Name: name, Attributes: make([]Attribute, 0, len(sudoAttributeNames))}
+		for _, attribute := range sudoAttributeNames {
 			if values := entry.GetEqualFoldAttributeValues(attribute); len(values) > 0 {
 				item.Attributes = append(item.Attributes, Attribute{Name: attribute, Values: values})
 			}

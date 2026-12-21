@@ -6,24 +6,36 @@ import (
 	"strings"
 )
 
+type sshDirective struct {
+	key, value string
+}
+
+//nolint:gochecknoglobals // Immutable ordered OpenSSH server directive table.
+var sshdDirectives = [...]sshDirective{
+	{"KerberosAuthentication", "yes"},
+	{"KerberosTicketCleanup", "no"},
+	{"GSSAPIAuthentication", "yes"},
+	{"GSSAPICleanupCredentials", "no"},
+	{"GSSAPIKeyExchange", "yes"},
+}
+
+//nolint:gochecknoglobals // Immutable ordered OpenSSH client directive table.
+var sshClientDirectives = [...]sshDirective{
+	{"GSSAPIAuthentication", "yes"},
+	{"GSSAPIDelegateCredentials", "yes"},
+	{"GSSAPITrustDns", "yes"},
+}
+
 func renderSSHDConfig(input string) (string, bool) {
-	desired := map[string]string{
-		"KerberosAuthentication":   "yes",
-		"KerberosTicketCleanup":    "no",
-		"GSSAPIAuthentication":     "yes",
-		"GSSAPICleanupCredentials": "no",
-		"GSSAPIKeyExchange":        "yes",
-	}
-
 	lines := splitLinesPreserve(input)
-	seen := make(map[string]bool, len(desired))
-	changed := rewriteDirectives(lines, desired, seen, "")
+	seen := make(map[string]bool, len(sshdDirectives))
+	changed := rewriteDirectives(lines, sshdDirectives[:], seen, "")
 
-	// Append missing directives.
-	missing := make([]string, 0, len(desired))
-	for wantKey, wantVal := range desired {
-		if !seen[wantKey] {
-			missing = append(missing, wantKey+" "+wantVal)
+	// Append missing directives in deterministic order.
+	missing := make([]string, 0, len(sshdDirectives))
+	for _, directive := range sshdDirectives {
+		if !seen[directive.key] {
+			missing = append(missing, directive.key+" "+directive.value)
 		}
 	}
 	if len(missing) > 0 {
@@ -38,12 +50,6 @@ func renderSSHDConfig(input string) (string, bool) {
 }
 
 func renderSSHConfig(input string) (string, bool) {
-	want := map[string]string{
-		"GSSAPIAuthentication":      "yes",
-		"GSSAPIDelegateCredentials": "yes",
-		"GSSAPITrustDns":            "yes",
-	}
-
 	lines := splitLinesPreserve(input)
 	hostLineIdx := -1
 	for i, line := range lines {
@@ -55,13 +61,13 @@ func renderSSHConfig(input string) (string, bool) {
 	}
 
 	if hostLineIdx == -1 {
-		// Append a Host * section.
+		// Append a Host * section in deterministic order.
 		if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) != "" {
 			lines = append(lines, "")
 		}
 		lines = append(lines, "Host *")
-		for k, v := range want {
-			lines = append(lines, "    "+k+" "+v)
+		for _, directive := range sshClientDirectives {
+			lines = append(lines, "    "+directive.key+" "+directive.value)
 		}
 		return joinLinesEnsureTrailingNewline(lines), true
 	}
@@ -70,13 +76,13 @@ func renderSSHConfig(input string) (string, bool) {
 	blockStart := hostLineIdx + 1
 	blockEnd := blockStart + hostBlockLength(lines[blockStart:])
 
-	seen := make(map[string]bool, len(want))
-	changed := rewriteDirectives(lines[blockStart:blockEnd], want, seen, "    ")
+	seen := make(map[string]bool, len(sshClientDirectives))
+	changed := rewriteDirectives(lines[blockStart:blockEnd], sshClientDirectives[:], seen, "    ")
 
-	missing := make([]string, 0, len(want))
-	for wantKey, wantVal := range want {
-		if !seen[wantKey] {
-			missing = append(missing, "    "+wantKey+" "+wantVal)
+	missing := make([]string, 0, len(sshClientDirectives))
+	for _, directive := range sshClientDirectives {
+		if !seen[directive.key] {
+			missing = append(missing, "    "+directive.key+" "+directive.value)
 		}
 	}
 	if len(missing) > 0 {
@@ -97,19 +103,19 @@ func hostBlockLength(lines []string) int {
 	return len(lines)
 }
 
-func rewriteDirectives(lines []string, desired map[string]string, seen map[string]bool, indent string) bool {
+func rewriteDirectives(lines []string, desired []sshDirective, seen map[string]bool, indent string) bool {
 	changed := false
 	for i, line := range lines {
 		key := directiveKey(line)
 		if key == "" {
 			continue
 		}
-		for wantKey, wantVal := range desired {
-			if !strings.EqualFold(key, wantKey) {
+		for _, directive := range desired {
+			if !strings.EqualFold(key, directive.key) {
 				continue
 			}
-			seen[wantKey] = true
-			newLine := indent + wantKey + " " + wantVal
+			seen[directive.key] = true
+			newLine := indent + directive.key + " " + directive.value
 			if line != newLine {
 				lines[i] = newLine
 				changed = true

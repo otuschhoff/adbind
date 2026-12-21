@@ -11,13 +11,24 @@ import (
 )
 
 const (
-	typeNB              dnsmessage.Type = 0x20
-	typeNBSTAT          dnsmessage.Type = 0x21
-	baseNameBytes                       = 15
-	headerBytes                         = 12
-	addressRecordBytes                  = 6
-	nodeNameBytes                       = 18
-	nodeStatisticsBytes                 = 46
+	typeNB                    dnsmessage.Type = 0x20
+	typeNBSTAT                dnsmessage.Type = 0x21
+	baseNameBytes                             = 15
+	headerBytes                               = 12
+	addressRecordBytes                        = 6
+	nodeNameBytes                             = 18
+	nodeStatisticsBytes                       = 46
+	nbnsEncodedNameBytes                      = 33
+	nbnsSuffixServer          byte            = 0x20
+	nbnsLabelPointerMask                      = 0xc0
+	nbnsMaxLabelLen                           = 63
+	nbnsFlagResponse          uint16          = 0x8000
+	nbnsFlagOpcodeMask        uint16          = 0x7800
+	nbnsFlagTruncated         uint16          = 0x0200
+	nbnsFlagReserved          uint16          = 0x0070
+	nbnsAddrFlagsReserved     uint16          = 0x1fff
+	nbnsNodeNameFlagsReserved uint16          = 0x01ff
+	nbnsNodeNameFlagGroup     uint16          = 0x8000
 )
 
 // ValidateName checks that a NetBIOS query name fits the wire format.
@@ -25,7 +36,8 @@ func ValidateName(name string) error {
 	if len(name) == 0 || len(name) > baseNameBytes || strings.TrimSpace(name) != name || name == "*" {
 		return ErrInvalid
 	}
-	for _, value := range []byte(name) {
+	for i := range len(name) {
+		value := name[i]
 		if value < ' ' || value > '~' {
 			return ErrInvalid
 		}
@@ -45,13 +57,13 @@ func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 			raw[index] = ' '
 		}
 		copy(raw[:baseNameBytes], strings.ToUpper(name))
-		raw[baseNameBytes] = 0x20
+		raw[baseNameBytes] = nbnsSuffixServer
 	}
-	var encoded [33]byte
+	var encoded [nbnsEncodedNameBytes]byte
 	for index, value := range raw {
 		encoded[2*index], encoded[2*index+1] = 'A'+value>>4, 'A'+value&15
 	}
-	encoded[32] = '.'
+	encoded[nbnsEncodedNameBytes-1] = '.'
 	field, err := dnsmessage.NewName(string(encoded[:]))
 	if err != nil {
 		return dnsmessage.Question{}, fmt.Errorf("encode WINS question name: %w", err)
@@ -82,12 +94,12 @@ func nameEnd(packet []byte, start int) (int, error) {
 		switch {
 		case length == 0:
 			return offset + 1, nil
-		case length&0xc0 == 0xc0:
+		case length&nbnsLabelPointerMask == nbnsLabelPointerMask:
 			if offset+2 > len(packet) {
 				return 0, ErrMalformed
 			}
 			return offset + 2, nil
-		case length > 63 || offset+1+length > len(packet):
+		case length > nbnsMaxLabelLen || offset+1+length > len(packet):
 			return 0, ErrMalformed
 		default:
 			offset += 1 + length
@@ -128,11 +140,11 @@ func response(packet []byte, id uint16, query dnsmessage.Question) ([]byte, erro
 	}
 	flags := binary.BigEndian.Uint16(packet[2:])
 	questions, answers := int(binary.BigEndian.Uint16(packet[4:])), int(binary.BigEndian.Uint16(packet[6:]))
-	if binary.BigEndian.Uint16(packet) != id || flags&0x8000 == 0 || flags&0x7800 != 0 || flags&0x0070 != 0 ||
+	if binary.BigEndian.Uint16(packet) != id || flags&nbnsFlagResponse == 0 || flags&nbnsFlagOpcodeMask != 0 || flags&nbnsFlagReserved != 0 ||
 		questions > 1 || answers > 1 || binary.BigEndian.Uint32(packet[8:]) != 0 {
 		return nil, ErrMalformed
 	}
-	if flags&0x0200 != 0 {
+	if flags&nbnsFlagTruncated != 0 {
 		return nil, ErrTooLarge
 	}
 	if !exactLength(packet, questions, answers) {
@@ -151,8 +163,9 @@ func readResponseRecord(packet []byte, query dnsmessage.Question, answers int) (
 	if err != nil {
 		return nil, ErrMalformed
 	}
+	queryName := query.Name.String()
 	for _, echo := range echoes {
-		if !strings.EqualFold(echo.Name.String(), query.Name.String()) || echo.Type != query.Type || echo.Class != query.Class {
+		if !strings.EqualFold(echo.Name.String(), queryName) || echo.Type != query.Type || echo.Class != query.Class {
 			return nil, ErrMalformed
 		}
 	}
@@ -166,7 +179,7 @@ func readResponseRecord(packet []byte, query dnsmessage.Question, answers int) (
 		return nil, ErrMalformed
 	}
 	field, err := parser.AnswerHeader()
-	if err != nil || !strings.EqualFold(field.Name.String(), query.Name.String()) || field.Type != query.Type || field.Class != query.Class {
+	if err != nil || !strings.EqualFold(field.Name.String(), queryName) || field.Type != query.Type || field.Class != query.Class {
 		return nil, ErrMalformed
 	}
 	payload, err := parser.UnknownResource()
@@ -193,9 +206,9 @@ func addresses(data []byte) ([]netip.Addr, error) {
 	if len(data) == 0 || len(data)%addressRecordBytes != 0 {
 		return nil, ErrMalformed
 	}
-	var result []netip.Addr
+	result := make([]netip.Addr, 0, min(len(data)/addressRecordBytes, MaxAddresses))
 	for offset := 0; offset < len(data); offset += addressRecordBytes {
-		if binary.BigEndian.Uint16(data[offset:])&0x1fff != 0 {
+		if binary.BigEndian.Uint16(data[offset:])&nbnsAddrFlagsReserved != 0 {
 			return nil, ErrMalformed
 		}
 		value := netip.AddrFrom4([4]byte(data[offset+2 : offset+addressRecordBytes]))
@@ -231,14 +244,14 @@ func names(data []byte) ([]string, error) {
 	if len(data) < tableBytes || len(data) > tableBytes+nodeStatisticsBytes {
 		return nil, ErrMalformed
 	}
-	var result []string
+	result := make([]string, 0, count)
 	for index := range count {
 		record := data[1+nodeNameBytes*index : 1+nodeNameBytes*(index+1)]
 		flags := binary.BigEndian.Uint16(record[baseNameBytes+1:])
-		if flags&0x01ff != 0 {
+		if flags&nbnsNodeNameFlagsReserved != 0 {
 			return nil, ErrMalformed
 		}
-		if record[baseNameBytes] != 0x20 || flags&0x8000 != 0 {
+		if record[baseNameBytes] != nbnsSuffixServer || flags&nbnsNodeNameFlagGroup != 0 {
 			continue
 		}
 		base := string(record[:baseNameBytes])

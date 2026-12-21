@@ -59,10 +59,10 @@ func ParseConfig(server string, networks []string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("%w: server must be a literal IPv4 address and UDP port", ErrInvalid)
 	}
-	config := Config{Server: address}
 	if len(networks) > MaxReverseNetworks {
 		return Config{}, ErrTooLarge
 	}
+	config := Config{Server: address, AllowedReverseNetworks: make([]netip.Prefix, 0, len(networks))}
 	for _, raw := range networks {
 		network, err := netip.ParsePrefix(raw)
 		if err != nil {
@@ -81,7 +81,7 @@ func ValidateConfig(config Config) error {
 	if len(config.AllowedReverseNetworks) == 0 || len(config.AllowedReverseNetworks) > MaxReverseNetworks {
 		return fmt.Errorf("%w: one to %d explicit reverse IPv4 networks are required", ErrInvalid, MaxReverseNetworks)
 	}
-	seen := make(map[netip.Prefix]bool)
+	seen := make(map[netip.Prefix]bool, len(config.AllowedReverseNetworks))
 	for _, network := range config.AllowedReverseNetworks {
 		if !network.IsValid() || !network.Addr().Is4() || network != network.Masked() || seen[network] {
 			return fmt.Errorf("%w: reverse networks must be unique canonical IPv4 CIDRs", ErrInvalid)
