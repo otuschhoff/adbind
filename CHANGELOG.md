@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.70 - 2026-12-21
+
+Tag: `v0.23.70` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.70+dev`; release builds inject `v0.23.70`.
+
+- **Core internal utility hardening (`internal/shutdown`, `internal/windomain`, `internal/fileguard`, `internal/ownedopen`, `internal/serviceport`)**:
+  - Wrapped `shutdown.Drain.Wait`'s cleanup goroutine with `defer close(d.done)`
+    and deferred `recover()` so a panicking cleanup never hangs waiters, and
+    added nil guards for `d`, `ctx`, `stop`, and `cleanup`.
+  - Added nil guards in `windomain` (`JoinInformation.Joined`, `DecodeName`,
+    `Close`, `ReadPrimaryDomain`), cached `netapi32.dll` / `DsRole*` lazy procs
+    at package scope, and replaced Win32 join/role magic numbers with named
+    constants.
+  - Added explicit `len(clean) < 3` guards, removed per-component slice and
+    rune allocations in `fileguard`'s Windows `deviceName` check, preallocated
+    the `managed` DACL map, extracted `maxPrivateDACLACEs` and
+    `groupOtherWriteMask`, and replaced `serviceport`'s runtime-initialized
+    port string globals with compile-time constants.
+
 ## 0.23.69 - 2026-12-21
 
 Tag: `v0.23.69` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

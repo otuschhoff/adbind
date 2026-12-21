@@ -3,6 +3,8 @@ package shutdown
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -19,18 +21,38 @@ func New() Drain {
 }
 
 // Done closes after cleanup returns and its result is available.
-func (d *Drain) Done() <-chan struct{} { return d.done }
+func (d *Drain) Done() <-chan struct{} {
+	if d == nil {
+		return nil
+	}
+	return d.done
+}
 
 // Wait runs stop synchronously and cleanup asynchronously on the first call,
 // even if ctx is already canceled. Each call waits independently. It returns
 // true with the cleanup result, or false with the wait error.
 // If both are ready, either may be returned.
 func (d *Drain) Wait(ctx context.Context, stop func(), cleanup func() error) (bool, error) {
+	if d == nil {
+		return false, errors.New("shutdown drain is nil")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d.once.Do(func() {
-		stop()
+		if stop != nil {
+			stop()
+		}
 		go func() {
-			d.err = cleanup()
-			close(d.done)
+			defer close(d.done)
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					d.err = errors.Join(d.err, fmt.Errorf("shutdown cleanup panicked: %v", recovered))
+				}
+			}()
+			if cleanup != nil {
+				d.err = cleanup()
+			}
 		}()
 	})
 	select {

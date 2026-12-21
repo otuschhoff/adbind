@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -40,6 +41,9 @@ func validateLocalPath(path string) error {
 		return errors.New("Windows paths cannot contain alternate streams or control characters") //nolint:staticcheck // Preserve the existing diagnostic.
 	}
 	clean := filepath.Clean(path)
+	if len(clean) < 3 {
+		return errors.New("Windows paths must be absolute local-drive paths, not UNC or device paths") //nolint:staticcheck // Preserve the existing diagnostic.
+	}
 	root, err := windows.UTF16PtrFromString(clean[:3])
 	if err != nil {
 		return err //nolint:wrapcheck // Preserve the raw path conversion error.
@@ -87,15 +91,16 @@ func checkPathAttributes(current string, parts []string) error {
 }
 
 func deviceName(part string) bool {
-	name := strings.ToUpper(strings.SplitN(part, ".", 2)[0])
+	base, _, _ := strings.Cut(part, ".")
+	name := strings.ToUpper(base)
 	switch name {
 	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	}
-	for _, prefix := range []string{"COM", "LPT"} {
-		if strings.HasPrefix(name, prefix) {
-			number := []rune(strings.TrimPrefix(name, prefix))
-			if len(number) == 1 && strings.ContainsRune("123456789\u00b9\u00b2\u00b3", number[0]) {
+	for _, prefix := range [...]string{"COM", "LPT"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok && rest != "" {
+			r, size := utf8.DecodeRuneInString(rest)
+			if size == len(rest) && strings.ContainsRune("123456789\u00b9\u00b2\u00b3", r) {
 				return true
 			}
 		}
@@ -105,6 +110,9 @@ func deviceName(part string) bool {
 
 func openAnchoredPrivateInput(path string) (windows.Handle, error) {
 	clean := filepath.Clean(path)
+	if len(clean) < 3 {
+		return windows.InvalidHandle, errors.New("Windows paths must be absolute local-drive paths, not UNC or device paths") //nolint:staticcheck // Preserve the existing diagnostic.
+	}
 	root, err := windows.UTF16PtrFromString(clean[:3])
 	if err != nil {
 		return windows.InvalidHandle, err //nolint:wrapcheck // Preserve the raw root conversion error.
@@ -219,16 +227,17 @@ func validatePrivateHandle(handle windows.Handle, sid string) error {
 		return err //nolint:wrapcheck // Preserve the raw descriptor control error.
 	}
 	acl, _, err := descriptor.DACL()
-	if err != nil || acl == nil || acl.AceCount == 0 || acl.AceCount > 16 {
+	if err != nil || acl == nil || acl.AceCount == 0 || acl.AceCount > maxPrivateDACLACEs {
 		return errors.Join(errors.New("private state requires a bounded non-null DACL"), err)
 	}
 	return validatePrivateDACL(acl, ownerSID, sid, control)
 }
 
 const (
-	systemSID         = "S-1-5-18"
-	administratorsSID = "S-1-5-32-544"
-	fileAllAccess     = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	systemSID          = "S-1-5-18"
+	administratorsSID  = "S-1-5-32-544"
+	maxPrivateDACLACEs = 16
+	fileAllAccess      = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
 )
 
 func trustedPrivateSID(identity, sid string) bool {
@@ -237,7 +246,7 @@ func trustedPrivateSID(identity, sid string) bool {
 
 func validatePrivateDACL(acl *windows.ACL, ownerSID, sid string, control windows.SECURITY_DESCRIPTOR_CONTROL) error {
 	currentUser := false
-	managed := make(map[string]bool)
+	managed := make(map[string]bool, acl.AceCount)
 	for index := uint32(0); index < uint32(acl.AceCount); index++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, index, &ace); err != nil {

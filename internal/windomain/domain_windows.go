@@ -9,6 +9,27 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const (
+	// Win32 NETSETUP_JOIN_STATUS value for a domain-joined host.
+	netSetupDomainName uint32 = 3
+
+	// Win32 DSROLE_MACHINE_ROLE values indicating domain membership.
+	dsRoleMemberWorkstation       uint32 = 1
+	dsRoleMemberServer            uint32 = 3
+	dsRoleBackupDomainController  uint32 = 4
+	dsRolePrimaryDomainController uint32 = 5
+
+	// Win32 DSROLE_PRIMARY_DOMAIN_INFO_LEVEL for DsRolePrimaryDomainInfoBasic.
+	primaryDomainInfoBasic = 1
+)
+
+//nolint:gochecknoglobals // LazyDLL and LazyProc cache netapi32.dll and its fixed DsRole entry points.
+var (
+	netapi32DLL                       = windows.NewLazySystemDLL("netapi32.dll")
+	dsRoleGetPrimaryDomainInformation = netapi32DLL.NewProc("DsRoleGetPrimaryDomainInformation")
+	dsRoleFreeMemory                  = netapi32DLL.NewProc("DsRoleFreeMemory")
+)
+
 type nativePrimaryDomain struct {
 	role, flags       uint32
 	flat, dns, forest *uint16
@@ -31,11 +52,19 @@ func OpenJoinInformation() (*JoinInformation, error) {
 }
 
 // Joined reports whether Windows identifies the machine as domain joined.
-func (i *JoinInformation) Joined() bool { return i.status == 3 }
+func (i *JoinInformation) Joined() bool {
+	return i != nil && i.status == netSetupDomainName
+}
 
 // DecodeName invokes decode while the name is live. The decoder must not retain
 // the pointer.
 func (i *JoinInformation) DecodeName(decode func(*uint16) (string, error)) (string, error) {
+	if i == nil {
+		return "", errors.New("join information is nil")
+	}
+	if decode == nil {
+		return "", errors.New("join name decoder is nil")
+	}
 	name, err := decode(i.name)
 	if err != nil {
 		return "", fmt.Errorf("decode Windows join name: %w", err)
@@ -45,7 +74,7 @@ func (i *JoinInformation) DecodeName(decode func(*uint16) (string, error)) (stri
 
 // Close releases the native name buffer at most once.
 func (i *JoinInformation) Close() error {
-	if i.name == nil {
+	if i == nil || i.name == nil {
 		return nil
 	}
 	name := i.name
@@ -67,7 +96,7 @@ type PrimaryDomain struct {
 // Joined reports whether the primary domain role denotes a domain member.
 func (d PrimaryDomain) Joined() bool {
 	switch d.Role {
-	case 1, 3, 4, 5:
+	case dsRoleMemberWorkstation, dsRoleMemberServer, dsRoleBackupDomainController, dsRolePrimaryDomainController:
 		return true
 	default:
 		return false
@@ -80,19 +109,18 @@ var ErrNoDomainInfo = errors.New("primary-domain information is unavailable from
 // ReadPrimaryDomain queries the local machine. decode runs while the native
 // buffer is valid and must return an owned string without retaining its pointer.
 func ReadPrimaryDomain(decode func(*uint16) (string, error)) (PrimaryDomain, error) {
-	api := windows.NewLazySystemDLL("netapi32.dll")
-	query := api.NewProc("DsRoleGetPrimaryDomainInformation")
-	free := api.NewProc("DsRoleFreeMemory")
-	if err := free.Find(); err != nil {
+	if decode == nil {
+		return PrimaryDomain{}, errors.New("primary domain decoder is nil")
+	}
+	if err := dsRoleFreeMemory.Find(); err != nil {
 		return PrimaryDomain{}, fmt.Errorf("resolve DsRoleFreeMemory: %w", err)
 	}
-	if err := query.Find(); err != nil {
+	if err := dsRoleGetPrimaryDomainInformation.Find(); err != nil {
 		return PrimaryDomain{}, fmt.Errorf("resolve DsRoleGetPrimaryDomainInformation: %w", err)
 	}
-	const primaryDomainInfoBasic = 1
 	var buffer *nativePrimaryDomain
 	// #nosec G103 -- DsRoleGetPrimaryDomainInformation writes one OS-owned buffer pointer during the call.
-	status, _, _ := query.Call(0, primaryDomainInfoBasic, uintptr(unsafe.Pointer(&buffer)))
+	status, _, _ := dsRoleGetPrimaryDomainInformation.Call(0, primaryDomainInfoBasic, uintptr(unsafe.Pointer(&buffer)))
 	if status != 0 {
 		return PrimaryDomain{}, fmt.Errorf("query primary domain information: %w", windows.Errno(status))
 	}
@@ -101,7 +129,7 @@ func ReadPrimaryDomain(decode func(*uint16) (string, error)) (PrimaryDomain, err
 	}
 	defer func() {
 		// #nosec G103 -- DsRoleFreeMemory releases the original buffer after its names have been copied.
-		_, _, _ = free.Call(uintptr(unsafe.Pointer(buffer)))
+		_, _, _ = dsRoleFreeMemory.Call(uintptr(unsafe.Pointer(buffer)))
 	}()
 	return copyPrimaryDomain(buffer, decode), nil
 }

@@ -73,13 +73,15 @@ func splitPath(path string, flags int) (string, string, error) {
 	return parent, leaf, nil
 }
 
+const groupOtherWriteMask = 0o022
+
 func checkInputDirectory(fd int, path string, uid int64, rootOnly, private bool) error {
 	var stat unix.Stat_t
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return &os.PathError{Op: "stat", Path: path, Err: err}
 	}
 	if stat.Uid != 0 && (rootOnly || int64(stat.Uid) != uid) ||
-		stat.Mode&0o022 != 0 && (private || stat.Mode&unix.S_ISVTX == 0) {
+		stat.Mode&groupOtherWriteMask != 0 && (private || stat.Mode&unix.S_ISVTX == 0) {
 		return fmt.Errorf("owned input requires trusted real directory ancestors: %s (%#o)", path, stat.Mode)
 	}
 	return nil
