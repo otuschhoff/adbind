@@ -80,6 +80,8 @@ const (
 	native32DeletedCommands    = 1
 	native33DeletedCommands    = 2
 	legacyCmdGetUserBySIDAlias = 3
+	legacyCmdLookupSID         = 21
+	legacyCmdLookupName        = 22
 	legacyCmdGetUserSIDsAlias  = 44
 	legacyCmdGetUserDomAlias   = 45
 	legacyCmdGetSIDAliasAlt    = 47
@@ -140,13 +142,8 @@ var commandStatsByName = map[string]uint32{
 	CmdNameMachineMetadata:  WinbindCmdCheckMachineAccount,
 }
 
-func commandStat(name string) (uint32, bool) {
-	stat, ok := commandStatsByName[name]
-	return stat, ok
-}
-
 func commandInfo(raw uint32, name string) CommandInfo {
-	stats, supported := commandStat(name)
+	stats, supported := commandStatsByName[name]
 	info := CommandInfo{Wire: raw, Name: name, Stats: stats, Supported: supported}
 	switch name {
 	case CmdNameGetPWEnt, CmdNameGetGREnt, CmdNameSetPWEnt, CmdNameEndPWEnt, CmdNameSetGREnt, CmdNameEndGREnt:
@@ -297,8 +294,8 @@ var legacyCommandNames = map[uint32]string{
 	WinbindCmdListUsers:             CmdNameListUsers,
 	WinbindCmdListGroups:            CmdNameListGroups,
 	WinbindCmdListTrustedDomains:    CmdNameListTrustDom,
-	21:                              CmdNameLookupSID,
-	22:                              CmdNameLookupName,
+	legacyCmdLookupSID:              CmdNameLookupSID,
+	legacyCmdLookupName:             CmdNameLookupName,
 	WinbindCmdCheckMachineAccount:   CmdNameMachineMetadata,
 	WinbindCmdPing:                  CmdNamePing,
 	WinbindCmdUnixIDsToSIDs:         CmdNameXIDsToSIDs,

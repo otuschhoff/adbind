@@ -78,23 +78,28 @@ const (
 	sssdCmdGetSubIDRanges     = 0x130
 )
 
+//nolint:gochecknoglobals // Immutable SSSD NSS client profile registry.
+var sssdProfiles = [...]SSSDProfile{
+	{profileUbuntu2204AMD64, clientABIAMD64, "2.6.3", false, false},
+	{profileUbuntu2404AMD64, clientABIAMD64, "2.9.4", true, true},
+	{profileDebian12AMD64, clientABIAMD64, "2.8.2", true, false},
+	{profileDebian13AMD64, clientABIAMD64, "2.10.1", true, true},
+	{profileRocky9AMD64, clientABIAMD64, "2.9.8", true, true},
+	{profileLeap16AMD64, clientABIAMD64, "2.10.2", true, true},
+	{profileFedora44AMD64, clientABIAMD64, "2.13.1", true, true},
+	{profileDebian12I386, clientABII386, "2.8.2", true, false},
+}
+
 // SSSDProfiles returns the registered profiles in a caller-owned slice.
 func SSSDProfiles() []SSSDProfile {
-	return []SSSDProfile{
-		{profileUbuntu2204AMD64, clientABIAMD64, "2.6.3", false, false},
-		{profileUbuntu2404AMD64, clientABIAMD64, "2.9.4", true, true},
-		{profileDebian12AMD64, clientABIAMD64, "2.8.2", true, false},
-		{profileDebian13AMD64, clientABIAMD64, "2.10.1", true, true},
-		{profileRocky9AMD64, clientABIAMD64, "2.9.8", true, true},
-		{profileLeap16AMD64, clientABIAMD64, "2.10.2", true, true},
-		{profileFedora44AMD64, clientABIAMD64, "2.13.1", true, true},
-		{profileDebian12I386, clientABII386, "2.8.2", true, false},
-	}
+	profiles := make([]SSSDProfile, len(sssdProfiles))
+	copy(profiles, sssdProfiles[:])
+	return profiles
 }
 
 // SSSDProfileByID selects a registered client build by exact ID.
 func SSSDProfileByID(id string) (SSSDProfile, error) {
-	for _, profile := range SSSDProfiles() {
+	for _, profile := range sssdProfiles {
 		if profile.id == id {
 			return profile, nil
 		}
@@ -193,6 +198,9 @@ func (r *SSSDRequest) Clear() {
 // ReadRequest reads one bounded little-endian packet for a registered profile.
 // It requires zero reserved header fields and leaves command validation to the caller.
 func (p SSSDProfile) ReadRequest(reader io.Reader) (*SSSDRequest, error) {
+	if reader == nil {
+		return nil, errors.New("SSSD reader is nil")
+	}
 	registered, err := SSSDProfileByID(p.id)
 	if err != nil || registered != p {
 		return nil, errors.New("invalid SSSD NSS profile")

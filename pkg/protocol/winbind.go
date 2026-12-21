@@ -337,7 +337,7 @@ func decodeRequestedID(req *WinbinddRequest, canonical uint32) uint32 {
 	// In the 2136-byte request layout, command-specific numeric arguments are at
 	// the start of command data, which maps to Agent[40:44] in this parser.
 	commandDataID := binary.LittleEndian.Uint32(req.Agent[40:44])
-	if commandDataID != 0 && (req.Length >= 2136 || canonical == 0) {
+	if commandDataID != 0 && (req.Length >= nativeLayout64Size || canonical == 0) {
 		return commandDataID
 	}
 	if canonical != 0 {
@@ -358,7 +358,7 @@ func isNSSWinbindLayout(req *WinbinddRequest) bool {
 		return false
 	}
 	_, _, native := NativeRequestLayout(req.Length)
-	if native || req.Length == 2096 {
+	if native || req.Length == legacyFixedRequestLength {
 		return true
 	}
 	if req.Flags == winbindFlagNSSLayout {
@@ -371,6 +371,9 @@ func isNSSWinbindLayout(req *WinbinddRequest) bool {
 // Serialize converts the response structure to bytes for transmission.
 // It calculates lengths automatically and returns the serialized data.
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
+	if r == nil {
+		return nil, errors.New("winbind response is nil")
+	}
 	header, err := r.EncodeHeader()
 	if err != nil {
 		return nil, err
@@ -387,6 +390,9 @@ func (r *WinbinddResponse) Serialize() ([]byte, error) {
 // length is overridden for replay. Send Data and ExtraData after the header.
 func (r *WinbinddResponse) EncodeHeader() ([8]byte, error) {
 	var header [8]byte
+	if r == nil {
+		return header, errors.New("winbind response is nil")
+	}
 	extraLen := len(r.ExtraData)
 	if extraLen > WinbindMaxExtraData {
 		return header, errors.New("response extra data exceeds limit")

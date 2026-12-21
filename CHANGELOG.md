@@ -6,6 +6,24 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.53 - 2026-12-21
+
+Tag: `v0.23.53` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.53+dev`; release builds inject `v0.23.53`.
+
+- **Query access and protocol codec hardening (`pkg/queryaccess`, `pkg/protocol`)**:
+  - Reused `Family` constants in `queryaccess.Policy.ForEndpoint`.
+  - Added nil-receiver and nil-reader guards across `NSLCDRequest.Clear`,
+    `UserDBRequest.Clear`, `WinbinddResponse.Serialize`/`EncodeHeader`, and all
+    profile `ReadRequest` methods, and enforced registered profile validation
+    plus unconditional partial-buffer clearing in `UserDBProfile.ReadRequest`.
+  - Eliminated per-request heap allocations in `*ProfileByID`,
+    `nslcdActionName`, `NativeWinbindProfile.ReadRequest`, and `readNSLCDText`
+    using immutable package-level arrays and stack-backed buffers, preallocated
+    Varlink JSON object maps, inlined `commandStat`, and replaced raw wire
+    offsets/sizes/surrogate literals with named constants.
+
 ## 0.23.52 - 2026-12-21
 
 Tag: `v0.23.52` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

@@ -16,6 +16,12 @@ const (
 	NativeWinbindResponseSize = 4008
 	NativeWinbindResponseData = 3992
 	NativeWinbindRequestData  = 1800
+
+	nativeWinbindDomainStart = 24
+	nativeWinbindDomainEnd   = 280
+	nativeWinbindClientEnd   = 312
+	nativeWinbindRespDataOff = 8
+	nativeWinbindRespDataEnd = nativeWinbindRespDataOff + NativeWinbindResponseData
 )
 
 // NativeWinbindProfile identifies a frozen client/server ABI, not an
@@ -29,24 +35,29 @@ type NativeWinbindProfile struct {
 	extraLenOffset int
 }
 
+//nolint:gochecknoglobals // Immutable native winbind client profile registry.
+var nativeWinbindProfiles = [...]NativeWinbindProfile{
+	{profileUbuntu2204AMD64, clientABIAMD64, ProtocolVersion31, nativeLayout32Size, nativeLayout32DataOffset, nativeLayout32ExtraOffset},
+	{profileUbuntu2404AMD64, clientABIAMD64, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+	{profileDebian12AMD64, clientABIAMD64, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+	{profileDebian13AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+	{profileRocky9AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+	{profileLeap16AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+	{profileFedora44AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+	{profileDebian12I386, clientABII386, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
+}
+
 // NativeWinbindProfiles returns the registered profiles in a caller-owned slice.
 func NativeWinbindProfiles() []NativeWinbindProfile {
-	return []NativeWinbindProfile{
-		{profileUbuntu2204AMD64, clientABIAMD64, ProtocolVersion31, nativeLayout32Size, nativeLayout32DataOffset, nativeLayout32ExtraOffset},
-		{profileUbuntu2404AMD64, clientABIAMD64, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
-		{profileDebian12AMD64, clientABIAMD64, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
-		{profileDebian13AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
-		{profileRocky9AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
-		{profileLeap16AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
-		{profileFedora44AMD64, clientABIAMD64, ProtocolVersion33, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
-		{profileDebian12I386, clientABII386, ProtocolVersion32, nativeLayout64Size, nativeLayout64DataOffset, nativeLayout64ExtraOffset},
-	}
+	profiles := make([]NativeWinbindProfile, len(nativeWinbindProfiles))
+	copy(profiles, nativeWinbindProfiles[:])
+	return profiles
 }
 
 // NativeWinbindProfileByID selects a registered profile by exact ID, rather
 // than inferring the client layout from a packet.
 func NativeWinbindProfileByID(id string) (NativeWinbindProfile, error) {
-	for _, profile := range NativeWinbindProfiles() {
+	for _, profile := range nativeWinbindProfiles {
 		if profile.id == id {
 			return profile, nil
 		}
@@ -120,11 +131,15 @@ func NativeWinbindString(field []byte) (string, error) {
 // validates framing, text fields, and the trailing payload size without
 // interpreting command data.
 func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindRequest, error) {
+	if reader == nil {
+		return nil, errors.New("native winbind reader is nil")
+	}
 	registered, err := NativeWinbindProfileByID(p.id)
 	if err != nil || registered != p {
 		return nil, errors.New("invalid native winbind profile")
 	}
-	fixed := make([]byte, p.requestSize)
+	var fixedBuf [nativeLayout64Size]byte
+	fixed := fixedBuf[:p.requestSize]
 	defer clear(fixed)
 	if _, lengthErr := io.ReadFull(reader, fixed[:4]); lengthErr != nil {
 		switch lengthErr {
@@ -149,11 +164,11 @@ func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindReque
 	if fixed[p.extraLenOffset+4] != 0 {
 		return nil, errors.New("invalid native winbind request terminator")
 	}
-	domain, err := NativeWinbindString(fixed[24:280])
+	domain, err := NativeWinbindString(fixed[nativeWinbindDomainStart:nativeWinbindDomainEnd])
 	if err != nil {
 		return nil, err
 	}
-	client, err := NativeWinbindString(fixed[280:312])
+	client, err := NativeWinbindString(fixed[nativeWinbindDomainEnd:nativeWinbindClientEnd])
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +203,9 @@ func MarshalNativeWinbindResponse(ok bool, data, extra []byte) ([]byte, error) {
 	response := make([]byte, NativeWinbindResponseSize+extraSize)
 	binary.LittleEndian.PutUint32(response, NativeWinbindResponseSize+uint32(extraSize))
 	if ok {
-		binary.LittleEndian.PutUint32(response[4:], 2)
+		binary.LittleEndian.PutUint32(response[4:], WinbindResultOK)
 	}
-	copy(response[8:4000], data)
+	copy(response[nativeWinbindRespDataOff:nativeWinbindRespDataEnd], data)
 	copy(response[NativeWinbindResponseSize:], extra)
 	return response, nil
 }

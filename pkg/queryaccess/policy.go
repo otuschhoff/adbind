@@ -86,15 +86,15 @@ func (p Policy) AuthorizeUID(uid uint32) error {
 func (p Policy) ForEndpoint(kind string) (Policy, error) {
 	var family Family
 	switch kind {
-	case "winbind":
+	case string(Winbind):
 		family = Winbind
-	case "sssd-nss":
+	case string(NSS):
 		family = NSS
-	case "nslcd":
+	case string(NSLCD):
 		family = NSLCD
-	case "userdb":
+	case string(UserDB):
 		family = UserDB
-	case "sssd-autofs":
+	case string(Autofs):
 		family = Autofs
 	case "sssd-ssh":
 		family = SSH

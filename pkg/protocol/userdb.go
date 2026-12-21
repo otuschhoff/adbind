@@ -22,6 +22,13 @@ const (
 	UserDBMaxRequest    = 8192
 	UserDBMaxResponse   = 512 << 10
 	UserDBMaxString     = 1024
+
+	userDBMaxServiceNameLen = 96
+	userDBDefaultObjectCap  = 4
+	utf16HighSurrogateMin   = 0xd800
+	utf16HighSurrogateMax   = 0xdbff
+	utf16LowSurrogateMin    = 0xdc00
+	utf16LowSurrogateMax    = 0xdfff
 )
 
 // UserDBInterfaceDescription is the Varlink introspection schema for the
@@ -58,21 +65,26 @@ error ExpectedMore()
 // including its treatment of null numeric selectors.
 type UserDBProfile struct{ id, clientABI, version string }
 
+//nolint:gochecknoglobals // Immutable systemd userdb client profile registry.
+var userDBProfiles = [...]UserDBProfile{
+	{profileUbuntu2404AMD64, clientABIAMD64, "255.4-1ubuntu8.17"},
+	{profileDebian12AMD64, clientABIAMD64, "252.39-1~deb12u2"},
+	{profileDebian13AMD64, clientABIAMD64, "257.13-1~deb13u1"},
+	{profileLeap16AMD64, clientABIAMD64, "257.13-160000.4.1"},
+	{profileFedora44AMD64, clientABIAMD64, "259.9-1.fc44"},
+	{profileDebian12I386, clientABII386, "252.39-1~deb12u2"},
+}
+
 // UserDBProfiles returns the registered profiles in a caller-owned slice.
 func UserDBProfiles() []UserDBProfile {
-	return []UserDBProfile{
-		{profileUbuntu2404AMD64, clientABIAMD64, "255.4-1ubuntu8.17"},
-		{profileDebian12AMD64, clientABIAMD64, "252.39-1~deb12u2"},
-		{profileDebian13AMD64, clientABIAMD64, "257.13-1~deb13u1"},
-		{profileLeap16AMD64, clientABIAMD64, "257.13-160000.4.1"},
-		{profileFedora44AMD64, clientABIAMD64, "259.9-1.fc44"},
-		{profileDebian12I386, clientABII386, "252.39-1~deb12u2"},
-	}
+	profiles := make([]UserDBProfile, len(userDBProfiles))
+	copy(profiles, userDBProfiles[:])
+	return profiles
 }
 
 // UserDBProfileByID selects a registered client build by exact ID.
 func UserDBProfileByID(id string) (UserDBProfile, error) {
-	for _, profile := range UserDBProfiles() {
+	for _, profile := range userDBProfiles {
 		if profile.id == id {
 			return profile, nil
 		}
@@ -92,7 +104,7 @@ func (p UserDBProfile) Version() string { return p.version }
 // NumericNullAsOmitted reports whether the pinned worker treats a null numeric
 // selector as omitted. Older workers reject it despite the nullable IDL
 // declarations, and null name selectors remain invalid.
-func (p UserDBProfile) NumericNullAsOmitted() bool { return p.id == "fedora44-amd64" }
+func (p UserDBProfile) NumericNullAsOmitted() bool { return p.id == profileFedora44AMD64 }
 
 // UserDBValidText accepts UTF-8 text within the byte limit and without control
 // characters. Callers must check nonemptiness where the method requires it.
@@ -104,7 +116,7 @@ func UserDBValidText(value string) bool {
 // UserDBValidService checks the syntax of a service name under io.adbind.
 // It does not check whether that service is registered.
 func UserDBValidService(value string) bool {
-	if !strings.HasPrefix(value, "io.adbind.") || len(value) > 96 {
+	if !strings.HasPrefix(value, "io.adbind.") || len(value) > userDBMaxServiceNameLen {
 		return false
 	}
 	for part := range strings.SplitSeq(value, ".") {
@@ -140,6 +152,9 @@ type UserDBRequest struct {
 
 // Clear zeroes and removes the raw parameter values and resets the envelope.
 func (r *UserDBRequest) Clear() {
+	if r == nil {
+		return
+	}
 	for key, value := range r.Parameters {
 		clear(value)
 		delete(r.Parameters, key)
@@ -149,11 +164,30 @@ func (r *UserDBRequest) Clear() {
 
 // ReadRequest preserves buffered subsequent messages on persistent connections.
 func (p UserDBProfile) ReadRequest(reader *bufio.Reader) (*UserDBRequest, error) {
+	if reader == nil {
+		return nil, errors.New("userdb reader is nil")
+	}
+	if registered, err := UserDBProfileByID(p.id); err != nil || registered != p {
+		return nil, errors.New("invalid userdb profile")
+	}
+	body, err := readUserDBFrame(reader)
+	defer clear(body)
+	if err != nil {
+		return nil, err
+	}
+	message, terminated := bytes.CutSuffix(body, []byte{0})
+	if !terminated {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return ParseUserDBRequest(message)
+}
+
+func readUserDBFrame(reader *bufio.Reader) ([]byte, error) {
 	var body []byte
 	for {
 		part, err := reader.ReadSlice(0)
 		if len(part) > UserDBMaxRequest-len(body) {
-			return nil, errors.New("userdb request exceeds framing budget")
+			return body, errors.New("userdb request exceeds framing budget")
 		}
 		body = append(body, part...)
 		if errors.Is(err, bufio.ErrBufferFull) {
@@ -163,14 +197,9 @@ func (p UserDBProfile) ReadRequest(reader *bufio.Reader) (*UserDBRequest, error)
 			if err == io.EOF && len(body) != 0 {
 				err = io.ErrUnexpectedEOF
 			}
-			return nil, err
+			return body, err
 		}
-		defer clear(body)
-		message, terminated := bytes.CutSuffix(body, []byte{0})
-		if !terminated {
-			return nil, io.ErrUnexpectedEOF
-		}
-		return ParseUserDBRequest(message)
+		return body, nil
 	}
 }
 
@@ -250,15 +279,15 @@ func userDBUnicodeEscape(body []byte) (int, bool) {
 	}
 	value, err := strconv.ParseUint(string(body[:4]), 16, 16)
 	switch {
-	case err != nil || value >= 0xdc00 && value <= 0xdfff:
+	case err != nil || value >= utf16LowSurrogateMin && value <= utf16LowSurrogateMax:
 		return 0, false
-	case value < 0xd800 || value > 0xdbff:
+	case value < utf16HighSurrogateMin || value > utf16HighSurrogateMax:
 		return 4, true
 	case len(body) < 10 || body[4] != '\\' || body[5] != 'u':
 		return 0, false
 	}
 	low, err := strconv.ParseUint(string(body[6:10]), 16, 16)
-	return 10, err == nil && low >= 0xdc00 && low <= 0xdfff
+	return 10, err == nil && low >= utf16LowSurrogateMin && low <= utf16LowSurrogateMax
 }
 
 func userDBBool(raw []byte, target *bool) error {
@@ -279,7 +308,7 @@ func userDBObject(body []byte) (map[string]json.RawMessage, error) {
 	if err != nil || token != json.Delim('{') {
 		return nil, errors.New("userdb JSON value must be an object")
 	}
-	result := make(map[string]json.RawMessage)
+	result := make(map[string]json.RawMessage, userDBDefaultObjectCap)
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {

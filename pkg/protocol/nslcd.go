@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -23,6 +24,11 @@ const (
 	NSLCDResultEnd      = 2
 	NSLCDNetgroupTriple = 2
 	NSLCDNetgroupEnd    = 3
+
+	nslcdAFInet  = 2
+	nslcdAFInet6 = 10
+	ipv4AddrLen  = 4
+	ipv6AddrLen  = 16
 )
 
 // NSLCDProfile pins the original nss-pam-ldapd client, not PADL libnss-ldap.
@@ -51,20 +57,25 @@ const (
 	nslcdActionServiceAll      = 0x000b0008
 )
 
+//nolint:gochecknoglobals // Immutable nslcd client profile registry.
+var nslcdProfiles = [...]NSLCDProfile{
+	{profileUbuntu2204AMD64, clientABIAMD64, "0.9.12-2"},
+	{profileUbuntu2404AMD64, clientABIAMD64, "0.9.12-4build1"},
+	{profileDebian12AMD64, clientABIAMD64, "0.9.12-4"},
+	{profileDebian13AMD64, clientABIAMD64, "0.9.13-1"},
+	{profileDebian12I386, clientABII386, "0.9.12-4"},
+}
+
 // NSLCDProfiles returns the registered profiles in a caller-owned slice.
 func NSLCDProfiles() []NSLCDProfile {
-	return []NSLCDProfile{
-		{profileUbuntu2204AMD64, clientABIAMD64, "0.9.12-2"},
-		{profileUbuntu2404AMD64, clientABIAMD64, "0.9.12-4build1"},
-		{profileDebian12AMD64, clientABIAMD64, "0.9.12-4"},
-		{profileDebian13AMD64, clientABIAMD64, "0.9.13-1"},
-		{profileDebian12I386, clientABII386, "0.9.12-4"},
-	}
+	profiles := make([]NSLCDProfile, len(nslcdProfiles))
+	copy(profiles, nslcdProfiles[:])
+	return profiles
 }
 
 // NSLCDProfileByID selects a registered client build by exact ID.
 func NSLCDProfileByID(id string) (NSLCDProfile, error) {
-	for _, profile := range NSLCDProfiles() {
+	for _, profile := range nslcdProfiles {
 		if profile.id == id {
 			return profile, nil
 		}
@@ -86,26 +97,25 @@ type nslcdAction struct {
 	name string
 }
 
-func nslcdActions() [17]nslcdAction {
-	return [...]nslcdAction{
-		{code: nslcdActionGroupByName, name: "GROUP_BYNAME"},
-		{code: nslcdActionGroupByGID, name: "GROUP_BYGID"},
-		{code: nslcdActionGroupByMember, name: "GROUP_BYMEMBER"},
-		{code: nslcdActionGroupAll, name: "GROUP_ALL"},
-		{code: nslcdActionHostByName, name: "HOST_BYNAME"},
-		{code: nslcdActionHostByAddr, name: "HOST_BYADDR"},
-		{code: nslcdActionHostAll, name: "HOST_ALL"},
-		{code: nslcdActionNetgroupByName, name: "NETGROUP_BYNAME"},
-		{code: nslcdActionNetworkByName, name: "NETWORK_BYNAME"},
-		{code: nslcdActionNetworkByAddr, name: "NETWORK_BYADDR"},
-		{code: nslcdActionNetworkAll, name: "NETWORK_ALL"},
-		{code: nslcdActionPasswdByName, name: "PASSWD_BYNAME"},
-		{code: nslcdActionPasswdByUID, name: "PASSWD_BYUID"},
-		{code: nslcdActionPasswdAll, name: "PASSWD_ALL"},
-		{code: nslcdActionServiceByName, name: "SERVICE_BYNAME"},
-		{code: nslcdActionServiceByNumber, name: "SERVICE_BYNUMBER"},
-		{code: nslcdActionServiceAll, name: "SERVICE_ALL"},
-	}
+//nolint:gochecknoglobals // Immutable nslcd NSS action table.
+var nslcdActionTable = [...]nslcdAction{
+	{code: nslcdActionGroupByName, name: "GROUP_BYNAME"},
+	{code: nslcdActionGroupByGID, name: "GROUP_BYGID"},
+	{code: nslcdActionGroupByMember, name: "GROUP_BYMEMBER"},
+	{code: nslcdActionGroupAll, name: "GROUP_ALL"},
+	{code: nslcdActionHostByName, name: "HOST_BYNAME"},
+	{code: nslcdActionHostByAddr, name: "HOST_BYADDR"},
+	{code: nslcdActionHostAll, name: "HOST_ALL"},
+	{code: nslcdActionNetgroupByName, name: "NETGROUP_BYNAME"},
+	{code: nslcdActionNetworkByName, name: "NETWORK_BYNAME"},
+	{code: nslcdActionNetworkByAddr, name: "NETWORK_BYADDR"},
+	{code: nslcdActionNetworkAll, name: "NETWORK_ALL"},
+	{code: nslcdActionPasswdByName, name: "PASSWD_BYNAME"},
+	{code: nslcdActionPasswdByUID, name: "PASSWD_BYUID"},
+	{code: nslcdActionPasswdAll, name: "PASSWD_ALL"},
+	{code: nslcdActionServiceByName, name: "SERVICE_BYNAME"},
+	{code: nslcdActionServiceByNumber, name: "SERVICE_BYNUMBER"},
+	{code: nslcdActionServiceAll, name: "SERVICE_ALL"},
 }
 
 // Command maps an action code to a name in the implemented NSS query subset.
@@ -114,7 +124,7 @@ func (p NSLCDProfile) Command(action uint32) (string, bool) {
 }
 
 func nslcdActionName(action uint32) (string, bool) {
-	for _, entry := range nslcdActions() {
+	for _, entry := range nslcdActionTable {
 		if entry.code == action {
 			return entry.name, true
 		}
@@ -124,12 +134,11 @@ func nslcdActionName(action uint32) (string, bool) {
 
 // Commands returns the names of recognized query actions in alphabetical order.
 func (p NSLCDProfile) Commands() []string {
-	actions := nslcdActions()
-	commands := make([]string, 0, len(actions))
-	for _, action := range actions {
+	commands := make([]string, 0, len(nslcdActionTable))
+	for _, action := range nslcdActionTable {
 		commands = append(commands, action.name)
 	}
-	sort.Strings(commands)
+	slices.Sort(commands)
 	return commands
 }
 
@@ -144,7 +153,12 @@ type NSLCDRequest struct {
 }
 
 // Clear resets the request and drops its references to query strings.
-func (r *NSLCDRequest) Clear() { *r = NSLCDRequest{} }
+func (r *NSLCDRequest) Clear() {
+	if r == nil {
+		return
+	}
+	*r = NSLCDRequest{}
+}
 
 // NSLCDValidText accepts UTF-8 query text within the byte limit and without
 // control characters. It also accepts empty strings.
@@ -168,7 +182,7 @@ func (r *NSLCDRequest) Validate() error {
 	addressed := strings.HasSuffix(command, "_BYADDR")
 	service := strings.HasPrefix(command, "SERVICE_") && command != "SERVICE_ALL"
 	invalidName := named && (r.Name == "" || !NSLCDValidText(r.Name)) || !named && r.Name != ""
-	invalidID := !numbered && r.ID != 0 || command == "SERVICE_BYNUMBER" && r.ID > 65535
+	invalidID := !numbered && r.ID != 0 || command == "SERVICE_BYNUMBER" && r.ID > math.MaxUint16
 	invalidProtocol := !service && r.Protocol != "" || !NSLCDValidText(r.Protocol)
 	if invalidName || invalidID || invalidProtocol || !validNSLCDAddress(command, addressed, r.Address) {
 		return errors.New("invalid nslcd query parameters")
@@ -187,6 +201,9 @@ func validNSLCDAddress(command string, addressed bool, address netip.Addr) bool 
 // parameters for recognized actions. For an unknown action it returns after
 // reading only the header.
 func (p NSLCDProfile) ReadRequest(reader io.Reader) (*NSLCDRequest, error) {
+	if reader == nil {
+		return nil, errors.New("nslcd reader is nil")
+	}
 	if registered, err := NSLCDProfileByID(p.id); err != nil || registered != p {
 		return nil, errors.New("invalid nslcd profile")
 	}
@@ -256,7 +273,8 @@ func readNSLCDText(reader io.Reader, word func() (uint32, error)) (string, error
 	if length > NSLCDMaxString {
 		return "", errors.New("nslcd string exceeds query bound")
 	}
-	data := make([]byte, int(length))
+	var buf [NSLCDMaxString]byte
+	data := buf[:length]
 	if _, err := io.ReadFull(reader, data); err != nil {
 		switch err {
 		case io.EOF:
@@ -283,10 +301,10 @@ func readNSLCDAddress(reader io.Reader, word func() (uint32, error), ipv4Only bo
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("nslcd request: %w", err)
 	}
-	if (family != 2 || length != 4) && (family != 10 || length != 16 || ipv4Only) {
+	if (family != nslcdAFInet || length != ipv4AddrLen) && (family != nslcdAFInet6 || length != ipv6AddrLen || ipv4Only) {
 		return netip.Addr{}, fmt.Errorf("nslcd request: %w", errors.New("invalid nslcd address family/length"))
 	}
-	var data [16]byte
+	var data [ipv6AddrLen]byte
 	if _, err := io.ReadFull(reader, data[:length]); err != nil {
 		return netip.Addr{}, fmt.Errorf("nslcd request: %w", err)
 	}
