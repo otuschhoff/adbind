@@ -25,6 +25,12 @@ type Transaction struct {
 	AfterMutation   func(string) error
 }
 
+const (
+	maxTransactionActions  = 64
+	maxRollbackTimeout     = time.Minute
+	defaultRollbackTimeout = 30 * time.Second
+)
+
 // RollbackError reports an installation failure and any incomplete compensation.
 type RollbackError struct {
 	Cause    error
@@ -32,19 +38,28 @@ type RollbackError struct {
 }
 
 func (e *RollbackError) Error() string {
+	if e == nil {
+		return ""
+	}
 	return fmt.Sprintf("installation failed: %v; rollback incomplete: %v", e.Cause, errors.Join(e.Failures...))
 }
 
 func (e *RollbackError) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
 	return append([]error{e.Cause}, e.Failures...)
 }
 
 // Run validates, applies, and verifies the transaction, rolling back on failure.
 func (t Transaction) Run(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("installation transaction requires a context")
+	}
 	if err := t.validate(); err != nil {
 		return err
 	}
-	var undos []namedUndo
+	undos := make([]namedUndo, 0, len(t.Actions))
 	rollback := func(cause error) error { return t.rollback(ctx, undos, cause) }
 	for _, action := range t.Actions {
 		if err := ctx.Err(); err != nil {
@@ -73,11 +88,11 @@ type namedUndo struct {
 }
 
 func (t Transaction) validate() error {
-	if t.Verify == nil || len(t.Actions) == 0 || len(t.Actions) > 64 ||
-		t.RollbackTimeout < 0 || t.RollbackTimeout > time.Minute {
+	if t.Verify == nil || len(t.Actions) == 0 || len(t.Actions) > maxTransactionActions ||
+		t.RollbackTimeout < 0 || t.RollbackTimeout > maxRollbackTimeout {
 		return errors.New("invalid installation transaction")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(t.Actions))
 	for _, action := range t.Actions {
 		if action.Name == "" || action.Apply == nil || seen[action.Name] {
 			return errors.New("transaction actions require unique names and implementations")
@@ -106,7 +121,7 @@ func (t Transaction) apply(ctx context.Context, action Action) (Undo, error) {
 func (t Transaction) rollback(ctx context.Context, undos []namedUndo, cause error) error {
 	timeout := t.RollbackTimeout
 	if timeout == 0 {
-		timeout = 30 * time.Second
+		timeout = defaultRollbackTimeout
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()

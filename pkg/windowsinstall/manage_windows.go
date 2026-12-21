@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -45,7 +45,17 @@ func Restart(ctx context.Context, appLogger *logging.Logger, opts ManageOptions)
 	return manageNative(ctx, appLogger, opts, "restart")
 }
 
+const (
+	maxManifestBytes = 64 << 10
+	minManifestFiles = 3
+	maxManifestFiles = 12
+	sha256HexLen     = 64
+)
+
 func manageNative(ctx context.Context, appLogger *logging.Logger, opts ManageOptions, operation string) (_ ServiceView, err error) {
+	if ctx == nil {
+		return ServiceView{}, errors.New("service management requires a context")
+	}
 	opts, err = normalizeManage(opts)
 	if err != nil {
 		return ServiceView{}, err
@@ -132,7 +142,7 @@ func openOwnedService(ctx context.Context, appLogger *logging.Logger, name strin
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(view.ACLs, func(i, j int) bool { return view.ACLs[i].Path < view.ACLs[j].Path })
+	slices.SortFunc(view.ACLs, func(a, b ACLCheck) int { return strings.Compare(a.Path, b.Path) })
 	return &ownedService{service: service, base: view}, nil
 }
 
@@ -142,7 +152,7 @@ func absentOwnedService(name string, paths windowsplatform.Paths) (*ownedService
 			return nil, errors.Join(errors.New("service missing but installation roots remain; inspect the incomplete installation"), err)
 		}
 	}
-	return &ownedService{base: ServiceView{SchemaVersion: 1, Name: name, SCMState: "not-installed", Readiness: "unavailable"}}, nil
+	return &ownedService{base: ServiceView{SchemaVersion: installSchemaVersion, Name: name, SCMState: "not-installed", Readiness: "unavailable"}}, nil
 }
 
 func readOwnedManifest(reader *nativeInstall) (installation, error) {
@@ -152,7 +162,7 @@ func readOwnedManifest(reader *nativeInstall) (installation, error) {
 		return installation{}, fmt.Errorf("inspect managed ownership: %w", err)
 	}
 	defer clear(body)
-	if len(body) > 64<<10 {
+	if len(body) > maxManifestBytes {
 		return installation{}, errors.New("managed ownership manifest exceeds its size bound")
 	}
 	var manifest installation
@@ -160,7 +170,7 @@ func readOwnedManifest(reader *nativeInstall) (installation, error) {
 	decoder.DisallowUnknownFields()
 	if decodeManifestErr := decoder.Decode(&manifest); decodeManifestErr != nil || decoder.Decode(new(any)) != io.EOF ||
 		manifest.Owner != owner || manifest.Name != name || manifest.SID != sid || manifest.Generation == 0 ||
-		len(manifest.Files) < 3 || len(manifest.Files) > 12 {
+		len(manifest.Files) < minManifestFiles || len(manifest.Files) > maxManifestFiles {
 		return installation{}, errors.New("invalid or unrelated managed installation ownership")
 	}
 	reader.next.Generation = manifest.Generation
@@ -184,7 +194,7 @@ func inspectOwnedServiceConfig(service *mgr.Service, name, sid string, paths win
 		return ServiceView{}, errors.New("refusing an unrelated or modified service configuration")
 	}
 	view := ServiceView{
-		SchemaVersion: 1, Name: name, Installed: true, Readiness: "unavailable",
+		SchemaVersion: installSchemaVersion, Name: name, Installed: true, Readiness: "unavailable",
 		Executable: filepath.Join(paths.InstallDir, "adbind.exe"), Account: sc.ServiceStartName,
 		ServiceSID: sid, Generation: manifest.Generation, Paths: &paths, DelayedStart: sc.DelayedAutoStart,
 	}
@@ -220,7 +230,7 @@ func readOwnedServiceInputs(ctx context.Context, reader *nativeInstall, manifest
 		if contextErr := ctx.Err(); contextErr != nil {
 			return fmt.Errorf("verify installed service file digests: %w", contextErr)
 		}
-		if !reader.allowedFile(path) || len(expected) != 64 {
+		if !reader.allowedFile(path) || len(expected) != sha256HexLen {
 			return errors.New("ownership manifest contains an unmanaged input")
 		}
 		data, readManagedErr := reader.readManaged(path, path == view.Executable)

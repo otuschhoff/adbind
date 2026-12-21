@@ -23,7 +23,14 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
-const owner = "github.com/otuschhoff/adbind/windows-install/v1"
+const (
+	owner                  = "github.com/otuschhoff/adbind/windows-install/v1"
+	installSchemaVersion   = 1
+	maxServiceNameLen      = 64
+	maxProvisioningTimeout = 30 * time.Second
+	maxPrivateInputBytes   = 1 << 20
+	maxExecutableBytes     = 64 << 20
+)
 
 // Result reports the outcome of preparing or applying an installation.
 type Result struct {
@@ -62,6 +69,9 @@ type inputFile struct {
 
 // Close clears sensitive input copies retained by the plan.
 func (p *Plan) Close() {
+	if p == nil {
+		return
+	}
 	for _, file := range p.files {
 		clear(file.body)
 	}
@@ -70,7 +80,7 @@ func (p *Plan) Close() {
 
 // ValidateOptions checks installation identifiers, required inputs, and timeout bounds.
 func ValidateOptions(opts Options) error {
-	if opts.Name == "" || len(opts.Name) > 64 || opts.Name != "adbind" && !strings.HasPrefix(opts.Name, "adbind-") {
+	if opts.Name == "" || len(opts.Name) > maxServiceNameLen || opts.Name != "adbind" && !strings.HasPrefix(opts.Name, "adbind-") {
 		return errors.New("service name must be adbind or a bounded adbind- instance")
 	}
 	for _, char := range opts.Name {
@@ -83,7 +93,7 @@ func ValidateOptions(opts Options) error {
 	if opts.Config == "" || opts.Binary == "" {
 		return errors.New("enable requires explicit --config and --binary")
 	}
-	if opts.Timeout < 0 || opts.Timeout > 30*time.Second {
+	if opts.Timeout < 0 || opts.Timeout > maxProvisioningTimeout {
 		return errors.New("provisioning timeout must be at most 30 seconds; zero selects the default")
 	}
 	return nil
@@ -100,12 +110,12 @@ func Prepare(appLogger *logging.Logger, opts Options, paths windowsplatform.Path
 	if source == "" {
 		source = paths.Keytab
 	}
-	body, err := readPrivate(source, 1<<20)
+	body, err := readPrivate(source, maxPrivateInputBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read provisioning keytab: %w", err)
 	}
 	defer clear(body)
-	if len(body) == 0 || len(body) > 1<<20 {
+	if len(body) == 0 || len(body) > maxPrivateInputBytes {
 		return nil, errors.New("provisioning keytab must be nonempty and at most 1 MiB")
 	}
 	kt := keytab.New()
@@ -128,7 +138,7 @@ func Prepare(appLogger *logging.Logger, opts Options, paths windowsplatform.Path
 		return nil, err
 	}
 	p := &Plan{
-		SchemaVersion: 1, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
+		SchemaVersion: installSchemaVersion, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
 		config: cfg,
 	}
 	defer func() {
@@ -201,7 +211,7 @@ func (p *Plan) stageInputs(binary string, readPrivate func(string, int64) ([]byt
 }
 
 func (p *Plan) stageExecutable(source string) error {
-	executable, err := netutil.ReadRegularFile(source, 64<<20)
+	executable, err := netutil.ReadRegularFile(source, maxExecutableBytes)
 	if err != nil {
 		return fmt.Errorf("read service executable: %w", err)
 	}
@@ -227,7 +237,7 @@ func (p *Plan) stageCertificateInputs(readPrivate func(string, int64) ([]byte, e
 		if private {
 			reader = readPrivate
 		}
-		data, readInputErr := reader(*source, 1<<20)
+		data, readInputErr := reader(*source, maxPrivateInputBytes)
 		if readInputErr != nil {
 			return fmt.Errorf("read %s input: %w", name, readInputErr)
 		}

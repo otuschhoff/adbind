@@ -71,7 +71,15 @@ type NonSecretConfig struct {
 	UpstreamLDAP  UpstreamSettings         `json:"upstream_ldap"`
 }
 
+const (
+	defaultManageTimeout   = 30 * time.Second
+	inspectionPollInterval = 50 * time.Millisecond
+)
+
 func nonSecretConfig(cfg *config.Config) *NonSecretConfig {
+	if cfg == nil {
+		return nil
+	}
 	return &NonSecretConfig{
 		Domain: cfg.Domain, CacheLimits: cfg.CacheLimits, ServiceLimits: cfg.ServiceLimits,
 		DNSCache: cfg.DNSCache, Kerberos: cfg.Kerberos, UpstreamLDAP: UpstreamSettings{
@@ -117,9 +125,9 @@ func normalizeManage(opts ManageOptions) (ManageOptions, error) {
 		return opts, err
 	}
 	if opts.Timeout == 0 {
-		opts.Timeout = 30 * time.Second
+		opts.Timeout = defaultManageTimeout
 	}
-	if opts.Timeout < time.Millisecond || opts.Timeout > 30*time.Second {
+	if opts.Timeout < time.Millisecond || opts.Timeout > defaultManageTimeout {
 		return opts, errors.New("service command timeout must be between 1ms and 30s")
 	}
 	return opts, nil
@@ -133,9 +141,12 @@ type serviceControl interface {
 }
 
 func inspectService(ctx context.Context, opts ManageOptions, control serviceControl) (ServiceView, error) {
+	if ctx == nil || control == nil {
+		return ServiceView{}, errors.New("service inspection requires context and control")
+	}
 	var last ServiceView
 	for {
-		hasReadinessSnapshot := opts.RequireReady && last.SchemaVersion == 1
+		hasReadinessSnapshot := opts.RequireReady && last.SchemaVersion == installSchemaVersion
 		if err := ctx.Err(); err != nil {
 			return finishInspection(last, hasReadinessSnapshot, err)
 		}
@@ -173,6 +184,9 @@ func finishInspection(last ServiceView, hasReadinessSnapshot bool, err error) (S
 }
 
 func mutateService(ctx context.Context, opts ManageOptions, operation string, control serviceControl) (ServiceView, error) {
+	if ctx == nil || control == nil {
+		return ServiceView{}, errors.New("service mutation requires context and control")
+	}
 	if operation != "disable" && operation != "restart" {
 		return ServiceView{}, errors.New("unsupported service mutation")
 	}
@@ -233,7 +247,7 @@ func verifyRestart(ctx context.Context, opts ManageOptions, control serviceContr
 }
 
 func waitInspection(ctx context.Context) error {
-	timer := time.NewTimer(50 * time.Millisecond)
+	timer := time.NewTimer(inspectionPollInterval)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

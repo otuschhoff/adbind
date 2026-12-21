@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -96,9 +95,12 @@ func Enable(ctx context.Context, appLogger *logging.Logger, opts Options) (Resul
 }
 
 func enableNative(ctx context.Context, appLogger *logging.Logger, opts Options, paths windowsplatform.Paths, after func(string) error) (_ Result, err error) {
+	if ctx == nil {
+		return Result{}, errors.New("service enable requires a context")
+	}
 	timeout := opts.Timeout
 	if timeout == 0 {
-		timeout = 30 * time.Second
+		timeout = maxProvisioningTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

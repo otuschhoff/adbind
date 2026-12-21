@@ -7,9 +7,19 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
+)
+
+const (
+	ipv4MaskBits          = 32
+	firewallProtoTCP      = int32(6)
+	firewallProtoUDP      = int32(17)
+	firewallDirIn         = int32(1)
+	firewallActionAllow   = int32(1)
+	firewallProfilesAll   = int32(0x7fffffff)
+	firewallRuleDigestLen = 16
 )
 
 func canonicalFirewallAddresses(value string) (string, error) {
@@ -30,7 +40,7 @@ func canonicalFirewallAddresses(value string) (string, error) {
 		}
 		networks = append(networks, prefix.Masked().String())
 	}
-	sort.Strings(networks)
+	slices.Sort(networks)
 	return strings.Join(networks, ","), nil
 }
 
@@ -45,7 +55,7 @@ func nativeFirewallPrefix(part string) (netip.Prefix, error) {
 		return netip.Prefix{}, errors.New("invalid native firewall address restriction")
 	}
 	ones, bits := net.IPMask(mask).Size()
-	if bits != 32 {
+	if bits != ipv4MaskBits {
 		return netip.Prefix{}, errors.New("noncontiguous native firewall address mask")
 	}
 	return netip.PrefixFrom(address, ones), nil
@@ -59,8 +69,10 @@ type firewallRule struct {
 }
 
 func firewallPlan(p *Plan) (map[string]firewallRule, error) {
-	rules := make(map[string]firewallRule)
-	for _, listener := range []struct {
+	if p == nil {
+		return nil, errors.New("firewall plan requires an installation plan")
+	}
+	listeners := [...]struct {
 		address             string
 		enabled             bool
 		port                int
@@ -69,7 +81,9 @@ func firewallPlan(p *Plan) (map[string]firewallRule, error) {
 		{p.Settings.DNS.Address, p.Settings.DNS.Enabled, p.Settings.DNS.Port, p.Settings.DNS.Transports, p.Settings.DNS.AllowedClients},
 		{p.Settings.Kerberos.Address, p.Settings.Kerberos.Enabled, p.Settings.Kerberos.Port, p.Settings.Kerberos.Transports, p.Settings.Kerberos.AllowedClients},
 		{p.Settings.LDAP.Address, p.Settings.LDAP.Enabled, p.Settings.LDAP.Port, p.Settings.LDAP.Transports, p.Settings.LDAP.AllowedClients},
-	} {
+	}
+	rules := make(map[string]firewallRule, len(listeners)*2)
+	for _, listener := range listeners {
 		address, err := netip.ParseAddr(listener.address)
 		if err != nil {
 			return nil, fmt.Errorf("parse firewall listener address: %w", err)
@@ -95,9 +109,9 @@ func firewallPlan(p *Plan) (map[string]firewallRule, error) {
 func namedFirewallRule(rule firewallRule, transport string) (firewallRule, error) {
 	switch transport {
 	case "tcp":
-		rule.Protocol = 6
+		rule.Protocol = firewallProtoTCP
 	case "udp":
-		rule.Protocol = 17
+		rule.Protocol = firewallProtoUDP
 	default:
 		return firewallRule{}, errors.New("firewall supports only TCP and UDP")
 	}
@@ -105,7 +119,7 @@ func namedFirewallRule(rule firewallRule, transport string) (firewallRule, error
 	if err != nil {
 		return firewallRule{}, fmt.Errorf("encode firewall rule: %w", err)
 	}
-	rule.Name = rule.ServiceName + "-in-" + digest(body)[:16]
+	rule.Name = rule.ServiceName + "-in-" + digest(body)[:firewallRuleDigestLen]
 	return rule, nil
 }
 
@@ -127,6 +141,6 @@ func firewallRuleForListener(p *Plan, address netip.Addr, port int, clients []st
 		Description: owner, Grouping: owner + ":" + p.Name,
 		ApplicationName: filepath.Join(p.Paths.InstallDir, "adbind.exe"), ServiceName: p.Name,
 		LocalAddresses: local, RemoteAddresses: strings.Join(clients, ","), LocalPorts: strconv.Itoa(port),
-		Direction: 1, Action: 1, Profiles: 0x7fffffff, Enabled: true,
+		Direction: firewallDirIn, Action: firewallActionAllow, Profiles: firewallProfilesAll, Enabled: true,
 	}, nil
 }

@@ -23,6 +23,9 @@ func validateStoredCredentials(identity *credentialbackend.Identity) error {
 }
 
 func validateCredentialManifest(identity *credentialbackend.Identity, cfg *config.Config) error {
+	if cfg == nil {
+		return errors.New("installation configuration is required")
+	}
 	if err := validateStoredCredentials(identity); err != nil {
 		return err
 	}

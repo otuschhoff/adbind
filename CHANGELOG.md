@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.61 - 2026-12-21
+
+Tag: `v0.23.61` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.61+dev`; release builds inject `v0.23.61`.
+
+- **Windows installation and service management hardening (`pkg/windowsinstall`)**:
+  - Added nil `ctx`, receiver, config, and plan guards across
+    `validateCredentialManifest`, `firewallPlan`, `nonSecretConfig`,
+    `inspectService`, `mutateService`, `Plan.Close`, `RollbackError.Error`/`Unwrap`,
+    `Transaction.Run`, `enableNative`, and `manageNative`.
+  - Replaced `io.Copy(handle, bytes.NewReader(file.body))` in
+    `nativeInstall.publish` with `writeStagedFile` enforcing short-write checks
+    (`io.ErrShortWrite`).
+  - Replaced per-call listener slice literals with a stack array, switched
+    firewall/ACL sorting to `slices.Sort`/`slices.SortFunc`, preallocated
+    `rules`/`undos`/`seen`/`quoted` collections, and extracted named firewall,
+    schema, timeout, size, transaction, and manifest constants.
+
 ## 0.23.60 - 2026-12-21
 
 Tag: `v0.23.60` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

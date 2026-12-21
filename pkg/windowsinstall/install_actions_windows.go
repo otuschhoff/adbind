@@ -75,10 +75,8 @@ func (n *nativeInstall) publish(file inputFile) (err error) {
 			err = errors.Join(err, statErr)
 		}
 	}()
-	_, writeErr := io.Copy(handle, bytes.NewReader(file.body))
-	err = errors.Join(writeErr, handle.Sync(), handle.Close())
-	if err != nil {
-		return err
+	if writeErr := writeStagedFile(handle, file.body); writeErr != nil {
+		return writeErr
 	}
 	source, err := windows.UTF16PtrFromString(stage)
 	if err != nil {
@@ -100,6 +98,14 @@ func (n *nativeInstall) publish(file inputFile) (err error) {
 		return errors.New("published file does not match its validated input snapshot")
 	}
 	return nil
+}
+
+func writeStagedFile(handle *os.File, body []byte) error {
+	nWritten, writeErr := handle.Write(body)
+	if writeErr == nil && nWritten != len(body) {
+		writeErr = io.ErrShortWrite
+	}
+	return errors.Join(writeErr, handle.Sync(), handle.Close())
 }
 
 func (n *nativeInstall) fileAction(file inputFile) Action {
@@ -167,7 +173,7 @@ func (n *nativeInstall) command(verify bool) string {
 	if verify {
 		args = append(args, "--verify-credentials")
 	}
-	var quoted []string
+	quoted := make([]string, 0, len(args))
 	for _, argument := range args {
 		quoted = append(quoted, windows.EscapeArg(argument))
 	}
