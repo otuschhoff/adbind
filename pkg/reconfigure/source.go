@@ -1,6 +1,7 @@
 package reconfigure
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
+const maxReloadInputBytes = 1 << 20
+
 // FileSource creates a source that validates configuration on each read.
 func FileSource(appLogger *logging.Logger, path string, override func(*config.Config), topology func() any) Source {
 	return fileSource(appLogger, path, override, topology, false)
@@ -30,6 +33,9 @@ func LinuxFileSource(appLogger *logging.Logger, path string, override func(*conf
 
 func fileSource(appLogger *logging.Logger, path string, override func(*config.Config), topology func() any, linux bool) Source {
 	return func(ctx context.Context) (Snapshot, error) {
+		if ctx == nil {
+			return Snapshot{}, errors.New("begin reload snapshot requires context")
+		}
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, fmt.Errorf("begin reload snapshot: %w", err)
 		}
@@ -55,7 +61,7 @@ func loadReloadConfig(appLogger *logging.Logger, path string, linux bool) (*conf
 	var cfg *config.Config
 	var err error
 	if linux {
-		body, readErr := netutil.ReadControlledFile(path, 1<<20)
+		body, readErr := netutil.ReadControlledFile(path, maxReloadInputBytes)
 		if readErr != nil {
 			return nil, fmt.Errorf("read controlled reload configuration: %w", readErr)
 		}
@@ -75,6 +81,7 @@ func hashReloadConfig(digest hash.Hash, cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("encode reload configuration fingerprint input: %w", err)
 	}
+	defer clear(body)
 	digest.Write(body)
 	if cfg.AutomountSyncEnabled() {
 		policy, policyErr := cfg.EffectiveAutomountSync()
@@ -94,7 +101,6 @@ func hashReloadConfig(digest hash.Hash, cfg *config.Config) error {
 		}
 		digest.Write(binding)
 	}
-	clear(body)
 	return nil
 }
 
@@ -137,7 +143,7 @@ func readReloadInput(ctx context.Context, filePath string, linux, private bool) 
 			return nil, fmt.Errorf("validate reload input parent ownership: %w", err)
 		}
 	}
-	body, err := read(filePath, 1<<20)
+	body, err := read(filePath, maxReloadInputBytes)
 	if err != nil {
 		return nil, fmt.Errorf("reload input unavailable: %w", err)
 	}
@@ -162,7 +168,7 @@ func (inputs reloadInputs) hashFiles(ctx context.Context, cfg *config.Config, li
 			restartDigest.Write(fileHash[:])
 		}
 		if filePath == cfg.LDAP.TLSCAFile {
-			caBody = append([]byte(nil), body...)
+			caBody = bytes.Clone(body)
 		}
 		if isReloadKeytab(cfg, linux, filePath) {
 			resolved, identity, proxyErr := resolveReloadKeytab(cfg, body)
@@ -204,7 +210,7 @@ func fingerprintReload(ctx context.Context, appLogger *logging.Logger, cfg *conf
 	hash.Write(trustHash[:])
 	if topology != nil {
 		body, err := json.Marshal(topology())
-		if err != nil || len(body) > 1<<20 {
+		if err != nil || len(body) > maxReloadInputBytes {
 			return Snapshot{}, errors.New("invalid bounded topology snapshot")
 		}
 		hash.Write(body)

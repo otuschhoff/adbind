@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.39 - 2026-12-21
+
+Tag: `v0.23.39` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.39+dev`; release builds inject `v0.23.39`.
+
+- **Reconfiguration lifecycle hardening (`pkg/reconfigure`)**:
+  - Added panic recovery around `Candidate.Close` in `dispose` and
+    `Candidate.Commit` in `publishReloadLocked` (with deferred mutex unlock) so
+    panicking teardown/commit callbacks cannot deadlock `Close()`,
+    `discardCandidate()`, or subsequent generation acquisitions.
+  - Added nil-receiver and nil-argument guards across `Manager`, `fileSource`,
+    `BorrowAutomount`, and `WithIdentityQueries`, reused `markReloadRetiredLocked`
+    in `Close`, reused a single `time.Timer` in `lockWithContext`, guaranteed
+    zeroing of serialized config buffers via `defer clear(body)`, and extracted
+    named reload/timeout/size constants.
+
 ## 0.23.38 - 2026-12-21
 
 Tag: `v0.23.38` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

@@ -10,6 +10,9 @@ import (
 
 // WithIdentityQueries pins a validated identity-query generation for read.
 func (manager *Manager) WithIdentityQueries(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
+	if manager == nil {
+		return &identityquery.Error{Code: identityquery.Unavailable, Cause: ErrClosed}
+	}
 	if read == nil {
 		return &identityquery.Error{Code: identityquery.InvalidRequest, Cause: errors.New("identity query callback is required")}
 	}

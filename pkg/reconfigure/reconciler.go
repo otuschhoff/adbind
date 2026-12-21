@@ -118,7 +118,9 @@ func New(prepare Prepare, options ...Option) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	manager := &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), generationChanged: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
 	for _, option := range options {
-		option(manager)
+		if option != nil {
+			option(manager)
+		}
 	}
 	return manager
 }
@@ -140,6 +142,9 @@ func NewLinux(prepare Prepare, options ...Option) *Manager {
 
 // Status returns a consistent snapshot of manager state.
 func (manager *Manager) Status() Status {
+	if manager == nil {
+		return Status{Closed: true}
+	}
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	status := manager.status
@@ -150,6 +155,9 @@ func (manager *Manager) Status() Status {
 
 // Ready reports whether the current generation is available and healthy.
 func (manager *Manager) Ready() bool {
+	if manager == nil {
+		return false
+	}
 	manager.mu.Lock()
 	if manager.closed || manager.current == nil {
 		manager.mu.Unlock()
@@ -166,9 +174,13 @@ func (manager *Manager) notifyLocked() {
 }
 
 const (
-	reloadInitialBackoff = 30 * time.Second
-	reloadMaxBackoff     = 5 * time.Minute
-	reloadTotalTimeout   = 20 * time.Second
+	reloadInitialBackoff  = 30 * time.Second
+	reloadMaxBackoff      = 5 * time.Minute
+	reloadTotalTimeout    = 20 * time.Second
+	maxRetiredGenerations = 2
+	defaultRequestTimeout = 5 * time.Second
+	acquireRetryInterval  = 5 * time.Millisecond
+	reloadPollInterval    = 2 * time.Second
 )
 
 func (manager *Manager) recordReloadFailureLocked(fingerprint [32]byte, commitFailed bool, err error) {
@@ -184,13 +196,16 @@ func (manager *Manager) recordReloadFailureLocked(fingerprint [32]byte, commitFa
 	if delay > reloadMaxBackoff {
 		delay = reloadMaxBackoff
 	}
-	semanticFailure := dcrouter.ClassifyError(err) == dcrouter.FailureCredentials ||
-		dcrouter.ClassifyError(err) == dcrouter.FailureAuthorization
+	failureKind := dcrouter.ClassifyError(err)
+	semanticFailure := failureKind == dcrouter.FailureCredentials || failureKind == dcrouter.FailureAuthorization
 	manager.retryAt, manager.commitBlocked, manager.lastFailure = time.Now().Add(delay), commitFailed || semanticFailure, err
 }
 
 // Reload validates, prepares, and atomically publishes changed configuration.
 func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (err error) {
+	if manager == nil {
+		return ErrClosed
+	}
 	if ctx == nil || source == nil || manager.prepare == nil {
 		return errors.New("reload requires context, source and resource factory")
 	}
@@ -284,7 +299,7 @@ func (manager *Manager) reloadState(fingerprint [32]byte, force bool) (*generati
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	current := manager.current
-	capacity := len(manager.retired) < 2
+	capacity := len(manager.retired) < maxRetiredGenerations
 	if !force && fingerprint == manager.failedFingerprint && manager.lastFailure != nil && (manager.commitBlocked || time.Now().Before(manager.retryAt)) {
 		return current, capacity, manager.lastFailure
 	}
@@ -356,18 +371,28 @@ func (manager *Manager) checkPreparedCandidate(cfg *config.Config, candidate Can
 }
 
 func (manager *Manager) publishReload(ctx context.Context, snapshot Snapshot, candidate Candidate, owned *bool) (bool, error) {
+	closePrevious, commitFailed, err := manager.publishReloadLocked(ctx, snapshot, candidate, owned)
+	if err != nil {
+		return commitFailed, err
+	}
+	if closePrevious != nil {
+		manager.retire(closePrevious)
+	}
+	return false, nil
+}
+
+func (manager *Manager) publishReloadLocked(ctx context.Context, snapshot Snapshot, candidate Candidate, owned *bool) (*generation, bool, error) {
 	manager.mu.Lock()
+	defer manager.mu.Unlock()
 	if manager.closed || ctx.Err() != nil {
-		manager.mu.Unlock()
 		if err := ctx.Err(); err != nil {
-			return false, fmt.Errorf("publish reload generation: %w", err)
+			return nil, false, fmt.Errorf("publish reload generation: %w", err)
 		}
-		return false, ErrClosed
+		return nil, false, ErrClosed
 	}
 	if candidate.Commit != nil {
-		if err := candidate.Commit(ctx); err != nil {
-			manager.mu.Unlock()
-			return true, err
+		if err := commitCandidate(ctx, candidate.Commit); err != nil {
+			return nil, true, err
 		}
 	}
 	previous := manager.current
@@ -384,11 +409,16 @@ func (manager *Manager) publishReload(ctx context.Context, snapshot Snapshot, ca
 	}
 	closePrevious := manager.markReloadRetiredLocked(previous)
 	manager.notifyLocked()
-	manager.mu.Unlock()
-	if closePrevious != nil {
-		manager.retire(closePrevious)
-	}
-	return false, nil
+	return closePrevious, false, nil
+}
+
+func commitCandidate(ctx context.Context, commit func(context.Context) error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("commit reload generation panicked: %v", recovered)
+		}
+	}()
+	return commit(ctx)
 }
 
 func (manager *Manager) markReloadRetiredLocked(previous *generation) *generation {
@@ -474,7 +504,7 @@ func (manager *Manager) retire(entry *generation) {
 func (manager *Manager) dispose(entry *generation) {
 	var err error
 	if entry.candidate.Close != nil {
-		err = entry.candidate.Close()
+		err = closeCandidate(entry.candidate.Close)
 	}
 	manager.mu.Lock()
 	entry.closeErr = err
@@ -488,9 +518,18 @@ func (manager *Manager) dispose(entry *generation) {
 	manager.mu.Unlock()
 }
 
+func closeCandidate(closeFn func() error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("close retired generation panicked: %v", recovered)
+		}
+	}()
+	return closeFn()
+}
+
 // HandleRequest dispatches a winbind request through the validated generation.
 func (manager *Manager) HandleRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRequestTimeout)
 	defer cancel()
 	return manager.HandleRequestContext(ctx, request)
 }
@@ -518,6 +557,9 @@ func (manager *Manager) HandleRequestContext(ctx context.Context, request *proto
 }
 
 func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error) {
+	if manager == nil {
+		return nil, nil, ErrClosed
+	}
 	if ctx == nil {
 		return nil, nil, errors.New("request context is required")
 	}
@@ -528,17 +570,8 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 	case <-manager.lifecycle.Done():
 		return nil, nil, ErrClosed
 	}
-	for !manager.mu.TryLock() {
-		timer := time.NewTimer(5 * time.Millisecond)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, nil, fmt.Errorf("wait for generation lock: %w", ctx.Err())
-		case <-manager.lifecycle.Done():
-			timer.Stop()
-			return nil, nil, ErrClosed
-		}
+	if err := manager.lockWithContext(ctx); err != nil {
+		return nil, nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		manager.mu.Unlock()
@@ -568,8 +601,32 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 	}, nil
 }
 
+func (manager *Manager) lockWithContext(ctx context.Context) error {
+	if manager.mu.TryLock() {
+		return nil
+	}
+	timer := time.NewTimer(acquireRetryInterval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			if manager.mu.TryLock() {
+				return nil
+			}
+			timer.Reset(acquireRetryInterval)
+		case <-ctx.Done():
+			return fmt.Errorf("wait for generation lock: %w", ctx.Err())
+		case <-manager.lifecycle.Done():
+			return ErrClosed
+		}
+	}
+}
+
 // ForwardDNS routes a DNS payload through the current validated generation.
 func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) ([]byte, error) {
+	if manager == nil {
+		return nil, ErrClosed
+	}
 	started := time.Now()
 	var response []byte
 	var err error
@@ -589,6 +646,9 @@ func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) ([]byte,
 
 // ForwardKRB routes a Kerberos payload through the current validated generation.
 func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
+	if manager == nil {
+		return nil, "", "", ErrClosed
+	}
 	started := time.Now()
 	var response []byte
 	var err error
@@ -611,10 +671,12 @@ func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transpor
 
 // Close stops publication and waits for retired generations to drain.
 func (manager *Manager) Close(ctx context.Context) error {
+	if manager == nil {
+		return nil
+	}
 	if ctx == nil {
 		return errors.New("shutdown context is required")
 	}
-	manager.cancel()
 	manager.mu.Lock()
 	manager.closed = true
 	manager.cancel()
@@ -628,34 +690,17 @@ func (manager *Manager) Close(ctx context.Context) error {
 	manager.mu.Lock()
 	entry := manager.current
 	manager.current = nil
-	if entry != nil {
-		entry.cancel()
-		if entry.candidate.Retire != nil {
-			entry.candidate.Retire()
-		}
-		if entry.candidate.Queries != nil {
-			entry.candidate.Queries.Retire()
-		}
-		entry.retired = true
-		manager.retired[entry] = true
-	}
-	closeEntry := entry != nil && entry.refs == 0 && !entry.disposing
-	if closeEntry {
-		entry.disposing = true
-	}
+	closeEntry := manager.markReloadRetiredLocked(entry)
 	manager.mu.Unlock()
-	if closeEntry {
-		go manager.dispose(entry)
+	if closeEntry != nil {
+		go manager.dispose(closeEntry)
 	}
 	for {
 		manager.mu.Lock()
-		done, changed := len(manager.retired) == 0, manager.changed
+		done, changed, closeErr := len(manager.retired) == 0, manager.changed, manager.closeError
 		manager.mu.Unlock()
 		if done {
-			manager.mu.Lock()
-			err := manager.closeError
-			manager.mu.Unlock()
-			return err
+			return closeErr
 		}
 		select {
 		case <-changed:
@@ -667,6 +712,9 @@ func (manager *Manager) Close(ctx context.Context) error {
 
 // ServeLDAP handles a connection through the current validated LDAP generation.
 func (manager *Manager) ServeLDAP(conn net.Conn, work *netutil.Work) {
+	if manager == nil || work == nil {
+		return
+	}
 	entry, release, err := manager.acquire(work.Context)
 	if err != nil {
 		return
@@ -680,7 +728,7 @@ func (manager *Manager) ServeLDAP(conn net.Conn, work *netutil.Work) {
 
 // InspectProxy pins and exposes proxy generation state to inspect.
 func (manager *Manager) InspectProxy(ctx context.Context, inspect func(*config.Config, Candidate, uint64)) error {
-	if !manager.proxy || inspect == nil {
+	if manager == nil || !manager.proxy || inspect == nil {
 		return errors.New("proxy inspection requires a proxy manager and callback")
 	}
 	entry, release, err := manager.acquire(ctx)
@@ -694,7 +742,10 @@ func (manager *Manager) InspectProxy(ctx context.Context, inspect func(*config.C
 
 // Run polls source and reload signals until the manager lifecycle ends.
 func (manager *Manager) Run(ctx context.Context, source Source, reload <-chan struct{}, report func(Status, error)) {
-	ticker := time.NewTicker(2 * time.Second)
+	if manager == nil || ctx == nil {
+		return
+	}
+	ticker := time.NewTicker(reloadPollInterval)
 	defer ticker.Stop()
 	for {
 		force := false
