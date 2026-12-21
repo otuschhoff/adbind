@@ -17,10 +17,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
 )
 
+const (
+	defaultWindowsServiceName    = "adbind"
+	defaultServiceCommandTimeout = 30 * time.Second
+	serviceStatusExitCode        = 2
+)
+
 type statusExit struct{}
 
 func (statusExit) Error() string { return "service is not ready" }
-func (statusExit) ExitCode() int { return 2 }
+func (statusExit) ExitCode() int { return serviceStatusExitCode }
 
 func commandExitCode(err error) int {
 	if err == nil {
@@ -35,13 +41,13 @@ func commandExitCode(err error) int {
 type serviceOperation func(context.Context, windowsinstall.ManageOptions) (windowsinstall.ServiceView, error)
 
 func newManageCommand(name string, inspect serviceOperation) *cobra.Command {
-	opts := windowsinstall.ManageOptions{Name: "adbind", Timeout: 30 * time.Second}
+	opts := windowsinstall.ManageOptions{Name: defaultWindowsServiceName, Timeout: defaultServiceCommandTimeout}
 	jsonOutput := false
 	cmd := &cobra.Command{
 		Use: name, Short: "Inspect or manage the owned Windows service", Args: cobra.NoArgs,
 		SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			view, err := inspect(cmd.Context(), opts)
+			view, err := inspect(cmdContext(cmd), opts)
 			if err != nil {
 				return err
 			}
@@ -54,9 +60,9 @@ func newManageCommand(name string, inspect serviceOperation) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&opts.Name, "name", "adbind", "Owned service instance name")
+	cmd.Flags().StringVar(&opts.Name, "name", defaultWindowsServiceName, "Owned service instance name")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output schema-versioned JSON")
-	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 30*time.Second, "Total command deadline (1ms to 30s)")
+	cmd.Flags().DurationVar(&opts.Timeout, "timeout", defaultServiceCommandTimeout, "Total command deadline (1ms to 30s)")
 	if name == "restart" || name == "status" {
 		cmd.Flags().BoolVar(&opts.RequireReady, "require-ready", false, "Wait for fully ready listeners, DC roles and logging")
 	}
@@ -124,7 +130,7 @@ const (
 )
 
 func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
-	name, sourceKind, output := "adbind", logSourceAuto, logOutputShort
+	name, sourceKind, output := defaultWindowsServiceName, logSourceAuto, logOutputShort
 	opts := servicelog.Options{Lines: servicelog.DefaultLines}
 	jsonOutput, noPager := false, false
 	cmd := &cobra.Command{
@@ -144,7 +150,8 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 			if err := servicelog.ValidateOptions(opts, time.Now()); err != nil {
 				return fmt.Errorf("validate service log query options: %w", err)
 			}
-			view, err := inspect(cmd.Context(), windowsinstall.ManageOptions{Name: name, Timeout: 30 * time.Second})
+			ctx := cmdContext(cmd)
+			view, err := inspect(ctx, windowsinstall.ManageOptions{Name: name, Timeout: defaultServiceCommandTimeout})
 			if err != nil {
 				return err
 			}
@@ -152,20 +159,20 @@ func newLogCommand(inspect serviceOperation, query logQuery) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			err = query(cmd.Context(), source, opts, func(event logging.Event) error {
+			err = query(ctx, source, opts, func(event logging.Event) error {
 				return writeLogEvent(cmd.OutOrStdout(), output, event)
 			})
-			if errors.Is(err, context.Canceled) && cmd.Context().Err() == context.Canceled {
+			if errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled {
 				return nil
 			}
 			return err
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&name, "name", "adbind", "Owned service instance name")
+	flags.StringVar(&name, "name", defaultWindowsServiceName, "Owned service instance name")
 	flags.BoolVar(&jsonOutput, "json", false, "Alias for --output json")
 	flags.BoolVarP(&opts.Follow, "follow", "f", false, "Follow new records until interrupted")
-	flags.IntVarP(&opts.Lines, "lines", "n", 100, "Matching history tail size (0 skips history)")
+	flags.IntVarP(&opts.Lines, "lines", "n", servicelog.DefaultLines, "Matching history tail size (0 skips history)")
 	flags.StringVar(&opts.Since, "since", "", "Inclusive RFC3339 time or duration such as '10m ago'")
 	flags.StringVar(&opts.Until, "until", "", "Inclusive RFC3339 time or duration such as '10m ago'")
 	flags.StringVarP(&opts.Priority, "priority", "p", "", "Syslog severity threshold or inclusive range, e.g. warning or err..debug")

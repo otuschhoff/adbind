@@ -167,15 +167,23 @@ func prepareTopLevelPKIEnrollOptions(cmd *cobra.Command, cfg *pkiConfig, opts *p
 	if _, _, keyErr := pki.ValidateKeySpec(opts.spec, nil); keyErr != nil {
 		return nil, fmt.Errorf("validate key spec: %w", keyErr)
 	}
-	if opts.auto.wait {
-		if opts.auto.pollInterval <= 0 {
-			return nil, errors.New("--poll-interval must be positive")
-		}
-		if opts.auto.waitTimeout <= 0 {
-			return nil, errors.New("--wait-timeout must be positive")
-		}
+	if err := validatePKIWaitOptions(opts.auto); err != nil {
+		return nil, err
 	}
 	return methods, nil
+}
+
+func validatePKIWaitOptions(opts wcceAutoEnrollOptions) error {
+	if !opts.wait {
+		return nil
+	}
+	if opts.pollInterval <= 0 {
+		return errors.New("--poll-interval must be positive")
+	}
+	if opts.waitTimeout <= 0 {
+		return errors.New("--wait-timeout must be positive")
+	}
+	return nil
 }
 
 func resolveTopLevelPKICSRSpec(ctx context.Context, cfg *pkiConfig, caHost string, opts pkiEnrollCommandOptions) (pki.CSRSpec, error) {
@@ -276,11 +284,7 @@ func attemptPKIEnrollMethod(
 	if err != nil {
 		return false, err
 	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
-		defer cancel()
-		client.close(closeCtx)
-	}()
+	defer closePKISession(ctx, client.close)
 
 	if opts.auto.wait && opts.certOut != "" {
 		if handled, resumeErr := tryResumePendingEnroll(
@@ -340,6 +344,7 @@ func loadPKIEnrollFileConfig(path string) (pkiEnrollFileConfig, error) {
 	if err != nil {
 		return pkiEnrollFileConfig{}, fmt.Errorf("load PKI enroll config: %w", err)
 	}
+	defer clear(data)
 	var doc pkiEnrollYAMLDocument
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)

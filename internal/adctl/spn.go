@@ -302,7 +302,7 @@ func writeSPNReport(out io.Writer, operation, report string) error {
 }
 
 func ensureAdminCredsContext(cmd *cobra.Command, user *string, password *string) error {
-	if err := cmd.Context().Err(); err != nil {
+	if err := cmdContext(cmd).Err(); err != nil {
 		return fmt.Errorf("prepare admin credentials: %w", err)
 	}
 	input := joinCommandDependencies{terminal: isJoinTerminal, line: readJoinInputLine, password: readJoinPassword}
@@ -316,21 +316,9 @@ func ensureAdminCredsContext(cmd *cobra.Command, user *string, password *string)
 	if *password != "" {
 		return nil
 	}
-	if !input.terminal(cmd.InOrStdin()) {
-		return errors.New("SPN admin password input requires an interactive terminal")
-	}
-	if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
-		return fmt.Errorf("write SPN password prompt: %w", err)
-	}
-	value, err := input.password(cmd.Context(), cmd.InOrStdin())
-	if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
-		return errors.Join(err, newlineErr)
-	}
+	value, err := promptAdminPassword(cmd, input, "SPN admin password input requires an interactive terminal")
 	if err != nil {
 		return err
-	}
-	if value == "" {
-		return errors.New("admin password cannot be empty")
 	}
 	*password = value
 	return nil

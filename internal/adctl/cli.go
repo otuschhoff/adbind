@@ -16,8 +16,9 @@ import (
 )
 
 // Main executes the adctl CLI with the linked release version and returns the process exit code.
-func Main(version string) int {
-	exitCode := 0
+//
+//nolint:nonamedreturns // Named return lets deferred panic recovery set exitCode = 1.
+func Main(version string) (exitCode int) {
 	logger := logging.NewStartupLogger(true)
 	defer func() {
 		if recovered := recover(); recovered != nil {

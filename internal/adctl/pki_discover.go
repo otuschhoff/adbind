@@ -18,7 +18,7 @@ func newPKIDiscoverCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "discover",
 		Short: "Discover ADCS Certification Authorities (pKIEnrollmentService) from Active Directory",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			out := cmd.OutOrStdout()
 			services, err := cfg.discoverEnrollmentServices(ctx, "")
 			if err != nil {

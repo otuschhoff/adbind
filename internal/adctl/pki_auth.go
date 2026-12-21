@@ -339,6 +339,12 @@ func isPKIPasswordRetryable(err error) bool {
 }
 
 func (c *pkiConfig) openADClient(ctx context.Context, realmHint string) (*adclient.Client, error) {
+	if c == nil {
+		return nil, errors.New("PKI configuration is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	credsOpts, realm, err := c.buildADKerberosOptions(ctx, realmHint)
 	if err != nil {
 		return nil, err
@@ -457,6 +463,12 @@ func (c *pkiConfig) adCCacheOrPromptOptions(ctx context.Context, realm string) (
 }
 
 func (c *pkiConfig) withADClient(ctx context.Context, realmHint string, fn func(context.Context, *adclient.Client) error) error {
+	if c == nil {
+		return errors.New("PKI configuration is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	adCli, err := c.openADClient(ctx, realmHint)
 	if err != nil {
 		return err
@@ -524,10 +536,10 @@ func (c *pkiConfig) fetchADTemplates(ctx context.Context) (map[string]pki.ADTemp
 }
 
 func (c *pkiConfig) inferADDomain(caHost string) string {
-	if d := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(c.domain), ".")); d != "" {
+	if d := normalizePKIDomain(c.domain); d != "" {
 		return d
 	}
-	caHost = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(caHost), "."))
+	caHost = normalizePKIDomain(caHost)
 	if _, dom, ok := strings.Cut(caHost, "."); ok && dom != "" {
 		return dom
 	}

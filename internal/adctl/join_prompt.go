@@ -14,6 +14,15 @@ import (
 	"golang.org/x/term"
 )
 
+const (
+	ctrlC              = 3
+	ctrlD              = 4
+	asciiBackspace     = 8
+	asciiDelete        = 127
+	maxJoinInputBytes  = 4096
+	joinPollIntervalMS = 50
+)
+
 func isJoinTerminal(input io.Reader) bool {
 	_, _, ok := joinTerminal(input)
 	return ok
@@ -49,18 +58,18 @@ func readJoinInputLine(ctx context.Context, input io.Reader) (string, error) {
 		switch unit {
 		case '\n', '\r':
 			return string(data), nil
-		case 3:
+		case ctrlC:
 			return "", context.Canceled
-		case 4:
+		case ctrlD:
 			return "", io.EOF
-		case 8, 127:
+		case asciiBackspace, asciiDelete:
 			if len(data) > 0 {
 				data[len(data)-1] = 0
 				data = data[:len(data)-1]
 			}
 		default:
-			if len(data) == 4096 {
-				return "", errors.New("join input exceeds 4096 bytes")
+			if len(data) == maxJoinInputBytes {
+				return "", fmt.Errorf("join input exceeds %d bytes", maxJoinInputBytes)
 			}
 			data = append(data, unit)
 		}
@@ -80,12 +89,15 @@ func readJoinInputByte(file *os.File) (byte, error) {
 }
 
 func waitJoinInput(ctx context.Context, fd int32) error {
-	poll := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	poll := [1]unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("read join terminal input: %w", err)
 		}
-		n, err := unix.Poll(poll, 50)
+		n, err := unix.Poll(poll[:], joinPollIntervalMS)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}

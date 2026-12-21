@@ -333,6 +333,9 @@ func waitForPendingIssuance(
 	interval, timeout time.Duration,
 	retrieve func(context.Context, uint32) (pki.EnrollResult, error),
 ) (pki.EnrollResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	pollInt := interval
 	if pollInt <= 0 {
 		pollInt = defaultEnrollPollInterval
@@ -407,6 +410,13 @@ func readBoundedFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("open %q: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("file %q must be a regular file", path)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxExistingCertBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %q: %w", path, err)
@@ -462,8 +472,11 @@ func savePendingState(path string, state pendingEnrollState) error {
 		_ = tmp.Close()
 		return fmt.Errorf("chmod temp pending state %q: %w", path, chmodErr)
 	}
-	if _, writeErr := tmp.Write(data); writeErr != nil {
+	if n, writeErr := tmp.Write(data); writeErr != nil || n != len(data) {
 		_ = tmp.Close()
+		if writeErr == nil {
+			writeErr = io.ErrShortWrite
+		}
 		return fmt.Errorf("write temp pending state %q: %w", path, writeErr)
 	}
 	if closeErr := tmp.Close(); closeErr != nil {

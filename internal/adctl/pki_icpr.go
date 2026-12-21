@@ -35,7 +35,7 @@ func newPKIICPRProbeCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Command
 		Use:   "probe",
 		Short: "Bind ICertPassage and send a read-only probe request to verify encrypted RPC transport",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			out := cmd.OutOrStdout()
 			opts, err := cfg.buildPKIOptions(ctx, true)
 			if err != nil {
@@ -45,7 +45,7 @@ func newPKIICPRProbeCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Command
 			if err != nil {
 				return fmt.Errorf("open ICPR session: %w", err)
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			_, _ = fmt.Fprintf(out, "[OK] Target: %s (CA=%q)\n", sess.Host(), sess.CA())
 			_, _ = fmt.Fprintf(out, "[OK] Bound ICertPassage via %s\n", *endpoint)
@@ -86,7 +86,7 @@ func newPKIICPRRequestCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Comma
 			if err != nil {
 				return fmt.Errorf("load CSR: %w", err)
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			opts, err := cfg.buildPKIOptions(ctx, true)
 			if err != nil {
 				return err
@@ -95,7 +95,7 @@ func newPKIICPRRequestCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Comma
 			if err != nil {
 				return fmt.Errorf("open ICPR session: %w", err)
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			res, err := sess.Request(ctx, flags, requestID, pki.BuildAttributesString(template, attrs), csrBytes)
 			if err != nil {
@@ -125,7 +125,7 @@ func newPKIICPRRetrieveCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Comm
 			if requestID == 0 {
 				return errors.New("--request-id is required")
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			opts, err := cfg.buildPKIOptions(ctx, true)
 			if err != nil {
 				return err
@@ -134,7 +134,7 @@ func newPKIICPRRetrieveCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Comm
 			if err != nil {
 				return fmt.Errorf("open ICPR session: %w", err)
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			res, err := sess.Request(ctx, pki.CRInEncodeAny, requestID, "", nil)
 			if err != nil {
@@ -167,7 +167,7 @@ func newPKIICPREnrollCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Comman
 				return fmt.Errorf("validate key spec: %w", err)
 			}
 
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			opts, err := cfg.buildPKIOptions(ctx, true)
 			if err != nil {
 				return err
@@ -176,7 +176,7 @@ func newPKIICPREnrollCmd(cfg *pkiConfig, endpoint, smbSPN *string) *cobra.Comman
 			if err != nil {
 				return fmt.Errorf("open ICPR session: %w", err)
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			return runPKIEnroll(cmd, cfg, sess.Host(), spec, template, attrs, keyOut, certOut, "ICPR",
 				func(attrStr string, csrDER []byte) (pki.EnrollResult, error) {

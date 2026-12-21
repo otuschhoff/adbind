@@ -47,12 +47,12 @@ func newPKIOCSPAPingCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "ping",
 		Short: "Call IOCSPAdminD::Ping on the Online Responder",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIOCSPASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			if err := sess.Ping(ctx); err != nil {
 				return fmt.Errorf("OCSPA ping: %w", err)
@@ -68,12 +68,12 @@ func newPKIOCSPARolesCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "roles",
 		Short: "Query caller's Online Responder roles (IOCSPAdminD::GetMyRoles)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIOCSPASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			roles, err := sess.GetMyRoles(ctx)
 			if err != nil {
@@ -96,12 +96,12 @@ func newPKIOCSPAPropCmd(cfg *pkiConfig) *cobra.Command {
 			if err := requirePKIFlag(name, "--name"); err != nil {
 				return err
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIOCSPASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			val, err := sess.GetProperty(ctx, name)
 			if err != nil {
@@ -126,12 +126,12 @@ func newPKIOCSPAHashAlgsCmd(cfg *pkiConfig) *cobra.Command {
 			if err := requirePKIFlag(caConfig, "--config"); err != nil {
 				return err
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIOCSPASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			val, err := sess.GetHashAlgorithms(ctx, caConfig)
 			if err != nil {
@@ -151,13 +151,13 @@ func newPKIOCSPAProbeCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "probe",
 		Short: "Run read-only MS-OCSPA probe (Ping, GetMyRoles, GetOCSPProperty)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			out := cmd.OutOrStdout()
 			sess, err := openPKIOCSPASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			if err := sess.Ping(ctx); err != nil {
 				return fmt.Errorf("OCSPA probe ping: %w", err)
@@ -170,7 +170,7 @@ func newPKIOCSPAProbeCmd(cfg *pkiConfig) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "[OK] IOCSPAdminD::GetMyRoles: 0x%08x (%s)\n", uint32(roles), pki.FormatCARoles(roles)) //nolint:gosec // Role bitmask displayed as 32-bit hex.
 			}
 
-			for _, prop := range []string{"ArrayController", "CAEntries"} {
+			for _, prop := range [...]string{"ArrayController", "CAEntries"} {
 				val, err := sess.GetProperty(ctx, prop)
 				if err != nil {
 					_, _ = fmt.Fprintf(out, "[WARN] GetOCSPProperty(%s): %v\n", prop, err)

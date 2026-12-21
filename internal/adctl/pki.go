@@ -166,7 +166,22 @@ func (c *pkiConfig) buildPKIOptions(ctx context.Context, needCA bool) (pki.Optio
 	}, nil
 }
 
+func closePKISession(ctx context.Context, closeFn func(context.Context)) {
+	if closeFn == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), adClientCloseTimeout)
+	defer cancel()
+	closeFn(closeCtx)
+}
+
 func renderPKITable(out io.Writer, table tblx.Table, plain bool) error {
+	if out == nil {
+		return errors.New("table rendering requires an output writer")
+	}
 	color := false
 	if f, ok := out.(*os.File); ok {
 		if fi, err := f.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
@@ -230,7 +245,7 @@ func runPKIEnroll(
 	submit func(attrStr string, csrDER []byte) (pki.EnrollResult, error),
 ) error {
 	adDomain := cfg.inferADDomain(caHost)
-	resolvedSpec := pki.NormalizeCSRSpec(spec, pki.CanonicalLocalHost(cmd.Context(), adDomain), adDomain)
+	resolvedSpec := pki.NormalizeCSRSpec(spec, pki.CanonicalLocalHost(cmdContext(cmd), adDomain), adDomain)
 	attrStr := pki.BuildAttributesString(template, attrs)
 
 	keyPEM, res, err := pki.EnrollWithFallback(resolvedSpec, cmd.ErrOrStderr(), func(csrDER []byte) (pki.EnrollResult, error) {

@@ -49,12 +49,12 @@ func newPKICSRARolesCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "roles",
 		Short: "Query caller's CA administration roles (ICertAdminD2::GetMyRoles)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKICSRASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			roles, err := sess.GetMyRoles(ctx)
 			if err != nil {
@@ -74,12 +74,12 @@ func newPKICSRAColumnsCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "columns",
 		Short: "Enumerate CA database Request table columns (ICertAdminD::EnumViewColumn)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKICSRASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			cols, err := sess.ListColumns(ctx)
 			if err != nil {
@@ -137,12 +137,12 @@ func newPKICSRAListCmd(cfg *pkiConfig) *cobra.Command {
 			if startRow == 0 {
 				return errors.New("--start must be >= 1 (MS-CSRA OpenView row index is 1-based)")
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKICSRASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			res, err := sess.ListRows(ctx, pki.CSRAListOptions{
 				ColumnNames: colNames,
@@ -326,12 +326,12 @@ func newPKICSRARequestActionCmd(cfg *pkiConfig, approve bool) *cobra.Command {
 			if requestID == 0 {
 				return errors.New("--request-id is required")
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKICSRASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			if approve {
 				disp, err := sess.ApproveRequest(ctx, requestID)
@@ -369,12 +369,12 @@ func newPKICSRARevokeCmd(cfg *pkiConfig) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("parse --reason: %w", err)
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKICSRASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			if err := sess.RevokeCertificate(ctx, serial, reason, time.Now().UTC()); err != nil {
 				return fmt.Errorf("CSRA revoke: %w", err)
@@ -394,12 +394,12 @@ func newPKICSRAPublishCRLCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "publish-crl",
 		Short: "Publish a new CRL on the CA (ICertAdminD::PublishCRL)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKICSRASession(ctx, cfg)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			if err := sess.PublishCRL(ctx); err != nil {
 				return fmt.Errorf("CSRA publish-crl: %w", err)

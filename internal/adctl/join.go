@@ -54,7 +54,8 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 				return err
 			}
 
-			if err := cmd.Context().Err(); err != nil {
+			ctx := cmdContext(cmd)
+			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("prepare join: %w", err)
 			}
 			if err := resolveJoinComputerName(cmd, &opts, computerNameShortRulesPath, input); err != nil {
@@ -64,7 +65,7 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 				return err
 			}
 
-			result, err := input.run(cmd.Context(), opts)
+			result, err := input.run(ctx, opts)
 			if err != nil {
 				return err
 			}
@@ -102,7 +103,7 @@ func promptJoinValue(cmd *cobra.Command, input joinCommandDependencies, label st
 	if _, err := fmt.Fprint(cmd.OutOrStdout(), label); err != nil {
 		return "", fmt.Errorf("write join input prompt: %w", err)
 	}
-	value, err := input.line(cmd.Context(), cmd.InOrStdin())
+	value, err := input.line(cmdContext(cmd), cmd.InOrStdin())
 	if err != nil {
 		return "", err
 	}
@@ -113,14 +114,14 @@ func promptJoinValue(cmd *cobra.Command, input joinCommandDependencies, label st
 	return value, nil
 }
 
-func promptJoinAdminPassword(cmd *cobra.Command, input joinCommandDependencies) (string, error) {
+func promptAdminPassword(cmd *cobra.Command, input joinCommandDependencies, nonTTYMessage string) (string, error) {
 	if !input.terminal(cmd.InOrStdin()) {
-		return "", errors.New("admin password input requires an interactive terminal; run join in an approved interactive session")
+		return "", errors.New(nonTTYMessage)
 	}
 	if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
 		return "", fmt.Errorf("write admin password prompt: %w", err)
 	}
-	password, err := input.password(cmd.Context(), cmd.InOrStdin())
+	password, err := input.password(cmdContext(cmd), cmd.InOrStdin())
 	if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
 		return "", errors.Join(err, newlineErr)
 	}
@@ -163,7 +164,7 @@ func promptJoinCredentials(cmd *cobra.Command, opts *join.Options, input joinCom
 		opts.AdminUser = user
 	}
 	if opts.AdminPassword == "" {
-		password, err := promptJoinAdminPassword(cmd, input)
+		password, err := promptAdminPassword(cmd, input, "admin password input requires an interactive terminal; run join in an approved interactive session")
 		if err != nil {
 			return err
 		}
@@ -221,14 +222,15 @@ func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortR
 }
 
 func promptShortComputerName(cmd *cobra.Command, input joinCommandDependencies) (string, error) {
+	ctx := cmdContext(cmd)
 	for {
-		if err := cmd.Context().Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return "", fmt.Errorf("prompt for computer name: %w", err)
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Computer name (max %d chars, without $): ", join.MaxComputerNameLength); err != nil {
 			return "", fmt.Errorf("write computer name prompt: %w", err)
 		}
-		value, err := input.line(cmd.Context(), cmd.InOrStdin())
+		value, err := input.line(ctx, cmd.InOrStdin())
 		if err != nil {
 			return "", fmt.Errorf("computer name input: %w", err)
 		}

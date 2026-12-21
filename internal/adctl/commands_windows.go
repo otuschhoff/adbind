@@ -17,6 +17,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/windowsjoin"
 )
 
+const defaultJoinStatusTimeout = 10 * time.Second
+
 func unsupportedCommand(name, reason string) *cobra.Command {
 	return &cobra.Command{
 		Use: name, Short: reason, DisableFlagParsing: true,
@@ -74,24 +76,25 @@ func newWindowsJoinResolvedCommand(
 			"Live mutation remains unavailable until W20 native lifecycle qualification.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := cmd.Context().Err(); err != nil {
+			ctx := cmdContext(cmd)
+			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("start join: %w", err)
 			}
 			if err := qualifyWindowsJoin(opts.DryRun, qualified); err != nil {
 				return err
 			}
-			resolved, err := resolve(cmd.Context(), opts, cmd.ErrOrStderr())
+			resolved, err := resolve(ctx, opts, cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
-			if contextErr := cmd.Context().Err(); contextErr != nil {
+			if contextErr := ctx.Err(); contextErr != nil {
 				return fmt.Errorf("resolve join options: %w", contextErr)
 			}
 			plan, err := validate(resolved)
 			if err != nil {
 				return err
 			}
-			if contextErr := cmd.Context().Err(); contextErr != nil {
+			if contextErr := ctx.Err(); contextErr != nil {
 				return fmt.Errorf("validate join options: %w", contextErr)
 			}
 			if opts.DryRun {
@@ -134,7 +137,8 @@ func executeWindowsJoin(
 	run func(context.Context, windowsjoin.Options, []byte) (windowsjoin.Result, error),
 	password func(io.Writer) ([]byte, error),
 ) error {
-	if contextErr := cmd.Context().Err(); contextErr != nil {
+	ctx := cmdContext(cmd)
+	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("before reading join password: %w", contextErr)
 	}
 	secret, err := password(cmd.ErrOrStderr())
@@ -142,10 +146,10 @@ func executeWindowsJoin(
 	if err != nil {
 		return err
 	}
-	if err := cmd.Context().Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("after reading join password: %w", err)
 	}
-	result, runErr := run(cmd.Context(), resolved, secret)
+	result, runErr := run(ctx, resolved, secret)
 	if runErr == nil && result.Status != "published" {
 		runErr = errors.New("dedicated-account operation did not confirm publication")
 	}
@@ -159,14 +163,15 @@ func executeWindowsJoin(
 }
 
 func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.StatusOptions) (windowsjoin.LocalStatus, error)) *cobra.Command {
-	opts := windowsjoin.StatusOptions{Timeout: 10 * time.Second}
+	opts := windowsjoin.StatusOptions{Timeout: defaultJoinStatusTimeout}
 	cmd := &cobra.Command{
 		Use: "status", Short: "Inspect protected local dedicated-account evidence without contacting AD",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		Long: "Read-only local ownership or exact-operation inspection. Requires local elevation, creates no files, " +
 			"prompts for no password and performs no AD lookups. Local evidence does not prove current AD health or replication.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := cmd.Context().Err(); err != nil {
+			ctx := cmdContext(cmd)
+			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("inspect join status: %w", err)
 			}
 			if opts.OwnershipRecord == "" {
@@ -176,7 +181,7 @@ func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.Statu
 				}
 				opts.OwnershipRecord = ownership
 			}
-			view, err := inspect(cmd.Context(), opts)
+			view, err := inspect(ctx, opts)
 			if view.SchemaVersion == 0 {
 				if err == nil {
 					return errors.New("local inspection returned no verified result")
@@ -191,14 +196,14 @@ func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.Statu
 	}
 	cmd.Flags().StringVar(&opts.OwnershipRecord, "ownership-record", "", "Absolute protected ownership metadata path (default: ProgramData\\adbind-provisioning\\secrets\\ownership.json)")
 	cmd.Flags().StringVar(&opts.OperationID, "operation-id", "", "Exact operation journal to inspect; omit for published ownership only")
-	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 10*time.Second, "Local inspection deadline (one second to 30 seconds)")
+	cmd.Flags().DurationVar(&opts.Timeout, "timeout", defaultJoinStatusTimeout, "Local inspection deadline (one second to 30 seconds)")
 	cmd.Flags().Bool("json", false, "Output schema-versioned JSON (status always emits JSON)")
 	return cmd
 }
 
 func newSPNCmd(*logging.Logger) *cobra.Command {
 	cmd := unsupportedCommand("spn", "Windows host SPN management is not implemented")
-	for _, name := range []string{"add", "list", "del"} {
+	for _, name := range [...]string{"add", "list", "del"} {
 		cmd.AddCommand(unsupportedCommand(name, "Windows host SPN management is not implemented"))
 	}
 	return cmd
@@ -226,11 +231,11 @@ func newEnableCmd(logger *logging.Logger) *cobra.Command {
 }
 
 func newEnableCommand(enable func(context.Context, windowsinstall.Options) (windowsinstall.Result, error)) *cobra.Command {
-	opts := windowsinstall.Options{Name: "adbind", Timeout: 30 * time.Second}
+	opts := windowsinstall.Options{Name: defaultWindowsServiceName, Timeout: defaultServiceCommandTimeout}
 	cmd := &cobra.Command{
 		Use: "enable", Short: "Transactionally provision and verify the Windows service", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			result, err := enable(cmd.Context(), opts)
+			result, err := enable(cmdContext(cmd), opts)
 			if err != nil {
 				return err
 			}
@@ -239,7 +244,7 @@ func newEnableCommand(enable func(context.Context, windowsinstall.Options) (wind
 	}
 	flags := cmd.Flags()
 	flags.Bool("json", false, "Output schema-versioned JSON (enable always emits JSON)")
-	flags.StringVar(&opts.Name, "name", "adbind", "Owned service instance name (distinct names use isolated known-folder roots)")
+	flags.StringVar(&opts.Name, "name", defaultWindowsServiceName, "Owned service instance name (distinct names use isolated known-folder roots)")
 	flags.StringVar(&opts.Config, "config", "", "Absolute source Windows proxy configuration")
 	flags.StringVar(&opts.Binary, "binary", "", "Absolute source adbind Windows executable")
 	flags.StringVar(&opts.Keytab, "keytab", "", "Explicit source keytab replacement; omit only for an already provisioned keytab")
@@ -249,6 +254,6 @@ func newEnableCommand(enable func(context.Context, windowsinstall.Options) (wind
 	flags.BoolVar(&opts.Firewall, "firewall", false, "Opt in to narrowly scoped inbound firewall provisioning")
 	flags.BoolVar(&opts.DryRun, "dry-run", false, "Inspect inputs and ownership without modifying the host or contacting AD")
 	flags.BoolVar(&opts.RequireReady, "require-ready", false, "Require fully ready listeners, DC roles and logging within the deadline")
-	flags.DurationVar(&opts.Timeout, "timeout", 30*time.Second, "Provisioning deadline (at most 30 seconds)")
+	flags.DurationVar(&opts.Timeout, "timeout", defaultServiceCommandTimeout, "Provisioning deadline (at most 30 seconds)")
 	return cmd
 }

@@ -61,7 +61,7 @@ func newPKIWCCEServerAliveCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "server-alive",
 		Short: "Call IObjectExporter::ServerAlive2 on port 135",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			out := cmd.OutOrStdout()
 			opts, err := cfg.buildPKIOptions(ctx, false)
 			if err != nil {
@@ -88,12 +88,12 @@ func newPKIWCCEPingSubcmd(cfg *pkiConfig, use, short, label string, call func(co
 		Use:   use,
 		Short: short,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, false)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			if err := call(ctx, sess); err != nil {
 				return fmt.Errorf("WCCE %s: %w", use, err)
@@ -116,12 +116,12 @@ func newPKIWCCECACertCmd(cfg *pkiConfig) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("parse --fchain: %w", err)
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			der, err := sess.GetCACert(ctx, fchain)
 			if err != nil {
@@ -154,12 +154,12 @@ func newPKIWCCECAPropCmd(cfg *pkiConfig) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("parse CA property: %w", err)
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			buf, err := sess.GetCAProperty(ctx, propID, propIndex, propType)
 			if err != nil {
@@ -186,13 +186,13 @@ func newPKIWCCECAPropInfoCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "ca-prop-info",
 		Short: "Call ICertRequestD2::GetCAPropertyInfo",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			out := cmd.OutOrStdout()
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			count, props, err := sess.GetCAPropertyInfo(ctx)
 			if err != nil {
@@ -218,12 +218,12 @@ func newPKIWCCECAInfoCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "ca-info",
 		Short: "Display structured CA overview (type, version, modules, URLs, counts) as a table",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			info, err := sess.GetCAInfo(ctx)
 			if err != nil {
@@ -253,7 +253,7 @@ func buildPKICAInfoRows(ctx context.Context, sess *pki.WCCESession, info pki.CAI
 		rows = append(rows, tblx.Row{k, pkiMutedOrText(v)})
 	}
 
-	for _, item := range []struct {
+	for _, item := range [...]struct {
 		label string
 		id    int32
 	}{
@@ -291,7 +291,7 @@ func buildPKICAInfoRows(ctx context.Context, sess *pki.WCCESession, info pki.CAI
 }
 
 func appendPKICAURLRows(ctx context.Context, sess *pki.WCCESession, rows []tblx.Row) []tblx.Row {
-	for _, urlProp := range []struct {
+	for _, urlProp := range [...]struct {
 		label string
 		id    int32
 	}{
@@ -324,12 +324,12 @@ func newPKIWCCECACertsCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "ca-certs",
 		Short: "List all CA signing, exchange, and KRA certificates as a table",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			entries, err := sess.ListCACerts(ctx)
 			if err != nil {
@@ -411,12 +411,12 @@ func newPKIWCCECRLCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "crl",
 		Short: "Fetch and inspect Base or Delta CRLs from the CA",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			entries, err := sess.ListCRLs(ctx, index, delta)
 			if err != nil {
@@ -502,12 +502,12 @@ func newPKIWCCETemplatesCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "templates",
 		Short: "List published certificate templates (CR_PROP_TEMPLATES) enriched with AD metadata",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			templates, err := sess.ListCATemplates(ctx)
 			if err != nil {
@@ -625,12 +625,12 @@ func newPKIWCCERequestSubcmd(cfg *pkiConfig, v2 bool) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("load CSR: %w", err)
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			attrStr := pki.BuildAttributesString(template, attrs)
 			var res pki.EnrollResult
@@ -669,12 +669,12 @@ func newPKIWCCERetrieveCmd(cfg *pkiConfig) *cobra.Command {
 			if requestID == 0 && strings.TrimSpace(serial) == "" {
 				return errors.New("either --request-id or --serial is required")
 			}
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			res, err := sess.Request2(ctx, pki.CRInEncodeAny, requestID, serial, "", nil)
 			if err != nil {
@@ -706,13 +706,16 @@ func newPKIWCCEEnrollCmd(cfg *pkiConfig) *cobra.Command {
 			if _, _, err := pki.ValidateKeySpec(spec, nil); err != nil {
 				return fmt.Errorf("validate key spec: %w", err)
 			}
+			if err := validatePKIWaitOptions(autoOpts); err != nil {
+				return err
+			}
 
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			return runWCCEEnrollWithAutoOptions(cmd, cfg, sess, spec, template, attrs, keyOut, certOut, autoOpts)
 		},
@@ -728,13 +731,13 @@ func newPKIWCCEProbeCmd(cfg *pkiConfig) *cobra.Command {
 		Use:   "probe",
 		Short: "Run read-only MS-WCCE suite (ServerAlive2, RemoteActivation, Ping, Ping2, CA props, GetCACert)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
+			ctx := cmdContext(cmd)
 			out := cmd.OutOrStdout()
 			sess, err := openPKIWCCESession(ctx, cfg, true)
 			if err != nil {
 				return err
 			}
-			defer sess.Close(ctx)
+			defer closePKISession(ctx, sess.Close)
 
 			maj, minVer := sess.COMVersion()
 			_, _ = fmt.Fprintf(out, "[OK] Target: %s (CA=%q)\n", sess.Host(), sess.CA())
@@ -757,7 +760,7 @@ func newPKIWCCEProbeCmd(cfg *pkiConfig) *cobra.Command {
 			}
 			_, _ = fmt.Fprintf(out, "[OK] ICertRequestD2::GetCAPropertyInfo (%d properties)\n", count)
 
-			for _, prop := range []struct {
+			for _, prop := range [...]struct {
 				id    int32
 				typ   int32
 				label string

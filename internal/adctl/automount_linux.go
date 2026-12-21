@@ -47,6 +47,8 @@ func newAutomountCommand(appLogger *logging.Logger, deps automountCommandDepende
 	return parent
 }
 
+const maxAutomountConfigBytes = 1 << 20
+
 func newAutomountSubcommand(appLogger *logging.Logger, deps automountCommandDependencies, operation, description string) *cobra.Command {
 	var path string
 	cmd := &cobra.Command{
@@ -59,19 +61,20 @@ func newAutomountSubcommand(appLogger *logging.Logger, deps automountCommandDepe
 			if err != nil {
 				return fmt.Errorf("resolve automount configuration path: %w", err)
 			}
-			body, err := netutil.ReadRegularFile(absolute, 1<<20)
+			body, err := netutil.ReadRegularFile(absolute, maxAutomountConfigBytes)
 			if err != nil {
 				return fmt.Errorf("read automount configuration: %w", err)
 			}
 			defer clear(body)
+			ctx := cmdContext(cmd)
 			if operation == "cleanup" {
-				result, cleanupErr := runAutomountCleanup(cmd.Context(), appLogger, deps, body)
+				result, cleanupErr := runAutomountCleanup(ctx, appLogger, deps, body)
 				if cleanupErr != nil {
 					return cleanupErr
 				}
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
 			}
-			result, planErr := runAutomountPlan(cmd.Context(), appLogger, deps, absolute, body)
+			result, planErr := runAutomountPlan(ctx, appLogger, deps, absolute, body)
 			if planErr != nil {
 				return planErr
 			}

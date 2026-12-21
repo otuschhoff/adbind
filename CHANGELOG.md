@@ -6,6 +6,29 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.65 - 2026-12-21
+
+Tag: `v0.23.65` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.65+dev`; release builds inject `v0.23.65`.
+
+- **Control CLI and PKI administration hardening (`internal/adctl`)**:
+  - Fixed `Main` panic recovery to use a named return so recovered panics
+    return exit code `1` instead of `0`.
+  - Replaced direct `cmd.Context()` dereferences with nil-safe `cmdContext(cmd)`
+    across join, SPN, automount, Windows service, and PKI commands, added nil
+    guards in `openADClient`, `withADClient`, `waitForPendingIssuance`,
+    `waitJoinInput`, and `renderPKITable`, and added bounded
+    `context.WithoutCancel` session cleanup (`closePKISession`) across WCCE,
+    ICPR, CSRA, OCSPA, and top-level PKI enrollment.
+  - Enforced regular-file checks in `readBoundedFile`, short-write verification
+    (`io.ErrShortWrite`) in `savePendingState`, deferred secret clearing in
+    `loadPKIEnrollFileConfig`, and `--wait` duration validation in `wcce enroll`.
+  - Deduplicated admin password prompting (`promptAdminPassword`) and domain
+    normalization, replaced per-call slice literals with fixed-size stack
+    arrays, and extracted named terminal, automount, and Windows service
+    constants.
+
 ## 0.23.64 - 2026-12-21
 
 Tag: `v0.23.64` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

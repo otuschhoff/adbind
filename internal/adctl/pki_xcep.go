@@ -60,7 +60,7 @@ func runPKIXCEPPolicies(
 	insecureTLS, noAuth, showOID, plain bool,
 	policyOIDs []string,
 ) error {
-	ctx := cmd.Context()
+	ctx := cmdContext(cmd)
 	out := cmd.OutOrStdout()
 
 	targetURL := strings.TrimSpace(endpointURL)
