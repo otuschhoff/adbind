@@ -91,7 +91,11 @@ func NewRouter(appLogger *logging.Logger) *Router { return newRouter(appLogger, 
 func newRouter(appLogger *logging.Logger, domain string, enabled bool, owner *Owner) *Router {
 	opts := dcroute.Options{
 		Domain: domain, Debug: enabled, Classify: ClassifyError,
-		Resolve: func(host string) ([]string, error) { return ResolveDCIPs(appLogger, host) }, Log: func(level, format string, args ...any) {
+		Resolve: func(host string) ([]string, error) { return ResolveDCIPs(appLogger, host) },
+		Log: func(level, format string, args ...any) {
+			if appLogger == nil {
+				return
+			}
 			switch level {
 			case "debug":
 				appLogger.Debugf(format, args...)

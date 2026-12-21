@@ -1,10 +1,11 @@
 package dcrouter
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/netip"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,9 @@ type persistenceBinding struct {
 // BindPersistence connects this owner's background topology writes to
 // the runtime that owns the store. Release detaches only this binding.
 func (o *Owner) BindPersistence(stores *persist.Owner) func() {
+	if o == nil {
+		return func() {}
+	}
 	binding := &persistenceBinding{stores: stores}
 	o.mu.Lock()
 	o.persistence = binding
@@ -63,6 +67,9 @@ func (o *Owner) BindPersistence(stores *persist.Owner) func() {
 // RestoreStateFromPersist hydrates dcrouter internal state from the persistent store.
 // Best-effort: it never returns an error for missing data.
 func (o *Owner) RestoreStateFromPersist(stores *persist.Owner, resolver DiscoveryResolver) error {
+	if o == nil || stores == nil {
+		return nil
+	}
 	store := stores.Active()
 	if store == nil {
 		return nil
@@ -71,7 +78,7 @@ func (o *Owner) RestoreStateFromPersist(stores *persist.Owner, resolver Discover
 	var routersSnapshot []persistedRouter
 	found, err := store.GetCBOR(dcrouterRoutersKey, &routersSnapshot)
 	if err != nil {
-		return fmt.Errorf("read persisted domain site state: %w", err)
+		return fmt.Errorf("read persisted controller router state: %w", err)
 	}
 	if found {
 		o.restorePersistedRouters(routersSnapshot)
@@ -80,7 +87,7 @@ func (o *Owner) RestoreStateFromPersist(stores *persist.Owner, resolver Discover
 	var siteSnap persistedSiteState
 	siteFound, err := store.GetCBOR(dcrouterSiteKey, &siteSnap)
 	if err != nil {
-		return fmt.Errorf("read persisted controller router state: %w", err)
+		return fmt.Errorf("read persisted domain site state: %w", err)
 	}
 	if siteFound {
 		o.restorePersistedSite(siteSnap, resolver)
@@ -94,7 +101,7 @@ func (o *Owner) restorePersistedSite(siteSnap persistedSiteState, resolver Disco
 	sites.mu.Lock()
 	sites.names = make(map[string]string, len(siteSnap.DomainSiteName))
 	for k, v := range siteSnap.DomainSiteName {
-		kk := strings.ToLower(strings.TrimSpace(k))
+		kk := domainname.Normalize(k)
 		if kk == "" {
 			continue
 		}
@@ -102,7 +109,7 @@ func (o *Owner) restorePersistedSite(siteSnap persistedSiteState, resolver Disco
 	}
 	sites.ips = make(map[string]string, len(siteSnap.DomainSiteIP))
 	for k, v := range siteSnap.DomainSiteIP {
-		kk := strings.ToLower(strings.TrimSpace(k))
+		kk := domainname.Normalize(k)
 		if kk == "" {
 			continue
 		}
@@ -110,12 +117,11 @@ func (o *Owner) restorePersistedSite(siteSnap persistedSiteState, resolver Disco
 	}
 	sites.servers = make(map[string][]string, len(siteSnap.SiteDNSServers))
 	for k, v := range siteSnap.SiteDNSServers {
-		kk := strings.ToLower(strings.TrimSpace(k))
+		kk := domainname.Normalize(k)
 		if kk == "" {
 			continue
 		}
-		cp := append([]string(nil), v...)
-		sites.servers[kk] = cp
+		sites.servers[kk] = slices.Clone(v)
 	}
 	domains := make([]string, 0, len(sites.names))
 	for domain := range sites.names {
@@ -127,7 +133,9 @@ func (o *Owner) restorePersistedSite(siteSnap persistedSiteState, resolver Disco
 		o.UpdateRouterSite(domain, o.GetDomainRouter(domain), resolver)
 	}
 
-	o.logger.Infof("[DCROUTER] Restored site state from persistent cache")
+	if o.logger != nil {
+		o.logger.Infof("[DCROUTER] Restored site state from persistent cache")
+	}
 }
 
 func (o *Owner) restorePersistedRouters(snapshots []persistedRouter) {
@@ -149,7 +157,9 @@ func (o *Owner) restorePersistedRouters(snapshots []persistedRouter) {
 	}
 	o.mu.Unlock()
 
-	o.logger.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
+	if o.logger != nil {
+		o.logger.Infof("[DCROUTER] Restored %d domain router(s) from persistent cache", len(restored))
+	}
 }
 
 func persistedRouteState(domain string, snap persistedRouter) routeadapter.State {
@@ -199,7 +209,7 @@ func persistedHostOrder(savedOrder []string, entries map[string]routeadapter.Sav
 		for host := range entries {
 			order = append(order, host)
 		}
-		sort.Strings(order)
+		slices.Sort(order)
 	}
 	return order
 }
@@ -207,10 +217,13 @@ func persistedHostOrder(savedOrder []string, entries map[string]routeadapter.Sav
 // PersistStateToPersistStore stores the current dcrouter state into the persistent store.
 // Best-effort: no-op if persistence is disabled.
 func (o *Owner) PersistStateToPersistStore() {
+	if o == nil {
+		return
+	}
 	o.mu.RLock()
 	binding := o.persistence
 	o.mu.RUnlock()
-	if binding == nil {
+	if binding == nil || binding.stores == nil {
 		return
 	}
 	store := binding.stores.Active()
@@ -218,6 +231,15 @@ func (o *Owner) PersistStateToPersistStore() {
 		return
 	}
 
+	if err := store.SetCBOR(dcrouterRoutersKey, o.snapshotPersistedRouters()); err != nil && o.logger != nil {
+		o.logger.Debugf("[DCROUTER] Persist controller router state failed: %v", err)
+	}
+	if err := store.SetCBOR(dcrouterSiteKey, o.snapshotPersistedSite()); err != nil && o.logger != nil {
+		o.logger.Debugf("[DCROUTER] Persist domain site state failed: %v", err)
+	}
+}
+
+func (o *Owner) snapshotPersistedRouters() []persistedRouter {
 	o.mu.RLock()
 	routes := make(map[string]*Router, len(o.routers))
 	maps.Copy(routes, o.routers)
@@ -240,11 +262,14 @@ func (o *Owner) PersistStateToPersistStore() {
 		}
 		snaps = append(snaps, p)
 	}
-	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Domain < snaps[j].Domain })
-	_ = store.SetCBOR(dcrouterRoutersKey, snaps)
+	slices.SortFunc(snaps, func(a, b persistedRouter) int { return cmp.Compare(a.Domain, b.Domain) })
+	return snaps
+}
 
+func (o *Owner) snapshotPersistedSite() persistedSiteState {
 	sites := &o.sites
 	sites.mu.RLock()
+	defer sites.mu.RUnlock()
 	siteSnap := persistedSiteState{
 		DomainSiteName: make(map[string]string, len(sites.names)),
 		DomainSiteIP:   make(map[string]string, len(sites.ips)),
@@ -254,8 +279,7 @@ func (o *Owner) PersistStateToPersistStore() {
 	maps.Copy(siteSnap.DomainSiteName, sites.names)
 	maps.Copy(siteSnap.DomainSiteIP, sites.ips)
 	for k, v := range sites.servers {
-		siteSnap.SiteDNSServers[k] = append([]string(nil), v...)
+		siteSnap.SiteDNSServers[k] = slices.Clone(v)
 	}
-	sites.mu.RUnlock()
-	_ = store.SetCBOR(dcrouterSiteKey, siteSnap)
+	return siteSnap
 }

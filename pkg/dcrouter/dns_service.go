@@ -17,18 +17,13 @@ import (
 )
 
 const (
-	discoveryTimeout      = 5 * time.Second
-	roleCheckTimeout      = 2 * time.Second
-	discoverySuccessDelay = 30 * time.Second
-	discoveryFailureDelay = time.Second
+	discoveryTimeout    = 5 * time.Second
+	roleCheckTimeout    = 2 * time.Second
+	ldapDCSRVPrefix     = "_ldap._tcp.dc._msdcs."
+	kerberosDCSRVPrefix = "_kerberos._tcp.dc._msdcs."
+	kerberosSRVPrefix   = "_kerberos._tcp."
+	siteLDAPSRVFormat   = "_ldap._tcp.%s._sites.dc._msdcs.%s"
 )
-
-func markRoleAfterTCPCheck(router *Router, host string, port uint16, role DCRole, dialFn func(string, uint16) bool) {
-	if router == nil || host == "" || dialFn == nil {
-		return
-	}
-	router.CheckRole(context.Background(), host, port, role, func(_ context.Context, host string, port uint16) bool { return dialFn(host, port) })
-}
 
 // ResolveDCIPs resolves DC hostnames to IP addresses using DNS.
 // KEPT IN DCROUTER: Context-specific helper for DC operations.
@@ -72,6 +67,12 @@ func (o *Owner) DiscoverDCWithResolver(dnsDomain string, resolver DiscoveryResol
 }
 
 func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
+	if o == nil {
+		return "", errors.New("dcrouter owner is nil")
+	}
+	if parent == nil {
+		return "", errors.New("LDAP controller discovery requires context")
+	}
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
 		return "", errors.New("domain name required for LDAP discovery")
@@ -80,10 +81,10 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 		return "", fmt.Errorf("start LDAP controller discovery: %w", err)
 	}
 	if resolver == nil {
-		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
+		return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), nil
 	}
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
-	service := "_ldap._tcp.dc._msdcs." + dnsDomain
+	service := ldapDCSRVPrefix + dnsDomain
 	ctx, cancel := context.WithTimeout(parent, discoveryTimeout)
 	defer cancel()
 
@@ -96,18 +97,18 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 	}
 	if err != nil || len(addrs) == 0 {
 		// Fallback: try to connect directly to domain name on port 389
-		return fmt.Sprintf("ldap://%s:389", dnsDomain), err
+		return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), err
 	}
 	addrs = uniqueSRVRecords(addrs)
 	if len(addrs) == 0 {
-		return fmt.Sprintf("ldap://%s:389", dnsDomain), fmt.Errorf("no usable LDAP SRV records found for %s", service)
+		return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), fmt.Errorf("no usable LDAP SRV records found for %s", service)
 	}
 
 	setPrimaryLookupDomain(resolver, dnsDomain)
 
 	router := o.GetDomainRouter(dnsDomain)
 	resolve := func(host string) ([]string, error) { return resolver.LookupHost(ctx, host) }
-	UpdateDomainSRV(o.logger, router, addrs, resolve, resolver)
+	updateDomainSRVWithGuard(o.logger, router, addrs, resolve, resolver, o.LoopGuard())
 	if err := o.markLDAPCandidates(ctx, router, addrs); err != nil {
 		return "", err
 	}
@@ -122,7 +123,7 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 	if ok && selected.FQDN != "" {
 		dnsDomain = selected.FQDN
 	}
-	return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
+	return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), nil
 }
 
 func (o *Owner) updateLDAPDiscoverySite(ctx context.Context, domain string, resolver DiscoveryResolver, router *Router) error {
@@ -135,7 +136,7 @@ func (o *Owner) updateLDAPDiscoverySite(ctx context.Context, domain string, reso
 		return fmt.Errorf("discover ldap site: %w", err)
 	}
 	if siteErr == nil && len(answer.records) > 0 {
-		updateResolvedSite(o.logger, router, site, answer, resolver)
+		updateResolvedSite(o.logger, router, site, answer, resolver, o.LoopGuard())
 	}
 	return nil
 }
@@ -171,9 +172,7 @@ func (o *Owner) markLDAPCandidates(ctx context.Context, router *Router, addrs []
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("finish LDAP controller candidate resolution: %w", err)
 		}
-		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool {
-			return o.canDialTCPContext(ctx, host, port)
-		})
+		router.CheckRole(ctx, host, port, DCRoleLDAP, o.canDialTCPContext)
 	}
 	return nil
 }
@@ -196,6 +195,12 @@ func (o *Owner) DiscoverKDCWithResolver(dnsDomain string, resolver DiscoveryReso
 }
 
 func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain string, resolver DiscoveryResolver) (string, error) {
+	if o == nil {
+		return "", errors.New("dcrouter owner is nil")
+	}
+	if parent == nil {
+		return "", errors.New("KDC discovery requires context")
+	}
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
 		return "", errors.New("domain name required for KDC discovery")
@@ -204,7 +209,7 @@ func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain
 		return "", fmt.Errorf("start KDC discovery: %w", err)
 	}
 
-	fallbackKDC := dnsDomain + ":88"
+	fallbackKDC := fmt.Sprintf("%s:%d", dnsDomain, serviceport.Kerberos)
 
 	if resolver == nil {
 		// Non-recursive fallback when resolver is unavailable
@@ -215,7 +220,7 @@ func (o *Owner) discoverKDCWithResolverContext(parent context.Context, dnsDomain
 	defer cancel()
 
 	// Look up Kerberos KDC via AD DC-scoped SRV records
-	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
+	service := kerberosDCSRVPrefix + dnsDomain
 	dnsStart := time.Now()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	observeDiscovery(resolver, dnsDomain, time.Since(dnsStart), err)
@@ -258,9 +263,7 @@ func (o *Owner) recordDiscoveredKDCs(ctx context.Context, dnsDomain string, addr
 		if ctx.Err() != nil {
 			return fmt.Errorf("finish KDC candidate resolution: %w", ctx.Err())
 		}
-		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, func(host string, port uint16) bool {
-			return o.canDialTCPContext(ctx, host, port)
-		})
+		router.CheckRole(ctx, host, port, DCRoleKRB, o.canDialTCPContext)
 		router.SetPreference(host, DCRoleKRB, addr.Priority, addr.Weight)
 	}
 	return nil
@@ -312,6 +315,12 @@ func (o *Owner) DiscoverDomain(dnsDomain string, resolver *dns.CachingResolver) 
 
 // DiscoverDomainContext refreshes the LDAP and Kerberos topology for a domain.
 func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolver *dns.CachingResolver) error {
+	if o == nil {
+		return errors.New("dcrouter owner is nil")
+	}
+	if ctx == nil {
+		return errors.New("domain discovery requires context")
+	}
 	domain = domainname.Normalize(domain)
 	if domain == "" {
 		return errors.New("domain name required for discovery")
@@ -321,9 +330,9 @@ func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolv
 	}
 	router := o.GetDomainRouter(domain)
 	err := router.Discover(ctx, func(ctx context.Context) error {
-		queries := []string{"_ldap._tcp.dc._msdcs." + domain, "_kerberos._tcp.dc._msdcs." + domain, "_kerberos._tcp." + domain}
+		queries := []string{ldapDCSRVPrefix + domain, kerberosDCSRVPrefix + domain, kerberosSRVPrefix + domain}
 		if site := o.GetDomainSite(domain); site != "" {
-			queries = append(queries, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, domain))
+			queries = append(queries, fmt.Sprintf(siteLDAPSRVFormat, site, domain))
 		}
 		dcs := router.GetAllDCs()
 		hosts := make([]string, 0, len(dcs))
@@ -333,9 +342,18 @@ func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolv
 		resolver.InvalidateDiscoveryRecords(queries, hosts)
 		var ldapErr, krbErr error
 		var workers sync.WaitGroup
-		workers.Add(2)
-		go func() { defer workers.Done(); _, ldapErr = o.discoverDCWithResolverContext(ctx, domain, resolver) }()
-		go func() { defer workers.Done(); _, krbErr = o.discoverKDCWithResolverContext(ctx, domain, resolver) }()
+		workers.Go(func() {
+			runDiscoveryStep("LDAP", &ldapErr, func() error {
+				_, stepErr := o.discoverDCWithResolverContext(ctx, domain, resolver)
+				return stepErr
+			})
+		})
+		workers.Go(func() {
+			runDiscoveryStep("Kerberos", &krbErr, func() error {
+				_, stepErr := o.discoverKDCWithResolverContext(ctx, domain, resolver)
+				return stepErr
+			})
+		})
 		workers.Wait()
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -347,6 +365,15 @@ func (o *Owner) DiscoverDomainContext(ctx context.Context, domain string, resolv
 		return fmt.Errorf("discover domain controllers and KDCs: %w", err)
 	}
 	return nil
+}
+
+func runDiscoveryStep(label string, out *error, fn func() error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			*out = fmt.Errorf("%s discovery panicked: %v", label, recovered)
+		}
+	}()
+	*out = fn()
 }
 
 func observeDiscovery(resolver DiscoveryResolver, domain string, elapsed time.Duration, err error) {

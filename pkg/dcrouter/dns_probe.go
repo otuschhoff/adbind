@@ -11,6 +11,13 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+const (
+	dnsProbeDialTimeout   = 2 * time.Second
+	dnsProbeLookupTimeout = 3 * time.Second
+	dnsRoleCheckKeyPrefix = "rolecheck|dns|"
 )
 
 type hostResolver interface {
@@ -20,21 +27,31 @@ type hostResolver interface {
 // UpdateDomainSRV updates controller addresses and starts probes using the
 // caller's resolver, without storing it on the registry router.
 func UpdateDomainSRV(appLogger *logging.Logger, r *Router, records []*net.SRV, resolve func(string) ([]string, error), resolver hostResolver) {
+	updateDomainSRVWithGuard(appLogger, r, records, resolve, resolver, nil)
+}
+
+func updateDomainSRVWithGuard(appLogger *logging.Logger, r *Router, records []*net.SRV, resolve func(string) ([]string, error), resolver hostResolver, guard *netutil.LoopGuard) {
+	if r == nil {
+		return
+	}
 	known := dnsProbeBaseline(r)
 	r.UpdateDomainSRV(records, resolve)
-	probeNewDNSControllers(appLogger, r, records, known, resolver)
+	probeNewDNSControllers(appLogger, r, records, known, resolver, guard)
 }
 
 func dnsProbeBaseline(r *Router) map[string]bool {
 	known := make(map[string]bool)
+	if r == nil {
+		return known
+	}
 	for _, entry := range r.State().DCs {
 		known[strings.ToLower(entry.DC.FQDN)] = len(entry.DC.IPs) > 0 || entry.LocalSite
 	}
 	return known
 }
 
-func probeNewDNSControllers(appLogger *logging.Logger, r *Router, records []*net.SRV, known map[string]bool, resolver hostResolver) {
-	if resolver == nil {
+func probeNewDNSControllers(appLogger *logging.Logger, r *Router, records []*net.SRV, known map[string]bool, resolver hostResolver, guard *netutil.LoopGuard) {
+	if r == nil || resolver == nil {
 		return
 	}
 	targets := make(map[string]bool, len(records))
@@ -48,30 +65,41 @@ func probeNewDNSControllers(appLogger *logging.Logger, r *Router, records []*net
 		host := strings.ToLower(dc.FQDN)
 		if targets[host] && !known[host] && len(dc.IPs) != 0 {
 			// A detached waiter lets the router track and drain the keyed work.
-			go probeDNSCapability(appLogger, r, dc, resolver)
+			go probeDNSCapability(appLogger, r, dc, resolver, guard)
 		}
 	}
 }
 
-func probeDNSCapability(appLogger *logging.Logger, r *Router, dc DC, resolver hostResolver) {
+func probeDNSCapability(appLogger *logging.Logger, r *Router, dc DC, resolver hostResolver, guard *netutil.LoopGuard) {
+	defer func() {
+		if recovered := recover(); recovered != nil && appLogger != nil {
+			appLogger.Warnf("%s DNS capability probe panicked for %s: %v", r.LogPrefix(), dc.FQDN, recovered)
+		}
+	}()
 	host := dc.FQDN
 	debugEnabled := r.DebugEnabled()
-	key := "rolecheck|dns|" + strings.ToLower(host)
+	key := dnsRoleCheckKeyPrefix + strings.ToLower(host)
 	_, _, shared := r.RoleCheck(context.Background(), key, func(work context.Context) (any, error) {
-		if dnsCapabilityMatches(work, appLogger, r, &dc, debugEnabled, resolver) && work.Err() == nil {
+		if dnsCapabilityMatches(work, appLogger, r, &dc, debugEnabled, resolver, guard) && work.Err() == nil {
 			r.MarkRole(host, DCRoleDNS)
-			appLogger.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.LogPrefix(), dc.FQDN)
+			if appLogger != nil {
+				appLogger.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.LogPrefix(), dc.FQDN)
+			}
 		}
 		return struct{}{}, nil
 	})
 
-	if debugEnabled && shared {
+	if debugEnabled && shared && appLogger != nil {
 		appLogger.Debugf("%s Reused in-flight DNS role check for %s", r.LogPrefix(), host)
 	}
 }
 
-func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Router, dc *DC, debugEnabled bool, resolver hostResolver) bool {
-	if debugEnabled {
+func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Router, dc *DC, debugEnabled bool, resolver hostResolver, guard *netutil.LoopGuard) bool {
+	if r == nil || dc == nil || len(dc.IPs) == 0 || resolver == nil {
+		return false
+	}
+	logDebug := debugEnabled && appLogger != nil
+	if logDebug {
 		appLogger.Debugf("%s Starting DNS capability test for %s (IPs: %v)", r.LogPrefix(), dc.FQDN, dc.IPs)
 	}
 
@@ -79,25 +107,25 @@ func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Rou
 	directResolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 2 * time.Second}
+			d := net.Dialer{Timeout: dnsProbeDialTimeout, Control: guard.Control}
 			return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), strconv.Itoa(serviceport.DNS)))
 		},
 	}
-	directCtx, directCancel := context.WithTimeout(ctx, 3*time.Second)
+	directCtx, directCancel := context.WithTimeout(ctx, dnsProbeLookupTimeout)
 	defer directCancel()
 	directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
 	if err != nil {
-		if debugEnabled {
+		if logDebug {
 			appLogger.Debugf("%s DNS capability test failed for %s (direct query to %s): %v", r.LogPrefix(), dc.FQDN, dcIP.String(), err)
 		}
 		return false
 	}
 
-	resolverCtx, resolverCancel := context.WithTimeout(ctx, 3*time.Second)
+	resolverCtx, resolverCancel := context.WithTimeout(ctx, dnsProbeLookupTimeout)
 	defer resolverCancel()
 	resolverAddrs, err := resolver.LookupHost(resolverCtx, dc.FQDN)
 	if err != nil {
-		if debugEnabled {
+		if logDebug {
 			appLogger.Debugf("%s DNS capability test failed for %s (reference query): %v", r.LogPrefix(), dc.FQDN, err)
 		}
 		return false
@@ -108,7 +136,7 @@ func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Rou
 			return true
 		}
 	}
-	if debugEnabled {
+	if logDebug {
 		appLogger.Debugf("%s DNS capability test inconclusive for %s - direct results %v != reference results %v",
 			r.LogPrefix(), dc.FQDN, directAddrs, resolverAddrs)
 	}

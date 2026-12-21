@@ -3,7 +3,7 @@ package dcrouter
 import (
 	"fmt"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,6 +20,9 @@ type RouterDNSProvider struct {
 
 // BeginDNSAttempt starts routing health accounting for a DNS query endpoint.
 func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
+	if p.owner == nil {
+		return func(error) {}, false
+	}
 	domain := p.primaryDomain
 	matchedLength := 0
 	query = domainname.Normalize(query)
@@ -29,6 +32,9 @@ func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), b
 		}
 	}
 	router := p.owner.GetDomainRouter(domain)
+	if router == nil {
+		return func(error) {}, false
+	}
 	host := server
 	address := server
 	if parsed, _, err := net.SplitHostPort(server); err == nil {
@@ -89,7 +95,7 @@ func (o *Owner) LoopGuard() *netutil.LoopGuard {
 
 func (o *Owner) domainLogPrefix(domain string) string {
 	normalized := domainname.Normalize(domain)
-	if normalized == "" {
+	if o == nil || normalized == "" {
 		return "[DCROUTER]"
 	}
 
@@ -106,6 +112,9 @@ func (o *Owner) domainLogPrefix(domain string) string {
 // SetPrimaryDomain configures the primary AD DNS domain used for log-prefix differentiation.
 // Routers for non-primary domains (trusted domains) use [DCROUTER:<domain>] log prefix.
 func (o *Owner) SetPrimaryDomain(dnsDomain string) {
+	if o == nil {
+		return
+	}
 	normalized := domainname.Normalize(dnsDomain)
 	if normalized == "" {
 		return
@@ -124,12 +133,18 @@ func (o *Owner) DNSProvider(primaryDomain string) RouterDNSProvider {
 
 // Domains returns the normalized domains with registered routers.
 func (p RouterDNSProvider) Domains() []string {
+	if p.owner == nil {
+		return nil
+	}
 	return p.owner.GetKnownDomains()
 }
 
 // DNSServers returns the DNS-capable controller addresses for domain.
 func (p RouterDNSProvider) DNSServers(domain string) []string {
-	normalizedDomain := strings.TrimSuffix(strings.ToLower(domain), ".")
+	if p.owner == nil {
+		return nil
+	}
+	normalizedDomain := domainname.Normalize(domain)
 	if normalizedDomain == "" {
 		return nil
 	}
@@ -158,7 +173,11 @@ func (p RouterDNSProvider) DNSServers(domain string) []string {
 // GetDomainRouter returns the DC router for a domain, creating one if needed.
 // Router manages domain controller selection and preference ordering per domain.
 func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
-	if dnsDomain == "" {
+	if o == nil {
+		return NewRouter(nil)
+	}
+	key := domainname.Normalize(dnsDomain)
+	if key == "" {
 		o.mu.RLock()
 		enableDebug := o.debugEnabled
 		o.mu.RUnlock()
@@ -169,7 +188,6 @@ func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 		}
 		return router
 	}
-	key := domainname.Normalize(dnsDomain)
 	o.mu.Lock()
 	if router, ok := o.routers[key]; ok {
 		o.mu.Unlock()
@@ -180,7 +198,7 @@ func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 	o.routers[key] = router
 	o.mu.Unlock()
 
-	if enableDebug {
+	if enableDebug && o.logger != nil {
 		o.logger.Infof("%s Debug logging enabled for router", router.LogPrefix())
 	}
 	return router
@@ -188,6 +206,9 @@ func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 
 // SetDCRouterDebug enables or disables debug logging for all DC routers.
 func (o *Owner) SetDCRouterDebug(enabled bool) {
+	if o == nil {
+		return
+	}
 	o.debugUpdateMu.Lock()
 	defer o.debugUpdateMu.Unlock()
 	o.mu.Lock()
@@ -203,7 +224,7 @@ func (o *Owner) SetDCRouterDebug(enabled bool) {
 		router.SetDebug(enabled)
 	}
 
-	if enabled {
+	if enabled && o.logger != nil {
 		o.logger.Infof("[DCROUTER] Debug enabled (further routers in this runtime will have debug enabled)")
 	}
 }
@@ -215,7 +236,10 @@ func (o *Owner) SetDCRouterDebug(enabled bool) {
 // falls back to LDAP-enabled DCs so krb5 configuration generation can still use
 // discovered domain controllers.
 func (o *Owner) GetKRBServersForDomain(dnsDomain string) []string {
-	normalizedDomain := strings.TrimSuffix(strings.ToLower(dnsDomain), ".")
+	if o == nil {
+		return nil
+	}
+	normalizedDomain := domainname.Normalize(dnsDomain)
 	if normalizedDomain == "" {
 		return nil
 	}
@@ -227,11 +251,13 @@ func (o *Owner) GetKRBServersForDomain(dnsDomain string) []string {
 
 	dcs := router.GetAllDCsWithRole(DCRoleKRB)
 	if len(dcs) == 0 {
-		o.logger.Warnf("%s GetKRBServersForDomain: no KRB-marked DCs for %s, falling back to LDAP-marked DCs", o.domainLogPrefix(normalizedDomain), normalizedDomain)
+		if o.logger != nil {
+			o.logger.Warnf("%s GetKRBServersForDomain: no KRB-marked DCs for %s, falling back to LDAP-marked DCs", o.domainLogPrefix(normalizedDomain), normalizedDomain)
+		}
 		dcs = router.GetAllDCsWithRole(DCRoleLDAP)
 	}
 	servers := make([]string, 0, len(dcs))
-	seen := make(map[string]struct{})
+	seen := make(map[string]struct{}, len(dcs))
 	for _, dc := range dcs {
 		host := strings.TrimSpace(dc.FQDN)
 		if host == "" {
@@ -249,6 +275,9 @@ func (o *Owner) GetKRBServersForDomain(dnsDomain string) []string {
 
 // GetKnownDomains returns discovered domains currently tracked by dcrouter.
 func (o *Owner) GetKnownDomains() []string {
+	if o == nil {
+		return nil
+	}
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 
@@ -256,11 +285,14 @@ func (o *Owner) GetKnownDomains() []string {
 	for domain := range o.routers {
 		domains = append(domains, domain)
 	}
-	sort.Strings(domains)
+	slices.Sort(domains)
 	return domains
 }
 
 func (o *Owner) lookup(domain string) (*Router, bool) {
+	if o == nil {
+		return nil, false
+	}
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 	router, ok := o.routers[domain]

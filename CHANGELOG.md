@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.36 - 2026-12-21
+
+Tag: `v0.23.36` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.36+dev`; release builds inject `v0.23.36`.
+
+- **Domain controller router hardening (`pkg/dcrouter`)**:
+  - Added nil-receiver, nil-context, nil-router, nil-store, and nil-logger
+    guards across `Owner`, `RouterDNSProvider`, `newRouter`, `site_state`,
+    `persist`, and `dns_probe`.
+  - Added panic recovery to detached `probeDNSCapability` goroutines and
+    parallel LDAP/Kerberos discovery goroutines in `DiscoverDomainContext`, and
+    propagated caller contexts into `router.CheckRole`.
+  - Threaded `*netutil.LoopGuard` into direct DNS capability probes, cloned the
+    slice returned by `GetSiteDNSServers`, fixed swapped error messages in
+    `RestoreStateFromPersist`, logged `SetCBOR` write failures, standardized
+    domain normalization on `domainname.Normalize`, removed dead constants, and
+    extracted SRV/timeout constants.
+
 ## 0.23.35 - 2026-12-21
 
 Tag: `v0.23.35` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
