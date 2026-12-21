@@ -31,6 +31,12 @@ func (c *decoderCommand) Execute() error {
 
 // ExecuteContext joins generated-output failures to the original command error.
 func (c *decoderCommand) ExecuteContext(ctx context.Context) error {
+	if c == nil || c.Command == nil {
+		return errors.New("decoder command is not initialized")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	root := c.Command
 	stdout, usageOut := root.OutOrStdout(), root.OutOrStderr()
 	// Cobra's completion scripts capture their writer when the commands are

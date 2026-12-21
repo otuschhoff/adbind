@@ -80,8 +80,8 @@ func replayConfigSocket(appLogger *logging.Logger, path string) (string, error) 
 }
 
 func readWinbindResponse(conn net.Conn) ([]byte, error) {
-	header := make([]byte, replayHeaderBytes)
-	if _, err := io.ReadFull(conn, header); err != nil {
+	var header [replayHeaderBytes]byte
+	if _, err := io.ReadFull(conn, header[:]); err != nil {
 		return nil, fmt.Errorf("read replay response header: %w", err)
 	}
 	length := binary.LittleEndian.Uint32(header[:4])
@@ -89,7 +89,7 @@ func readWinbindResponse(conn net.Conn) ([]byte, error) {
 		return nil, fmt.Errorf("invalid replay response length %d (allowed %d..%d)", length, replayHeaderBytes, maxReplayResponse)
 	}
 	body := make([]byte, int(length))
-	copy(body, header)
+	copy(body, header[:])
 	if _, err := io.ReadFull(conn, body[len(header):]); err != nil {
 		return nil, fmt.Errorf("read replay response body: %w", err)
 	}
@@ -133,6 +133,12 @@ func writeWinbindRequest(conn net.Conn, raw []byte) error {
 }
 
 func replayExchange(parent context.Context, conn net.Conn, request []byte, timeout time.Duration) (_ []byte, err error) {
+	if conn == nil {
+		return nil, errors.New("replay exchange requires a connection")
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	if ctxErr := ctx.Err(); ctxErr != nil {

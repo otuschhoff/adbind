@@ -17,12 +17,17 @@ import (
 const (
 	traceLineMetadataBytes = 256
 	maxTraceLineBytes      = 4*(protocol.WinbindMaxExtraData+traceFrameAllowanceBytes) + traceLineMetadataBytes
+	initialDecodeBufCap    = 256
+	maxOctalEscapeDigits   = 3
 )
 
 var errNonRegularCapture = errors.New("capture must be a regular file")
 
 // parseStrace extracts wbinfo execve args and fd=3 read/write packets.
 func parseStrace(ctx context.Context, path string) (_ []string, _ []stracePacket, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, nil, fmt.Errorf("load trace %s: %w", path, ctxErr)
 	}
@@ -256,7 +261,7 @@ func findPacketStringStartForOp(line, op string) (int, bool) {
 
 // decodeStraceString unescapes strace C-style strings and octal escapes.
 func decodeStraceString(line string, start int) ([]byte, int, error) {
-	var out []byte
+	out := make([]byte, 0, min(len(line)-start, initialDecodeBufCap))
 	for i := start; i < len(line); i++ {
 		switch line[i] {
 		case '"':
@@ -285,7 +290,8 @@ func decodeStraceEscape(text string) (byte, int) {
 		return '\t', 1
 	case '0', '1', '2', '3', '4', '5', '6', '7':
 		var value byte
-		for i := range min(len(text), 3) {
+		limit := min(len(text), maxOctalEscapeDigits)
+		for i := range limit {
 			digit := text[i]
 			if digit < '0' || digit > '7' {
 				return value, i
@@ -293,7 +299,7 @@ func decodeStraceEscape(text string) (byte, int) {
 			// Preserve the low byte even for three-digit escapes above 0377.
 			value = value<<3 | (digit - '0')
 		}
-		return value, min(len(text), 3)
+		return value, limit
 	default:
 		return text[0], 1
 	}

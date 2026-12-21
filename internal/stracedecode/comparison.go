@@ -18,6 +18,9 @@ import (
 const dcNameVariationLookupTimeout = 5 * time.Second
 
 func (r *reportOutput) compareStrace(ctx context.Context, refPath string, targetPath string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	refArgs, refPackets, err := parseStrace(ctx, refPath)
 	if err != nil {
 		return err
@@ -75,7 +78,15 @@ func (r *reportOutput) liveTest(ctx context.Context, options replayOptions, refP
 	return r.liveTestWithDial(ctx, options, refPath, filter, cmdFilter, waitForFirstWrite, filterText, ignoreCmdMismatch, (&net.Dialer{}).DialContext)
 }
 
+func nonNilContext(ctx context.Context) context.Context {
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
 func (r *reportOutput) liveTestWithDial(ctx context.Context, options replayOptions, refPath string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch rangeFilter[uint32], dial func(context.Context, string, string) (net.Conn, error)) (resultErr error) {
+	ctx = nonNilContext(ctx)
 	defer func() {
 		if resultErr == nil && r.err != nil {
 			resultErr = ctx.Err()
@@ -240,7 +251,7 @@ func (r *reportOutput) printReplayRequestAttribute(pkt comparePacket) {
 	if sensitiveCommand(pkt.meta, pkt.cmd, pkt.cmdName) || attrs == nil {
 		return
 	}
-	for _, key := range []string{"target_name", "auth_username", "target_sid", "request_domain_sid", "agent_lookup"} {
+	for _, key := range [...]string{"target_name", "auth_username", "target_sid", "request_domain_sid", "agent_lookup"} {
 		if value, ok := attrs[key]; ok {
 			label := strings.TrimPrefix(key, "request_")
 			r.printf("  request %s: %s\n", label, value)
@@ -258,7 +269,7 @@ func (r *reportOutput) printReplayMatch(ctx context.Context, timeout time.Durati
 		r.printf("  response matches reference ✓ (%s)\n", replayComparisonNote(pkt, hint))
 		return true
 	}
-	for _, check := range []func(traceMetadata, uint32, []byte, []byte) (bool, string){
+	for _, check := range [...]func(traceMetadata, uint32, []byte, []byte) (bool, string){
 		allowInfoVersionOnlyVariation,
 		allowInterfaceVersionOnlyVariation,
 		allowLookupNameNotFoundStructVersionVariation,

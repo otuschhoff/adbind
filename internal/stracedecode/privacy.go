@@ -17,13 +17,19 @@ func replayComparisonNote(packet comparePacket, note string) string {
 	return note
 }
 
+const (
+	winbindProtocolV31 = 31
+	winbindProtocolV32 = 32
+	winbindProtocolV33 = 33
+)
+
 func sensitiveCommand(meta traceMetadata, cmd uint32, name string) bool {
 	if sensitivePacket(name) || meta.pamAuth {
 		return true
 	}
 	// Diagnostic traces mix legacy and native numbering. An ambiguous wire
 	// command must not expose credentials merely because a display alias wins.
-	for _, version := range []int{31, 32, 33} {
+	for _, version := range [...]int{winbindProtocolV31, winbindProtocolV32, winbindProtocolV33} {
 		if command, found := protocol.NativeCommand(version, cmd); found && sensitivePacket(command.Name) {
 			return true
 		}

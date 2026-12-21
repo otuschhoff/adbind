@@ -6,6 +6,30 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.72 - 2026-12-21
+
+Tag: `v0.23.72` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.72+dev`; release builds inject `v0.23.72`.
+
+- **Strace decoder and replay tool hardening (`internal/stracedecode`)**:
+  - Added top-level panic recovery with a named return in `Main()` so recovered
+    panics exit with code `1`, and added nil context, command, connection, and
+    writer guards across `decoderContext`, `ExecuteContext`, `reportOutput`,
+    `compareStrace`, `liveTestWithDial`, `replayExchange`, and `parseStrace`.
+  - Replaced per-call slice literals with fixed-size stack arrays in
+    `printReplayRequestAttribute`, `printReplayMatch`, and `sensitiveCommand`,
+    used a stack header buffer in `readWinbindResponse`, avoided per-line
+    `string`-to-`[]byte` copies via `io.WriteString` in `reportOutput.print`,
+    preallocated `decodeStraceString`, and extracted named protocol-version and
+    decode-buffer constants.
+- **CI lint and Windows test flake fixes (`internal/adbench`, `ad/adclient`)**:
+  - Replaced unused `//nolint:gosec` directives in `changeJSONField`
+    (`internal/adbench/analyze_test.go`) with an explicit `len(path)` switch.
+  - Bound UDP before TCP in `listenSyntheticTCPOnlyKDC`
+    (`ad/adclient/exchange_test.go`) to avoid Windows Hyper-V/WinNAT UDP
+    excluded port collisions.
+
 ## 0.23.71 - 2026-12-21
 
 Tag: `v0.23.71` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

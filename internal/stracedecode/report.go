@@ -27,10 +27,22 @@ func (r *reportOutput) joinError(operationErr error) error {
 }
 
 func (r *reportOutput) print(text string) {
-	_, _ = r.Write([]byte(text)) // Write retains the error for the command.
+	if r == nil || r.err != nil {
+		return
+	}
+	if r.out == nil {
+		r.err = errors.New("write decoder report: output writer is nil")
+		return
+	}
+	if _, err := writeFullString(r.out, text); err != nil {
+		r.err = fmt.Errorf("write decoder report: %w", err)
+	}
 }
 
 func (r *reportOutput) Write(p []byte) (int, error) {
+	if r == nil {
+		return 0, errors.New("write decoder report: report output is nil")
+	}
 	if r.err != nil {
 		return 0, r.err
 	}
@@ -42,8 +54,22 @@ func (r *reportOutput) Write(p []byte) (int, error) {
 }
 
 func writeFull(out io.Writer, p []byte) (int, error) {
+	if out == nil {
+		return 0, errors.New("output writer is nil")
+	}
 	n, err := out.Write(p)
 	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	return n, err
+}
+
+func writeFullString(out io.Writer, s string) (int, error) {
+	if out == nil {
+		return 0, errors.New("output writer is nil")
+	}
+	n, err := io.WriteString(out, s)
+	if err == nil && n != len(s) {
 		err = io.ErrShortWrite
 	}
 	return n, err

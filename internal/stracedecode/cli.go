@@ -34,15 +34,30 @@ type stracePacket struct {
 }
 
 // Main wires the Cobra CLI, dispatches parsing/decoding, and returns the exit code.
-func Main() int {
+//
+//nolint:nonamedreturns // Named return lets deferred panic recovery set exitCode = 1.
+func Main() (exitCode int) {
 	logger := logging.NewStartupLogger(false)
-	defer logger.DrainStartup()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "strace-decode: unexpected panic: %v\n", recovered)
+			exitCode = 1
+		}
+		logger.DrainStartup()
+	}()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := newCommand(logger).ExecuteContext(ctx); err != nil {
 		return 1
 	}
 	return 0
+}
+
+func decoderContext(cmd *cobra.Command) context.Context {
+	if cmd != nil && cmd.Context() != nil {
+		return cmd.Context()
+	}
+	return context.Background()
 }
 
 type decoderFlags struct {
@@ -98,7 +113,7 @@ func (opts *decoderFlags) newShowCommand(command *decoderCommand) *cobra.Command
 				return err
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: opts.dumpPacketHex}
-			reportErr := report.run(cmd.Context(), opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter)
+			reportErr := report.run(decoderContext(cmd), opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter)
 			return finishDecoderReport(cmd, report, reportErr)
 		},
 	}
@@ -120,7 +135,7 @@ func (opts *decoderFlags) newCompareCommand(command *decoderCommand) *cobra.Comm
 				return err
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: opts.dumpPacketHex}
-			reportErr := report.compareStrace(cmd.Context(), opts.refFilePath, opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter)
+			reportErr := report.compareStrace(decoderContext(cmd), opts.refFilePath, opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter)
 			return finishDecoderReport(cmd, report, reportErr)
 		},
 	}
@@ -142,7 +157,7 @@ func (opts *decoderFlags) newLiveTestCommand(command *decoderCommand) *cobra.Com
 			}
 			report := &reportOutput{out: command.reportWriter(), dumpPacketHex: opts.dumpPacketHex}
 			return report.liveTest(
-				cmd.Context(), opts.replay, opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter, ignoreCmdMismatches,
+				decoderContext(cmd), opts.replay, opts.filePath, filter, cmdNums, !opts.noWaitForWrite, opts.enableTextFilter, ignoreCmdMismatches,
 			)
 		},
 	}
@@ -177,6 +192,9 @@ func traceLoadCanceled(err error) bool {
 
 // run loads the strace file and prints decoded packet details, optionally filtered.
 func (r *reportOutput) run(ctx context.Context, path string, filter rangeFilter[int], cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	args, packets, err := parseStrace(ctx, path)
 	if err != nil {
 		return err

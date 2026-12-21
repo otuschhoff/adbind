@@ -36,16 +36,18 @@ func TestADKerberosAcquisitionWithMalformedAAAA(t *testing.T) {
 
 func listenSyntheticTCPOnlyKDC(t *testing.T) (net.Listener, net.PacketConn) {
 	t.Helper()
-	for range 32 {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
+	for range 128 {
+		// Bind UDP first so Windows Hyper-V/WinNAT UDP port exclusions never
+		// reject the ephemeral port chosen for TCP.
+		udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
 		}
-		udpConn, udpErr := net.ListenPacket("udp", listener.Addr().String())
-		if udpErr == nil {
+		listener, tcpErr := net.Listen("tcp", udpConn.LocalAddr().String())
+		if tcpErr == nil {
 			return listener, udpConn
 		}
-		_ = listener.Close()
+		_ = udpConn.Close()
 	}
 	t.Fatal("unable to reserve matching TCP and UDP ports for synthetic KDC")
 	return nil, nil
