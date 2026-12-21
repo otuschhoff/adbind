@@ -6,8 +6,13 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"sort"
 	"strings"
+)
+
+const (
+	rankHealthy          = 0
+	rankUnknown          = 1
+	rankDegradedOrFailed = 2
 )
 
 // GetLocalSiteDc returns a healthy domain controller in the local site.
@@ -178,12 +183,12 @@ func (r *Router) rankAndOrderLocked(candidates []DC, role DCRole) []DC {
 
 func roleHealthRank(state *endpointHealth) int {
 	if state == nil || state.Status == HealthUnknown {
-		return 1
+		return rankUnknown
 	}
 	if state.Status == HealthHealthy {
-		return 0
+		return rankHealthy
 	}
-	return 2
+	return rankDegradedOrFailed
 }
 
 // testDNSCapability checks if a DC can act as a DNS server by:
@@ -199,7 +204,7 @@ func (r *Router) collect(include func(*dcEntry) bool) []DC {
 		for host := range r.entries {
 			ordered = append(ordered, host)
 		}
-		sort.Strings(ordered)
+		slices.Sort(ordered)
 	}
 	for _, host := range ordered {
 		entry, ok := r.entries[host]
@@ -220,14 +225,14 @@ func orderSRV(addrs []*net.SRV) []*net.SRV {
 			ordered = append(ordered, record)
 		}
 	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if ordered[i].Priority != ordered[j].Priority {
-			return ordered[i].Priority < ordered[j].Priority
+	slices.SortStableFunc(ordered, func(a, b *net.SRV) int {
+		if a.Priority != b.Priority {
+			return cmp.Compare(a.Priority, b.Priority)
 		}
-		if ordered[i].Weight != ordered[j].Weight {
-			return ordered[i].Weight > ordered[j].Weight
+		if a.Weight != b.Weight {
+			return cmp.Compare(b.Weight, a.Weight)
 		}
-		return ordered[i].Target < ordered[j].Target
+		return cmp.Compare(a.Target, b.Target)
 	})
 	return ordered
 }

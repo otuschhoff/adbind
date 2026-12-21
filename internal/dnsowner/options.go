@@ -92,6 +92,12 @@ func (cache *Cache) reportError(operation string, err error) {
 
 // Close cancels and waits for outstanding cache producers.
 func (cache *Cache) Close(ctx context.Context) error {
+	if cache == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := cache.flights.Close(ctx); err != nil {
 		return fmt.Errorf("close dns cache producers: %w", err)
 	}
@@ -100,6 +106,9 @@ func (cache *Cache) Close(ctx context.Context) error {
 
 // Snapshot reports the current in-memory entry count and retained bytes.
 func (cache *Cache) Snapshot() (int, int) {
+	if cache == nil {
+		return 0, 0
+	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	return len(cache.entries), cache.bytes
@@ -108,6 +117,9 @@ func (cache *Cache) Snapshot() (int, int) {
 // Clear discards retained memory and prevents older producers publishing it.
 // Memory-only users do not install a Store.
 func (cache *Cache) Clear() {
+	if cache == nil {
+		return
+	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	cache.epoch++
@@ -117,6 +129,9 @@ func (cache *Cache) Clear() {
 
 // SetLimits replaces the bounds applied to subsequent cache writes.
 func (cache *Cache) SetLimits(entries, bytes int) error {
+	if cache == nil {
+		return errors.New("DNS cache is nil")
+	}
 	if entries < MinCacheEntries || entries > MaxCacheEntries || bytes < MinCacheBytes || bytes > MaxCacheBytes {
 		return errors.New("invalid DNS cache limits")
 	}

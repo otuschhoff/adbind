@@ -81,6 +81,9 @@ func (r *Router) async(fn func(context.Context)) {
 	w.mu.Unlock()
 	go func() {
 		defer func() {
+			if recovered := recover(); recovered != nil {
+				r.logf("error", "%s Recovered panic in async worker: %v", r.logPrefix(), recovered)
+			}
 			w.mu.Lock()
 			w.active--
 			if w.stopped && w.active == 0 {
@@ -94,6 +97,12 @@ func (r *Router) async(fn func(context.Context)) {
 
 // Close cancels and drains the router's workers and shared lookups.
 func (r *Router) Close(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	w := &r.workers
 	w.mu.Lock()
 	w.initialize()
@@ -187,6 +196,12 @@ const (
 )
 
 func (r *Router) discover(ctx context.Context, fn func(context.Context) error) error {
+	if r == nil || fn == nil {
+		return errors.New("router discovery requires a router and callback")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	_, err, _ := r.discoveryFlights.Do(ctx, "discovery", func(work context.Context) (any, error) {
 		r.mu.RLock()
 		next, prior := r.discoveryNext, r.discoveryErr
@@ -231,7 +246,12 @@ type State struct {
 func (r *Router) State() State {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	state := State{Domain: r.domain, Site: r.localSiteName, Order: append([]string(nil), r.order...)}
+	state := State{
+		Domain: r.domain,
+		Site:   r.localSiteName,
+		Order:  append([]string(nil), r.order...),
+		DCs:    make([]SavedDC, 0, len(r.entries)),
+	}
 	for _, entry := range r.entries {
 		state.DCs = append(state.DCs, SavedDC{DC: *entry.dc.clone(), LocalSite: entry.localSite})
 	}

@@ -242,7 +242,7 @@ func (r *Router) RouteHealth(role DCRole) HealthSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneHealthLocked()
-	var states []*endpointHealth
+	states := make([]*endpointHealth, 0, len(r.entries))
 	for host, entry := range r.entries {
 		if !entry.dc.HasRole(role) {
 			continue
@@ -342,7 +342,7 @@ func (r *Router) retireHealthLocked(retired []DC) {
 		return
 	}
 	owners := r.healthOwnersLocked()
-	candidates := make(map[string]bool)
+	candidates := make(map[string]bool, len(retired)*2)
 	for _, dc := range retired {
 		candidates[strings.ToLower(dc.FQDN)] = true
 		for _, address := range dc.IPs {

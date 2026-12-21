@@ -8,6 +8,9 @@ import (
 )
 
 func raceContextErr(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
 	if err := ctx.Err(); err != nil {
 		return err //nolint:wrapcheck // Preserve the resolver's exact cancellation sentinels.
 	}
@@ -24,11 +27,17 @@ func raceContextErr(ctx context.Context) error {
 func race[Target, Result any](parent context.Context, targets []Target, concurrent int,
 	ready func(Target) time.Time, attempt func(context.Context, Target) Result, accept func(Result) bool,
 ) (err error) {
+	if parent == nil {
+		parent = context.Background()
+	}
 	if cause := raceContextErr(parent); cause != nil {
 		return cause
 	}
 	if concurrent < 1 {
 		return errors.New("DNS race requires positive concurrency")
+	}
+	if attempt == nil || accept == nil {
+		return errors.New("DNS race requires attempt and accept callbacks")
 	}
 	ctx, cancel := context.WithCancel(parent)
 	jobs := make(chan Target, concurrent)

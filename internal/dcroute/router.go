@@ -2,13 +2,13 @@
 package dcroute
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"net"
 	"net/netip"
 	"runtime/debug"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -55,7 +55,7 @@ func formatRoleSet(roles DCRole) string {
 	}
 
 	namedRoles := make([]string, 0, 6)
-	orderedRoles := []DCRole{DCRoleLDAP, DCRoleKRB, DCRoleDNS, DCRoleNTP, DCRoleReadOnly, DCRoleFSMO}
+	orderedRoles := [...]DCRole{DCRoleLDAP, DCRoleKRB, DCRoleDNS, DCRoleNTP, DCRoleReadOnly, DCRoleFSMO}
 	for _, role := range orderedRoles {
 		if (roles & role) != 0 {
 			namedRoles = append(namedRoles, roleName(role))
@@ -237,7 +237,7 @@ func (r *Router) RoutingIdentity() any {
 		}
 		entries = append(entries, endpoint{DC: dc, LocalSite: entry.localSite, Preferences: policies})
 	}
-	sort.Slice(entries, func(left, right int) bool { return entries[left].DC.FQDN < entries[right].DC.FQDN })
+	slices.SortFunc(entries, func(left, right endpoint) int { return cmp.Compare(left.DC.FQDN, right.DC.FQDN) })
 	return struct {
 		Domain  string
 		Site    string
@@ -492,10 +492,10 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	entries := make([]string, 0, len(hosts))
 	for _, host := range hosts {
 		ips := resolvedByHost[strings.ToLower(host)]
-		r.upsert(host, ips)
+		r.upsertHost(host, ips, false, "domain SRV")
 		entries = append(entries, strings.ToLower(host))
 	}
-	seen := make(map[string]struct{})
+	seen := make(map[string]struct{}, len(entries))
 	unique := make([]string, 0, len(entries))
 	for _, host := range entries {
 		if _, ok := seen[host]; ok {
@@ -606,13 +606,16 @@ func (r *Router) UpdateResolvedSiteSRV(site string, records []*net.SRV, addresse
 
 func (r *Router) updateResolvedSite(site string, hosts []string, addresses map[string][]string) {
 	for _, host := range hosts {
-		r.upsertLocalSite(host, addresses[strings.ToLower(host)])
+		r.upsertHost(host, addresses[strings.ToLower(host)], true, "site SRV")
 	}
 	r.SetLocalSite(site)
 	r.persist()
 }
 
 func resolveHostsParallel(hosts []string, resolve func(host string) ([]string, error)) map[string][]string {
+	if resolve == nil || len(hosts) == 0 {
+		return make(map[string][]string)
+	}
 	results := discovery.ResolveHosts(context.Background(), hosts, func(_ context.Context, host string) ([]string, error) {
 		return resolve(host)
 	})
@@ -666,7 +669,7 @@ func (r *Router) _addDC(host string, ips []string, localSite bool, eventType str
 
 	if len(ips) > 0 {
 		addresses := parseIPs(ips)
-		sort.Slice(addresses, func(first, second int) bool { return addresses[first].Less(addresses[second]) })
+		slices.SortFunc(addresses, netip.Addr.Compare)
 		if !slices.Equal(entry.dc.IPs, addresses) {
 			old := *entry.dc.clone()
 			r.invalidateHealthLocked(strings.ToLower(host))
@@ -711,24 +714,9 @@ func (r *Router) _fireNewDCCallbacks(host string, dc *DC) {
 	}
 }
 
-func (r *Router) upsert(host string, ips []string) {
+func (r *Router) upsertHost(host string, ips []string, localSite bool, eventType string) {
 	r.mu.Lock()
-	isNewDC := r._addDC(host, ips, false, "domain SRV")
-	var dcCopy DC
-	if entry := r.entries[strings.ToLower(host)]; isNewDC && entry != nil {
-		dcCopy = *entry.dc.clone()
-	}
-	r.mu.Unlock()
-
-	// Fire callbacks for new DCs
-	if isNewDC {
-		r._fireNewDCCallbacks(host, &dcCopy)
-	}
-}
-
-func (r *Router) upsertLocalSite(host string, ips []string) {
-	r.mu.Lock()
-	isNewDC := r._addDC(host, ips, true, "site SRV")
+	isNewDC := r._addDC(host, ips, localSite, eventType)
 	var dcCopy DC
 	if entry := r.entries[strings.ToLower(host)]; isNewDC && entry != nil {
 		dcCopy = *entry.dc.clone()

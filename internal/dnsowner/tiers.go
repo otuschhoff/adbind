@@ -1,6 +1,7 @@
 package dnsowner
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,17 +42,17 @@ func (tm *Tiers) SetDebug(enabled bool) {
 func (tm *Tiers) OSServers() []string {
 	tm.mu.RLock()
 	defer tm.mu.RUnlock()
-	result := make([]string, len(tm.osServers))
-	copy(result, tm.osServers)
-	return result
+	if len(tm.osServers) == 0 {
+		return []string{}
+	}
+	return slices.Clone(tm.osServers)
 }
 
 // SetOSServers updates OS server list.
 func (tm *Tiers) SetOSServers(servers []string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	tm.osServers = make([]string, len(servers))
-	copy(tm.osServers, servers)
+	tm.osServers = slices.Clone(servers)
 	if tm.debug {
 		tm.logf("info", "[DNS-SERVERS] OS DNS servers set: %v", tm.osServers)
 	}
@@ -63,9 +64,7 @@ func (tm *Tiers) DomainServers(domain string) []string {
 	defer tm.mu.RUnlock()
 	normalized := NormalizeDomainKey(domain)
 	if servers, ok := tm.domainServers[normalized]; ok {
-		result := make([]string, len(servers))
-		copy(result, servers)
-		return result
+		return slices.Clone(servers)
 	}
 	return nil
 }
@@ -75,8 +74,7 @@ func (tm *Tiers) SetDomainServers(domain string, servers []string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	normalized := NormalizeDomainKey(domain)
-	tm.domainServers[normalized] = make([]string, len(servers))
-	copy(tm.domainServers[normalized], servers)
+	tm.domainServers[normalized] = slices.Clone(servers)
 	if tm.debug {
 		tm.logf("info", "[DNS-SERVERS] Domain DNS servers set for %s: %v", normalized, tm.domainServers[normalized])
 	}
@@ -88,9 +86,7 @@ func (tm *Tiers) SiteServers(domain, site string) []string {
 	defer tm.mu.RUnlock()
 	key := NormalizeDomainKey(domain) + ":" + site
 	if servers, ok := tm.siteServers[key]; ok {
-		result := make([]string, len(servers))
-		copy(result, servers)
-		return result
+		return slices.Clone(servers)
 	}
 	return nil
 }
@@ -101,8 +97,7 @@ func (tm *Tiers) SetSiteServers(domain, site string, servers []string) {
 	defer tm.mu.Unlock()
 	normalized := NormalizeDomainKey(domain)
 	key := normalized + ":" + site
-	tm.siteServers[key] = make([]string, len(servers))
-	copy(tm.siteServers[key], servers)
+	tm.siteServers[key] = slices.Clone(servers)
 	if tm.debug {
 		tm.logf("info", "[DNS-SERVERS] Site DNS servers set for %s (site=%s): %v", normalized, site, tm.siteServers[key])
 	}
@@ -199,11 +194,10 @@ func (tm *Tiers) bestMatchDomain(name string) string {
 		}
 	}
 	for key := range tm.siteServers {
-		parts := strings.SplitN(key, ":", 2)
-		if len(parts) != 2 {
+		domain, _, ok := strings.Cut(key, ":")
+		if !ok {
 			continue
 		}
-		domain := parts[0]
 		if IsDomainMatch(name, domain) && len(domain) > len(best) {
 			best = domain
 		}

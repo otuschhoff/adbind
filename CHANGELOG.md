@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.69 - 2026-12-21
+
+Tag: `v0.23.69` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.69+dev`; release builds inject `v0.23.69`.
+
+- **DC routing and DNS wire cache hardening (`internal/dcroute`, `internal/dnsowner`)**:
+  - Added panic recovery with error logging in `Router.async` so panicking
+    lifecycle callbacks cannot crash the daemon or leak worker counts, and
+    added nil guards across `Router.Close`, `Router.discover`,
+    `resolveHostsParallel`, `Cache` lifecycle methods, `race`, `Cache.Put`,
+    `ResponseError` (including empty `Questions`), `Resolver.ResolveDNS`,
+    `lookupWireTiers`, and `LookupHost`.
+  - Replaced per-call slice literals with fixed-size stack arrays, switched
+    sorting to `slices.Sort`/`slices.SortFunc`/`slices.SortStableFunc`,
+    replaced `strings.SplitN` with `strings.Cut` and `make+copy` with
+    `slices.Clone` in `dnsowner.Tiers`, preallocated slices/maps/builders,
+    unified `upsert`/`upsertLocalSite` into `upsertHost`, and extracted named
+    rank, cache-version, and IPv6 PTR length constants.
+
 ## 0.23.68 - 2026-12-21
 
 Tag: `v0.23.68` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

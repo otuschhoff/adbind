@@ -19,7 +19,7 @@ func TestCloseReportsPendingCallbackAndStopsNotificationAdmission(t *testing.T) 
 	releaseCallback := func() { released.Do(func() { close(release) }) }
 	t.Cleanup(releaseCallback)
 	router.SetOnDcAdd(func(string, *DC) { close(entered); <-release })
-	router.upsert("first.test", []string{"192.0.2.1"})
+	router.upsertHost("first.test", []string{"192.0.2.1"}, false, "domain SRV")
 	select {
 	case <-entered:
 	case <-time.After(time.Second):
@@ -38,7 +38,7 @@ func TestCloseReportsPendingCallbackAndStopsNotificationAdmission(t *testing.T) 
 	}
 	unexpected := make(chan struct{}, 1)
 	router.SetOnDcAdd(func(string, *DC) { unexpected <- struct{}{} })
-	router.upsert("second.test", []string{"192.0.2.2"})
+	router.upsertHost("second.test", []string{"192.0.2.2"}, false, "domain SRV")
 	router.workers.mu.Lock()
 	active, stopped := router.workers.active, router.workers.stopped
 	router.workers.mu.Unlock()

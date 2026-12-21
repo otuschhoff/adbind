@@ -1,13 +1,13 @@
 package dnsowner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"net"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,10 +23,12 @@ import (
 const Prefix = "dns:wire:v1:"
 
 const (
+	wireCacheVersion  = 1
 	queryTimeout      = 5 * time.Second
 	attemptTimeout    = 2 * time.Second
 	maxTierServers    = 32
 	concurrentServers = 4
+	ipv6PTRLen        = 73 // 32 nibbles * 2 ("x.") + len("ip6.arpa.")
 )
 
 // Cache capacity defaults and bounds, in entries and bytes.
@@ -128,7 +130,7 @@ func (cache *Cache) GetWithExpiry(key string, negativeLimits ...time.Duration) (
 		}
 		return nil, time.Time{}, false
 	}
-	if found && (entry.Version != 1 || entry.StoredAt.IsZero() || entry.ExpiresAt.IsZero()) {
+	if found && (entry.Version != wireCacheVersion || entry.StoredAt.IsZero() || entry.ExpiresAt.IsZero()) {
 		return corruptMiss()
 	}
 	if !found || len(entry.Packet)+len(key) > cache.maxBytes || !cache.now().Before(entry.ExpiresAt) {
@@ -182,7 +184,7 @@ func validAnswerChain(answers []dnsmessage.Resource, question dnsmessage.Questio
 
 func ageResourceTTLs(message *dnsmessage.Message, age time.Duration) {
 	elapsed := boundedTTLSeconds(age)
-	for _, section := range [][]dnsmessage.Resource{message.Answers, message.Authorities, message.Additionals} {
+	for _, section := range [3][]dnsmessage.Resource{message.Answers, message.Authorities, message.Additionals} {
 		for index := range section {
 			section[index].Header.TTL -= min(section[index].Header.TTL, elapsed)
 		}
@@ -202,7 +204,7 @@ func boundedTTLSeconds(ttl time.Duration) uint32 {
 
 // Put retains a packed snapshot for ttl if the optional generation is still current.
 func (cache *Cache) Put(key string, message *dnsmessage.Message, ttl time.Duration, generation ...uint64) {
-	if ttl <= 0 {
+	if cache == nil || message == nil || ttl <= 0 {
 		return
 	}
 	packet, err := message.Pack()
@@ -221,7 +223,7 @@ func (cache *Cache) Put(key string, message *dnsmessage.Message, ttl time.Durati
 		}
 	}
 	now := cache.now()
-	entry := Entry{1, packet, now, now.Add(ttl)}
+	entry := Entry{wireCacheVersion, packet, now, now.Add(ttl)}
 	cache.entries[key] = entry
 	cache.bytes += len(packet) + len(key)
 	if cache.store != nil {
@@ -263,21 +265,34 @@ func TTL(message *dnsmessage.Message, negativeLimit time.Duration) time.Duration
 
 // ResponseError maps unsuccessful DNS response codes to lookup errors.
 func ResponseError(message *dnsmessage.Message) error {
+	if message == nil {
+		return ErrCorrupt
+	}
+	questionName := ""
+	if len(message.Questions) > 0 {
+		questionName = message.Questions[0].Name.String()
+	}
 	switch message.RCode {
 	case dnsmessage.RCodeSuccess:
 		return nil
 	case dnsmessage.RCodeNameError:
-		return &net.DNSError{Err: "no such host", Name: message.Questions[0].Name.String(), IsNotFound: true}
+		return &net.DNSError{Err: "no such host", Name: questionName, IsNotFound: true}
 	case dnsmessage.RCodeFormatError, dnsmessage.RCodeServerFailure, dnsmessage.RCodeNotImplemented, dnsmessage.RCodeRefused:
 		// Treat other defined and unknown response codes alike.
 	}
-	return &net.DNSError{Err: fmt.Sprintf("DNS response code %d", message.RCode), Name: message.Questions[0].Name.String(), IsTemporary: true}
+	return &net.DNSError{Err: fmt.Sprintf("DNS response code %d", message.RCode), Name: questionName, IsTemporary: true}
 }
 
 // ResolveDNS resolves an IN question, sharing cache misses with other callers.
 func (r *Resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
-	if err := contextErr(ctx); err != nil {
-		return nil, err
+	if r == nil || r.Cache == nil {
+		return nil, errors.New("DNS resolver requires a cache")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the resolver's exact cancellation sentinels.
 	}
 	if question.Class != dnsmessage.ClassINET {
 		return nil, &net.DNSError{Err: "unsupported DNS class", IsTemporary: true}
@@ -309,10 +324,6 @@ func (r *Resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question)
 	return &snapshot, nil
 }
 
-func contextErr(ctx context.Context) error {
-	return ctx.Err() //nolint:wrapcheck // Preserve the resolver's exact cancellation sentinels.
-}
-
 func (r *Resolver) fetchPacket(ctx context.Context, question dnsmessage.Question, key string, epoch uint64) ([]byte, error) {
 	if message, found := r.Cache.Get(key, r.NegativeTTL); found && message != nil {
 		return packResponse(message)
@@ -326,8 +337,8 @@ func (r *Resolver) fetchPacket(ctx context.Context, question dnsmessage.Question
 	if err != nil {
 		return nil, err
 	}
-	if err := contextErr(ctx); err != nil {
-		return nil, err
+	if err := ctx.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the resolver's exact cancellation sentinels.
 	}
 	ttl := TTL(message, r.NegativeTTL)
 	capNegativeSOATTL(message, question.Type, ttl)
@@ -410,6 +421,9 @@ func (r *Resolver) attemptWire(work context.Context, question dnsmessage.Questio
 }
 
 func (r *Resolver) lookupWireTiers(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
+	if r.Plan == nil {
+		return nil, &net.DNSError{Err: "no DNS servers configured", IsTemporary: true}
+	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	preferred, fallback := r.Plan(question.Name.String())
@@ -463,7 +477,7 @@ func (r *Resolver) LookupSRV(ctx context.Context, name string) (string, []*net.S
 	if len(records) == 0 {
 		return canonical, nil, &net.DNSError{Err: "no SRV data", Name: name, IsNotFound: true}
 	}
-	sort.SliceStable(records, func(left, right int) bool { return records[left].Priority < records[right].Priority })
+	slices.SortStableFunc(records, func(left, right *net.SRV) int { return cmp.Compare(left.Priority, right.Priority) })
 	return canonical, records, nil
 }
 
@@ -492,14 +506,17 @@ func (r *Resolver) resolveSuccessfulName(ctx context.Context, name string, kind 
 
 // LookupHost returns IPv4 and IPv6 addresses, accepting partial success.
 func (r *Resolver) LookupHost(ctx context.Context, name string) ([]string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	if address := net.ParseIP(name); address != nil {
-		return []string{address.String()}, contextErr(ctx)
+		return []string{address.String()}, ctx.Err() //nolint:wrapcheck // Preserve the resolver's exact cancellation sentinels.
 	}
 	var addresses []string
 	var failures []error
-	for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+	for _, kind := range [2]dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
 		message, err := r.resolveSuccessfulName(ctx, name, kind)
 		if err != nil {
 			failures = append(failures, err)
@@ -514,8 +531,8 @@ func (r *Resolver) LookupHost(ctx context.Context, name string) ([]string, error
 			}
 		}
 	}
-	if err := contextErr(ctx); err != nil {
-		return nil, err
+	if err := ctx.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // Preserve the resolver's exact cancellation sentinels.
 	}
 	if len(addresses) > 0 {
 		return addresses, nil
@@ -537,10 +554,12 @@ func (r *Resolver) LookupAddr(ctx context.Context, address string) ([]string, er
 		name = fmt.Sprintf("%d.%d.%d.%d.in-addr.arpa.", ipv4[3], ipv4[2], ipv4[1], ipv4[0])
 	} else {
 		var builder strings.Builder
+		builder.Grow(ipv6PTRLen)
 		for _, i := range slices.Backward(ip) {
 			fmt.Fprintf(&builder, "%x.%x.", i&15, i>>4)
 		}
-		name = builder.String() + "ip6.arpa."
+		builder.WriteString("ip6.arpa.")
+		name = builder.String()
 	}
 	message, err := r.resolveSuccessfulName(ctx, name, dnsmessage.TypePTR)
 	if err != nil {
