@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.41 - 2026-12-21
+
+Tag: `v0.23.41` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.41+dev`; release builds inject `v0.23.41`.
+
+- **Kerberos proxy and client/ticket cache hardening (`pkg/krb5`)**:
+  - Added nil-receiver, nil-context, nil-owner, nil-lease, and nil-logger guards
+    across `ProxyService`, `Owner`, `TicketMetadataCache`, `ClientLease`,
+    `MemoryClientCache`, and `service_ticket`.
+  - Added panic recovery to `serveUDP` and `serveTCP` (propagating terminal
+    errors), logged recovered panic values in `handleUDPRequest` and
+    `handleTCPConnection`, pooled per-connection `*bufio.Reader` instances via
+    `sync.Pool`, hoisted `time.Now()` out of ticket expiry loops, switched to
+    `bytes.Clone`/`slices.Clone`/`clear`, and extracted named limit/protocol
+    constants.
+
 ## 0.23.40 - 2026-12-21
 
 Tag: `v0.23.40` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

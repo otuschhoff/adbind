@@ -29,6 +29,9 @@ const (
 	defaultClientTimeout = 5 * time.Second
 	defaultMaxClients    = 16
 	defaultClientTTL     = 15 * time.Minute
+	maxAllowedClients    = 1024
+	minClientTTL         = time.Second
+	maxClientTTL         = 24 * time.Hour
 )
 
 // ClientCacheOptions configures the client limit, lifetime, and clock.
@@ -70,7 +73,7 @@ type ClientLease struct {
 
 // Release drops the lease's reference. Calling it again has no effect.
 func (lease *ClientLease) Release() {
-	if lease != nil {
+	if lease != nil && lease.cache != nil {
 		lease.once.Do(func() { lease.released.Store(true); lease.cache.release(lease.entry) })
 	}
 }
@@ -85,7 +88,7 @@ type clientControl struct {
 // Use serializes a Kerberos operation under the caller's scoped budget or the
 // legacy finite default. MemoryClientCache close cancels both queued and active uses.
 func (lease *ClientLease) Use(ctx context.Context, operation func(*client.Client) error) error {
-	if lease == nil || ctx == nil || operation == nil {
+	if lease == nil || lease.cache == nil || lease.entry == nil || ctx == nil || operation == nil {
 		return errors.New("invalid Kerberos client operation")
 	}
 	ctx, cancel := context.WithTimeout(ctx, defaultClientTimeout)
@@ -175,7 +178,7 @@ func NewMemoryClientCacheWithOptions(options ClientCacheOptions) (*MemoryClientC
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	if options.MaxClients < 1 || options.MaxClients > 1024 || options.TTL < time.Second || options.TTL > 24*time.Hour {
+	if options.MaxClients < 1 || options.MaxClients > maxAllowedClients || options.TTL < minClientTTL || options.TTL > maxClientTTL {
 		return nil, errors.New("initialize Kerberos client cache: invalid Kerberos client cache limits")
 	}
 	return newMemoryClientCache(options), nil
@@ -205,6 +208,12 @@ func newMemoryClientCache(options ClientCacheOptions) *MemoryClientCache {
 // If the cache key doesn't match or the client is nil, the creator function
 // is called to build a new client.
 func (c *MemoryClientCache) GetOrCreate(cacheKey string, creator func() (*client.Client, error)) (*client.Client, bool, error) {
+	if c == nil {
+		return nil, false, errors.New("kerberos client cache is nil")
+	}
+	if creator == nil {
+		return nil, false, errors.New("missing Kerberos client factory")
+	}
 	lease, cached, err := c.Acquire(context.Background(), cacheKey, func(context.Context) (*client.Client, error) { return creator() })
 	if err != nil || lease == nil {
 		return nil, cached, err

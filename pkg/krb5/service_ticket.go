@@ -1,8 +1,10 @@
 package krb5
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,10 +14,15 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
+const maxReservedSPNsPerLease = 64
+
 // selectLeasedTicket keeps ticket selection, routing and key copies under the daemon lease.
 func selectLeasedTicket(ctx context.Context, lease *ClientLease, spn string, observeCache func(bool)) (messages.Ticket, types.EncryptionKey, bool, error) {
+	if lease == nil || lease.entry == nil {
+		return messages.Ticket{}, types.EncryptionKey{}, false, errors.New("kerberos client lease is nil")
+	}
 	request, explicitRealm := splitSPNRealm(spn)
-	if request == "" || len(spn) > 1024 {
+	if request == "" || len(spn) > maxSPNLen {
 		return messages.Ticket{}, types.EncryptionKey{}, false, errors.New("invalid service principal name")
 	}
 	var ticket messages.Ticket
@@ -24,7 +31,7 @@ func selectLeasedTicket(ctx context.Context, lease *ClientLease, spn string, obs
 	err := lease.Use(ctx, func(value *client.Client) error {
 		routingRealm := realmForSPN(value, spn)
 		identity := request + "@" + routingRealm
-		if err := lease.ReserveSPN(identity, 64); err != nil {
+		if err := lease.ReserveSPN(identity, maxReservedSPNsPerLease); err != nil {
 			return err
 		}
 		ensureRealmKDCs(value.Config(), routingRealm, []string{contextKDCURL})
@@ -43,7 +50,7 @@ func selectLeasedTicket(ctx context.Context, lease *ClientLease, spn string, obs
 			return errors.New("invalid Kerberos service ticket")
 		}
 		ticket = copied
-		key.KeyValue = append([]byte(nil), key.KeyValue...)
+		key.KeyValue = bytes.Clone(key.KeyValue)
 		return nil
 	})
 	if err != nil {
@@ -71,7 +78,7 @@ func selectServiceTicket(value *client.Client, control *clientControl, request, 
 }
 
 func setExplicitRealm(cfg *krbconfig.Config, request, realm string) {
-	if realm == "" {
+	if cfg == nil || realm == "" {
 		return
 	}
 	if cfg.DomainRealm == nil {
@@ -147,8 +154,8 @@ func ensureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string) {
 		if !strings.EqualFold(cfg.Realms[index].Realm, upper) {
 			continue
 		}
-		cfg.Realms[index].KDC = append([]string(nil), kdcs...)
+		cfg.Realms[index].KDC = slices.Clone(kdcs)
 		return
 	}
-	cfg.Realms = append(cfg.Realms, krbconfig.Realm{Realm: upper, KDC: append([]string(nil), kdcs...)})
+	cfg.Realms = append(cfg.Realms, krbconfig.Realm{Realm: upper, KDC: slices.Clone(kdcs)})
 }

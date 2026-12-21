@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,10 +24,19 @@ import (
 )
 
 const (
-	kdcDialTimeout    = kdc.DialTimeout
-	kdcRequestTimeout = kdc.RequestTimeout
-	maxKRBFrame       = kdc.MaxFrame
+	kdcDialTimeout       = kdc.DialTimeout
+	kdcRequestTimeout    = kdc.RequestTimeout
+	maxKRBFrame          = kdc.MaxFrame
+	maxSnapshotRealms    = 64
+	maxRealmLength       = 253
+	maxKDCCandidates     = 64
+	maxKRBUDPPacketBytes = 65535
 )
+
+//nolint:gochecknoglobals // Shared reader pool avoids per-connection bufio.Reader allocations.
+var krbTCPReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReader(nil) },
+}
 
 // ProxyService exposes a local Kerberos proxy that forwards KDC requests to
 // KRB-enabled domain controllers for the request's target realm.
@@ -48,6 +58,9 @@ type ProxyService struct {
 
 // StartProxyEndpoint owns one transport; legacy all-or-nothing callers are unchanged.
 func StartProxyEndpoint(ctx context.Context, appLogger *logging.Logger, endpoint listeners.Endpoint, limits netutil.Limits, guard *netutil.LoopGuard, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
+	if ctx == nil {
+		return nil, errors.New("kerberos proxy endpoint requires context")
+	}
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
 		return nil, fmt.Errorf("validate Kerberos proxy endpoint: %w", err)
 	}
@@ -92,7 +105,12 @@ func StartProxyEndpoint(ctx context.Context, appLogger *logging.Logger, endpoint
 }
 
 // Done reports terminal listener failures from the proxy service.
-func (s *ProxyService) Done() <-chan error { return s.failed }
+func (s *ProxyService) Done() <-chan error {
+	if s == nil {
+		return nil
+	}
+	return s.failed
+}
 
 func (s *ProxyService) terminal(err error) bool {
 	if s.endpoint == nil {
@@ -135,6 +153,9 @@ func SnapshotForwarder(appLogger *logging.Logger, routes map[string][]string) (f
 
 // SnapshotForwarder snapshots routes and uses this owner's routing health feedback.
 func (o *Owner) SnapshotForwarder(routes map[string][]string) (func(context.Context, []byte, string) ([]byte, string, string, error), error) {
+	if o == nil {
+		return nil, errors.New("kerberos owner is nil")
+	}
 	snapshot, err := snapshotKDCRoutes(routes)
 	if err != nil {
 		return nil, err
@@ -156,12 +177,12 @@ func (o *Owner) SnapshotForwarder(routes map[string][]string) (func(context.Cont
 }
 
 func snapshotKDCRoutes(routes map[string][]string) (map[string][]string, error) {
-	if len(routes) > 64 {
+	if len(routes) > maxSnapshotRealms {
 		return nil, errors.New("too many Kerberos realms")
 	}
 	snapshot := make(map[string][]string, len(routes))
 	for realm, candidates := range routes {
-		if realm == "" || len(realm) > 253 || len(candidates) > 64 {
+		if realm == "" || len(realm) > maxRealmLength || len(candidates) > maxKDCCandidates {
 			return nil, errors.New("invalid bounded Kerberos routing snapshot")
 		}
 		for _, candidate := range candidates {
@@ -171,12 +192,15 @@ func snapshotKDCRoutes(routes map[string][]string) (map[string][]string, error) 
 				return nil, errors.New("kerberos snapshot requires non-recursive explicit KDC endpoints")
 			}
 		}
-		snapshot[strings.ToUpper(strings.TrimSpace(realm))] = append([]string(nil), candidates...)
+		snapshot[strings.ToUpper(strings.TrimSpace(realm))] = slices.Clone(candidates)
 	}
 	return snapshot, nil
 }
 
 func (o *Owner) startProxyService(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
+	if o == nil {
+		return nil, errors.New("kerberos owner is nil")
+	}
 	service := &ProxyService{logger: o.logger, work: netutil.NewWork(limits), forward: forward, legacyOwner: o}
 	if service.forward == nil {
 		service.forward = o.topology.forwardRequest
@@ -197,7 +221,7 @@ func (o *Owner) startProxyService(addr string, limits netutil.Limits, forward fu
 	service.tcpLn, tcpErr = net.Listen("tcp", service.udpConn.LocalAddr().String())
 	if tcpErr != nil {
 		if err := service.udpConn.Close(); err != nil && !isClosedNetErr(err) {
-			o.logger.Warnf("[KRB5-PROXY] UDP socket close failed: %v", err)
+			service.warnf("[KRB5-PROXY] UDP socket close failed: %v", err)
 		}
 		service.work.Stop()
 		return nil, fmt.Errorf("failed to bind KRB5 TCP on %s: %w", addr, tcpErr)
@@ -205,27 +229,20 @@ func (o *Owner) startProxyService(addr string, limits netutil.Limits, forward fu
 
 	o.proxies.Add(1)
 
-	if service.udpConn != nil {
-		service.wg.Add(1)
-		go service.serveUDP()
-		o.logger.Infof("[KRB5-PROXY] UDP service listening on %s", service.udpConn.LocalAddr().String())
-	} else {
-		o.logger.Warnf("[KRB5-PROXY] UDP service failed to bind %s", addr)
-	}
-
-	if service.tcpLn != nil {
-		service.wg.Add(1)
-		go service.serveTCP()
-		o.logger.Infof("[KRB5-PROXY] TCP service listening on %s", service.tcpLn.Addr().String())
-	} else {
-		o.logger.Warnf("[KRB5-PROXY] TCP service failed to bind %s", addr)
-	}
+	service.wg.Add(2)
+	go service.serveUDP()
+	service.infof("[KRB5-PROXY] UDP service listening on %s", service.udpConn.LocalAddr().String())
+	go service.serveTCP()
+	service.infof("[KRB5-PROXY] TCP service listening on %s", service.tcpLn.Addr().String())
 
 	return service, nil
 }
 
 // Close shuts down the proxy listeners.
 func (s *ProxyService) Close() error {
+	if s == nil {
+		return nil
+	}
 	s.closeOnce.Do(func() {
 		if s.legacyOwner != nil {
 			s.legacyOwner.proxies.Add(-1)
@@ -237,11 +254,42 @@ func (s *ProxyService) Close() error {
 	return nil
 }
 
+func (s *ProxyService) infof(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Infof(format, args...)
+	}
+}
+
+func (s *ProxyService) warnf(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Warnf(format, args...)
+	}
+}
+
+func (s *ProxyService) debugf(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Debugf(format, args...)
+	}
+}
+
+func (s *ProxyService) errorf(format string, args ...any) {
+	if s != nil && s.logger != nil {
+		s.logger.Errorf(format, args...)
+	}
+}
+
 const krbProxyRequestBytes = 12 * maxKRBFrame
 
 func (s *ProxyService) serveUDP() {
 	defer s.wg.Done()
-	buf := make([]byte, 65535)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err := fmt.Errorf("kerberos UDP proxy panicked: %v", recovered)
+			s.errorf("[KRB5-PROXY] %v", err)
+			s.terminal(err)
+		}
+	}()
+	buf := make([]byte, maxKRBUDPPacketBytes)
 
 	for {
 		n, remoteAddr, err := s.udpConn.ReadFromUDP(buf)
@@ -249,7 +297,7 @@ func (s *ProxyService) serveUDP() {
 			if s.terminal(err) || isClosedNetErr(err) {
 				return
 			}
-			s.logger.Warnf("[KRB5-PROXY] UDP read error: %v", err)
+			s.warnf("[KRB5-PROXY] UDP read error: %v", err)
 			continue
 		}
 		if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
@@ -259,7 +307,7 @@ func (s *ProxyService) serveUDP() {
 		if !s.work.Acquire(krbProxyRequestBytes) {
 			continue
 		}
-		request := append([]byte(nil), buf[:n]...)
+		request := bytes.Clone(buf[:n])
 		go s.handleUDPRequest(request, remoteAddr)
 	}
 }
@@ -267,24 +315,31 @@ func (s *ProxyService) serveUDP() {
 func (s *ProxyService) handleUDPRequest(payload []byte, clientAddr *net.UDPAddr) {
 	defer s.work.Release(krbProxyRequestBytes)
 	defer func() {
-		if recover() != nil {
-			s.logger.Error("[KRB5-PROXY] recovered panic in UDP request handler")
+		if recovered := recover(); recovered != nil {
+			s.errorf("[KRB5-PROXY] recovered panic in UDP request handler: %v", recovered)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
 	defer cancel()
 	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, "udp")
 	if fwdErr != nil {
-		s.logger.Debugf("[KRB5-PROXY] UDP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
+		s.debugf("[KRB5-PROXY] UDP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
 		return
 	}
 	if _, err := s.udpConn.WriteToUDP(response, clientAddr); err != nil && !isClosedNetErr(err) {
-		s.logger.Warnf("[KRB5-PROXY] UDP write error: %v", err)
+		s.warnf("[KRB5-PROXY] UDP write error: %v", err)
 	}
 }
 
 func (s *ProxyService) serveTCP() {
 	defer s.wg.Done()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err := fmt.Errorf("kerberos TCP proxy panicked: %v", recovered)
+			s.errorf("[KRB5-PROXY] %v", err)
+			s.terminal(err)
+		}
+	}()
 
 	for {
 		conn, err := s.tcpLn.Accept()
@@ -292,7 +347,7 @@ func (s *ProxyService) serveTCP() {
 			if s.terminal(err) || isClosedNetErr(err) {
 				return
 			}
-			s.logger.Warnf("[KRB5-PROXY] TCP accept error: %v", err)
+			s.warnf("[KRB5-PROXY] TCP accept error: %v", err)
 			continue
 		}
 		s.admitTCPConnection(conn)
@@ -301,15 +356,11 @@ func (s *ProxyService) serveTCP() {
 
 func (s *ProxyService) admitTCPConnection(conn net.Conn) {
 	if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
-		if err := conn.Close(); err != nil && !isClosedNetErr(err) {
-			s.logger.Warnf("[KRB5-PROXY] denied TCP client close failed: %v", err)
-		}
+		s.closeUnadmittedTCP(conn, "denied")
 		return
 	}
 	if !s.work.Add(conn) {
-		if err := conn.Close(); err != nil && !isClosedNetErr(err) {
-			s.logger.Warnf("[KRB5-PROXY] rejected TCP client close failed: %v", err)
-		}
+		s.closeUnadmittedTCP(conn, "rejected")
 		return
 	}
 	go func() {
@@ -318,13 +369,28 @@ func (s *ProxyService) admitTCPConnection(conn net.Conn) {
 	}()
 }
 
+func (s *ProxyService) closeUnadmittedTCP(conn net.Conn, disposition string) {
+	if err := conn.Close(); err != nil && !isClosedNetErr(err) {
+		s.warnf("[KRB5-PROXY] %s TCP client close failed: %v", disposition, err)
+	}
+}
+
 func (s *ProxyService) handleTCPConnection(conn net.Conn) {
 	defer func() {
-		if recover() != nil {
-			s.logger.Error("[KRB5-PROXY] recovered panic in TCP connection handler")
+		if recovered := recover(); recovered != nil {
+			s.errorf("[KRB5-PROXY] recovered panic in TCP connection handler: %v", recovered)
 		}
 	}()
-	reader := bufio.NewReader(conn)
+	reader, ok := krbTCPReaderPool.Get().(*bufio.Reader)
+	if !ok || reader == nil {
+		reader = bufio.NewReader(conn)
+	} else {
+		reader.Reset(conn)
+	}
+	defer func() {
+		reader.Reset(nil)
+		krbTCPReaderPool.Put(reader)
+	}()
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 			return
@@ -347,7 +413,7 @@ func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) boo
 	payload, err := readTCPFrame(reader)
 	if err != nil {
 		if !errors.Is(err, io.EOF) && !isClosedNetErr(err) {
-			s.logger.Debugf("[KRB5-PROXY] TCP read error: %v", err)
+			s.debugf("[KRB5-PROXY] TCP read error: %v", err)
 		}
 		return false
 	}
@@ -356,7 +422,7 @@ func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) boo
 	defer cancel()
 	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, "tcp")
 	if fwdErr != nil {
-		s.logger.Debugf("[KRB5-PROXY] TCP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
+		s.debugf("[KRB5-PROXY] TCP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
 		return false
 	}
 	if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
@@ -364,7 +430,7 @@ func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) boo
 	}
 	if err := writeTCPFrame(conn, response); err != nil {
 		if !isClosedNetErr(err) {
-			s.logger.Debugf("[KRB5-PROXY] TCP write error: %v", err)
+			s.debugf("[KRB5-PROXY] TCP write error: %v", err)
 		}
 		return false
 	}

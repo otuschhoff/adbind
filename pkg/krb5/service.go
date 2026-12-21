@@ -135,7 +135,7 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 
 // GetGSSAPIClientContext acquires a GSSAPI client for desiredSPN within ctx.
 func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string) (*gssapiClient, error) {
-	if request, _ := splitSPNRealm(desiredSPN); request == "" || len(desiredSPN) > 1024 {
+	if request, _ := splitSPNRealm(desiredSPN); request == "" || len(desiredSPN) > maxSPNLen {
 		return nil, errors.New("invalid service principal name")
 	}
 	cfg, ok := s.getClientConfig()
@@ -152,9 +152,7 @@ func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string)
 		return nil, err
 	}
 	value := newLeasedGSSAPIClient(lease, ticket, key)
-	for index := range key.KeyValue {
-		key.KeyValue[index] = 0
-	}
+	clear(key.KeyValue)
 	s.setActiveClientWithCacheKey(lease.Client, lease.Identity())
 	return value, nil
 }

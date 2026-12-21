@@ -11,7 +11,16 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/client"
 )
 
-const krbDisplayPrefix = "krb5:display:v2:"
+const (
+	krbDisplayPrefix       = "krb5:display:v2:"
+	displayExpiryVersion   = 2
+	credentialIDHexLen     = 64
+	maxSPNLen              = 1024
+	maxRealmLen            = 254
+	maxDisplayExpiryTTL    = 24 * time.Hour
+	displayCacheMaxEntries = 512
+	displayCacheMaxBytes   = 2048
+)
 
 type persistedKrbExpiry struct {
 	Version      int        `json:"version"`
@@ -30,6 +39,13 @@ func NewTicketCache() *TicketMetadataCache { return &TicketMetadataCache{} }
 // SetDebug is retained for the ticket-cache interface; diagnostics are external.
 func (tc *TicketMetadataCache) SetDebug(_ bool) {}
 
+func (tc *TicketMetadataCache) activeStore() *persist.Store {
+	if tc == nil {
+		return nil
+	}
+	return tc.stores.Active()
+}
+
 // GetTicketExpiry returns the unexpired service-ticket expiry for spn.
 func (tc *TicketMetadataCache) GetTicketExpiry(value *client.Client, spn string) (time.Time, bool) {
 	if value == nil {
@@ -39,10 +55,11 @@ func (tc *TicketMetadataCache) GetTicketExpiry(value *client.Client, spn string)
 	if err != nil {
 		return time.Time{}, false
 	}
+	now := time.Now()
 	request, realm := splitSPNRealm(spn)
 	for _, entry := range entries {
-		if strings.EqualFold(entry.SPN, request) && (realm == "" || strings.EqualFold(entry.Realm, realm)) && time.Now().Before(entry.EndTime) {
-			persistDisplayExpiry(tc.stores.Active(), identity, entry)
+		if strings.EqualFold(entry.SPN, request) && (realm == "" || strings.EqualFold(entry.Realm, realm)) && now.Before(entry.EndTime) {
+			persistDisplayExpiry(tc.activeStore(), identity, entry)
 			return entry.EndTime, true
 		}
 	}
@@ -58,9 +75,10 @@ func (tc *TicketMetadataCache) GetTGTExpiry(value *client.Client, realm string) 
 	if err != nil {
 		return time.Time{}, false
 	}
+	now := time.Now()
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.SPN, "krbtgt/") && strings.EqualFold(entry.Realm, realm) && time.Now().Before(entry.EndTime) {
-			persistDisplayExpiry(tc.stores.Active(), identity, entry)
+		if strings.HasPrefix(entry.SPN, "krbtgt/") && strings.EqualFold(entry.Realm, realm) && now.Before(entry.EndTime) {
+			persistDisplayExpiry(tc.activeStore(), identity, entry)
 			return entry.EndTime, true
 		}
 	}
@@ -73,25 +91,25 @@ func displayExpiryKey(identity, spn, realm string) string {
 }
 
 func persistDisplayExpiry(store *persist.Store, identity string, entry TicketInfo) {
-	if store == nil || len(identity) != 64 || entry.SPN == "" || len(entry.SPN) > 1024 || entry.Realm == "" || len(entry.Realm) > 254 {
+	if store == nil || len(identity) != credentialIDHexLen || entry.SPN == "" || len(entry.SPN) > maxSPNLen || entry.Realm == "" || len(entry.Realm) > maxRealmLen {
 		return
 	}
 	now := time.Now().UTC()
-	if !now.Before(entry.EndTime) || entry.EndTime.Sub(now) > 24*time.Hour {
+	if !now.Before(entry.EndTime) || entry.EndTime.Sub(now) > maxDisplayExpiryTTL {
 		return
 	}
-	record := persistedKrbExpiry{Version: 2, CredentialID: identity, StoredAt: now, ExpiresAt: entry.EndTime, Ticket: entry}
-	_ = store.SetCBORBounded(displayExpiryKey(identity, entry.SPN, entry.Realm), krbDisplayPrefix, record, entry.EndTime, 512, 2048)
+	record := persistedKrbExpiry{Version: displayExpiryVersion, CredentialID: identity, StoredAt: now, ExpiresAt: entry.EndTime, Ticket: entry}
+	_ = store.SetCBORBounded(displayExpiryKey(identity, entry.SPN, entry.Realm), krbDisplayPrefix, record, entry.EndTime, displayCacheMaxEntries, displayCacheMaxBytes)
 }
 
 func getDisplayExpiry(store *persist.Store, identity, spn, realm string) bool {
-	if store == nil || len(identity) != 64 {
+	if store == nil || len(identity) != credentialIDHexLen {
 		return false
 	}
 	var record persistedKrbExpiry
 	found, err := store.GetCBOR(displayExpiryKey(identity, spn, realm), &record)
 	now := time.Now().UTC()
-	if err != nil || !found || record.Version != 2 || record.CredentialID != identity || record.Ticket.SPN != spn || record.Ticket.Realm != realm || record.StoredAt.IsZero() || record.StoredAt.After(now) || !record.ExpiresAt.Equal(record.Ticket.EndTime) || !now.Before(record.ExpiresAt) || record.ExpiresAt.Sub(record.StoredAt) <= 0 || record.ExpiresAt.Sub(record.StoredAt) > 24*time.Hour {
+	if err != nil || !found || record.Version != displayExpiryVersion || record.CredentialID != identity || record.Ticket.SPN != spn || record.Ticket.Realm != realm || record.StoredAt.IsZero() || record.StoredAt.After(now) || !record.ExpiresAt.Equal(record.Ticket.EndTime) || !now.Before(record.ExpiresAt) || record.ExpiresAt.Sub(record.StoredAt) <= 0 || record.ExpiresAt.Sub(record.StoredAt) > maxDisplayExpiryTTL {
 		return false
 	}
 	return true

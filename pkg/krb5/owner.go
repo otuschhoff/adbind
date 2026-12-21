@@ -48,6 +48,9 @@ func NewOwner(appLogger *logging.Logger, provider TopologyProvider) *Owner {
 // Service returns this owner's reusable Kerberos service. The owner of that
 // service is responsible for shutting it down when done.
 func (o *Owner) Service() *Service {
+	if o == nil {
+		return newService(nil, topology{}, nil)
+	}
 	o.serviceOnce.Do(func() {
 		o.service = newService(o.logger, o.topology, o.stores)
 	})
