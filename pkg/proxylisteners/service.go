@@ -89,7 +89,7 @@ func (s *Service) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.closeBackend()
+	defer s.closeBackend()
 	if s.supervisor != nil {
 		if err := s.supervisor.Close(); err != nil {
 			return fmt.Errorf("close proxy listeners: %w", err)
@@ -217,12 +217,13 @@ func prepareLDAPBackend(appLogger *logging.Logger, cfg *config.Config, account *
 }
 
 func proxyEndpoints(dnsListener, kerberos, ldap config.EffectiveListener) ([]listeners.Endpoint, []netip.AddrPort, error) {
-	var endpoints []listeners.Endpoint
-	var excluded []netip.AddrPort
-	for _, item := range []struct {
+	items := [...]struct {
 		name string
 		config.EffectiveListener
-	}{{serviceDNS, dnsListener}, {serviceKerberos, kerberos}, {serviceLDAP, ldap}} {
+	}{{serviceDNS, dnsListener}, {serviceKerberos, kerberos}, {serviceLDAP, ldap}}
+	endpoints := make([]listeners.Endpoint, 0, len(dnsListener.Transports)+len(kerberos.Transports)+len(ldap.Transports))
+	excluded := make([]netip.AddrPort, 0, len(items))
+	for _, item := range items {
 		address, err := netip.ParseAddr(item.Address)
 		if err != nil {
 			return nil, nil, fmt.Errorf("parse %s listener address: %w", item.name, err)
@@ -234,7 +235,7 @@ func proxyEndpoints(dnsListener, kerberos, ldap config.EffectiveListener) ([]lis
 		if item.Enabled {
 			excluded = append(excluded, addr)
 		}
-		var allowed []netip.Prefix
+		allowed := make([]netip.Prefix, 0, len(item.AllowedClients))
 		for _, client := range item.AllowedClients {
 			prefix, err := netip.ParsePrefix(client)
 			if err != nil {
@@ -265,17 +266,24 @@ func proxyBinder(appLogger *logging.Logger, limits netutil.Limits, forwarders Fo
 			}
 			return bound, nil
 		case serviceLDAP:
-			serve := forwarders.ServeLDAP
-			if serve == nil {
-				serve = ldapServer.ServeConnection
-			}
-			bound, startErr := ldapServer.StartEndpointWithHandler(ctx, endpoint, forwarders.LoopGuard, serve)
-			if startErr != nil {
-				return nil, fmt.Errorf("bind LDAP proxy endpoint: %w", startErr)
-			}
-			return bound, nil
+			return bindLDAPEndpoint(ctx, endpoint, forwarders, ldapServer)
 		default:
 			return nil, errors.New("unsupported proxy listener service")
 		}
 	}
+}
+
+func bindLDAPEndpoint(ctx context.Context, endpoint listeners.Endpoint, forwarders Forwarders, ldapServer *ldapproxy.Server) (*ldapproxy.Endpoint, error) {
+	if ldapServer == nil {
+		return nil, errors.New("LDAP proxy server is not prepared")
+	}
+	serve := forwarders.ServeLDAP
+	if serve == nil {
+		serve = ldapServer.ServeConnection
+	}
+	bound, startErr := ldapServer.StartEndpointWithHandler(ctx, endpoint, forwarders.LoopGuard, serve)
+	if startErr != nil {
+		return nil, fmt.Errorf("bind LDAP proxy endpoint: %w", startErr)
+	}
+	return bound, nil
 }

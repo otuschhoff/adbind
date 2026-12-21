@@ -18,6 +18,7 @@ import (
 const (
 	sidebandProbeTimeout = 5 * time.Millisecond
 	maxSidebandBytes     = 4096
+	initialSidebandCap   = 64
 )
 
 func readXIDsToSIDsSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio.Reader) []byte {
@@ -63,7 +64,7 @@ func readRequestSideband(appLogger *logging.Logger, conn net.Conn, reader *bufio
 		return nil
 	}
 
-	sideband := make([]byte, 0, 64)
+	sideband := make([]byte, 0, initialSidebandCap)
 	for len(sideband) < maxSidebandBytes {
 		b, readErr := reader.ReadByte()
 		if readErr != nil {
@@ -86,11 +87,7 @@ func isSIDPrefix(b byte) bool {
 }
 
 func isValidSIDToUIDSideband(data []byte) bool {
-	trimmed := strings.TrimSpace(strings.TrimRight(string(data), "\x00"))
-	if trimmed == "" {
-		return false
-	}
-	return strings.HasPrefix(trimmed, "S-")
+	return sidToUIDSideband(data) != ""
 }
 
 func sidToUIDSideband(data []byte) string {
@@ -137,10 +134,6 @@ func isValidLookupRIDSSideband(data []byte) bool {
 	}
 
 	for _, token := range tokens {
-		token = strings.TrimSpace(token)
-		if token == "" {
-			continue
-		}
 		if _, err := strconv.ParseUint(token, 10, 32); err != nil {
 			return false
 		}

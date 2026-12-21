@@ -9,11 +9,22 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+const (
+	legacyCmdLookupSID       uint32 = 21
+	legacyCmdLookupName      uint32 = 22
+	winbindProtocolVersion31        = 31
+	winbindProtocolVersion32 uint32 = 32
+	winbindProtocolVersion33 uint32 = 33
+)
+
 func requestSummary(req *protocol.WinbinddRequest) string {
 	return requestSummaryWithProtocol(req, 0)
 }
 
 func requestSummaryWithProtocol(req *protocol.WinbinddRequest, protocolVersion int) string {
+	if req == nil {
+		return "WinbinddRequest <nil>"
+	}
 	b := strings.Builder{}
 
 	b.WriteString("WinbinddRequest {\n")
@@ -31,6 +42,9 @@ func requestSummaryWithProtocol(req *protocol.WinbinddRequest, protocolVersion i
 }
 
 func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
+	if resp == nil {
+		return "WinbinddResponse <nil>"
+	}
 	b := strings.Builder{}
 
 	b.WriteString("WinbinddResponse {\n")
@@ -56,9 +70,9 @@ var socketDiagCommandNames = map[uint32]string{
 	protocol.WinbindCmdSetGroupEntries:       "WINBINDD_SETGRENT",
 	protocol.WinbindCmdGetUserSIDs:           "WINBINDD_GETUSERSIDS",
 	protocol.WinbindCmdLookupSID:             "WINBINDD_LOOKUPSID",
-	21:                                       "WINBINDD_LOOKUPSID",
+	legacyCmdLookupSID:                       "WINBINDD_LOOKUPSID",
 	protocol.WinbindCmdLookupName:            "WINBINDD_LOOKUPNAME",
-	22:                                       "WINBINDD_LOOKUPNAME",
+	legacyCmdLookupName:                      "WINBINDD_LOOKUPNAME",
 	protocol.WinbindCmdSIDToUID:              "WINBINDD_SID_TO_UID",
 	protocol.WinbindCmdSIDToGID:              "WINBINDD_SID_TO_GID",
 	protocol.WinbindCmdUIDToSID:              "WINBINDD_UID_TO_SID",
@@ -101,7 +115,7 @@ func cmdNameForRequestWithProtocol(req *protocol.WinbinddRequest, protocolVersio
 	if req.Cmd == protocol.WinbindCmdPing && sidToUIDSideband(req.ExtraData) != "" {
 		return "WINBINDD_SID_TO_UID"
 	}
-	if protocolVersion == 31 {
+	if protocolVersion == winbindProtocolVersion31 {
 		return protocol.Proto31CommandName(req.Cmd)
 	}
 
@@ -132,13 +146,32 @@ func resultName(result uint32) string {
 		return "WINBINDD_PENDING"
 	case protocol.WinbindResultOK:
 		return "WINBINDD_OK"
-	case 32:
+	case winbindProtocolVersion32:
 		return "PROTOCOL_VERSION_32"
-	case 33:
+	case winbindProtocolVersion33:
 		return "PROTOCOL_VERSION_33"
 	default:
 		return fmt.Sprintf("UNKNOWN_%d", result)
 	}
+}
+
+type winbindFlagName struct {
+	flag uint32
+	name string
+}
+
+//nolint:gochecknoglobals // Immutable ordered flag-name lookup table.
+var winbindFlagNames = [...]winbindFlagName{
+	{protocol.WinbindFlagPAMInfo3NDR, "PAM_INFO3_NDR"},
+	{protocol.WinbindFlagPAMInfo3Text, "PAM_INFO3_TEXT"},
+	{protocol.WinbindFlagPAMUserSessionKey, "PAM_USER_SESSION_KEY"},
+	{protocol.WinbindFlagPAMLMKey, "PAM_LMKEY"},
+	{protocol.WinbindFlagPAMContactTrustedDomain, "PAM_CONTACT_TRUSTDOM"},
+	{protocol.WinbindFlagQueryOnly, "QUERY_ONLY"},
+	{protocol.WinbindFlagPAMUnixName, "PAM_UNIX_NAME"},
+	{protocol.WinbindFlagBigNTLMSSPChallenge, "BIG_NTLMSSP_CHALL"},
+	{protocol.WinbindFlagPAMAuthPAC, "PAM_AUTH_PAC"},
+	{protocol.WinbindFlagFromNSS, "FROM_NSS"},
 }
 
 func formatFlags(flags uint32) string {
@@ -147,22 +180,9 @@ func formatFlags(flags uint32) string {
 	}
 
 	var parts []string
-	flagMap := map[uint32]string{
-		protocol.WinbindFlagPAMInfo3NDR:             "PAM_INFO3_NDR",
-		protocol.WinbindFlagPAMInfo3Text:            "PAM_INFO3_TEXT",
-		protocol.WinbindFlagPAMUserSessionKey:       "PAM_USER_SESSION_KEY",
-		protocol.WinbindFlagPAMLMKey:                "PAM_LMKEY",
-		protocol.WinbindFlagPAMContactTrustedDomain: "PAM_CONTACT_TRUSTDOM",
-		protocol.WinbindFlagQueryOnly:               "QUERY_ONLY",
-		protocol.WinbindFlagPAMUnixName:             "PAM_UNIX_NAME",
-		protocol.WinbindFlagBigNTLMSSPChallenge:     "BIG_NTLMSSP_CHALL",
-		protocol.WinbindFlagPAMAuthPAC:              "PAM_AUTH_PAC",
-		protocol.WinbindFlagFromNSS:                 "FROM_NSS",
-	}
-
-	for flag, name := range flagMap {
-		if flags&flag != 0 {
-			parts = append(parts, name)
+	for _, entry := range winbindFlagNames {
+		if flags&entry.flag != 0 {
+			parts = append(parts, entry.name)
 		}
 	}
 

@@ -18,8 +18,8 @@ func SystemdListener() (net.Listener, bool, error) {
 // SystemdListenerWithGuard captures inherited descriptors before the guard can
 // allocate new FDs, but does not prepare a listener until ownership is acquired.
 func SystemdListenerWithGuard(guard func() error) (net.Listener, bool, error) {
-	listenPid := os.Getenv("LISTEN_PID")
-	listenFds := os.Getenv("LISTEN_FDS")
+	listenPid := os.Getenv(envListenPID)
+	listenFds := os.Getenv(envListenFDS)
 	if listenPid == "" && listenFds == "" {
 		return nil, false, acquireActivationGuard(guard)
 	}
@@ -45,7 +45,7 @@ func SystemdListenerWithGuard(guard func() error) (net.Listener, bool, error) {
 }
 
 func adoptSystemdWinbindListener(guard func() error) (net.Listener, error) {
-	file := os.NewFile(uintptr(3), "systemd-socket")
+	file := os.NewFile(uintptr(systemdListenFDStart), "systemd-socket")
 	if file == nil {
 		return nil, errors.New("failed to open systemd socket fd")
 	}
@@ -66,10 +66,8 @@ func adoptSystemdWinbindListener(guard func() error) (net.Listener, error) {
 	if _, ok := listener.(*net.UnixListener); !ok {
 		return nil, errors.Join(errors.New("systemd activation requires a Unix stream socket"), listener.Close())
 	}
-	for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
-		if err := os.Unsetenv(name); err != nil {
-			return nil, errors.Join(err, listener.Close())
-		}
+	if err := unsetSystemdListenEnv(); err != nil {
+		return nil, errors.Join(err, listener.Close())
 	}
 	return listener, nil
 }

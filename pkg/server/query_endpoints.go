@@ -99,7 +99,12 @@ type QueryEndpoints struct {
 	stopErr   error
 }
 
-const maxQueryListeners = 17 // Sixteen explicit endpoints plus the legacy listener.
+const (
+	maxQueryListeners          = 17 // Sixteen explicit endpoints plus the legacy listener.
+	querySocketAllowedModeMask = os.FileMode(0o666)
+	querySocketOwnerRWMode     = os.FileMode(0o600)
+	legacySocketDirMode        = os.FileMode(0o755)
+)
 
 // PrepareQueryEndpoints takes ownership of every activated listener, including
 // on failure. No accept loop starts until the entire set is prepared.
@@ -160,7 +165,10 @@ func (set *QueryEndpoints) planListeners(endpoints []QueryEndpoint, limits netut
 	if len(endpoints) > maxQueryListeners {
 		return fmt.Errorf("query listener set exceeds %d endpoints", maxQueryListeners)
 	}
-	names, paths, activationNames := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	names := make(map[string]bool, len(endpoints))
+	paths := make(map[string]bool, len(endpoints))
+	activationNames := make(map[string]bool, len(activated))
+	set.listeners = make([]*queryListener, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		if err := set.planListener(endpoint, limits, activated, names, paths, activationNames); err != nil {
 			return err
@@ -192,7 +200,7 @@ func (set *QueryEndpoints) planListener(
 	if validateUnixSocketPathErr := netutil.ValidateUnixSocketPath(endpoint.Path); validateUnixSocketPathErr != nil {
 		return fmt.Errorf("query endpoint %s: %w", endpoint.Name, validateUnixSocketPathErr)
 	}
-	if endpoint.Mode&^0o666 != 0 || endpoint.Mode&0o600 != 0o600 {
+	if endpoint.Mode&^querySocketAllowedModeMask != 0 || endpoint.Mode&querySocketOwnerRWMode != querySocketOwnerRWMode {
 		return fmt.Errorf("query endpoint %s requires a read/write socket mode", endpoint.Name)
 	}
 	effective, err := netutil.ChildLimits(limits, endpoint.Limits)
@@ -269,7 +277,7 @@ func (item *queryListener) prepare(activated map[string]net.Listener) error {
 		// Clients outside the owner/group need to traverse the parent to reach
 		// the legacy socket. Mode 0755 permits listing and traversal, not writes
 		// by those clients. Preflight validates the parent chain; recheck it here.
-		if err := os.MkdirAll(filepath.Dir(endpoint.Path), 0o755); err != nil { // #nosec G301 -- preserve legacy socket access
+		if err := os.MkdirAll(filepath.Dir(endpoint.Path), legacySocketDirMode); err != nil { // #nosec G301 -- preserve legacy socket access
 			return fmt.Errorf("create legacy query endpoint directory: %w", err)
 		}
 		if err := netutil.ValidateOwnedParents(endpoint.Path); err != nil {
@@ -315,10 +323,18 @@ func validateQuerySocket(endpoint QueryEndpoint) error {
 }
 
 // Admission returns the aggregate admission counters shared by the endpoint set.
-func (set *QueryEndpoints) Admission() netutil.AdmissionSnapshot { return set.work.Admission() }
+func (set *QueryEndpoints) Admission() netutil.AdmissionSnapshot {
+	if set == nil || set.work == nil {
+		return netutil.AdmissionSnapshot{}
+	}
+	return set.work.Admission()
+}
 
 // Snapshot returns current listener state and per-endpoint failure counters.
 func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
+	if set == nil {
+		return []QueryEndpointStatus{}
+	}
 	result := make([]QueryEndpointStatus, 0, len(set.listeners))
 	for _, item := range set.listeners {
 		result = append(result, QueryEndpointStatus{
@@ -341,6 +357,9 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 
 // Run accepts and serves requests until context cancellation, admission shutdown, or a listener failure.
 func (set *QueryEndpoints) Run(ctx context.Context) error {
+	if set == nil {
+		return errors.New("query endpoints are nil")
+	}
 	if ctx == nil {
 		return errors.New("query endpoints require a lifecycle context")
 	}
@@ -450,6 +469,9 @@ func (set *QueryEndpoints) serve(item *queryListener, conn net.Conn, bytes int64
 
 // Stop closes listeners, drains admitted work, and removes sockets owned by this set.
 func (set *QueryEndpoints) Stop() error {
+	if set == nil {
+		return nil
+	}
 	set.stopOnce.Do(func() {
 		set.mu.Lock()
 		set.stopped = true

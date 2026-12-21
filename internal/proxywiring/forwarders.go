@@ -11,13 +11,16 @@ import (
 
 // Forwarders binds listener callbacks to the manager, not to a single generation.
 func Forwarders(manager *reconfigure.Manager, guard *netutil.LoopGuard, stateDir string) proxylisteners.Forwarders {
-	return proxylisteners.Forwarders{
+	forwarders := proxylisteners.Forwarders{
 		LoopGuard:          guard,
-		DNS:                manager.ForwardDNS,
-		Kerberos:           manager.ForwardKRB,
 		LDAPStateDirectory: LDAPStateDirectory(stateDir),
-		ServeLDAP:          manager.ServeLDAP,
 	}
+	if manager != nil {
+		forwarders.DNS = manager.ForwardDNS
+		forwarders.Kerberos = manager.ForwardKRB
+		forwarders.ServeLDAP = manager.ServeLDAP
+	}
+	return forwarders
 }
 
 // LDAPStateDirectory is shared by the listener and LDAP generation setup.

@@ -323,10 +323,7 @@ func TestSocketProbeCancellationInterruptsRead(t *testing.T) {
 	if setProbeDeadlineErr := conn.SetDeadline(time.Now().Add(5 * time.Second)); setProbeDeadlineErr != nil {
 		t.Fatal(setProbeDeadlineErr)
 	}
-	request, err := buildNullRequest(1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	request := buildNullRequest(1)
 	if _, err := io.ReadFull(conn, make([]byte, len(request))); err != nil {
 		t.Fatal(err)
 	}

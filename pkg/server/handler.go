@@ -32,13 +32,25 @@ type DeferredHandler struct {
 	requestCounters *stats.RequestCounters
 }
 
+const (
+	deferredHandlerTimeout    = 5 * time.Second
+	winbindErrorStructVersion = 2
+)
+
 func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest, counters *stats.RequestCounters) (*protocol.WinbinddResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	started := time.Now()
 	var response *protocol.WinbinddResponse
 	var err error
 	defer func() {
 		counters.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WinbindResultOK)
 	}()
+	if handler == nil {
+		err = errors.New("winbind request handler is nil")
+		return nil, err
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		err = fmt.Errorf("before handling winbind request: %w", ctxErr)
 		return nil, err
@@ -61,33 +73,48 @@ func NewDeferredHandler(counters *stats.RequestCounters) *DeferredHandler {
 
 // SetHandler publishes the delegate and releases requests waiting for readiness.
 func (d *DeferredHandler) SetHandler(handler RequestHandler) {
+	if d == nil {
+		return
+	}
 	d.mu.Lock()
 	d.handler = handler
-	select {
-	case <-d.ready:
-	default:
-		close(d.ready)
+	if d.ready != nil {
+		select {
+		case <-d.ready:
+		default:
+			close(d.ready)
+		}
 	}
 	d.mu.Unlock()
 }
 
 // HandleRequest handles a request with a bounded background context.
 func (d *DeferredHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), deferredHandlerTimeout)
 	defer cancel()
 	return d.HandleRequestContext(ctx, req)
 }
 
 // HandleRequestContext waits for a delegate or context cancellation before handling a request.
 func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if d == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: winbindErrorStructVersion}, errors.New("handler not ready")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	d.mu.RLock()
 	h := d.handler
+	ready := d.ready
 	d.mu.RUnlock()
 	if h != nil {
 		return handleRequestContext(ctx, h, req, d.requestCounters)
 	}
+	if ready == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: winbindErrorStructVersion}, errors.New("handler not ready")
+	}
 	select {
-	case <-d.ready:
+	case <-ready:
 		d.mu.RLock()
 		h = d.handler
 		d.mu.RUnlock()
@@ -95,7 +122,7 @@ func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protoco
 			return handleRequestContext(ctx, h, req, d.requestCounters)
 		}
 	case <-ctx.Done():
-		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, fmt.Errorf("wait for winbind handler: %w", ctx.Err())
+		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: winbindErrorStructVersion}, fmt.Errorf("wait for winbind handler: %w", ctx.Err())
 	}
-	return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: 2}, errors.New("handler not ready")
+	return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: winbindErrorStructVersion}, errors.New("handler not ready")
 }

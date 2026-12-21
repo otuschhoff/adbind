@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.52 - 2026-12-21
+
+Tag: `v0.23.52` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.52+dev`; release builds inject `v0.23.52`.
+
+- **Proxy listener, wiring, and socket server hardening (`internal/proxywiring`, `pkg/proxylisteners`, `pkg/server`)**:
+  - Guarded `manager != nil` in `proxywiring.Forwarders`.
+  - Deferred LDAP backend shutdown until after `supervisor.Close()` drains active
+    connections in `proxylisteners.Service.Close`, preallocated endpoint/prefix
+    slices, and guarded `ldapServer == nil` in `bindLDAPEndpoint`.
+  - Added nil guards across `DeferredHandler`, `QueryEndpoints`, `Server`,
+    `validateQuerySocketOwner`, `adoptActivatedListener`, and diagnostic summary
+    helpers in `pkg/server`.
+  - Opened `/proc` once per scan in `findSocketHolders`, replaced `winbindNameRe`
+    regex with a prefix check, simplified `buildNullRequest` to a single
+    allocation without `binary.Write`, replaced `formatFlags` per-call map
+    allocations with an ordered table, and consolidated systemd activation
+    constants/cleanup and socket mode constants.
+
 ## 0.23.51 - 2026-12-21
 
 Tag: `v0.23.51` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

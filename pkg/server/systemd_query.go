@@ -17,7 +17,13 @@ type QueryActivation struct {
 	Required bool
 }
 
-const maxQueryActivationDescriptors = 256
+const (
+	maxQueryActivationDescriptors = 256
+	systemdListenFDStart          = 3
+	envListenPID                  = "LISTEN_PID"
+	envListenFDS                  = "LISTEN_FDS"
+	envListenFDNames              = "LISTEN_FDNAMES"
+)
 
 // SystemdQueryListeners consumes this process's named activation set. The
 // single unnamed descriptor exception is only for the historical listener.
@@ -28,7 +34,7 @@ func SystemdQueryListeners(expected map[string]QueryActivation, allowLegacyUnnam
 // SystemdQueryListenersWithGuard validates inherited FD presence before the
 // ownership guard opens files. Listener conversion occurs only after the guard.
 func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLegacyUnnamed bool, guard func() error) (map[string]net.Listener, error) {
-	pidText, countText := os.Getenv("LISTEN_PID"), os.Getenv("LISTEN_FDS")
+	pidText, countText := os.Getenv(envListenPID), os.Getenv(envListenFDS)
 	if pidText == "" && countText == "" {
 		return queryListenersWithoutActivation(expected, guard)
 	}
@@ -43,7 +49,7 @@ func SystemdQueryListenersWithGuard(expected map[string]QueryActivation, allowLe
 	if parseErr != nil || count < 1 || count > maxQueryActivationDescriptors {
 		return nil, errors.New("invalid systemd LISTEN_FDS (requires 1 through 256)")
 	}
-	listeners := make(map[string]net.Listener)
+	listeners := make(map[string]net.Listener, count)
 	if err := consumeQueryActivation(count, expected, allowLegacyUnnamed, guard, listeners); err != nil {
 		return nil, err
 	}
@@ -76,7 +82,7 @@ func consumeQueryActivation(
 ) (err error) {
 	files := make([]*os.File, count)
 	for index := range files {
-		files[index] = os.NewFile(uintptr(3+index), "query-activation")
+		files[index] = os.NewFile(uintptr(systemdListenFDStart+index), "query-activation")
 	}
 	defer func() {
 		err = closeActivationFiles(files, err)
@@ -115,7 +121,7 @@ func validateActivationFiles(files []*os.File) error {
 }
 
 func queryActivationNames(count int, expected map[string]QueryActivation, allowLegacyUnnamed bool) ([]string, error) {
-	names := strings.Split(os.Getenv("LISTEN_FDNAMES"), ":")
+	names := strings.Split(os.Getenv(envListenFDNames), ":")
 	if len(names) == 1 && names[0] == "" && allowLegacyUnnamed && count == 1 && len(expected) == 1 {
 		for name := range expected {
 			names[0] = name
@@ -127,21 +133,26 @@ func queryActivationNames(count int, expected map[string]QueryActivation, allowL
 	return names, nil
 }
 
+func unsetSystemdListenEnv() error {
+	var err error
+	for _, name := range []string{envListenPID, envListenFDS, envListenFDNames} {
+		err = errors.Join(err, os.Unsetenv(name))
+	}
+	return err
+}
+
 func closeActivationFiles(files []*os.File, err error) error {
 	for _, file := range files {
 		if file != nil {
 			err = errors.Join(err, file.Close())
 		}
 	}
-	for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
-		err = errors.Join(err, os.Unsetenv(name))
-	}
-	return err
+	return errors.Join(err, unsetSystemdListenEnv())
 }
 
 func adoptActivatedListeners(files []*os.File, names []string, expected map[string]QueryActivation, listeners map[string]net.Listener) error {
-	seen := map[string]bool{}
-	var descriptorInfo []os.FileInfo
+	seen := make(map[string]bool, len(names))
+	descriptorInfo := make([]os.FileInfo, 0, len(names))
 	for index, name := range names {
 		activation, ok := expected[name]
 		if name == "" || !ok || seen[name] {
@@ -176,7 +187,8 @@ func adoptActivatedListener(file *os.File, name, path string, listeners map[stri
 	}
 	listeners[name] = listener
 	unix, ok := listener.(*net.UnixListener)
-	if !ok || listener.Addr().Network() != "unix" || listener.Addr().String() != path {
+	addr := listener.Addr()
+	if !ok || addr == nil || addr.Network() != "unix" || addr.String() != path {
 		return fmt.Errorf("systemd query descriptor %q type/address mismatch", name)
 	}
 	unix.SetUnlinkOnClose(false)

@@ -47,7 +47,12 @@ type Server struct {
 }
 
 // Admission returns the server's current request admission counters.
-func (s *Server) Admission() netutil.AdmissionSnapshot { return s.work.Admission() }
+func (s *Server) Admission() netutil.AdmissionSnapshot {
+	if s == nil || s.work == nil {
+		return netutil.AdmissionSnapshot{}
+	}
+	return s.work.Admission()
+}
 
 // NewServer creates a new Unix domain socket server.
 // The socketPath specifies where the Unix socket will be created.
@@ -88,17 +93,26 @@ func NewServerWithListenerAndLimits(appLogger *logging.Logger, socketPath string
 
 // SetDebugSocketSetup enables verbose logging for socket setup actions.
 func (s *Server) SetDebugSocketSetup(enabled bool) {
+	if s == nil {
+		return
+	}
 	s.debugSetup = enabled
 }
 
 // SetDebugSocketRequests enables verbose request/response logging.
 func (s *Server) SetDebugSocketRequests(enabled bool) {
+	if s == nil {
+		return
+	}
 	s.debugReq = enabled
 }
 
 // SetRecordSocketDir configures metadata-only recording before the server starts.
 // A nonempty directory requires the shared runtime registry.
 func (s *Server) SetRecordSocketDir(dir string, records *logging.RecordRegistry) error {
+	if s == nil {
+		return errors.New("socket server is nil")
+	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		s.recordDir = ""
@@ -124,6 +138,9 @@ func (s *Server) SetRecordSocketDir(dir string, records *logging.RecordRegistry)
 // This method blocks until an error occurs. It creates the socket directory
 // if needed and removes any existing socket file.
 func (s *Server) Start() error {
+	if s == nil {
+		return errors.New("socket server is nil")
+	}
 	listener, err := s.prepareListener()
 	if err != nil {
 		return err
@@ -135,13 +152,15 @@ func (s *Server) Start() error {
 const (
 	winbindConnectionBytes         = 6 << 20
 	winbindSegmentedExtraThreshold = 32 << 10
-	winbindErrorStructVersion      = 2
 )
 
 // QueryAdapter reuses the existing codec without its historical socket setup.
 // It is only for the translated legacy endpoint, not a native/SSSD profile.
 func (s *Server) QueryAdapter() QueryAdapter {
 	return QueryAdapter{ConnectionBytes: winbindConnectionBytes, Serve: func(ctx context.Context, conn net.Conn) error {
+		if s == nil {
+			return errors.New("socket server is nil")
+		}
 		s.serveConnection(ctx, conn)
 		return nil
 	}}
@@ -163,6 +182,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 }
 
 func closeSocketConnection(appLogger *logging.Logger, conn net.Conn) {
+	if conn == nil {
+		return
+	}
 	if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 		appLogger.Debugf("Error closing socket connection: %v", err)
 	}

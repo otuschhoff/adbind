@@ -36,6 +36,9 @@ func queryPeer(conn net.Conn) (QueryPeer, error) {
 }
 
 func validateQuerySocketOwner(info os.FileInfo, uid, gid *int) error {
+	if info == nil {
+		return errors.New("query socket metadata unavailable")
+	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != 0 && int64(stat.Uid) != int64(os.Geteuid()) && (uid == nil || int64(stat.Uid) != int64(*uid)) {
 		return errors.New("query socket is not owned by root, this process or the explicit socket owner")

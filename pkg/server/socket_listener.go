@@ -3,7 +3,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -12,7 +11,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,11 +20,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-var winbindNameRe = regexp.MustCompile(`(?i)^winbind.*`)
-
 const (
 	socketProbeDialTimeout = time.Second
 	socketProbeIOTimeout   = 2 * time.Second
+	socketDirMode          = os.FileMode(0o755)
+	winbindSocketMode      = os.FileMode(0o777)
 )
 
 type socketHolder struct {
@@ -159,7 +157,7 @@ func (s *Server) setSocketPermissions(ctx context.Context) error {
 	if s.debugSetup {
 		s.logger.Infof("[SOCK-SETUP] chmod %s (0777)", s.socketPath)
 	}
-	if err := s.ops.chmod(s.socketPath, 0o777); err != nil {
+	if err := s.ops.chmod(s.socketPath, winbindSocketMode); err != nil {
 		return fmt.Errorf("failed to set socket permissions: %w", err)
 	}
 
@@ -178,6 +176,9 @@ func (s *Server) setSocketPermissions(ctx context.Context) error {
 // Stop stops the server by closing the Unix socket listener.
 // It returns any error encountered while closing the listener.
 func (s *Server) Stop() error {
+	if s == nil {
+		return nil
+	}
 	s.stopOnce.Do(func() { s.work.Stop(); s.stopErr = s.stopListener() })
 	return errors.Join(s.stopErr, s.work.Wait())
 }
@@ -288,13 +289,18 @@ func findSocketHolders(ctx context.Context, inode uint64) ([]socketHolder, error
 	if err != nil {
 		return nil, fmt.Errorf("list processes for socket holder lookup: %w", err)
 	}
+	proc, err := os.OpenRoot("/proc")
+	if err != nil {
+		return nil, fmt.Errorf("open /proc root for socket holder lookup: %w", err)
+	}
+	defer func() { _ = proc.Close() }()
 
 	var holders []socketHolder
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("scan processes for socket holders: %w", err)
 		}
-		holder, owns, err := matchSocketHolder(ctx, entry, inode)
+		holder, owns, err := matchSocketHolder(ctx, proc, entry, inode)
 		if err != nil {
 			return nil, err
 		}
@@ -309,15 +315,15 @@ func findSocketHolders(ctx context.Context, inode uint64) ([]socketHolder, error
 	return holders, nil
 }
 
-func matchSocketHolder(ctx context.Context, entry os.DirEntry, inode uint64) (socketHolder, bool, error) {
+func matchSocketHolder(ctx context.Context, proc *os.Root, entry os.DirEntry, inode uint64) (socketHolder, bool, error) {
 	if !entry.IsDir() {
 		return socketHolder{}, false, nil
 	}
-	pid, numeric := processDirectoryPID(entry.Name())
-	if !numeric {
-		return socketHolder{}, false, nil
+	pid, err := strconv.Atoi(entry.Name())
+	if err != nil {
+		return socketHolder{}, false, nil //nolint:nilerr // Non-numeric /proc entries are not PIDs.
 	}
-	name, cmdline := readProcName(pid)
+	name, cmdline := readProcName(proc, pid)
 	if !isWinbindProcess(name, cmdline) {
 		return socketHolder{}, false, nil
 	}
@@ -328,18 +334,10 @@ func matchSocketHolder(ctx context.Context, entry os.DirEntry, inode uint64) (so
 	return socketHolder{pid: pid, name: name, cmdline: cmdline}, err == nil && owns, nil
 }
 
-func processDirectoryPID(name string) (int, bool) {
-	pid, err := strconv.Atoi(name)
-	return pid, err == nil
-}
-
-func readProcName(pid int) (string, string) {
-	proc, err := os.OpenRoot("/proc")
-	if err != nil {
+func readProcName(proc *os.Root, pid int) (string, string) {
+	if proc == nil {
 		return "", ""
 	}
-	defer func() { _ = proc.Close() }()
-
 	dir := strconv.Itoa(pid)
 	commData, _ := proc.ReadFile(filepath.Join(dir, "comm"))
 	name := strings.TrimSpace(string(commData))
@@ -351,26 +349,16 @@ func readProcName(pid int) (string, string) {
 	return name, cmdline
 }
 
+func isWinbindBaseName(base string) bool {
+	return base == "adbind" || (len(base) >= len("winbind") && strings.EqualFold(base[:len("winbind")], "winbind"))
+}
+
 func isWinbindProcess(name, cmdline string) bool {
-	base := strings.TrimSpace(name)
-	if base == "" && cmdline != "" {
-		fields := strings.Fields(cmdline)
-		if len(fields) > 0 {
-			base = filepath.Base(fields[0])
-		}
-	}
-	if base == "adbind" {
+	if base := strings.TrimSpace(name); base != "" && isWinbindBaseName(base) {
 		return true
 	}
-	if winbindNameRe.MatchString(base) {
-		return true
-	}
-	if cmdline != "" {
-		fields := strings.Fields(cmdline)
-		if len(fields) > 0 {
-			cmdBase := filepath.Base(fields[0])
-			return cmdBase == "adbind" || winbindNameRe.MatchString(cmdBase)
-		}
+	if fields := strings.Fields(cmdline); len(fields) > 0 {
+		return isWinbindBaseName(filepath.Base(fields[0]))
 	}
 	return false
 }
@@ -438,10 +426,7 @@ func exchangeWinbinddNull(ctx context.Context, appLogger *logging.Logger, socket
 	if pid <= 0 || uint64(pid) > uint64(^uint32(0)) {
 		return fmt.Errorf("winbind probe process id %d is out of range", pid)
 	}
-	req, err := buildNullRequest(uint32(pid))
-	if err != nil {
-		return err
-	}
+	req := buildNullRequest(uint32(pid))
 	if _, err := conn.Write(req); err != nil {
 		return fmt.Errorf("write winbind probe request: %w", err)
 	}
@@ -463,7 +448,7 @@ func exchangeWinbinddNull(ctx context.Context, appLogger *logging.Logger, socket
 	return nil
 }
 
-func buildNullRequest(pid uint32) ([]byte, error) {
+func buildNullRequest(pid uint32) []byte {
 	const (
 		probeReqHeaderBytes  = 24
 		probeFixedStrCount   = 3
@@ -472,36 +457,12 @@ func buildNullRequest(pid uint32) ([]byte, error) {
 		probeReqDataBytes    = 1024
 		requestLen           = probeReqHeaderBytes + (probeFixedStrBytes * probeFixedStrCount) + probeReqTrailerBytes + probeReqDataBytes
 	)
-	buf := bytes.NewBuffer(make([]byte, 0, requestLen))
-	if err := binary.Write(buf, binary.LittleEndian, uint32(requestLen)); err != nil {
-		return nil, fmt.Errorf("encode winbind probe request length: %w", err)
-	}
-	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WinbindCmdNull)); err != nil {
-		return nil, fmt.Errorf("encode winbind probe request command: %w", err)
-	}
-	if err := binary.Write(buf, binary.LittleEndian, uint32(protocol.WinbindCmdNull)); err != nil {
-		return nil, fmt.Errorf("encode winbind probe original command: %w", err)
-	}
-	if err := binary.Write(buf, binary.LittleEndian, pid); err != nil {
-		return nil, fmt.Errorf("encode winbind probe process id: %w", err)
-	}
-	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, fmt.Errorf("encode winbind probe request flags: %w", err)
-	}
-	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, fmt.Errorf("encode winbind probe winbind flags: %w", err)
-	}
-	buf.Write(make([]byte, probeFixedStrBytes))
-	buf.Write(make([]byte, probeFixedStrBytes))
-	buf.Write(make([]byte, probeFixedStrBytes))
-	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, fmt.Errorf("encode winbind probe extra data field: %w", err)
-	}
-	if err := binary.Write(buf, binary.LittleEndian, uint32(0)); err != nil {
-		return nil, fmt.Errorf("encode winbind probe extra data length: %w", err)
-	}
-	buf.Write(make([]byte, probeReqDataBytes))
-	return buf.Bytes(), nil
+	buf := make([]byte, requestLen)
+	binary.LittleEndian.PutUint32(buf[0:4], requestLen)
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WinbindCmdNull)
+	binary.LittleEndian.PutUint32(buf[8:12], protocol.WinbindCmdNull)
+	binary.LittleEndian.PutUint32(buf[12:16], pid)
+	return buf
 }
 
 func (s *Server) removeSocketPath(ctx context.Context, path string, directory bool) error {
@@ -636,8 +597,7 @@ func (s *Server) ensureSocketDir(ctx context.Context, dir string) error {
 	}
 
 	// Check if directory is owned by root:root with 0755 permissions
-	expectedPerm := os.FileMode(0o755)
-	if sysStat.Uid != 0 || sysStat.Gid != 0 || stat.Mode().Perm() != expectedPerm {
+	if sysStat.Uid != 0 || sysStat.Gid != 0 || stat.Mode().Perm() != socketDirMode {
 		return s.fixSocketDir(ctx, dir)
 	}
 	if s.debugSetup {
@@ -653,7 +613,7 @@ func (s *Server) createSocketDir(ctx context.Context, dir string) error {
 		if s.debugSetup {
 			s.logger.Infof("[SOCK-SETUP] mkdir %s (0755, root:root)", dir)
 		}
-		if err := s.ops.mkdirAll(dir, 0o755); err != nil {
+		if err := s.ops.mkdirAll(dir, socketDirMode); err != nil {
 			return fmt.Errorf("failed to create directory: %w", err)
 		}
 		return nil
@@ -708,7 +668,7 @@ func (s *Server) fixSocketDirAsRoot(ctx context.Context, dir string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("check socket directory setup before chmod: %w", err)
 	}
-	if err := s.ops.chmod(dir, 0o755); err != nil {
+	if err := s.ops.chmod(dir, socketDirMode); err != nil {
 		return fmt.Errorf("failed to chmod directory: %w", err)
 	}
 	return nil
