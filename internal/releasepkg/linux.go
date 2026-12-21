@@ -173,17 +173,8 @@ func linuxOperatorFiles(appLogger *logging.Logger, source *os.Root) (map[string]
 		}
 		files[name] = body
 	}
-	if _, licenseStatErr := source.Lstat("LICENSE"); licenseStatErr == nil {
-		body, readErr := read(source, "LICENSE", maxOperatorBytes)
-		if readErr != nil {
-			return nil, readErr
-		}
-		if textErr := safeText(body); textErr != nil {
-			return nil, textErr
-		}
-		files["LICENSE"] = body
-	} else if !errors.Is(licenseStatErr, os.ErrNotExist) {
-		return nil, fmt.Errorf("inspect optional Linux release license: %w", licenseStatErr)
+	if err := addOptionalLicense(source, files, "Linux"); err != nil {
+		return nil, err
 	}
 	return files, nil
 }
@@ -218,7 +209,7 @@ func CollectLinux(appLogger *logging.Logger, sourceDir, artifactDir, version, ta
 }
 
 func archiveLinux(files map[string][]byte, version, target string) ([]byte, error) {
-	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
+	if err := ValidateTarget(target); err != nil || target == targetWindowsAMD64 {
 		return nil, errors.New("archive requires linux-amd64 or linux-arm64")
 	}
 	return archivePayload(files, version, target, archiveNames(target))

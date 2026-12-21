@@ -77,7 +77,7 @@ func validateArchive(body []byte, version, target string, operator map[string][]
 	if err != nil {
 		return err
 	}
-	for _, command := range []string{binAdbind, binAdctl} {
+	for _, command := range [...]string{binAdbind, binAdctl} {
 		if commandErr := validateArchivedCommand(payload, command, target, version, verify); commandErr != nil {
 			return commandErr
 		}

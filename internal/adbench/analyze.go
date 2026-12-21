@@ -11,7 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"sort"
+	"slices"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/stats"
@@ -126,13 +126,13 @@ func validateRequestDeltas(old, current stats.RequestSnapshot) error {
 }
 
 // The production bins are disjoint. A percentile in the open-ended bin has no finite upper bound.
-func evidencePercentile(buckets [6]uint64, count, percent uint64) *uint64 {
+func evidencePercentile(buckets [expectedLatencyBuckets]uint64, count, percent uint64) *uint64 {
 	if count == 0 {
 		return nil
 	}
 	threshold := count/percentileScale*percent + (count%percentileScale*percent+percentileCeilBias)/percentileScale
 	var seen uint64
-	for index, upper := range []uint64{1e6, 1e7, 1e8, 1e9, 5e9} {
+	for index, upper := range [5]uint64{1e6, 1e7, 1e8, 1e9, 5e9} {
 		seen += buckets[index]
 		if seen >= threshold {
 			return &upper
@@ -142,6 +142,12 @@ func evidencePercentile(buckets [6]uint64, count, percent uint64) *uint64 {
 }
 
 func analyzeEvidence(ctx context.Context, input io.Reader, limits evidenceLimits) (evidenceReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if input == nil {
+		return evidenceReport{}, errors.New("daemon evidence input reader is nil")
+	}
 	const (
 		evidenceScanInitBuf = 64 << 10
 		evidenceCRLFSlack   = 2
@@ -308,10 +314,11 @@ func finishEvidence(report evidenceReport, first, last evidenceSample, findings 
 		}
 	}
 	recordServiceEvidence(&report, first, last, findings)
+	report.Findings = make([]string, 0, len(findings))
 	for code := range findings {
 		report.Findings = append(report.Findings, code)
 	}
-	sort.Strings(report.Findings)
+	slices.Sort(report.Findings)
 	report.ChecksPass = len(report.Findings) == 0
 	if !report.ChecksPass {
 		return report, errEvidenceChecks
@@ -324,7 +331,7 @@ func recordServiceEvidence(report *evidenceReport, first, last evidenceSample, f
 	for service, policy := range report.Limits.Services {
 		start, end := before[service], after[service]
 		count := end.Count - start.Count
-		var buckets [6]uint64
+		var buckets [expectedLatencyBuckets]uint64
 		for index := range buckets {
 			buckets[index] = end.Latency[index] - start.Latency[index]
 		}

@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.71 - 2026-12-21
+
+Tag: `v0.23.71` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.71+dev`; release builds inject `v0.23.71`.
+
+- **Benchmark, evidence analysis, and release packaging hardening (`internal/adbench`, `internal/releasepkg`)**:
+  - Clamped `histogram.observe` bucket indexing, added top-level panic recovery
+    with named return in `adbench.Main()`, and added nil/empty guards in `run`,
+    `runWorker`, `analyzeEvidence`, `verifyExampleNode`, and
+    `verifyExampleMapping`.
+  - Added short-write verification (`io.ErrShortWrite`) to `zipPayload` and
+    `publishOutput` in `internal/releasepkg`.
+  - Replaced per-call slice literals with fixed-size stack arrays, switched
+    `finishEvidence` sorting to `slices.Sort`, preallocated maps and slices
+    across evidence analysis and release packaging, deduplicated optional
+    `LICENSE` loading via `addOptionalLicense`, and extracted named benchmark,
+    evidence, and archive constants.
+
 ## 0.23.70 - 2026-12-21
 
 Tag: `v0.23.70` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

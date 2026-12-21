@@ -71,24 +71,26 @@ func changeJSONField(t *testing.T, body []byte, path []string, value any, remove
 	t.Helper()
 	if len(path) == 0 {
 		t.Fatal("empty JSON path")
+		return nil
 	}
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(body, &object); err != nil {
 		t.Fatal(err)
 	}
+	key := path[0] //nolint:gosec // Guarded by len(path) == 0 above.
 	if len(path) == 1 {
 		if remove {
-			delete(object, path[0])
+			delete(object, key)
 		} else {
-			object[path[0]] = encodeEvidence(t, value)
+			object[key] = encodeEvidence(t, value)
 		}
 		return encodeEvidence(t, object)
 	}
-	child, ok := object[path[0]]
+	child, ok := object[key]
 	if !ok {
-		t.Fatalf("missing JSON path component %q", path[0])
+		t.Fatalf("missing JSON path component %q", key)
 	}
-	object[path[0]] = changeJSONField(t, child, path[1:], value, remove)
+	object[key] = changeJSONField(t, child, path[1:], value, remove) //nolint:gosec // Guarded by len(path) == 0 and len(path) == 1 above.
 	return encodeEvidence(t, object)
 }
 

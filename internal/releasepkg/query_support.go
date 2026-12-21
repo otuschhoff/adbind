@@ -105,7 +105,7 @@ func queryClients(root *os.Root, kind string) (map[string]queryClient, error) {
 	if inventory.Schema != 1 || len(inventory.Tuples) != len(expected) {
 		return nil, fmt.Errorf("incomplete %s original-client inventory", kind)
 	}
-	clients := make(map[string]queryClient)
+	clients := make(map[string]queryClient, len(inventory.Tuples))
 	for _, tuple := range inventory.Tuples {
 		digest := tuple.ModuleSHA256
 		if kind == "userdb" {
@@ -140,6 +140,10 @@ type queryReference struct {
 	Binaries          map[string]struct{ SHA256 string }
 }
 
+func queryBinaryNames() [6]string {
+	return [6]string{"libc", "nss_sss", "nss_winbind", "sssd", "wbinfo", "winbindd"}
+}
+
 func readQueryReference(root *os.Root, id, artifact, digest string) (queryReference, map[string]string, error) {
 	var reference queryReference
 	body, err := queryReadJSON(root, queryReferenceRoot+artifact, &reference)
@@ -149,8 +153,9 @@ func readQueryReference(root *os.Root, id, artifact, digest string) (queryRefere
 	if digestHex(body) != digest {
 		return queryReference{}, nil, fmt.Errorf("frozen query reference digest mismatch: %s", id)
 	}
-	binaries := make(map[string]string)
-	for _, name := range []string{"libc", "nss_sss", "nss_winbind", "sssd", "wbinfo", "winbindd"} {
+	names := queryBinaryNames()
+	binaries := make(map[string]string, len(names))
+	for _, name := range names {
 		digest := reference.Binaries[name].SHA256
 		if !queryDigest(digest) {
 			return queryReference{}, nil, fmt.Errorf("missing original %s digest for %s", name, id)
@@ -215,8 +220,9 @@ func buildQuerySupport(root *os.Root) ([]byte, error) {
 	result := querySupport{
 		Schema: 1, Status: querySupportStatus, Server: "linux/amd64",
 		QueryOnly: true, NSCD: "deferred", CoreOperations: []string{"passwd", "group", "membership"}, Limits: queryLimits(),
+		Tuples: make([]queryTuple, 0, len(catalog.Profiles)),
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(catalog.Profiles))
 	for _, entry := range catalog.Profiles {
 		tuple, tupleErr := buildQueryTuple(root, entry, seen, nslcd, userdb)
 		if tupleErr != nil {
@@ -285,14 +291,15 @@ func validateQueryTuple(tuple queryTuple, previous string) error {
 	if err != nil {
 		return fmt.Errorf("verify catalog SSSD profile: %w", err)
 	}
+	names := queryBinaryNames()
 	if tuple.ID <= previous || tuple.ClientABI != profile.ClientABI() ||
 		tuple.WinbindInterface != profile.InterfaceVersion() || tuple.SSSD != sssd.Version() ||
-		!slices.Contains([]string{"errno-preserving", "default-nss-plugin"}, tuple.NSSErrorMode) ||
+		(tuple.NSSErrorMode != "errno-preserving" && tuple.NSSErrorMode != "default-nss-plugin") ||
 		tuple.Distro == "" || tuple.Libc == "" || tuple.Samba == "" || !queryDigest(tuple.ReferenceSHA256) ||
-		len(tuple.BinarySHA256) != 6 {
+		len(tuple.BinarySHA256) != len(names) {
 		return fmt.Errorf("invalid published query tuple %s", tuple.ID)
 	}
-	for _, name := range []string{"libc", "nss_sss", "nss_winbind", "sssd", "wbinfo", "winbindd"} {
+	for _, name := range names {
 		if !queryDigest(tuple.BinarySHA256[name]) {
 			return fmt.Errorf("missing published artifact digest %s/%s", tuple.ID, name)
 		}

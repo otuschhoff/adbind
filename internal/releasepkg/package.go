@@ -159,6 +159,9 @@ func safeExampleWithKeytab(body []byte, approvedKeytab string) error {
 }
 
 func verifyExampleNode(node *yaml.Node, approvedKeytab string) error {
+	if node == nil {
+		return nil
+	}
 	if node.Kind == yaml.AliasNode {
 		return errors.New("aliases are not allowed in release examples")
 	}
@@ -176,7 +179,7 @@ func verifyExampleNode(node *yaml.Node, approvedKeytab string) error {
 }
 
 func verifyExampleMapping(entries []*yaml.Node, approvedKeytab string) error {
-	for i := 0; i < len(entries); i += 2 {
+	for i := 0; i+1 < len(entries); i += 2 {
 		key, value := strings.ToLower(entries[i].Value), entries[i+1]
 		if key == "keytab" && approvedKeytab != "" && value.Kind == yaml.ScalarNode && value.Value == approvedKeytab {
 			continue
@@ -318,11 +321,11 @@ func linkedVersion(image *pe.File, version string) error {
 			return fmt.Errorf("read version symbol section: %w", err)
 		}
 		offset := uint64(symbol.Value)
-		if offset > uint64(len(data)) || uint64(len(data))-offset < 16 {
+		if offset > uint64(len(data)) || uint64(len(data))-offset < stringHeaderSize {
 			break
 		}
 		address := binary.LittleEndian.Uint64(data[offset:])
-		length := binary.LittleEndian.Uint64(data[offset+8:])
+		length := binary.LittleEndian.Uint64(data[offset+stringLenOffset:])
 		if address < header.ImageBase || length != uint64(len(version)) {
 			break
 		}
@@ -411,7 +414,7 @@ func readArtifacts(staging *os.Root, names []string, version, suffix string, ver
 	if closeErr != nil {
 		return nil, fmt.Errorf("close staging directory after enumeration: %w", closeErr)
 	}
-	allowed := make(map[string]bool)
+	allowed := make(map[string]bool, len(names))
 	for _, name := range names {
 		allowed[name] = true
 	}
@@ -423,7 +426,7 @@ func readArtifacts(staging *os.Root, names []string, version, suffix string, ver
 			return nil, fmt.Errorf("unexpected artifact %s", entry.Name())
 		}
 	}
-	files := make(map[string][]byte)
+	files := make(map[string][]byte, len(names))
 	for _, name := range names {
 		body, err := readArtifact(staging, name, version, suffix, verify, files)
 		if err != nil {
@@ -451,6 +454,22 @@ func readArtifact(staging *os.Root, name, version, suffix string, verify func([]
 	return body, verifyInventory(body, files[executable], executable, version)
 }
 
+func addOptionalLicense(source *os.Root, files map[string][]byte, label string) error {
+	if _, licenseStatErr := source.Lstat("LICENSE"); licenseStatErr == nil {
+		body, readErr := read(source, "LICENSE", maxOperatorBytes)
+		if readErr != nil {
+			return readErr
+		}
+		if textErr := safeText(body); textErr != nil {
+			return textErr
+		}
+		files["LICENSE"] = body
+	} else if !errors.Is(licenseStatErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect optional %s release license: %w", label, licenseStatErr)
+	}
+	return nil
+}
+
 func operatorFiles(source *os.Root) (map[string][]byte, error) {
 	files := map[string][]byte{readmeFile: []byte(packageReadme)}
 	for _, name := range append(documents(), "config.yaml.example", "windows.yaml.example") {
@@ -471,17 +490,8 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 		}
 		files[name] = body
 	}
-	if _, licenseStatErr := source.Lstat("LICENSE"); licenseStatErr == nil {
-		body, readErr := read(source, "LICENSE", maxOperatorBytes)
-		if readErr != nil {
-			return nil, readErr
-		}
-		if textErr := safeText(body); textErr != nil {
-			return nil, textErr
-		}
-		files["LICENSE"] = body
-	} else if !errors.Is(licenseStatErr, os.ErrNotExist) {
-		return nil, fmt.Errorf("inspect optional Windows release license: %w", licenseStatErr)
+	if err := addOptionalLicense(source, files, "Windows"); err != nil {
+		return nil, err
 	}
 	return files, nil
 }
@@ -518,7 +528,7 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	if len(files) != len(expected) {
 		return nil, errors.New("archive does not match explicit manifest")
 	}
-	manifest := Manifest{Version: version, Target: target, Files: nil}
+	manifest := Manifest{Version: version, Target: target, Files: make([]Entry, 0, len(expected))}
 	var sums strings.Builder
 	for _, name := range expected {
 		body, ok := files[name]
@@ -549,14 +559,18 @@ func zipPayload(payload map[string][]byte, target string) ([]byte, error) {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
 		header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 		header.SetMode(0o644)
-		if strings.HasPrefix(target, "linux-") && (name == "adbind" || name == "adctl") {
+		if strings.HasPrefix(target, "linux-") && (name == binAdbind || name == binAdctl) {
 			header.SetMode(0o755)
 		}
 		entry, err := writer.CreateHeader(header)
 		if err != nil {
 			return nil, fmt.Errorf("create archive entry %q: %w", name, err)
 		}
-		if _, err = entry.Write(payload[name]); err != nil {
+		data := payload[name]
+		if n, err := entry.Write(data); err != nil || n != len(data) {
+			if err == nil {
+				err = io.ErrShortWrite
+			}
 			return nil, fmt.Errorf("write archive entry %q: %w", name, err)
 		}
 	}
@@ -599,7 +613,10 @@ func publishOutput(root *os.Root, name string, body []byte) error {
 	if err != nil {
 		return fmt.Errorf("create partial output for %q: %w", name, err)
 	}
-	_, writeErr := f.Write(body)
+	n, writeErr := f.Write(body)
+	if writeErr == nil && n != len(body) {
+		writeErr = io.ErrShortWrite
+	}
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	if err = errors.Join(writeErr, syncErr, closeErr); err != nil {

@@ -13,9 +13,13 @@ import (
 )
 
 const (
-	maxEvidenceLineBytes = 1 << 20
-	maxEvidenceSamples   = 100000
-	maxLimitsBytes       = 64 << 10
+	maxEvidenceLineBytes   = 1 << 20
+	maxEvidenceSamples     = 100000
+	maxLimitsBytes         = 64 << 10
+	maxJSONDepth           = 32
+	maxEvidenceServices    = 3
+	maxInstanceIDLen       = 128
+	expectedLatencyBuckets = 6
 )
 
 type serviceLimits struct {
@@ -56,7 +60,7 @@ type evidenceSample struct {
 
 // Reject duplicate keys and excessive nesting before decoding typed evidence.
 func checkJSON(decoder *json.Decoder, depth int) error {
-	if depth > 32 {
+	if depth > maxJSONDepth {
 		return errors.New("JSON nesting exceeds evidence limit")
 	}
 	value, err := decoder.Token()
@@ -182,7 +186,7 @@ func (limits evidenceLimits) validCoreBounds() bool {
 		finiteNonnegative(limits.MaxCPU) && limits.MaxCPU != 0 &&
 		limits.MaxGoroutines > 0 && limits.MaxConnections > 0 && limits.MaxWorkers > 0 &&
 		limits.MaxReservedBytes > 0 && limits.MaxRetired >= 0 && limits.MaxRecoveryNS > 0 &&
-		len(limits.Services) > 0 && len(limits.Services) <= 3
+		len(limits.Services) > 0 && len(limits.Services) <= maxEvidenceServices
 }
 
 func (limits evidenceLimits) valid() bool {
@@ -238,13 +242,13 @@ func parseSample(body []byte, limits evidenceLimits) (evidenceSample, error) {
 func (sample evidenceSample) validCoreFields() bool {
 	status := sample.Observation
 	process, admission := status.Process, status.Admission
-	if sample.Schema != "adbind-daemon-sample-v1" || len(sample.Instance) < 1 || len(sample.Instance) > 128 ||
+	if sample.Schema != "adbind-daemon-sample-v1" || len(sample.Instance) < 1 || len(sample.Instance) > maxInstanceIDLen ||
 		sample.ElapsedNS < 0 || process.RSSBytes == 0 || process.HeapBytes == 0 || process.Goroutines <= 0 {
 		return false
 	}
 	return finiteNonnegative(process.UserCPUSeconds) && finiteNonnegative(process.SystemCPUSeconds) &&
 		admission.Connections >= 0 && admission.Workers >= 0 && admission.ReservedBytes >= 0 && admission.QueueDepth >= 0 &&
-		status.Retired >= 0 && len(status.Requests) <= 3
+		status.Retired >= 0 && len(status.Requests) <= maxEvidenceServices
 }
 
 func (sample evidenceSample) valid(platform string) bool {
@@ -267,14 +271,14 @@ func checkSampleRequests(sample evidenceSample, raw json.RawMessage, limits evid
 	if err := json.Unmarshal(raw, &requests); err != nil {
 		return errors.New("invalid request evidence")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(sample.Observation.Requests))
 	for index, request := range sample.Observation.Requests {
 		fields, err := requiredFields(requests[index], "service", "count", "errors", "timeouts", "canceled", "total_ns", "latency_buckets")
 		if err != nil {
 			return err
 		}
 		var buckets []json.RawMessage
-		if err := json.Unmarshal(fields["latency_buckets"], &buckets); err != nil || len(buckets) != 6 {
+		if err := json.Unmarshal(fields["latency_buckets"], &buckets); err != nil || len(buckets) != expectedLatencyBuckets {
 			return errors.New("expected six non-cumulative latency buckets")
 		}
 		if !knownEvidenceService(request.Service) || seen[request.Service] ||

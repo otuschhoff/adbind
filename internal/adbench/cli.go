@@ -32,7 +32,7 @@ type histogram struct{ buckets [64]atomic.Uint64 }
 func (hist *histogram) observe(duration time.Duration) {
 	bucket := 1
 	if duration > 0 {
-		bucket = bits.Len64(uint64(duration))
+		bucket = min(bits.Len64(uint64(duration)), len(hist.buckets)-1)
 	}
 	hist.buckets[bucket].Add(1)
 }
@@ -46,11 +46,17 @@ const (
 	benchSampleCapacity     = 128
 	benchSeedBatchSize      = 500
 	benchTelemetryDCModulus = 128
+	benchTelemetryInterval  = 1000
+	benchWriteModulus       = 20
+	benchMissModulus        = 10
 	benchMaxP99Latency      = 10 * time.Millisecond
 	benchDefaultDuration    = 10 * time.Second
 	benchDefaultWorkers     = 4
 	benchDefaultEntries     = 10000
 	benchMaxAllowedFDsDelta = 4
+	maxBenchWorkers         = 64
+	maxBenchDuration        = 48 * time.Hour
+	maxBenchEntries         = 100000
 )
 
 func (hist *histogram) percentile(percent uint64) uint64 {
@@ -71,16 +77,22 @@ func (hist *histogram) percentile(percent uint64) uint64 {
 
 func benchmarkWorkerCount(config settings) (uint64, error) {
 	workerCount := config.Workers
-	if workerCount < 1 || workerCount > 64 {
+	if workerCount < 1 || workerCount > maxBenchWorkers {
 		return 0, errors.New("invalid bounded duration/workers/entries/warmup")
 	}
-	if config.Duration <= 0 || config.Duration > 48*time.Hour || config.Entries < 1 || config.Entries > 100000 || config.Warmup < 0 || config.Warmup >= config.Duration {
+	if config.Duration <= 0 || config.Duration > maxBenchDuration || config.Entries < 1 || config.Entries > maxBenchEntries || config.Warmup < 0 || config.Warmup >= config.Duration {
 		return 0, errors.New("invalid bounded duration/workers/entries/warmup")
 	}
 	return uint64(workerCount), nil
 }
 
 func run(ctx context.Context, appLogger *logging.Logger, config settings, encoder *json.Encoder) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if encoder == nil {
+		return errors.New("benchmark requires an output encoder")
+	}
 	workerCount, err := benchmarkWorkerCount(config)
 	if err != nil {
 		return err
@@ -211,6 +223,9 @@ func (c *benchmarkCounters) runWorker(
 	worker uint64, started time.Time, warmup time.Duration,
 ) {
 	keyCount := uint64(len(keys))
+	if keyCount == 0 {
+		return
+	}
 	for budget.Err() == nil {
 		index := c.requests.Add(1)
 		began := time.Now()
@@ -222,17 +237,17 @@ func (c *benchmarkCounters) runWorker(
 			c.measured.Add(1)
 			c.latencies.observe(time.Since(began))
 		}
-		if index%1000 == 0 {
-			c.metrics.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%benchTelemetryDCModulus), "connect", time.Millisecond, nil)
+		if index%benchTelemetryInterval == 0 {
+			c.metrics.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/benchTelemetryInterval%benchTelemetryDCModulus), "connect", time.Millisecond, nil)
 		}
 	}
 }
 
 func benchmarkRequestOK(store *persist.Store, key string, index uint64) bool {
-	if index%20 == 0 {
+	if index%benchWriteModulus == 0 {
 		return store.SetCBOR(key, index) == nil
 	}
-	if index%10 == 1 {
+	if index%benchMissModulus == 1 {
 		key = "absent"
 	}
 	var record uint64
@@ -294,9 +309,17 @@ func (c *benchmarkCounters) writeSummary(ctx context.Context, encoder *json.Enco
 }
 
 // Main executes the adbench CLI and returns the process exit code.
-func Main() int {
+//
+//nolint:nonamedreturns // Named return lets deferred panic recovery set exitCode = 1.
+func Main() (exitCode int) {
 	logger := logging.NewStartupLogger(false)
-	defer logger.DrainStartup()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			fmt.Fprintf(os.Stderr, "adbench: unexpected panic: %v\n", recovered)
+			exitCode = 1
+		}
+		logger.DrainStartup()
+	}()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(os.Args) > 1 && os.Args[1] == "analyze" {
