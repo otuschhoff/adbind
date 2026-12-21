@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.49 - 2026-12-21
+
+Tag: `v0.23.49` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.49+dev`; release builds inject `v0.23.49`.
+
+- **SSSD InfoPipe and NSS query responder hardening (`pkg/sssdifp`, `pkg/sssdquery`)**:
+  - Added nil `Service`, `msg`, `request`, and borrowed `identityquery.Service`
+    guards plus panic recovery in `rejectLoop`, skipped the SASL `BEGIN\r\n`
+    check on post-auth writes in `boundedConn.Write`, avoided duplicate
+    `ifaceFor(obj)` calls in `propertyCall`, and extracted named D-Bus
+    constants in `pkg/sssdifp`.
+  - Added nil `Responder`/`borrow` guards, reused a shared immutable zero-count
+    absence buffer (`emptySSSDCountBody`) on `NotFound`/`EnumerationEnd`
+    replies, reused `maxBodySize`, and extracted wire-size constants in
+    `pkg/sssdquery`.
+
 ## 0.23.48 - 2026-12-21
 
 Tag: `v0.23.48` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

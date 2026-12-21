@@ -18,11 +18,17 @@ func networkCloseError(err error) error {
 }
 
 func (s *Service) closeWire() error {
+	if s == nil || s.wire == nil {
+		return nil
+	}
 	s.wireOnce.Do(func() { s.wireErr = networkCloseError(s.wire.Close()) })
 	return s.wireErr
 }
 
 func (s *Service) writeReply(request *dbus.Message, body []any, failure *dbus.Error) error {
+	if s == nil || request == nil {
+		return errors.New("InfoPipe reply requires service and request")
+	}
 	sender, _ := request.Headers[dbus.FieldSender].Value().(string)
 	if !strings.HasPrefix(sender, ":") {
 		return errors.New("InfoPipe reply requires an authenticated destination")

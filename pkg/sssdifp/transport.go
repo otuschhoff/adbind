@@ -29,10 +29,16 @@ type boundedConn struct {
 }
 
 const (
-	dbusAuthMaxBytes   = 4096
-	dbusHeaderBytes    = 16
-	dbusHeaderAlignPad = 7
+	dbusAuthMaxBytes          = 4096
+	dbusHeaderBytes           = 16
+	dbusHeaderAlignPad        = 7
+	dbusWireVersion           = 1
+	dbusBodyLenOffset         = 4
+	dbusHeaderFieldsLenOffset = 12
 )
+
+//nolint:gochecknoglobals // Immutable D-Bus SASL completion command bytes.
+var dbusAuthBeginBytes = []byte("BEGIN\r\n")
 
 func (c *boundedConn) Read(p []byte) (int, error) {
 	if len(p) == 0 {
@@ -83,11 +89,11 @@ func (c *boundedConn) readHeader() error {
 	default:
 		return errors.New("invalid InfoPipe bus byte order")
 	}
-	if c.header[3] != 1 {
+	if c.header[3] != dbusWireVersion {
 		return errors.New("unsupported InfoPipe bus wire version")
 	}
-	total := (uint64(dbusHeaderBytes) + uint64(order.Uint32(c.header[12:])) + dbusHeaderAlignPad) &^ uint64(dbusHeaderAlignPad)
-	total += uint64(order.Uint32(c.header[4:]))
+	total := (uint64(dbusHeaderBytes) + uint64(order.Uint32(c.header[dbusHeaderFieldsLenOffset:])) + dbusHeaderAlignPad) &^ uint64(dbusHeaderAlignPad)
+	total += uint64(order.Uint32(c.header[dbusBodyLenOffset:]))
 	if total > MaxPacket {
 		return errors.New("InfoPipe bus frame exceeds bound")
 	}
@@ -107,7 +113,7 @@ func busReadError(operation string, err error) error {
 }
 
 func (c *boundedConn) Write(p []byte) (int, error) {
-	if bytes.Equal(p, []byte("BEGIN\r\n")) {
+	if !c.binary.Load() && bytes.Equal(p, dbusAuthBeginBytes) {
 		c.binary.Store(true)
 	}
 	if err := c.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {

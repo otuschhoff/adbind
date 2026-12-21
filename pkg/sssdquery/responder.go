@@ -27,7 +27,12 @@ const (
 	EnumerationConnectionBytes int64 = netutil.FramedQueryEnumerationConnectionBytes
 	maxBodySize                      = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
 	maxNameSize                      = 1024
+	sssdUint32Bytes                  = 4
+	sssdEmptyCountBytes              = 8
 )
+
+//nolint:gochecknoglobals // Shared immutable zero-count absence body for SSSD NSS replies.
+var emptySSSDCountBody = [sssdEmptyCountBytes]byte{}
 
 // Linux errno values belong to the frozen wire ABI, not the build host.
 const (
@@ -90,6 +95,9 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 
 // ConnectionReservation reports the maximum working-memory reservation for one connection.
 func (r *Responder) ConnectionReservation() int64 {
+	if r == nil {
+		return ConnectionBytes
+	}
 	reservation := ConnectionBytes
 	if r.enumeration {
 		reservation = EnumerationConnectionBytes
@@ -132,8 +140,8 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 
 // Serve handles an SSSD NSS connection without requiring version negotiation.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
-	if ctx == nil || conn == nil {
-		return errors.New("SSSD NSS requires a lifecycle and connection")
+	if r == nil || ctx == nil || conn == nil {
+		return errors.New("SSSD NSS requires a responder, lifecycle and connection")
 	}
 	return nsssession.Serve(ctx, conn, r.limits, nsssession.Protocol[*protocol.SSSDRequest]{ //nolint:wrapcheck // Keep the existing transport error surface.
 		Name:            "SSSD NSS",
@@ -185,6 +193,9 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.SSSDRequest) 
 }
 
 func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, enumeration *identityquery.EnumerationSession) ([]byte, error) {
+	if r == nil || r.borrow == nil {
+		return nil, queryError(identityquery.Unavailable, "SSSD responder is unavailable")
+	}
 	if request == nil {
 		return nil, queryError(identityquery.InvalidRequest, "missing SSSD request")
 	}
@@ -192,7 +203,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	if identityquery.CodeOf(err) == identityquery.NotFound || identityquery.CodeOf(err) == identityquery.EnumerationEnd {
 		// Stock NSS and idmap distinguish absence by a successful zero-count
 		// body. A header ENOENT instead means NSS_STATUS_UNAVAIL.
-		body = make([]byte, 8)
+		body = emptySSSDCountBody[:]
 	} else if err != nil {
 		body = nil
 	}
@@ -258,20 +269,20 @@ func parseExtendedFlags(command string, body []byte) (string, []byte, error) {
 	if !strings.HasSuffix(command, "_EX") {
 		return command, body, nil
 	}
-	if len(body) < 4 {
+	if len(body) < sssdUint32Bytes {
 		return "", nil, queryError(identityquery.InvalidRequest, "missing SSSD extended flags")
 	}
-	if binary.LittleEndian.Uint32(body[len(body)-4:]) != 0 {
+	if binary.LittleEndian.Uint32(body[len(body)-sssdUint32Bytes:]) != 0 {
 		return "", nil, queryError(identityquery.Unsupported, "SSSD refresh/invalidation flags are not enabled")
 	}
-	return strings.TrimSuffix(command, "_EX"), body[:len(body)-4], nil
+	return strings.TrimSuffix(command, "_EX"), body[:len(body)-sssdUint32Bytes], nil
 }
 
 func parseNSSLookup(command string, body []byte) (lookup, error) {
 	result := lookup{command: command}
 	switch command {
 	case cmdGetVersion, cmdGetPWUID, cmdGetGRGID, cmdGetSIDByID, cmdGetSIDByUID, cmdGetSIDByGID, cmdGetPWEnt, cmdGetGREnt:
-		if len(body) != 4 {
+		if len(body) != sssdUint32Bytes {
 			return lookup{}, queryError(identityquery.InvalidRequest, "SSSD numeric request must contain one uint32")
 		}
 		result.id = binary.LittleEndian.Uint32(body)
@@ -300,7 +311,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("SSSD request canceled: %w", err)
 	}
-	if len(request.Body) > protocol.SSSDMaxPacket-protocol.SSSDHeaderSize {
+	if len(request.Body) > maxBodySize {
 		return nil, queryError(identityquery.TooLarge, "SSSD request exceeds packet limit")
 	}
 	query, err := r.parse(request)
@@ -313,7 +324,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 func (r *Responder) handleLookup(ctx context.Context, query lookup, enumeration *identityquery.EnumerationSession) ([]byte, error) {
 	switch query.command {
 	case cmdGetVersion:
-		body := make([]byte, 4)
+		body := make([]byte, sssdUint32Bytes)
 		if query.id == protocol.SSSDNSSVersion {
 			binary.LittleEndian.PutUint32(body, protocol.SSSDNSSVersion)
 		}

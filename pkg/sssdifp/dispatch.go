@@ -58,6 +58,9 @@ func (s *Service) query(ctx context.Context, fn func(context.Context, *identityq
 	invoked := false
 	err := s.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		invoked = true
+		if service == nil {
+			return projectionError(identityquery.Unavailable)
+		}
 		if err := service.CheckCurrent(ctx); err != nil {
 			return fmt.Errorf("check InfoPipe generation before query: %w", err)
 		}
@@ -254,7 +257,8 @@ func (s *Service) propertyCall(ctx context.Context, obj object, method string, b
 	if !ok {
 		return nil, dbusError("InvalidArgs", "invalid InfoPipe property interface argument")
 	}
-	if ifaceFor(obj) == "" || iface != ifaceFor(obj) {
+	expectedIface := ifaceFor(obj)
+	if expectedIface == "" || iface != expectedIface {
 		return nil, dbusError("UnknownInterface", "property interface is outside the public InfoPipe allowlist")
 	}
 	fields := fieldsFor(obj)

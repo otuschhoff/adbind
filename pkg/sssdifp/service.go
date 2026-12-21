@@ -26,10 +26,14 @@ import (
 // Name and Root identify the InfoPipe service on D-Bus. Name is claimed
 // without queuing; Root is the base path for its identity objects.
 const (
-	Name                           = "org.freedesktop.sssd.infopipe"
-	Root           dbus.ObjectPath = "/org/freedesktop/sssd/infopipe"
-	properties                     = "org.freedesktop.DBus.Properties"
-	introspectable                 = "org.freedesktop.DBus.Introspectable"
+	Name                                  = "org.freedesktop.sssd.infopipe"
+	Root                  dbus.ObjectPath = "/org/freedesktop/sssd/infopipe"
+	properties                            = "org.freedesktop.DBus.Properties"
+	introspectable                        = "org.freedesktop.DBus.Introspectable"
+	dbusDaemonName                        = "org.freedesktop.DBus"
+	dbusPeerInterface                     = "org.freedesktop.DBus.Peer"
+	dbusRequestNameMethod                 = "org.freedesktop.DBus.RequestName"
+	dbusErrLimitsExceeded                 = "org.freedesktop.DBus.Error.LimitsExceeded"
 )
 
 // Options selects the local bus, SSSD compatibility profile, typed query
@@ -163,7 +167,7 @@ func (s *Service) initializeBus(start context.Context, wire *boundedConn) error 
 		return fmt.Errorf("clear D-Bus startup read deadline: %w", err)
 	}
 	var owner uint32
-	if err := s.conn.BusObject().CallWithContext(start, "org.freedesktop.DBus.RequestName", 0, Name, uint32(dbus.NameFlagDoNotQueue)).Store(&owner); err != nil {
+	if err := s.conn.BusObject().CallWithContext(start, dbusRequestNameMethod, 0, Name, uint32(dbus.NameFlagDoNotQueue)).Store(&owner); err != nil {
 		return fmt.Errorf("request InfoPipe bus name: %w", err)
 	}
 	if owner != uint32(dbus.RequestNameReplyPrimaryOwner) {
@@ -174,17 +178,33 @@ func (s *Service) initializeBus(start context.Context, wire *boundedConn) error 
 
 // Done closes after the bus connection and rejection loop stop. Use Close to
 // also wait for admitted calls to drain.
-func (s *Service) Done() <-chan struct{} { return s.done }
+func (s *Service) Done() <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	return s.done
+}
 
 // Snapshot reads the current connection, authorization, and local admission
 // status without contacting the bus.
 func (s *Service) Snapshot() Status {
-	return Status{Name: Name, Connected: s.owned.Load() && s.ctx.Err() == nil && s.conn.Connected(), AccessDenials: s.denials.Load(), Admission: s.local.Admission()}
+	if s == nil {
+		return Status{Name: Name}
+	}
+	return Status{
+		Name:          Name,
+		Connected:     s.owned.Load() && s.ctx != nil && s.ctx.Err() == nil && s.conn != nil && s.conn.Connected(),
+		AccessDenials: s.denials.Load(),
+		Admission:     s.local.Admission(),
+	}
 }
 
 // Close stops admission and closes the bus connection once, then waits for
 // shutdown and in-flight calls within ctx and the configured shutdown timeout.
 func (s *Service) Close(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
 	if ctx == nil {
 		return errors.New("InfoPipe shutdown requires context")
 	}
@@ -193,7 +213,11 @@ func (s *Service) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
 		s.local.Stop()
 		s.cancel()
-		s.closeErr = errors.Join(s.closeWire(), networkCloseError(s.conn.Close()))
+		var connErr error
+		if s.conn != nil {
+			connErr = networkCloseError(s.conn.Close())
+		}
+		s.closeErr = errors.Join(s.closeWire(), connErr)
 	})
 	select {
 	case <-s.done:
@@ -204,6 +228,9 @@ func (s *Service) Close(ctx context.Context) error {
 }
 
 func (s *Service) incoming(msg *dbus.Message) {
+	if s == nil || msg == nil {
+		return
+	}
 	if msg.Type == dbus.TypeSignal {
 		if lostServiceName(msg) {
 			s.owned.Store(false)
@@ -218,7 +245,7 @@ func (s *Service) incoming(msg *dbus.Message) {
 		if s.work.Acquire(netutil.InfoPipeRequestBytes) {
 			s.tickets.Store(msg, struct{}{})
 			// godbus otherwise handles Peer outside the authenticated dispatcher.
-			if iface, _ := msg.Headers[dbus.FieldInterface].Value().(string); iface == "org.freedesktop.DBus.Peer" {
+			if iface, _ := msg.Headers[dbus.FieldInterface].Value().(string); iface == dbusPeerInterface {
 				msg.Headers[dbus.FieldInterface] = dbus.MakeVariant(Name + ".UnsupportedPeer")
 			}
 			return
@@ -241,7 +268,7 @@ func lostServiceName(msg *dbus.Message) bool {
 	sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
 	iface, _ := msg.Headers[dbus.FieldInterface].Value().(string)
 	member, _ := msg.Headers[dbus.FieldMember].Value().(string)
-	if sender != "org.freedesktop.DBus" || iface != "org.freedesktop.DBus" || member != "NameLost" || len(msg.Body) != 1 {
+	if sender != dbusDaemonName || iface != dbusDaemonName || member != "NameLost" || len(msg.Body) != 1 {
 		return false
 	}
 	lost, ok := msg.Body[0].(string)
@@ -249,6 +276,11 @@ func lostServiceName(msg *dbus.Message) bool {
 }
 
 func (s *Service) rejectLoop() {
+	defer func() {
+		if recover() != nil {
+			s.cancel()
+		}
+	}()
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -259,7 +291,7 @@ func (s *Service) rejectLoop() {
 				continue
 			}
 			reply := &dbus.Message{Type: dbus.TypeError, Headers: map[dbus.HeaderField]dbus.Variant{
-				dbus.FieldDestination: dbus.MakeVariant(sender), dbus.FieldReplySerial: dbus.MakeVariant(msg.serial), dbus.FieldErrorName: dbus.MakeVariant("org.freedesktop.DBus.Error.LimitsExceeded"), dbus.FieldSignature: dbus.MakeVariant(dbus.SignatureOf("")),
+				dbus.FieldDestination: dbus.MakeVariant(sender), dbus.FieldReplySerial: dbus.MakeVariant(msg.serial), dbus.FieldErrorName: dbus.MakeVariant(dbusErrLimitsExceeded), dbus.FieldSignature: dbus.MakeVariant(dbus.SignatureOf("")),
 			}, Body: []any{"InfoPipe request capacity exceeded"}}
 			ctx, cancel := context.WithTimeout(s.ctx, s.limits.IOTimeout)
 			call := s.conn.SendWithContext(ctx, reply, make(chan *dbus.Call, 1))
@@ -313,6 +345,9 @@ func (s *Service) DecodeArguments(_ *dbus.Conn, _ string, msg *dbus.Message, _ [
 // Unix UID, and dispatches the request. For admitted messages it writes any
 // requested reply before releasing admission and returns no values to godbus.
 func (s *Service) Call(args ...any) ([]any, error) {
+	if s == nil {
+		return nil, dbusError("ServiceUnknown", "InfoPipe service is unavailable")
+	}
 	if len(args) != 1 {
 		return nil, dbusError("InvalidArgs", "InfoPipe requires one authenticated message")
 	}
