@@ -253,6 +253,12 @@ func (s *State) IterateDomainIdentityRecordsContext(
 	domain string,
 	onRecord func(IdentityRecord) error,
 ) error {
+	if ctx == nil {
+		return errors.New("scan LDAP identity objects requires context")
+	}
+	if onRecord == nil {
+		return errors.New("scan LDAP identity objects requires callback")
+	}
 	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 	if domain == "" {
 		return errors.New("LDAP cache domain is empty")
@@ -312,7 +318,7 @@ func (s *State) prepareIdentityRecord(rec *IdentityRecord, key, domain string, p
 }
 
 func validIdentityRecordMetadata(record *IdentityRecord, now time.Time, ttl time.Duration) bool {
-	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(now) ||
+	if record.Version == recordSchemaVersion && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(now) ||
 		record.ExpiresAt.IsZero() || !record.ExpiresAt.After(record.UpdatedAt) ||
 		record.ExpiresAt.After(record.UpdatedAt.Add(ttl))) {
 		return false
@@ -324,7 +330,7 @@ func validIdentityRecordMetadata(record *IdentityRecord, now time.Time, ttl time
 }
 
 func freshIdentityRecord(record *IdentityRecord, now time.Time, ttl time.Duration) bool {
-	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) &&
+	return record.Version == recordSchemaVersion && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) &&
 		record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) &&
 		!record.ExpiresAt.After(record.UpdatedAt.Add(ttl))
 }

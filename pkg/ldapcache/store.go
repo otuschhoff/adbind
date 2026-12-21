@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -19,8 +20,18 @@ import (
 )
 
 const (
-	ldapObjectPrefix = "ldap:obj:v2:"
-	ldapIndexPrefix  = "ldap:idx:v2:"
+	ldapLegacyObjectPrefix = "ldap:obj:v1:"
+	ldapObjectPrefix       = "ldap:obj:v2:"
+	ldapIndexPrefix        = "ldap:idx:v2:"
+
+	recordSchemaVersion       = 2
+	defaultMaxEntries         = 10000
+	defaultMaxBytes           = 64 << 20
+	defaultMaxRecordBytes     = 1 << 20
+	indexMaxEntriesMultiplier = 6
+	indexMaxBytesDivisor      = 4
+	maxSeenDCs                = 32
+	maxDeleteBatch            = 128
 )
 
 // Default lifetime and minimum accepted limits for LDAP cache policies.
@@ -71,7 +82,7 @@ func (s *State) Persistence() *persist.Owner {
 // DefaultPolicy returns the built-in limits, independent of process configuration.
 func DefaultPolicy() Policy {
 	return Policy{
-		TTL: RecordTTL, MaxEntries: 10000, MaxBytes: 64 << 20, MaxRecordBytes: 1 << 20,
+		TTL: RecordTTL, MaxEntries: defaultMaxEntries, MaxBytes: defaultMaxBytes, MaxRecordBytes: defaultMaxRecordBytes,
 	}
 }
 
@@ -89,6 +100,9 @@ func (s *State) CurrentPolicy() Policy {
 // ConfigurePolicy normalizes and sets the runtime's persistent-cache policy
 // and advances the query revision. An invalid policy leaves both unchanged.
 func (s *State) ConfigurePolicy(policy Policy) error {
+	if s == nil {
+		return errors.New("LDAP cache state is nil")
+	}
 	policy, err := NormalizePolicy(policy)
 	if err != nil {
 		return err
@@ -140,11 +154,13 @@ func isVariantAttribute(name string) bool {
 
 // SetDebug enables verbose LDAP cache logging for reads/writes/misses.
 func (s *State) SetDebug(enabled bool) {
-	s.debug.Store(enabled)
+	if s != nil {
+		s.debug.Store(enabled)
+	}
 }
 
 func (s *State) debugf(format string, args ...any) {
-	if s != nil && s.debug.Load() {
+	if s != nil && s.logger != nil && s.debug.Load() {
 		s.logger.Debugf("[LDAPCACHE] "+format, args...)
 	}
 }
@@ -187,6 +203,9 @@ func (s *State) LoadObjectRecordByDNFromStoreContext(ctx context.Context, store 
 	var metrics *stats.Collector
 	if len(collectors) != 0 {
 		metrics = collectors[0]
+	}
+	if ctx == nil {
+		return ObjectRecord{}, false, errors.New("load LDAP object requires context")
 	}
 	if contextErr := ctx.Err(); contextErr != nil {
 		return ObjectRecord{}, false, fmt.Errorf("load LDAP object: %w", contextErr)
@@ -303,7 +322,7 @@ func (w Writer) FlushAll() (err error) {
 	if store == nil {
 		return nil
 	}
-	for _, prefix := range []string{"ldap:obj:v1:", ldapObjectPrefix, ldapIndexPrefix} {
+	for _, prefix := range []string{ldapLegacyObjectPrefix, ldapObjectPrefix, ldapIndexPrefix} {
 		if err := store.DeletePrefix(prefix); err != nil {
 			return fmt.Errorf("flush LDAP cache: %w", err)
 		}
@@ -375,7 +394,7 @@ func (w Writer) SaveProjectedEntries(dc string, entries []*ldap.Entry, projectio
 		if err := tx.EnforceLimits(ldapObjectPrefix, policy.MaxEntries, policy.MaxBytes); err != nil {
 			return fmt.Errorf("enforce LDAP object limits: %w", err)
 		}
-		if err := tx.EnforceLimits(ldapIndexPrefix, policy.MaxEntries*6, policy.MaxBytes/4); err != nil {
+		if err := tx.EnforceLimits(ldapIndexPrefix, policy.MaxEntries*indexMaxEntriesMultiplier, policy.MaxBytes/indexMaxBytesDivisor); err != nil {
 			return fmt.Errorf("enforce LDAP index limits: %w", err)
 		}
 		return nil
@@ -465,7 +484,7 @@ func (s *State) prepareProjection(record *ObjectRecord, dn, dc string) {
 	}
 
 	record.DN = dn
-	record.Version = 2
+	record.Version = recordSchemaVersion
 	record.UpdatedAt = time.Now().UTC()
 	record.ExpiresAt = record.UpdatedAt.Add(s.CurrentPolicy().TTL)
 	record.SeenByDC[dc] = record.UpdatedAt
@@ -530,7 +549,7 @@ func isProjectionScalar(name string) bool {
 }
 
 func projectedAttributeValues(entry *ldap.Entry, attr *ldap.EntryAttribute, name string, scalar bool) []string {
-	values := append([]string(nil), attr.Values...)
+	values := slices.Clone(attr.Values)
 	if scalar && len(values) == 0 {
 		for _, raw := range attr.ByteValues {
 			values = append(values, string(raw))
@@ -539,7 +558,7 @@ func projectedAttributeValues(entry *ldap.Entry, attr *ldap.EntryAttribute, name
 	switch name {
 	case "objectguid":
 		if raw := entry.GetRawAttributeValues(attr.Name); len(raw) > 0 {
-			values = nil
+			values = make([]string, 0, len(raw))
 			for _, value := range raw {
 				values = append(values, hex.EncodeToString(value))
 			}
@@ -553,7 +572,7 @@ func projectedAttributeValues(entry *ldap.Entry, attr *ldap.EntryAttribute, name
 }
 
 func pruneSeenDCs(record *ObjectRecord, dc string) {
-	for len(record.SeenByDC) > 32 {
+	for len(record.SeenByDC) > maxSeenDCs {
 		oldest := ""
 		for candidate, seen := range record.SeenByDC {
 			if candidate != dc && (oldest == "" || seen.Before(record.SeenByDC[oldest])) {
@@ -580,13 +599,14 @@ func writeProjectedIndexes(tx *persist.Transaction, record ObjectRecord) error {
 }
 
 func recordIndexes(record ObjectRecord) []string {
+	domain := DomainForDN(record.DN)
 	var keys []string
 	for _, attr := range []string{"samaccountname", "uidnumber", "gidnumber", "objectsid", "objectguid"} {
 		if attr == "gidnumber" && len(record.Attributes["uidnumber"]) > 0 {
 			continue
 		}
 		for _, value := range record.Attributes[attr] {
-			keys = append(keys, ldapIndexPrefix+DomainForDN(record.DN)+":"+attr+":"+strings.ToLower(value))
+			keys = append(keys, ldapIndexPrefix+domain+":"+attr+":"+strings.ToLower(value))
 		}
 	}
 	return keys
@@ -649,8 +669,8 @@ func (w Writer) DeleteRecord(dn string) error {
 func (w Writer) DeleteRecords(dns []string) (err error) {
 	store := w.activeStore()
 	defer func() { w.report(store, persist.Delete, err) }()
-	if len(dns) == 0 || len(dns) > 128 {
-		return errors.New("LDAP cache deletion requires between 1 and 128 records")
+	if len(dns) == 0 || len(dns) > maxDeleteBatch {
+		return fmt.Errorf("LDAP cache deletion requires between 1 and %d records", maxDeleteBatch)
 	}
 	defer w.State.InvalidateQueries()
 	if store == nil {
@@ -658,21 +678,32 @@ func (w Writer) DeleteRecords(dns []string) (err error) {
 	}
 	updateErr := store.Update(func(tx *persist.Transaction) error {
 		for _, dn := range dns {
-			var record ObjectRecord
-			if _, err := tx.GetCBOR(keyForDN(dn), &record); err != nil {
-				return fmt.Errorf("load LDAP object for deletion: %w", err)
-			}
-			if err := deleteRecordIndexes(tx, record); err != nil {
+			if err := deleteRecordByDN(tx, dn); err != nil {
 				return err
-			}
-			if err := tx.Delete(keyForDN(dn)); err != nil {
-				return fmt.Errorf("remove indexed LDAP object: %w", err)
 			}
 		}
 		return nil
 	})
 	if updateErr != nil {
 		return fmt.Errorf("delete LDAP records: %w", updateErr)
+	}
+	return nil
+}
+
+func deleteRecordByDN(tx *persist.Transaction, dn string) error {
+	key := keyForDN(dn)
+	if key == "" {
+		return nil
+	}
+	var record ObjectRecord
+	if _, err := tx.GetCBOR(key, &record); err != nil {
+		return fmt.Errorf("load LDAP object for deletion: %w", err)
+	}
+	if err := deleteRecordIndexes(tx, record); err != nil {
+		return err
+	}
+	if err := tx.Delete(key); err != nil {
+		return fmt.Errorf("remove indexed LDAP object: %w", err)
 	}
 	return nil
 }
@@ -729,6 +760,12 @@ func (s *State) iterateObjectRecords(
 	domain string,
 	onRecord func(ObjectRecord) error,
 ) error {
+	if ctx == nil {
+		return errors.New("scan LDAP objects requires context")
+	}
+	if onRecord == nil {
+		return errors.New("scan LDAP objects requires callback")
+	}
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("scan LDAP objects: %w", contextErr)
 	}
@@ -797,7 +834,7 @@ func (s *State) freshRecord(record ObjectRecord) bool {
 }
 
 func freshRecordAt(record ObjectRecord, now time.Time, ttl time.Duration) bool {
-	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(ttl))
+	return record.Version == recordSchemaVersion && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(ttl))
 }
 
 func (s *State) validRecordMetadata(record ObjectRecord) bool {
@@ -805,7 +842,7 @@ func (s *State) validRecordMetadata(record ObjectRecord) bool {
 }
 
 func validRecordMetadataAt(record ObjectRecord, now time.Time, ttl time.Duration) bool {
-	if record.Version == 2 && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(now) ||
+	if record.Version == recordSchemaVersion && (record.UpdatedAt.IsZero() || record.UpdatedAt.After(now) ||
 		record.ExpiresAt.IsZero() || !record.ExpiresAt.After(record.UpdatedAt) ||
 		record.ExpiresAt.After(record.UpdatedAt.Add(ttl))) {
 		return false

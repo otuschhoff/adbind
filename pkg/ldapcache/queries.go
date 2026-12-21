@@ -14,6 +14,14 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
+const (
+	snapshotBaseOverhead   = 256
+	projectionAttrOverhead = 32
+	entryBaseOverhead      = 128
+	attributeBaseOverhead  = 96
+	attributeValueOverhead = 32
+)
+
 // QueryRevision fences proxy snapshots when existing directory storage observes
 // updates/deletes. Authorization-scoped snapshots never enter that persistence.
 func (s *State) QueryRevision() uint64 {
@@ -88,6 +96,9 @@ func NewQueryCache(policy Policy, now func() time.Time) (*QueryCache, error) {
 // Revision returns the cache-local revision to capture before a query intended
 // to populate the cache. It is independent of QueryRevision.
 func (c *QueryCache) Revision() uint64 {
+	if c == nil {
+		return 0
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.revision
@@ -96,6 +107,9 @@ func (c *QueryCache) Revision() uint64 {
 // Clear discards all snapshots and advances the revision so in-flight queries
 // cannot repopulate the cache using the previous revision.
 func (c *QueryCache) Clear() {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.records = make(map[[32]byte]*queryRecord)
@@ -156,6 +170,9 @@ func (c *QueryCache) prune() {
 
 // Stats prunes expired snapshots before reporting current usage and counters.
 func (c *QueryCache) Stats() QueryCacheStats {
+	if c == nil {
+		return QueryCacheStats{}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prune()
@@ -165,12 +182,30 @@ func (c *QueryCache) Stats() QueryCacheStats {
 // CloneResult copies the entries of a non-nil LDAP result, representing
 // attribute values as independent byte slices. It omits controls and referrals.
 func CloneResult(result *ldap.SearchResult) *ldap.SearchResult {
-	clonedResult := &ldap.SearchResult{}
+	if result == nil {
+		return nil
+	}
+	clonedResult := &ldap.SearchResult{
+		Entries: make([]*ldap.Entry, 0, len(result.Entries)),
+	}
 	for _, entry := range result.Entries {
-		cloned := &ldap.Entry{DN: entry.DN}
+		if entry == nil {
+			continue
+		}
+		cloned := &ldap.Entry{
+			DN:         entry.DN,
+			Attributes: make([]*ldap.EntryAttribute, 0, len(entry.Attributes)),
+		}
 		for _, attribute := range entry.Attributes {
-			attr := &ldap.EntryAttribute{Name: attribute.Name}
-			for _, value := range rawValues(attribute) {
+			if attribute == nil {
+				continue
+			}
+			raw := rawValues(attribute)
+			attr := &ldap.EntryAttribute{
+				Name:       attribute.Name,
+				ByteValues: make([][]byte, 0, len(raw)),
+			}
+			for _, value := range raw {
 				attr.ByteValues = append(attr.ByteValues, bytes.Clone(value))
 			}
 			cloned.Attributes = append(cloned.Attributes, attr)
@@ -195,22 +230,22 @@ func snapshotBytes(snapshot QuerySnapshot) (int, error) {
 	if snapshot.Result == nil || len(snapshot.Result.Controls) != 0 || len(snapshot.Result.Referrals) != 0 {
 		return 0, errors.New("query cache requires a complete control-free result")
 	}
-	size := 256 + len(snapshot.MissingDN)
+	size := snapshotBaseOverhead + len(snapshot.MissingDN)
 	for _, attr := range snapshot.Projection {
-		size += len(attr) + 32
+		size += len(attr) + projectionAttrOverhead
 	}
 	for _, entry := range snapshot.Result.Entries {
 		if entry == nil {
 			return 0, errors.New("query cache received a nil entry")
 		}
-		size += len(entry.DN) + 128
+		size += len(entry.DN) + entryBaseOverhead
 		for _, attribute := range entry.Attributes {
 			if attribute == nil {
 				return 0, errors.New("query cache received a nil attribute")
 			}
-			size += len(attribute.Name) + 96
+			size += len(attribute.Name) + attributeBaseOverhead
 			for _, value := range rawValues(attribute) {
-				size += len(value) + 32
+				size += len(value) + attributeValueOverhead
 			}
 		}
 	}
@@ -226,16 +261,26 @@ func equalAttributes(left, right *ldap.Entry, projection, other []string) bool {
 	return true
 }
 
-func sameDN(left, right string) bool {
-	a, err := ldap.ParseDN(left)
-	b, other := ldap.ParseDN(right)
-	return err == nil && other == nil && a.EqualFold(b)
-}
-
 // CanonicalDNKey preserves LDAP EqualFold equivalence, including multi-valued
 // RDN ordering, without Unicode lowercasing collisions.
 func CanonicalDNKey(dn *ldap.DN) string {
-	return dnKey(dn)
+	if dn == nil {
+		return ""
+	}
+	var key strings.Builder
+	for _, rdn := range dn.RDNs {
+		attributes := make([]string, 0, len(rdn.Attributes))
+		for _, attr := range rdn.Attributes {
+			name, value := EqualFoldKey(attr.Type), EqualFoldKey(attr.Value)
+			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
+		}
+		slices.Sort(attributes)
+		for _, attr := range attributes {
+			fmt.Fprintf(&key, "%d:%s", len(attr), attr)
+		}
+		key.WriteByte(0)
+	}
+	return key.String()
 }
 
 // EqualFoldKey preserves strings.EqualFold equivalence, unlike lowercasing.
@@ -298,23 +343,6 @@ func CanonicalSDKDNKey(dn *adldap.DN) string {
 	return key.String()
 }
 
-func dnKey(dn *ldap.DN) string {
-	var key strings.Builder
-	for _, rdn := range dn.RDNs {
-		attributes := make([]string, 0, len(rdn.Attributes))
-		for _, attr := range rdn.Attributes {
-			name, value := EqualFoldKey(attr.Type), EqualFoldKey(attr.Value)
-			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
-		}
-		slices.Sort(attributes)
-		for _, attr := range attributes {
-			fmt.Fprintf(&key, "%d:%s", len(attr), attr)
-		}
-		key.WriteByte(0)
-	}
-	return key.String()
-}
-
 // Put attempts to store a copy of a complete result without controls or
 // referrals, with a lifetime capped by policy. A stale revision prevents the
 // store and is returned unchanged. Otherwise Put reports whether it stored
@@ -322,6 +350,9 @@ func dnKey(dn *ldap.DN) string {
 // contradict cached data in the same scope can advance the revision even
 // when the new snapshot is not stored.
 func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.Duration, revision uint64) (bool, uint64, error) {
+	if c == nil {
+		return false, revision, errors.New("query cache is nil")
+	}
 	size, err := snapshotBytes(snapshot)
 	if err != nil {
 		return false, revision, err
@@ -375,11 +406,14 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 func indexSnapshotEntries(entries []*ldap.Entry) (map[string]*ldap.Entry, error) {
 	index := make(map[string]*ldap.Entry, len(entries))
 	for _, entry := range entries {
+		if entry == nil {
+			return nil, errors.New("query cache received a nil entry")
+		}
 		dn, err := ldap.ParseDN(entry.DN)
 		if err != nil {
 			return nil, errors.New("query cache received invalid DN")
 		}
-		key := dnKey(dn)
+		key := CanonicalDNKey(dn)
 		if index[key] != nil {
 			return nil, errors.New("query cache received duplicate object DN")
 		}
@@ -389,27 +423,33 @@ func indexSnapshotEntries(entries []*ldap.Entry) (map[string]*ldap.Entry, error)
 }
 
 func (c *QueryCache) conflictsWithSnapshot(scope [32]byte, snapshot QuerySnapshot, freshEntries map[string]*ldap.Entry) bool {
+	var missingDN *ldap.DN
+	if snapshot.MissingDN != "" {
+		if parsed, err := ldap.ParseDN(snapshot.MissingDN); err == nil {
+			missingDN = parsed
+		}
+	}
 	for _, record := range c.records {
 		if record.scope != scope {
 			continue
 		}
-		if snapshotsConflict(record.snapshot, snapshot, freshEntries) {
+		if snapshotsConflict(record.snapshot, snapshot, missingDN, freshEntries) {
 			return true
 		}
 	}
 	return false
 }
 
-func snapshotsConflict(cached, snapshot QuerySnapshot, freshEntries map[string]*ldap.Entry) bool {
+func snapshotsConflict(cached, snapshot QuerySnapshot, missingDN *ldap.DN, freshEntries map[string]*ldap.Entry) bool {
 	for _, old := range cached.Result.Entries {
 		dn, err := ldap.ParseDN(old.DN)
 		if err != nil {
 			continue
 		}
-		if snapshot.MissingDN != "" && sameDN(old.DN, snapshot.MissingDN) {
+		if missingDN != nil && dn.EqualFold(missingDN) {
 			return true
 		}
-		fresh := freshEntries[dnKey(dn)]
+		fresh := freshEntries[CanonicalDNKey(dn)]
 		if fresh != nil && cached.Reusable && snapshot.Reusable && !equalAttributes(old, fresh, cached.Projection, snapshot.Projection) {
 			return true
 		}
@@ -420,6 +460,9 @@ func snapshotsConflict(cached, snapshot QuerySnapshot, freshEntries map[string]*
 // Get returns an independent copy of the unexpired snapshot at key, tagged
 // with the current cache revision, and marks it as recently used.
 func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
+	if c == nil {
+		return QuerySnapshot{}, false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prune()
@@ -440,6 +483,13 @@ func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
 func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []string,
 	match func(*ldap.Entry) (bool, bool), typesOnly bool, negativeTTL time.Duration,
 ) (QuerySnapshot, bool) {
+	if c == nil || match == nil {
+		return QuerySnapshot{}, false
+	}
+	targetDN, err := ldap.ParseDN(dn)
+	if err != nil {
+		return QuerySnapshot{}, false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prune()
@@ -451,7 +501,7 @@ func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []s
 		if !coversProjection(record.snapshot.Projection, required) {
 			continue
 		}
-		if result := c.reuseEntry(record.snapshot, dn, projection, match, typesOnly, negativeTTL); result != nil {
+		if result := c.reuseEntry(record.snapshot, targetDN, projection, match, typesOnly, negativeTTL); result != nil {
 			c.touch(record)
 			return QuerySnapshot{Result: result, Revision: c.revision}, true
 		}
@@ -468,11 +518,12 @@ func coversProjection(available, required []string) bool {
 	return true
 }
 
-func (c *QueryCache) reuseEntry(snapshot QuerySnapshot, dn string, projection []string,
+func (c *QueryCache) reuseEntry(snapshot QuerySnapshot, targetDN *ldap.DN, projection []string,
 	match func(*ldap.Entry) (bool, bool), typesOnly bool, negativeTTL time.Duration,
 ) *ldap.SearchResult {
 	for _, entry := range snapshot.Result.Entries {
-		if !sameDN(entry.DN, dn) {
+		entryDN, err := ldap.ParseDN(entry.DN)
+		if err != nil || !entryDN.EqualFold(targetDN) {
 			continue
 		}
 		matches, known := match(entry)

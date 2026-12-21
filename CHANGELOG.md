@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.37 - 2026-12-21
+
+Tag: `v0.23.37` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.37+dev`; release builds inject `v0.23.37`.
+
+- **LDAP cache hardening and query-reuse optimization (`pkg/ldapcache`)**:
+  - Added nil guards across `State` (`ConfigurePolicy`, `SetDebug`, `debugf`),
+    `QueryCache` (`Revision`, `Clear`, `Stats`, `Put`, `Get`, `Reuse`),
+    `CloneResult`, `CanonicalDNKey`, `indexSnapshotEntries`, and nil `ctx` /
+    callback checks on cache load and scan entrypoints.
+  - Hoisted `ldap.ParseDN` out of inner snapshot loops in `QueryCache.Reuse`
+    and `conflictsWithSnapshot`/`snapshotsConflict`, preallocated slices in
+    `CloneResult`, hoisted `DomainForDN` in `recordIndexes`, computed
+    `keyForDN` once per DN in `DeleteRecords`, and extracted named policy,
+    schema, and byte-accounting constants.
+
 ## 0.23.36 - 2026-12-21
 
 Tag: `v0.23.36` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

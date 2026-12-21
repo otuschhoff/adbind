@@ -190,7 +190,9 @@ func TestQueryInvalidationUsesLDAPDNCaseAndMultiValueEquivalence(t *testing.T) {
 	first.Result.Entries[0].DN = "CN=Σ+OU=People,DC=example,DC=test"
 	second := querySnapshot("CN=bob,DC=example,DC=test")
 	second.Result.Entries[0].DN = "ou=people+cn=ς,dc=EXAMPLE,dc=TEST"
-	if !sameDN(first.Result.Entries[0].DN, second.Result.Entries[0].DN) {
+	firstDN, err := ldap.ParseDN(first.Result.Entries[0].DN)
+	secondDN, otherErr := ldap.ParseDN(second.Result.Entries[0].DN)
+	if err != nil || otherErr != nil || !firstDN.EqualFold(secondDN) {
 		t.Fatal("fixture is not LDAP DN-equivalent")
 	}
 	scope := [32]byte{1}

@@ -18,7 +18,7 @@ func FuzzQueryDNInvalidationKey(f *testing.F) {
 		if err != nil || other != nil {
 			return
 		}
-		if a.EqualFold(b) && dnKey(a) != dnKey(b) {
+		if a.EqualFold(b) && CanonicalDNKey(a) != CanonicalDNKey(b) {
 			t.Fatal("LDAP-equivalent DNs escaped observed-change invalidation")
 		}
 	})
