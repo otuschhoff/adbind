@@ -30,10 +30,18 @@ type callAggregate struct {
 	lastAppNs   uint64
 }
 
-const defaultCallStatsInterval = 60 * time.Second
+const (
+	defaultCallStatsInterval = 60 * time.Second
+	secondsPerHour           = 3600
+	minDisplayDuration       = 50 * time.Microsecond
+	msPerSecond              = 1000.0
+)
 
 // SetLogCallStats configures periodic aggregate call statistics reporting.
 func (h *Handler) SetLogCallStats(enabled bool, interval time.Duration) {
+	if h == nil || h.handlerState == nil {
+		return
+	}
 	if interval <= 0 {
 		interval = defaultCallStatsInterval
 	}
@@ -75,6 +83,11 @@ func (h *Handler) SetLogCallStats(enabled bool, interval time.Duration) {
 }
 
 func (h *Handler) runCallStatsLogger(stopCh chan struct{}, interval time.Duration) {
+	defer func() {
+		if recovered := recover(); recovered != nil && h != nil && h.logger != nil {
+			h.logger.Errorf("[CALL-STATS] recovered panic in stats logger: %v", recovered)
+		}
+	}()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -89,7 +102,7 @@ func (h *Handler) runCallStatsLogger(stopCh chan struct{}, interval time.Duratio
 }
 
 func (h *Handler) beginCallStats(req *protocol.WinbinddRequest) {
-	if req == nil {
+	if h == nil || h.handlerState == nil || req == nil {
 		return
 	}
 
@@ -105,7 +118,7 @@ func (h *Handler) beginCallStats(req *protocol.WinbinddRequest) {
 }
 
 func (h *Handler) setCurrentCallDurations(req *protocol.WinbinddRequest, cache, ldap time.Duration) {
-	if req == nil {
+	if h == nil || h.handlerState == nil || req == nil {
 		return
 	}
 
@@ -124,6 +137,9 @@ func (h *Handler) setCurrentCallDurations(req *protocol.WinbinddRequest, cache, 
 }
 
 func (h *Handler) finishCallStats(req *protocol.WinbinddRequest, cmd uint32, total time.Duration) {
+	if h == nil || h.handlerState == nil {
+		return
+	}
 	h.callStatsMu.Lock()
 	defer h.callStatsMu.Unlock()
 	if !h.logCallStats {
@@ -139,7 +155,9 @@ func (h *Handler) finishCallStats(req *protocol.WinbinddRequest, cmd uint32, tot
 	}
 
 	if total < 0 || breakdown.cache < 0 || breakdown.ldap < 0 {
-		h.logger.Warn("[CALL-STATS] Ignoring sample with negative duration")
+		if h.logger != nil {
+			h.logger.Warn("[CALL-STATS] Ignoring sample with negative duration")
+		}
 		return
 	}
 
@@ -162,6 +180,9 @@ func (h *Handler) finishCallStats(req *protocol.WinbinddRequest, cmd uint32, tot
 }
 
 func (h *Handler) logCallStatsSnapshot() {
+	if h == nil || h.handlerState == nil || h.logger == nil {
+		return
+	}
 	h.callStatsMu.Lock()
 	defer h.callStatsMu.Unlock()
 	if !h.logCallStats || len(h.callStats) == 0 {
@@ -269,7 +290,7 @@ func callsPerHour(count uint64, windowSec float64) int64 {
 	if count == 0 || windowSec <= 0 {
 		return 0
 	}
-	return int64(math.Round(float64(count) * 3600 / windowSec))
+	return int64(math.Round(float64(count) * secondsPerHour / windowSec))
 }
 
 func callStatsHeaderLine(kind string) string {
@@ -306,7 +327,9 @@ func avgDuration(appLogger *logging.Logger, totalNs uint64, count uint64) time.D
 	}
 	avg := totalNs / count
 	if avg > math.MaxInt64 {
-		appLogger.Warn("[CALL-STATS] Average duration exceeds representable range; reporting maximum")
+		if appLogger != nil {
+			appLogger.Warn("[CALL-STATS] Average duration exceeds representable range; reporting maximum")
+		}
 		return time.Duration(math.MaxInt64)
 	}
 	return time.Duration(avg)
@@ -317,10 +340,10 @@ func formatAvgDurationMs(appLogger *logging.Logger, totalNs uint64, count uint64
 	if avg == 0 {
 		return ""
 	}
-	if avg < 50*time.Microsecond {
+	if avg < minDisplayDuration {
 		return "  <   "
 	}
-	formatted := fmt.Sprintf("%.1f ms", avg.Seconds()*1000.0)
+	formatted := fmt.Sprintf("%.1f ms", avg.Seconds()*msPerSecond)
 	if strings.HasPrefix(formatted, "0.") {
 		formatted = " " + formatted[1:]
 	}

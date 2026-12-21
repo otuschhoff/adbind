@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/schema"
@@ -49,7 +50,7 @@ type handlerState struct {
 	dnsDomain       string
 	protocolVersion int
 	config          *config.Config
-	logCallDuration bool
+	logCallDuration atomic.Bool
 	logCallStats    bool
 
 	callStatsInterval  time.Duration
@@ -64,8 +65,18 @@ type handlerState struct {
 	groupListCache listReplyCache
 }
 
+const samLookupTimeLimitSec = 5
+
+var (
+	errExcludedUserNotFound  = errors.New("user not found: excluded root or invalid POSIX identity")
+	errExcludedGroupNotFound = errors.New("group not found: excluded root or invalid POSIX identity")
+)
+
 // SetDomainObject updates the production handler's domain owner and query boundary.
 func (h *Handler) SetDomainObject(d *domain.Domain) {
+	if h == nil {
+		return
+	}
 	h.domainObj = d
 	if h.semantic {
 		h.queryErr = h.initializeQueryBoundary()
@@ -74,26 +85,29 @@ func (h *Handler) SetDomainObject(d *domain.Domain) {
 
 // SetLogCallDuration controls per-call duration suffixes in diagnostic replies.
 func (h *Handler) SetLogCallDuration(enabled bool) {
-	h.logCallDuration = enabled
+	if h == nil || h.handlerState == nil {
+		return
+	}
+	h.logCallDuration.Store(enabled)
 }
 
 // EffectiveProtocolVersion returns the configured version or the wire-protocol default.
 func (h *Handler) EffectiveProtocolVersion() int {
-	if h == nil || h.protocolVersion == 0 {
+	if h == nil || h.handlerState == nil || h.protocolVersion == 0 {
 		return int(protocol.DefaultProtocolVersion)
 	}
 	return h.protocolVersion
 }
 
 func (h *Handler) durationSuffix(total, cache, ldap time.Duration) string {
-	if !h.logCallDuration {
+	if h == nil || h.handlerState == nil || !h.logCallDuration.Load() {
 		return ""
 	}
 	return fmt.Sprintf(" [duration: total=%dms cache=%dms ldap=%dms]", total.Milliseconds(), cache.Milliseconds(), ldap.Milliseconds())
 }
 
 func (h *Handler) memberNormalizationSuffix(d time.Duration) string {
-	if !h.logCallDuration {
+	if h == nil || h.handlerState == nil || !h.logCallDuration.Load() {
 		return ""
 	}
 	return fmt.Sprintf(" [members=%dms]", d.Milliseconds())
@@ -104,7 +118,7 @@ func isExcludedUserName(username string) bool {
 }
 
 func isExcludedGroupName(groupname string) bool {
-	return strings.EqualFold(strings.TrimSpace(groupname), "root")
+	return isExcludedUserName(groupname)
 }
 
 func isExcludedUserInfo(user *ldapclient.UserInfo) bool {
@@ -123,11 +137,11 @@ func isExcludedGroupInfo(group *ldapclient.GroupInfo) bool {
 }
 
 func excludedUserNotFoundError() error {
-	return errors.New("user not found: excluded root or invalid POSIX identity")
+	return errExcludedUserNotFound
 }
 
 func excludedGroupNotFoundError() error {
-	return errors.New("group not found: excluded root or invalid POSIX identity")
+	return errExcludedGroupNotFound
 }
 
 func filterSlice[T any](items []T, exclude func(T) bool) []T {
@@ -265,8 +279,14 @@ func looksLikeLDAPDN(value string) bool {
 }
 
 func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
+	if h == nil {
+		return ""
+	}
 	if h.domainObj != nil {
 		return h.domainObj.GetSAMAccountNameByDN(dn)
+	}
+	if h.adClient == nil {
+		return ""
 	}
 
 	if rec, found, err := h.adClient.LDAPCacheState().LoadObjectRecordByDN(dn); err == nil && found {
@@ -277,7 +297,7 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 		}
 	}
 
-	if h.adClient == nil || h.adClient.LDAPConn() == nil {
+	if h.adClient.LDAPConn() == nil {
 		return ""
 	}
 
@@ -286,7 +306,7 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 		gldap.ScopeBaseObject,
 		gldap.NeverDerefAliases,
 		1,
-		5,
+		samLookupTimeLimitSec,
 		false,
 		"(objectClass=*)",
 		[]string{schema.AttrSAMAccountName},
@@ -334,6 +354,9 @@ func NewDomainHandler(appLogger *logging.Logger, owner *domain.Domain, auth Auth
 
 // HandleRequestContext dispatches one request using a deadline-bound domain and client scope.
 func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if h == nil {
+		return nil, errors.New("winbind request handler is nil")
+	}
 	if ctx == nil {
 		return nil, errors.New("request context is required")
 	}

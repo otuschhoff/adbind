@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/binary"
 	"sync"
 	"time"
@@ -19,6 +20,9 @@ type listReplyCache struct {
 }
 
 func (c *listReplyCache) get() (*protocol.WinbinddResponse, bool) {
+	if c == nil {
+		return nil, false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -38,13 +42,16 @@ func (c *listReplyCache) get() (*protocol.WinbinddResponse, bool) {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
 		StructVersion: protocol.WinbindResponseStructVersion,
-		ExtraData:     append([]byte(nil), c.payload...),
+		ExtraData:     bytes.Clone(c.payload),
 	}
 	binary.LittleEndian.PutUint32(resp.Data[:4], c.count)
 	return resp, true
 }
 
 func (c *listReplyCache) set(payload []byte, count uint32) {
+	if c == nil {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

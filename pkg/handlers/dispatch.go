@@ -80,9 +80,14 @@ func (h *Handler) handleResolvedRequest(request *protocol.WinbinddRequest) (*pro
 	return fn(h, request)
 }
 
+const (
+	winbindProtocolVersion31 = 31
+	legacyWinbindRequestLen  = 2096
+)
+
 func (h *Handler) resolveLegacyCommand(request *protocol.WinbinddRequest, info *protocol.CommandInfo) {
 	_, _, native := protocol.NativeRequestLayout(request.Length)
-	if h.EffectiveProtocolVersion() == 31 || request.Length == 2096 || native {
+	if h.EffectiveProtocolVersion() == winbindProtocolVersion31 || request.Length == legacyWinbindRequestLen || native {
 		return
 	}
 	if request.Cmd == protocol.WinbindCmdPing {

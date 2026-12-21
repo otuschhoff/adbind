@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.42 - 2026-12-21
+
+Tag: `v0.23.42` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.42+dev`; release builds inject `v0.23.42`.
+
+- **Winbind request handler hardening (`pkg/handlers`)**:
+  - Fixed a nil `adClient` dereference in `lookupSAMAccountNameByDN`, switched
+    `logCallDuration` to `atomic.Bool` to eliminate concurrent toggle races,
+    and added nil `Handler`, `handlerState`, `logger`, and `listReplyCache`
+    guards plus slice bounds checks on parsed principal parts.
+  - Added panic recovery to the background `runCallStatsLogger` goroutine,
+    replaced repeated per-call `errors.New` allocations with sentinel errors
+    (`errExcludedUserNotFound`, `errExcludedGroupNotFound`,
+    `errNoBackendInitialized`), switched list cache copies to `bytes.Clone`,
+    and extracted named protocol/stats/timeout constants.
+
 ## 0.23.41 - 2026-12-21
 
 Tag: `v0.23.41` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

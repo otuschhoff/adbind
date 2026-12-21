@@ -118,6 +118,8 @@ func (legacyBackend) GetUserAliasSIDsBySID(string) ([]string, error) {
 	return nil, errors.New("legacy facade has no alias SID query")
 }
 
+var errNoBackendInitialized = errors.New("neither ADClient nor ldapClient initialized")
+
 // Helper methods route through a single backend selector.
 
 func (h *Handler) getNetbiosName() (string, error) {
@@ -130,7 +132,7 @@ func (h *Handler) getNetbiosName() (string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", errors.New("neither ADClient nor ldapClient initialized")
+		return "", errNoBackendInitialized
 	}
 	name, err := b.GetNetbiosName()
 	if err != nil {
@@ -149,7 +151,7 @@ func (h *Handler) getDomainSID() (string, error) {
 	}
 	b, err := h.backend()
 	if err != nil {
-		return "", errors.New("neither ADClient nor ldapClient initialized")
+		return "", errNoBackendInitialized
 	}
 	sid, err := b.GetDomainSID()
 	if err != nil {
@@ -192,7 +194,7 @@ func (h *Handler) lookupUserByName(username string, dur *domain.CallDurations) (
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, errors.New("neither ADClient nor ldapClient initialized")
+		return nil, errNoBackendInitialized
 	}
 	user, err := b.GetUserByName(username)
 	if err != nil {
@@ -207,7 +209,7 @@ func (h *Handler) lookupUserByName(username string, dur *domain.CallDurations) (
 func (h *Handler) legacyUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	b, err := h.backend()
 	if err != nil {
-		return nil, errors.New("neither ADClient nor ldapClient initialized")
+		return nil, errNoBackendInitialized
 	}
 	user, err := b.GetUserByUID(uid)
 	if err != nil {
@@ -283,7 +285,7 @@ func (h *Handler) lookupGroupByName(groupname string, dur *domain.CallDurations)
 	}
 	b, err := h.backend()
 	if err != nil {
-		return nil, errors.New("neither ADClient nor ldapClient initialized")
+		return nil, errNoBackendInitialized
 	}
 	group, err := b.GetGroupByName(groupname)
 	if err != nil {
@@ -298,7 +300,7 @@ func (h *Handler) lookupGroupByName(groupname string, dur *domain.CallDurations)
 func (h *Handler) legacyGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	b, err := h.backend()
 	if err != nil {
-		return nil, errors.New("neither ADClient nor ldapClient initialized")
+		return nil, errNoBackendInitialized
 	}
 	group, err := b.GetGroupByGID(gid)
 	if err != nil {

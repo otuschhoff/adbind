@@ -172,8 +172,11 @@ func NewDomainIdentityQueriesWithEnumeration(appLogger *logging.Logger, owner *d
 			return nil, fmt.Errorf("validate query computer identity: %w", err)
 		}
 		parts, err := keytabutil.ParsePrincipal(identity.Principal, strings.ToUpper(identity.Domain))
-		if err != nil {
-			return nil, fmt.Errorf("parse query computer principal: %w", err)
+		if err != nil || len(parts) == 0 {
+			if err != nil {
+				return nil, fmt.Errorf("parse query computer principal: %w", err)
+			}
+			return nil, errors.New("parse query computer principal: empty principal")
 		}
 		computerName = strings.TrimSuffix(parts[0], "$")
 	default:

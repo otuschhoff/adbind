@@ -50,11 +50,15 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return &protocol.WinbinddResponse{Result: protocol.WinbindResultError, StructVersion: protocol.WinbindResponseStructVersion}, errors.New("empty username in PAM auth request")
 	}
 
-	h.logger.Infof("PAM authentication request for user: %s", username)
+	if h.logger != nil {
+		h.logger.Infof("PAM authentication request for user: %s", username)
+	}
 
 	err := h.authenticateUser(username, password)
 	if err != nil {
-		h.logger.Infof("Authentication failed for %s: %v", username, err)
+		if h.logger != nil {
+			h.logger.Infof("Authentication failed for %s: %v", username, err)
+		}
 		resp := &protocol.WinbinddResponse{
 			Result:        protocol.WinbindResultError,
 			StructVersion: protocol.WinbindResponseStructVersion,
@@ -74,7 +78,9 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return resp, err
 	}
 
-	h.logger.Infof("Authentication successful for user: %s", username)
+	if h.logger != nil {
+		h.logger.Infof("Authentication successful for user: %s", username)
+	}
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WinbindResultOK,
@@ -84,7 +90,9 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	var pamExtraEntries []string
 	if extraEntries, extraEntriesErr := h.buildPamAuthExtraEntries(username); extraEntriesErr != nil {
-		h.logger.Infof("PAM auth SID expansion unavailable for %s: %v", username, extraEntriesErr)
+		if h.logger != nil {
+			h.logger.Infof("PAM auth SID expansion unavailable for %s: %v", username, extraEntriesErr)
+		}
 	} else if len(extraEntries) > 0 {
 		pamExtraEntries = extraEntries
 		resp.ExtraData = formatPamAuthExtraData(pamExtraEntries)
