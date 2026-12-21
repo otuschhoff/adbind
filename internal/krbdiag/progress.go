@@ -28,6 +28,9 @@ type diagnosticProgress struct {
 }
 
 func newDiagnosticProgress(ctx context.Context, out io.Writer) (context.Context, *diagnosticProgress) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	p := new(diagnosticProgress)
 	p.ctx, p.cancel, p.out = ctx, cancel, out

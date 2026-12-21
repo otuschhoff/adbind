@@ -27,10 +27,14 @@ import (
 )
 
 const (
-	diagnosticProxyURL   = "https://krbdiag.invalid/kerberos"
-	diagnosticKDCMax     = 16 << 20 // Also the pinned client's KKDCP response limit.
-	diagnosticKDCTimeout = 5 * time.Second
-	defaultRenewLifetime = 24 * time.Hour
+	diagnosticProxyURL       = "https://krbdiag.invalid/kerberos"
+	diagnosticKDCMax         = 16 << 20 // Also the pinned client's KKDCP response limit.
+	diagnosticKDCTimeout     = 5 * time.Second
+	defaultRenewLifetime     = 24 * time.Hour
+	enctypeAES256            = 18
+	enctypeAES128            = 17
+	tcpFrameHeaderSize       = 4
+	diagnosticKDCUDPMaxBytes = 4096
 )
 
 type diagnosticKerberos struct {
@@ -52,13 +56,15 @@ func configureDiagnosticProfile(cfg *krbconfig.Config) {
 	if cfg == nil {
 		return
 	}
+	enctypes := []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
+	enctypeIDs := []int32{enctypeAES256, enctypeAES128}
 	cfg.LibDefaults.AllowWeakCrypto = false
-	cfg.LibDefaults.DefaultTGSEnctypes = []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
-	cfg.LibDefaults.DefaultTktEnctypes = append([]string(nil), cfg.LibDefaults.DefaultTGSEnctypes...)
-	cfg.LibDefaults.PermittedEnctypes = append([]string(nil), cfg.LibDefaults.DefaultTGSEnctypes...)
-	cfg.LibDefaults.DefaultTGSEnctypeIDs = []int32{18, 17}
-	cfg.LibDefaults.DefaultTktEnctypeIDs = []int32{18, 17}
-	cfg.LibDefaults.PermittedEnctypeIDs = []int32{18, 17}
+	cfg.LibDefaults.DefaultTGSEnctypes = enctypes
+	cfg.LibDefaults.DefaultTktEnctypes = append([]string(nil), enctypes...)
+	cfg.LibDefaults.PermittedEnctypes = append([]string(nil), enctypes...)
+	cfg.LibDefaults.DefaultTGSEnctypeIDs = enctypeIDs
+	cfg.LibDefaults.DefaultTktEnctypeIDs = append([]int32(nil), enctypeIDs...)
+	cfg.LibDefaults.PermittedEnctypeIDs = append([]int32(nil), enctypeIDs...)
 	cfg.LibDefaults.Canonicalize = true
 	if cfg.LibDefaults.RenewLifetime == 0 {
 		cfg.LibDefaults.RenewLifetime = cfg.LibDefaults.TicketLifetime
@@ -70,6 +76,9 @@ func configureDiagnosticProfile(cfg *krbconfig.Config) {
 }
 
 func newDiagnosticKerberos(appLogger *logging.Logger, user, realm string, kt *keytab.Keytab, cfg *krbconfig.Config, logger *log.Logger) (*diagnosticKerberos, error) {
+	if cfg == nil {
+		return nil, errors.New("diagnostic kerberos requires configuration")
+	}
 	copyConfig := *cfg
 	copyConfig.Realms = slices.Clone(cfg.Realms)
 	cfg = &copyConfig
@@ -266,6 +275,9 @@ func (t *diagnosticKDCTransport) relay(ctx context.Context, req *http.Request) (
 
 func readDiagnosticEnvelope(req *http.Request) (types.KDCProxyMessage, []byte, error) {
 	var envelope types.KDCProxyMessage
+	if req == nil || req.URL == nil || req.Body == nil {
+		return envelope, nil, errors.New("missing diagnostic kerberos envelope request")
+	}
 	if req.Method != http.MethodPost || req.URL.String() != diagnosticProxyURL {
 		err := errors.New("unexpected diagnostic kerberos envelope destination")
 		return envelope, nil, errors.Join(err, closeDiagnosticEnvelope(req))
@@ -291,6 +303,9 @@ func readDiagnosticEnvelope(req *http.Request) (types.KDCProxyMessage, []byte, e
 }
 
 func closeDiagnosticEnvelope(req *http.Request) error {
+	if req == nil || req.Body == nil {
+		return nil
+	}
 	if err := req.Body.Close(); err != nil {
 		return fmt.Errorf("close diagnostic kerberos envelope: %w", err)
 	}
@@ -385,13 +400,13 @@ func exchangeDiagnosticKDCSocket(ctx context.Context, conn net.Conn, network str
 }
 
 func diagnosticKDCTCP(conn net.Conn, payload []byte) ([]byte, error) {
-	var header [4]byte
+	var header [tcpFrameHeaderSize]byte
 	if len(payload) == 0 || len(payload) > diagnosticKDCMax {
 		return nil, fmt.Errorf("invalid diagnostic kerberos tcp request length %d", len(payload))
 	}
 	binary.BigEndian.PutUint32(header[:], uint32(len(payload))) //nolint:gosec // Length is bounded to 16 MiB above.
-	frame := append(header[:], payload...)
-	if _, err := io.Copy(conn, bytes.NewReader(frame)); err != nil {
+	buffers := net.Buffers{header[:], payload}
+	if _, err := buffers.WriteTo(conn); err != nil {
 		return nil, fmt.Errorf("write diagnostic kerberos tcp frame: %w", err)
 	}
 	if _, err := io.ReadFull(conn, header[:]); err != nil {
@@ -416,7 +431,7 @@ func diagnosticKDCUDP(conn net.Conn, payload []byte) ([]byte, error) {
 	if n != len(payload) {
 		return nil, io.ErrShortWrite
 	}
-	var buffer [4096]byte // Match the native client's datagram buffer.
+	var buffer [diagnosticKDCUDPMaxBytes]byte // Match the native client's datagram buffer.
 	n, err = conn.Read(buffer[:])
 	if err != nil {
 		return nil, fmt.Errorf("read diagnostic kerberos udp reply: %w", err)
@@ -424,5 +439,5 @@ func diagnosticKDCUDP(conn net.Conn, payload []byte) ([]byte, error) {
 	if n == 0 {
 		return nil, errors.New("empty diagnostic kerberos udp reply")
 	}
-	return buffer[:n], nil
+	return bytes.Clone(buffer[:n]), nil
 }

@@ -21,10 +21,14 @@ import (
 )
 
 const (
-	successReport      = "\nDNS lifecycle test completed successfully!\n"
-	queryTimeout       = 500 * time.Millisecond
-	clientCloseTimeout = time.Second
-	siteName           = "DEFAULT-SITE"
+	successReport         = "\nDNS lifecycle test completed successfully!\n"
+	queryTimeout          = 500 * time.Millisecond
+	clientCloseTimeout    = time.Second
+	trustedDiscoveryDelay = 100 * time.Millisecond
+	defaultDomainDelayMS  = 1000
+	defaultSiteDelayMS    = 3000
+	defaultTrustDelayMS   = 2000
+	siteName              = "DEFAULT-SITE"
 )
 
 type lookupSRV func(context.Context, string) (string, []*net.SRV, error)
@@ -53,6 +57,9 @@ func newLiveTestCmd(logger *logging.Logger, loadOS func() []string) *cobra.Comma
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
 			opts.bootstrapSet = cmd.Flags().Changed("bootstrap-dns")
 			plan, err := opts.prepare(ctx, loadOS)
 			if err != nil {
@@ -70,9 +77,9 @@ func newLiveTestCmd(logger *logging.Logger, loadOS func() []string) *cobra.Comma
 	flags.StringVar(&opts.site, "pref-dc", "", "Comma-separated site DNS IP endpoints (metadata only)")
 	flags.StringVar(&opts.trusted, "trust-dom", "", "Trusted domain to test")
 	flags.StringVar(&opts.trust, "trust-dom-all-dc", "", "Comma-separated trusted-domain DNS IP endpoints")
-	flags.Int64Var(&opts.domainMS, "dc-delay-ms", 1000, "Earliest start of domain DC stage (milliseconds after bootstrap)")
-	flags.Int64Var(&opts.siteMS, "pref-dc-delay-ms", 3000, "Earliest start of site stage (milliseconds after bootstrap)")
-	flags.Int64Var(&opts.trustMS, "trust-dom-delay-ms", 2000, "Earliest start of trusted stage (milliseconds after bootstrap)")
+	flags.Int64Var(&opts.domainMS, "dc-delay-ms", defaultDomainDelayMS, "Earliest start of domain DC stage (milliseconds after bootstrap)")
+	flags.Int64Var(&opts.siteMS, "pref-dc-delay-ms", defaultSiteDelayMS, "Earliest start of site stage (milliseconds after bootstrap)")
+	flags.Int64Var(&opts.trustMS, "trust-dom-delay-ms", defaultTrustDelayMS, "Earliest start of trusted stage (milliseconds after bootstrap)")
 	return cmd
 }
 
@@ -109,7 +116,7 @@ func (p lifecycle) stages(tiers *dns.ServerTierManager) []liveStage {
 			liveStage{name: "Stage 4: Trusted Domain Before Discovery", domain: p.trusted, service: "_ldap", at: p.trustAt, want: before},
 			liveStage{
 				name: "Stage 5: Trusted Domain Discovery", domain: p.trusted, service: "_ldap",
-				want: p.trust, afterPrevious: 100 * time.Millisecond,
+				want: p.trust, afterPrevious: trustedDiscoveryDelay,
 				update: func() error {
 					tiers.SetDomainServers(p.trusted, p.trust)
 					return verifyPlan(tiers, srvName("_ldap", p.joined), p.domain)
@@ -234,13 +241,16 @@ func parseAddrPorts(endpoints []string) ([]netip.AddrPort, error) {
 }
 
 func lookupSRVWithSDK(ctx context.Context, name string, servers []netip.AddrPort, opts sdkdns.Options) (string, []*net.SRV, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	opts.Servers = servers
 	client, err := sdkdns.New(opts)
 	if err != nil {
 		return "", nil, fmt.Errorf("create SDK DNS client: %w", err)
 	}
 	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), clientCloseTimeout)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), clientCloseTimeout)
 		defer cancel()
 		_ = client.Close(closeCtx)
 	}()
@@ -313,6 +323,9 @@ func waitUntil(ctx context.Context, due time.Time) error {
 }
 
 func cancellation(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
 	err := ctx.Err()
 	if err == nil {
 		return nil

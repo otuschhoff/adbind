@@ -15,7 +15,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-const maxDiagnosticServers = 32 // The resolver schedules at most 32 servers per tier.
+const (
+	maxDiagnosticServers     = 32 // The resolver schedules at most 32 servers per tier.
+	maxDiagnosticConfigBytes = 1 << 20
+	maxDNSNameLength         = 254
+	maxDNSLabelLength        = 63
+)
 
 type liveOptions struct {
 	logger *logging.Logger
@@ -60,7 +65,7 @@ func (o liveOptions) prepare(ctx context.Context, loadOS func() []string) (lifec
 }
 
 func (o liveOptions) parse() (lifecycle, error) {
-	stageDelays := []struct {
+	stageDelays := [...]struct {
 		flag string
 		ms   int64
 	}{
@@ -89,7 +94,7 @@ func (o liveOptions) parse() (lifecycle, error) {
 	if p.trusted == "" && o.trust != "" {
 		return lifecycle{logger: o.logger}, errors.New("--trust-dom-all-dc requires --trust-dom")
 	}
-	lists := []struct {
+	lists := [...]struct {
 		flag, text string
 		required   bool
 		dest       *[]string
@@ -113,7 +118,7 @@ func (o liveOptions) parse() (lifecycle, error) {
 }
 
 func loadJoinedDomain(appLogger *logging.Logger, path string) (string, error) {
-	data, err := netutil.ReadRegularFile(path, 1<<20)
+	data, err := netutil.ReadRegularFile(path, maxDiagnosticConfigBytes)
 	if err != nil {
 		return "", fmt.Errorf("read diagnostic configuration: %w", err)
 	}
@@ -131,11 +136,11 @@ func loadJoinedDomain(appLogger *logging.Logger, path string) (string, error) {
 
 func diagnosticDomain(input string) (string, error) {
 	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(input), "."))
-	if domain == "" || len(srvName("_kerberos", domain)) > 254 {
+	if domain == "" || len(srvName("_kerberos", domain)) > maxDNSNameLength {
 		return "", errors.New("domain is empty or too long for a service query")
 	}
 	for label := range strings.SplitSeq(domain, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		if len(label) == 0 || len(label) > maxDNSLabelLength || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", fmt.Errorf("invalid DNS domain %q", input)
 		}
 		for _, c := range label {

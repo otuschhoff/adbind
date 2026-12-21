@@ -34,8 +34,11 @@ func WriteReport(ctx context.Context, out io.Writer, text string) error {
 // already canceled, it uses only immediately available pipe space. A failed
 // report does not get a second write after cancellation.
 func PrintError(ctx context.Context, stderr io.Writer, err error) {
-	if err == nil {
+	if err == nil || stderr == nil {
 		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if _, outputFailed := errors.AsType[*reportError](err); outputFailed {
 		_ = write(ctx, stderr, err.Error()+"\n") // Exit status carries the failure.
@@ -68,6 +71,12 @@ func printOrdinaryError(ctx context.Context, stderr io.Writer, failure error) er
 }
 
 func write(ctx context.Context, out io.Writer, text string) error {
+	if out == nil {
+		return errors.New("missing diagnostic output writer")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := contextError(ctx); err != nil {
 		return err
 	}
@@ -118,6 +127,9 @@ func writeString(out io.Writer, text string) error {
 }
 
 func contextError(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
 	err := ctx.Err()
 	if err == nil {
 		return nil

@@ -6,6 +6,31 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.66 - 2026-12-21
+
+Tag: `v0.23.66` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.66+dev`; release builds inject `v0.23.66`.
+
+- **Diagnostic tools hardening (`internal/dnsdiag`, `internal/krbdiag`, `internal/diagoutput`, `internal/diagsignal`)**:
+  - Added nil context, writer, request, ticket, SRV record, and callback guards
+    across `diagsignal.Run`, `diagoutput` (`PrintError`, `write`,
+    `contextError`), `dnsdiag` (`newLiveTestCmd`, `lookupSRVWithSDK`,
+    `cancellation`), and `krbdiag` (`newCCacheCommand`,
+    `diagnosticContextError`, `prepareDiagnosticLDAPTLS`,
+    `newDiagnosticKerberos`, `readDiagnosticEnvelope`,
+    `closeDiagnosticEnvelope`, `bindDiagnosticGSS`, `newDiagnosticProgress`,
+    `finishDiagnosticCommand`, `formatTGSReport`, `discoverKDCWithLookup`,
+    `discoverDCWithLookup`).
+  - Switched KDC/DC SRV endpoint formatting to `net.JoinHostPort` for IPv6
+    safety and derived SDK DNS client close timeouts from
+    `context.WithoutCancel(ctx)`.
+  - Avoided full TCP payload copies in `diagnosticKDCTCP` via `net.Buffers`
+    (`WriteTo`), kept the 4 KiB UDP receive buffer on the stack via
+    `bytes.Clone`, preallocated `spnCandidates`, replaced per-call option slice
+    literals with stack arrays, deduplicated `krb5.conf` formatting via
+    `formatKrb5Conf`, and extracted named delay, size, and enctype constants.
+
 ## 0.23.65 - 2026-12-21
 
 Tag: `v0.23.65` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

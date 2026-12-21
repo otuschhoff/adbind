@@ -17,10 +17,17 @@ func finishDiagnosticCommand(cmd *cobra.Command, report string, operationErr err
 	if operationErr != nil {
 		return operationErr
 	}
-	return reportDiagnosticResult(cmd.Context(), cmd.ErrOrStderr(), report)
+	ctx := context.Background()
+	if cmd != nil && cmd.Context() != nil {
+		ctx = cmd.Context()
+	}
+	return reportDiagnosticResult(ctx, cmd.ErrOrStderr(), report)
 }
 
 func formatTGSReport(spn string, ticket *messages.Ticket, keyType int32, expiry string) string {
+	if ticket == nil {
+		return formatDiagnosticReport("SPN: " + spn)
+	}
 	return formatDiagnosticReport(
 		fmt.Sprintf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)",
 			stripSPNRealm(spn), ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, expiry),

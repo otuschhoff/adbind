@@ -97,7 +97,11 @@ func newCCacheCommand() *cobra.Command {
 				"CCache source: "+string(res.Source),
 				"CCache path: "+res.Path,
 			)
-			return reportDiagnosticResult(cmd.Context(), cmd.ErrOrStderr(), report)
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			return reportDiagnosticResult(ctx, cmd.ErrOrStderr(), report)
 		},
 	}
 	ccacheCmd.Flags().StringVar(&ccacheOverride, "override", "", "Explicit FILE credential cache override")
@@ -273,7 +277,7 @@ func (p *diagnosticProgress) getCrossRealmTGT(ctx context.Context, krbClient *di
 		return err
 	}
 	expiry := formatDiagnosticExpiry(diagnosticTicketExpiry(krbClient.Client, spn))
-	if err := errors.Join(diagnosticContextError(ctx)); err != nil {
+	if err := diagnosticContextError(ctx); err != nil {
 		return err
 	}
 	if err := p.printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", spn, principalRealm, expiry); err != nil {
@@ -401,6 +405,9 @@ func prepareDiagnosticLDAPTLS(server string, buildTLS func(string) (*tls.Config,
 	if err != nil {
 		return nil, fmt.Errorf("prepare LDAP diagnostic endpoint: %w", fmt.Errorf("parse LDAP endpoint: %w", err))
 	}
+	if buildTLS == nil {
+		return nil, errors.New("prepare LDAP diagnostic TLS: missing LDAP trust configuration")
+	}
 	config, err := buildTLS(endpoint.Hostname())
 	if err != nil {
 		return nil, fmt.Errorf("prepare LDAP diagnostic TLS: %w", err)
@@ -501,15 +508,7 @@ func (discover kdcDiscovery) tgs(
 		return "", joinedKDCProgressErr
 	}
 
-	krb5confContent := fmt.Sprintf(`[libdefaults]
-    dns_lookup_kdc = false
-    default_realm = %s
-
-[realms]
-    %s = {
-        kdc = %s
-    }
-`, principalRealm, principalRealm, kdcJoined)
+	krb5confContent := formatKrb5Conf(principalRealm, kdcJoined)
 
 	var kdcTarget string
 	if isCrossRealm {
@@ -521,10 +520,7 @@ func (discover kdcDiscovery) tgs(
 			return "", targetKDCProgressErr
 		}
 
-		krb5confContent += fmt.Sprintf(`    %s = {
-        kdc = %s
-    }
-`, spnRealm, kdcTarget)
+		krb5confContent += fmt.Sprintf("    %s = {\n        kdc = %s\n    }\n", spnRealm, kdcTarget)
 	}
 
 	// Write krb5.conf with both realms if cross-realm
@@ -562,7 +558,7 @@ func (discover kdcDiscovery) tgs(
 		return "", ctxErr
 	}
 	tgtExpiry := formatDiagnosticExpiry(diagnosticTGTExpiry(krbClient.Client, principalRealm))
-	if ctxErr := errors.Join(diagnosticContextError(ctx)); ctxErr != nil {
+	if ctxErr := diagnosticContextError(ctx); ctxErr != nil {
 		return "", ctxErr
 	}
 	if tgtProgressErr := progress.printf(
@@ -604,7 +600,7 @@ func (discover kdcDiscovery) tgs(
 	}
 	ticketExpiry := diagnosticTicketExpiry(krbClient.Client, ticketSPN)
 	report := formatTGSReport(spn, &ticket, etype.KeyType, formatDiagnosticExpiry(ticketExpiry))
-	if err := errors.Join(diagnosticContextError(ctx)); err != nil {
+	if err := diagnosticContextError(ctx); err != nil {
 		return "", err
 	}
 	return report, nil
@@ -636,6 +632,9 @@ func diagnosticAdmissionError(ctx context.Context) error {
 }
 
 func diagnosticContextError(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
 	err := ctx.Err()
 	if err == nil {
 		return nil
@@ -684,9 +683,9 @@ func stripSPNRealm(spn string) string {
 }
 
 func buildSPNCandidates(cfg *appconfig.Config, realm string) []string {
-	spnCandidates := []string{}
 	if cfg.Kerberos != nil && cfg.Kerberos.ServiceSPN != "" {
 		spn := cfg.Kerberos.ServiceSPN
+		spnCandidates := make([]string, 0, 2)
 		spnCandidates = append(spnCandidates, spn)
 		if !strings.Contains(spn, "@") {
 			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", spn, realm))
@@ -699,6 +698,11 @@ func buildSPNCandidates(cfg *appconfig.Config, realm string) []string {
 		host = cfg.Domain.DNSDomain
 	}
 	shortHost, _, _ := strings.Cut(host, ".")
+	baseCount := 4
+	if cfg.Domain.Name != "" {
+		baseCount = 8
+	}
+	spnCandidates := make([]string, 0, baseCount*2)
 	spnCandidates = append(spnCandidates,
 		"ldap/"+host,
 		"ldap/"+shortHost,
@@ -714,8 +718,8 @@ func buildSPNCandidates(cfg *appconfig.Config, realm string) []string {
 		)
 	}
 
-	baseCandidates := append([]string(nil), spnCandidates...)
-	for _, candidate := range baseCandidates {
+	for i := range baseCount {
+		candidate := spnCandidates[i]
 		if !strings.Contains(candidate, "@") {
 			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", candidate, realm))
 		}
@@ -845,7 +849,7 @@ func discoverKDCWithLookup(
 	if err != nil {
 		return "", err
 	}
-	if len(addrs) == 0 {
+	if len(addrs) == 0 || addrs[0] == nil {
 		return "", fmt.Errorf("no KDC SRV records for %s", service)
 	}
 
@@ -856,7 +860,7 @@ func discoverKDCWithLookup(
 		port = kdc.Port
 	}
 
-	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
+	return net.JoinHostPort(kdcAddr, strconv.FormatUint(uint64(port), 10)), nil
 }
 
 func discoverDC(ctx context.Context, dnsDomain string, useTLS bool) (string, error) {
@@ -876,12 +880,12 @@ func discoverDCWithLookup(
 	if canceled || errors.Is(err, errDiagnosticDNSSocketClose) {
 		return "", err
 	}
-	if err != nil || len(addrs) == 0 {
+	if err != nil || len(addrs) == 0 || addrs[0] == nil {
 		port := serviceport.LDAPText()
 		if useTLS {
 			port = serviceport.LDAPSText()
 		}
-		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
+		return "ldap://" + net.JoinHostPort(dnsDomain, port), nil
 	}
 
 	dc := addrs[0]
@@ -893,11 +897,11 @@ func discoverDCWithLookup(
 		port = strconv.FormatUint(uint64(dc.Port), 10)
 	}
 
-	return fmt.Sprintf("ldap://%s:%s", strings.TrimSuffix(dc.Target, "."), port), nil
+	return "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.Target, "."), port), nil
 }
 
-func writeTempKrb5Conf(realm, kdcAddr string) (string, func() error, error) {
-	krb5confContent := fmt.Sprintf(`[libdefaults]
+func formatKrb5Conf(realm, kdcAddr string) string {
+	return fmt.Sprintf(`[libdefaults]
     dns_lookup_kdc = false
     default_realm = %s
 
@@ -906,8 +910,10 @@ func writeTempKrb5Conf(realm, kdcAddr string) (string, func() error, error) {
         kdc = %s
     }
 `, realm, realm, kdcAddr)
+}
 
-	return writeKrb5Conf(krb5confContent)
+func writeTempKrb5Conf(realm, kdcAddr string) (string, func() error, error) {
+	return writeKrb5Conf(formatKrb5Conf(realm, kdcAddr))
 }
 
 func writeKrb5Conf(content string) (string, func() error, error) {

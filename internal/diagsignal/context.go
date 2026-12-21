@@ -12,6 +12,9 @@ import (
 // Run restores prior signal handling before canceling the command, so a
 // subsequent signal can still terminate a command stuck in noncancelable I/O.
 func Run(command func(context.Context) int) int {
+	if command == nil {
+		return 1
+	}
 	signals := []os.Signal{os.Interrupt}
 	if runtime.GOOS != "windows" {
 		signals = append(signals, syscall.SIGTERM)

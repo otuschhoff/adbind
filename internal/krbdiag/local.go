@@ -25,14 +25,14 @@ func loadDiagnosticKerberos(
 		return nil, errors.Join(fmt.Errorf("load keytab: %w", keytabErr), diagnosticContextError(ctx))
 	}
 	if err := diagnosticContextError(ctx); err != nil {
-		return nil, errors.Join(err)
+		return nil, err
 	}
 	cfg, configErr := krbconfig.Load(configPath)
 	if configErr != nil {
 		return nil, errors.Join(fmt.Errorf("load krb5.conf: %w", configErr), diagnosticContextError(ctx))
 	}
 	if contextErr := diagnosticContextError(ctx); contextErr != nil {
-		return nil, errors.Join(contextErr)
+		return nil, contextErr
 	}
 	cl, err := newDiagnosticKerberos(appLogger, user, realm, kt, cfg, logger)
 	if cancelErr := diagnosticContextError(ctx); cancelErr != nil {
@@ -105,6 +105,9 @@ func (e *diagnosticGSSCleanupError) Error() string {
 func (e *diagnosticGSSCleanupError) Unwrap() error { return e.err }
 
 func bindDiagnosticGSS(ctx context.Context, conn *ldap.Conn, client ldap.GSSAPIClient, spn string) error {
+	if conn == nil || client == nil {
+		return errors.New("diagnostic GSSAPI bind requires a connection and client")
+	}
 	boundary := diagnosticGSSBoundary{ctx: ctx, client: client, deleteErr: nil}
 	err := conn.GSSAPIBind(&boundary, spn, "")
 	return errors.Join(err, boundary.deleteErr, diagnosticContextError(ctx))
