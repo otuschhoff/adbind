@@ -48,10 +48,16 @@ func searchWithTimeout(
 	timeout time.Duration,
 	limit int,
 ) (*ldap.SearchResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve the original cancellation sentinel.
+	}
+	if conn == nil {
+		return nil, ldapResultError(ldap.ErrorNetwork, errors.New("LDAP search connection is required"))
 	}
 	if request == nil {
 		return nil, missingSearchRequest()

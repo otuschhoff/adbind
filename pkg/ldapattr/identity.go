@@ -14,7 +14,14 @@ import (
 )
 
 // MaxPOSIXID excludes the reserved all-ones UID or GID.
-const MaxPOSIXID uint32 = 1<<32 - 2
+const (
+	MaxPOSIXID               uint32 = 1<<32 - 2
+	groupTypeSecurityBitMask uint64 = 0x80000000
+	minSIDTextComponents            = 3
+	maxSIDTextComponents            = 18
+	sidAuthorityBits                = 48
+	sidSubAuthBits                  = 32
+)
 
 // IsSecurityEnabledGroupType reports whether a valid groupType has the security bit set.
 // Invalid values return false.
@@ -38,7 +45,7 @@ func GroupTypeSecurityEnabled(raw string) (bool, error) {
 	if err != nil {
 		return false, &MappingError{Attribute: "groupType", Kind: ErrInvalidMapping}
 	}
-	return value&0x80000000 != 0, nil
+	return value&groupTypeSecurityBitMask != 0, nil
 }
 
 // These errors classify mapping and identity lookup failures without including LDAP values.
@@ -56,8 +63,19 @@ type MappingError struct {
 	Kind      error
 }
 
-func (e *MappingError) Error() string { return fmt.Sprintf("%s: %s", e.Attribute, e.Kind) }
-func (e *MappingError) Unwrap() error { return e.Kind }
+func (e *MappingError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("%s: %s", e.Attribute, e.Kind)
+}
+
+func (e *MappingError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Kind
+}
 
 // RejectRangedAttributes refuses ranged values regardless of option order.
 func RejectRangedAttributes(entry *ldap.Entry, attributes ...string) error {
@@ -255,14 +273,14 @@ func CanonicalSID(raw string) (string, error) {
 		return sid, nil
 	}
 	parts := strings.Split(raw, "-")
-	if len(parts) < 3 || len(parts) > 18 || parts[0] != "S" || parts[1] != "1" {
+	if len(parts) < minSIDTextComponents || len(parts) > maxSIDTextComponents || parts[0] != "S" || parts[1] != "1" {
 		return "", &MappingError{schema.AttrObjectSID, ErrInvalidMapping}
 	}
-	if !canonicalSIDComponent(parts[2], 48) {
+	if !canonicalSIDComponent(parts[2], sidAuthorityBits) {
 		return "", &MappingError{schema.AttrObjectSID, ErrInvalidMapping}
 	}
 	for _, part := range parts[3:] {
-		if !canonicalSIDComponent(part, 32) {
+		if !canonicalSIDComponent(part, sidSubAuthBits) {
 			return "", &MappingError{schema.AttrObjectSID, ErrInvalidMapping}
 		}
 	}

@@ -41,6 +41,9 @@ func (searcher scopedSearcher) Search(request *ldap.SearchRequest) (*ldap.Search
 // WithContext returns a copy scoped to ctx without replacing the underlying
 // searcher. Only a ContextSearcher receives ctx in its search call.
 func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
+	if qe == nil {
+		return &QueryExecutor{ctx: ctx}
+	}
 	scoped := *qe
 	scoped.ctx = ctx
 	if searcher, ok := qe.searcher.(ContextSearcher); ok {
@@ -67,6 +70,9 @@ type QueryExecutor struct {
 // WithStrictPaging requires a terminal server paging receipt and rejects
 // stalled/repeated cookies. It is opt-in for schema-specific complete reads.
 func (qe *QueryExecutor) WithStrictPaging() *QueryExecutor {
+	if qe == nil {
+		return &QueryExecutor{strictPaging: true}
+	}
 	strict := *qe
 	strict.strictPaging = true
 	return &strict
@@ -74,6 +80,9 @@ func (qe *QueryExecutor) WithStrictPaging() *QueryExecutor {
 
 // WithInventoryBounds limits complete enumeration before accumulating pages.
 func (qe *QueryExecutor) WithInventoryBounds(entries, bytes int) *QueryExecutor {
+	if qe == nil {
+		return &QueryExecutor{maxEntries: entries, maxBytes: bytes}
+	}
 	bounded := *qe
 	bounded.maxEntries, bounded.maxBytes = entries, bytes
 	if entries > 0 && bounded.pageSize > entries {
@@ -89,6 +98,9 @@ type dcNameProvider interface {
 // WithSearcher returns a copy with the supplied searcher and unchanged query
 // settings, including the controller name used for metrics.
 func (qe *QueryExecutor) WithSearcher(searcher Searcher) *QueryExecutor {
+	if qe == nil {
+		return &QueryExecutor{searcher: searcher}
+	}
 	updated := *qe
 	updated.searcher = searcher
 	return &updated
@@ -107,7 +119,11 @@ type DefaultEntryConverter struct {
 
 // UserFromEntry applies the configured fallback home-directory base when converting a user.
 func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) (*ldapattr.UserInfo, error) {
-	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
+	homeDirBasePath := ""
+	if d != nil {
+		homeDirBasePath = d.homeDirBasePath
+	}
+	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath)
 	if err != nil {
 		return user, fmt.Errorf("map LDAP user attributes: %w", err)
 	}
@@ -149,12 +165,22 @@ func NewQueryExecutorWithHomeDirBase(appLogger *logging.Logger, searcher Searche
 	}
 }
 
-func (qe *QueryExecutor) dc() string {
-	return qe.dcName
+func (qe *QueryExecutor) observe(queryType, method string, start time.Time, err error) {
+	qe.metrics.ObserveDCLDAPQuery(qe.dcName, queryType, method, time.Since(start), err)
 }
 
-func (qe *QueryExecutor) observe(queryType, method string, start time.Time, err error) {
-	qe.metrics.ObserveDCLDAPQuery(qe.dc(), queryType, method, time.Since(start), err)
+func (qe *QueryExecutor) requireSearcher() error {
+	if qe == nil || qe.searcher == nil {
+		return errors.New("LDAP query executor searcher is not configured")
+	}
+	return nil
+}
+
+func (qe *QueryExecutor) requireConverter() error {
+	if qe == nil || qe.searcher == nil || qe.converter == nil {
+		return errors.New("LDAP query executor is not configured")
+	}
+	return nil
 }
 
 const (
@@ -171,6 +197,9 @@ const (
 // SearchWithPaging executes an LDAP search with pagination support.
 // If pageSize <= 0, returns all results without paging.
 func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
+	if err := qe.requireSearcher(); err != nil {
+		return nil, err
+	}
 	ctx := qe.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -194,6 +223,9 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 // GetUserByName retrieves a user by username.
 // Requires a unique identity and a unique explicit POSIX UID.
 func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, error) {
+	if err := qe.requireConverter(); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
@@ -232,6 +264,9 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 // GetUserByUID retrieves a user by POSIX UID.
 // Rejects duplicate UID mappings instead of choosing the first match.
 func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
+	if err := qe.requireConverter(); err != nil {
+		return nil, err
+	}
 	if err := ldapattr.ValidatePOSIXID(uid, schema.AttrUIDNumber); err != nil {
 		return nil, fmt.Errorf("validate lookup UID: %w", err)
 	}
@@ -273,6 +308,9 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 // GetGroupByName retrieves a group by group name.
 // Requires a unique identity and a unique explicit POSIX GID.
 func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, error) {
+	if err := qe.requireConverter(); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
@@ -308,6 +346,9 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 // GetGroupByGID retrieves a group by POSIX GID.
 // Rejects duplicate GID mappings instead of choosing the first match.
 func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
+	if err := qe.requireConverter(); err != nil {
+		return nil, err
+	}
 	if err := ldapattr.ValidatePOSIXID(gid, schema.AttrGIDNumber); err != nil {
 		return nil, fmt.Errorf("validate lookup GID: %w", err)
 	}
@@ -346,6 +387,9 @@ func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) 
 // ListUsers returns all users from AD matching the user filter.
 // Uses pagination if configured.
 func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
+	if err := qe.requireConverter(); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
@@ -403,6 +447,9 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 // ListGroups returns all groups from AD.
 // Uses pagination if configured.
 func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
+	if err := qe.requireConverter(); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
@@ -496,6 +543,9 @@ func isNonPersonEntry(entry *ldap.Entry) bool {
 
 // UserDNByName resolves a bind target without requiring a Unix identity.
 func (qe *QueryExecutor) UserDNByName(username string) (string, error) {
+	if err := qe.requireSearcher(); err != nil {
+		return "", err
+	}
 	start := time.Now()
 	request := ldap.NewSearchRequest(
 		qe.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,

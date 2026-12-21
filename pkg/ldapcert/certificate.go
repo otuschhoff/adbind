@@ -29,7 +29,18 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-const maxPEM = 1 << 20
+const (
+	maxPEM                 = 1 << 20
+	maxCertificateChainLen = 16
+	renewalLeadTime        = 14 * 24 * time.Hour
+	minRSAKeyBits          = 2048
+	minECDSAKeyBits        = 256
+	maxHostnameLen         = 253
+	maxHostnameLabelLen    = 63
+	certSerialBits         = 128
+	certBackdateWindow     = 5 * time.Minute
+	certValidityDuration   = 90 * 24 * time.Hour
+)
 
 // Options selects certificate paths, local names, time, and renewal policy.
 type Options struct {
@@ -53,7 +64,8 @@ type Material struct {
 // TLSConfig returns a server configuration that rechecks certificate validity at handshake.
 func (m Material) TLSConfig() *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-		if m.Certificate.Leaf == nil || time.Now().Before(m.Certificate.Leaf.NotBefore) || !time.Now().Before(m.Certificate.Leaf.NotAfter) {
+		now := time.Now()
+		if m.Certificate.Leaf == nil || now.Before(m.Certificate.Leaf.NotBefore) || !now.Before(m.Certificate.Leaf.NotAfter) {
 			return nil, errors.New("inbound LDAP certificate is outside its validity period; explicit renewal is required")
 		}
 		return &m.Certificate, nil
@@ -89,11 +101,15 @@ func ValidatePEM(public, key []byte, opts Options) error {
 }
 
 func validateLocalNames(material Material, opts Options) error {
+	if material.Certificate.Leaf == nil {
+		return errors.New("retained LDAP certificate leaf is missing")
+	}
 	host, addresses, err := localNames(opts)
 	if err != nil {
 		return err
 	}
-	names := []string{"localhost", host}
+	names := make([]string, 0, 2+len(addresses))
+	names = append(names, "localhost", host)
 	for _, address := range addresses {
 		names = append(names, address.String())
 	}
@@ -186,7 +202,10 @@ func generateMaterial(path string, opts Options, now time.Time) (Material, error
 	if err != nil {
 		return Material{}, fmt.Errorf("create private LDAP certificate: %w", err)
 	}
-	_, writeErr := io.Copy(file, bytes.NewReader(combined))
+	n, writeErr := file.Write(combined)
+	if writeErr == nil && n != len(combined) {
+		writeErr = io.ErrShortWrite
+	}
 	syncErr := file.Sync()
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
@@ -231,7 +250,7 @@ func readPrivate(path string) ([]byte, error) {
 
 func parse(public, key []byte, now time.Time, generated bool, path string) (Material, error) {
 	certificate, err := tls.X509KeyPair(public, key)
-	if err != nil || len(certificate.Certificate) == 0 || len(certificate.Certificate) > 16 {
+	if err != nil || len(certificate.Certificate) == 0 || len(certificate.Certificate) > maxCertificateChainLen {
 		return Material{}, errors.New("inbound LDAP certificate/key pair is invalid")
 	}
 	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
@@ -263,18 +282,18 @@ func parse(public, key []byte, now time.Time, generated bool, path string) (Mate
 	fingerprint := sha256.Sum256(leaf.Raw)
 	return Material{
 		Certificate: certificate, PublicPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}), Fingerprint: hex.EncodeToString(fingerprint[:]), Expires: leaf.NotAfter,
-		RenewalDue: !now.Before(leaf.NotAfter.Add(-14 * 24 * time.Hour)), Generated: generated, Path: path,
+		RenewalDue: !now.Before(leaf.NotAfter.Add(-renewalLeadTime)), Generated: generated, Path: path,
 	}, nil
 }
 
 func validatePublicKey(leaf *x509.Certificate) error {
 	switch public := leaf.PublicKey.(type) {
 	case *rsa.PublicKey:
-		if public.N.BitLen() < 2048 {
+		if public.N.BitLen() < minRSAKeyBits {
 			return errors.New("inbound LDAP RSA key must be at least 2048 bits")
 		}
 	case *ecdsa.PublicKey:
-		if public.Curve.Params().BitSize < 256 {
+		if public.Curve.Params().BitSize < minECDSAKeyBits {
 			return errors.New("inbound LDAP ECDSA key must be at least 256 bits")
 		}
 	case ed25519.PublicKey:
@@ -285,11 +304,14 @@ func validatePublicKey(leaf *x509.Certificate) error {
 }
 
 func modernSignature(algorithm x509.SignatureAlgorithm) bool {
-	return slices.Contains([]x509.SignatureAlgorithm{
-		x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA,
+	switch algorithm { //nolint:exhaustive // Allowlist of modern signature algorithms.
+	case x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA,
 		x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS,
-		x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512, x509.PureEd25519,
-	}, algorithm)
+		x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512, x509.PureEd25519:
+		return true
+	default:
+		return false
+	}
 }
 
 func localNames(opts Options) (string, []net.IP, error) {
@@ -302,7 +324,7 @@ func localNames(opts Options) (string, []net.IP, error) {
 		}
 	}
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	if len(host) == 0 || len(host) > 253 {
+	if len(host) == 0 || len(host) > maxHostnameLen {
 		return "", nil, errors.New("invalid local TLS hostname")
 	}
 	for label := range strings.SplitSeq(host, ".") {
@@ -310,7 +332,8 @@ func localNames(opts Options) (string, []net.IP, error) {
 			return "", nil, errors.New("invalid local TLS hostname")
 		}
 	}
-	addresses := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+	addresses := make([]net.IP, 0, 2+len(opts.LoopbackAddresses))
+	addresses = append(addresses, net.ParseIP("127.0.0.1"), net.ParseIP("::1"))
 	for _, address := range opts.LoopbackAddresses {
 		if !address.IsValid() || !address.IsLoopback() || address.Is4In6() || address.Zone() != "" {
 			return "", nil, errors.New("generated certificate addresses must be unzoned loopback IPs")
@@ -321,7 +344,7 @@ func localNames(opts Options) (string, []net.IP, error) {
 }
 
 func validHostnameLabel(label string) bool {
-	if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+	if len(label) == 0 || len(label) > maxHostnameLabelLen || label[0] == '-' || label[len(label)-1] == '-' {
 		return false
 	}
 	for _, char := range label {
@@ -343,12 +366,12 @@ func generate(opts Options, now time.Time) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate LDAP certificate private key: %w", err)
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), certSerialBits))
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate LDAP certificate serial: %w", err)
 	}
 	template := &x509.Certificate{
-		SerialNumber: serial, Subject: pkix.Name{CommonName: "adbind local LDAP"}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour),
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "adbind local LDAP"}, NotBefore: now.Add(-certBackdateWindow), NotAfter: now.Add(certValidityDuration),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"localhost", host},
 		IPAddresses: addresses,
 	}

@@ -153,6 +153,7 @@ func ExtractSID(sidBytes string) string {
 		sidHeaderBytes     = 8
 		sidMaxSubAuths     = 15
 		sidSubAuthBytes    = 4
+		sidMaxBinaryBytes  = sidHeaderBytes + sidMaxSubAuths*sidSubAuthBytes
 		sidAuthBytes       = 6
 		sidAuthOffset      = 2
 		sidBitsPerByte     = 8
@@ -160,13 +161,11 @@ func ExtractSID(sidBytes string) string {
 		sidMaxAuthDigits   = 15
 		sidMaxSubAuthChars = 1 + 10
 	)
-	if sidBytes == "" {
+	if len(sidBytes) < sidHeaderBytes || len(sidBytes) > sidMaxBinaryBytes {
 		return ""
 	}
-	data := []byte(sidBytes)
-	if len(data) < sidHeaderBytes {
-		return ""
-	}
+	var raw [sidMaxBinaryBytes]byte
+	data := raw[:copy(raw[:], sidBytes)]
 
 	revision := data[0]
 	subCount := int(data[1])

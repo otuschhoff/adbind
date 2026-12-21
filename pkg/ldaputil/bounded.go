@@ -9,11 +9,27 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
+const (
+	boundedEntryOverheadBytes   = 32
+	boundedAttrOverheadBytes    = 16
+	boundedValueOverheadBytes   = 8
+	boundedControlOverheadBytes = 32
+	boundedMaxValues            = 8192
+	boundedMaxEntryAttributes   = 128
+	boundedMaxPagingCookieBytes = 4096
+)
+
 // SearchBounded collects a complete response from a borrowed connection within
 // the daemon's proxy search bounds.
 func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if conn == nil {
+		return nil, ldapResultError(ldap.ErrorNetwork, errors.New("LDAP search connection is required"))
+	}
 	if request == nil {
 		return nil, missingSearchRequest()
 	}
@@ -67,25 +83,25 @@ func (s *boundedSearch) consume(response ldap.Response) error {
 }
 
 func (s *boundedSearch) addEntry(entry *ldap.Entry) error {
-	s.bytes += len(entry.DN) + 32
+	s.bytes += len(entry.DN) + boundedEntryOverheadBytes
 	for _, attr := range entry.Attributes {
 		if attr == nil {
 			return sdkldap.ErrMalformed
 		}
-		s.bytes += len(attr.Name) + 16
+		s.bytes += len(attr.Name) + boundedAttrOverheadBytes
 		if len(attr.ByteValues) != 0 {
 			s.values += len(attr.ByteValues)
 			for _, value := range attr.ByteValues {
-				s.bytes += len(value) + 8
+				s.bytes += len(value) + boundedValueOverheadBytes
 			}
 			continue
 		}
 		s.values += len(attr.Values)
 		for _, value := range attr.Values {
-			s.bytes += len(value) + 8
+			s.bytes += len(value) + boundedValueOverheadBytes
 		}
 	}
-	overBudget := s.bytes > s.maxBytes || s.values > 8192 || len(entry.Attributes) > 128
+	overBudget := s.bytes > s.maxBytes || s.values > boundedMaxValues || len(entry.Attributes) > boundedMaxEntryAttributes
 	atSizeLimit := s.sizeLimit > 0 && len(s.result.Entries) >= s.sizeLimit
 	if overBudget || atSizeLimit {
 		return ldapResultError(ldap.LDAPResultAdminLimitExceeded, errors.New("bounded LDAP result budget exceeded"))
@@ -95,7 +111,6 @@ func (s *boundedSearch) addEntry(entry *ldap.Entry) error {
 }
 
 func (s *boundedSearch) addControl(control ldap.Control) error {
-	const maxPagingCookieBytes = 4096
 	page, ok := control.(*ldap.ControlPaging)
 	switch {
 	case !ok || page == nil:
@@ -103,10 +118,10 @@ func (s *boundedSearch) addControl(control ldap.Control) error {
 			fmt.Errorf("%w: malformed or unsupported upstream paging receipt", sdkldap.ErrMalformed))
 	case len(s.result.Controls) != 0:
 		return ldapResultError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("duplicate upstream paging receipt"))
-	case len(page.Cookie) > maxPagingCookieBytes:
+	case len(page.Cookie) > boundedMaxPagingCookieBytes:
 		return ldapResultError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("oversized upstream paging cookie"))
 	}
-	s.bytes += len(page.Cookie) + 32
+	s.bytes += len(page.Cookie) + boundedControlOverheadBytes
 	if s.bytes > s.maxBytes {
 		return ldapResultError(ldap.LDAPResultAdminLimitExceeded, errors.New("bounded LDAP control budget exceeded"))
 	}

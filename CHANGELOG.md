@@ -6,6 +6,29 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.55 - 2026-12-21
+
+Tag: `v0.23.55` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.55+dev`; release builds inject `v0.23.55`.
+
+- **Responder short-write parity and LDAP package hardening (`internal/nsssession`, `pkg/nslcdquery`, `pkg/sssdautofs`, `pkg/sssdssh`, `pkg/sssdsudo`, `pkg/userdbquery`, `pkg/ldapattr`, `pkg/ldapcert`, `pkg/ldappolicy`, `pkg/ldapquery`, `pkg/ldaputil`)**:
+  - Fixed `writeAll` across native query responders to return `io.ErrShortWrite`
+    immediately on a short `Write` with `err == nil`, matching `io.Writer`
+    semantics and restoring `TestNativeResponderTransportParity`.
+  - Added nil guards across `ldapattr.MappingError`, `ldapcert.validateLocalNames`,
+    `ldapquery.QueryExecutor`/`DefaultEntryConverter`, and
+    `ldaputil.SearchBounded`/`searchWithTimeout`.
+  - Eliminated unnecessary heap allocations in `ldapattr.ExtractSID` (stack
+    array), `ldappolicy.DNAttributeType`/`SensitiveAttribute` (`strings.SplitSeq`,
+    `strings.Cut` + `switch`), `ldapcert.modernSignature`/`generateMaterial`
+    (`switch`, direct `file.Write`), and `ldaputil.ExtractHostFromURL`
+    (`strings.Cut`).
+  - Captured `time.Now()` once per handshake in `ldapcert.Material.TLSConfig`,
+    inlined `QueryExecutor.dc()`, dropped the unused return value from
+    `preparePaging`, and extracted named SID, TLS, paging, and bounded-search
+    constants.
+
 ## 0.23.54 - 2026-12-21
 
 Tag: `v0.23.54` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

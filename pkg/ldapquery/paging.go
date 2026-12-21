@@ -13,6 +13,15 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
+const (
+	baseObjectProbeSizeLimit   = 2
+	maxInitialPagedEntryCap    = 4096
+	maxPagingCookieBytes       = 4096
+	inventoryEntryOverhead     = 128
+	inventoryAttributeOverhead = 96
+	inventoryValueOverhead     = 32
+)
+
 // collectPages manages daemon inventory paging on an already selected searcher.
 // It returns no partial rows, including when a later page fails.
 func (qe *QueryExecutor) collectPages(ctx context.Context, original *ldap.SearchRequest) ([]*ldap.Entry, error) {
@@ -25,10 +34,10 @@ func (qe *QueryExecutor) collectPages(ctx context.Context, original *ldap.Search
 	}
 	request := *original
 	baseObject := strict && request.Scope == ldap.ScopeBaseObject
-	if baseObject && (request.SizeLimit == 0 || request.SizeLimit > 2) {
-		request.SizeLimit = 2
+	if baseObject && (request.SizeLimit == 0 || request.SizeLimit > baseObjectProbeSizeLimit) {
+		request.SizeLimit = baseObjectProbeSizeLimit
 	}
-	paging, _, err := qe.preparePaging(&request, baseObject)
+	paging, err := qe.preparePaging(&request, baseObject)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +52,7 @@ func (qe *QueryExecutor) readPages(
 ) ([]*ldap.Entry, error) {
 	var entries []*ldap.Entry
 	if paging != nil {
-		entries = make([]*ldap.Entry, 0, min(qe.pageSize, 4096))
+		entries = make([]*ldap.Entry, 0, min(qe.pageSize, maxInitialPagedEntryCap))
 	}
 	cookies := make(map[[sha256.Size]byte]bool)
 	var usedBytes int
@@ -70,29 +79,29 @@ func (qe *QueryExecutor) readPages(
 	}
 }
 
-func (qe *QueryExecutor) preparePaging(request *ldap.SearchRequest, baseObject bool) (*ldap.ControlPaging, bool, error) {
+func (qe *QueryExecutor) preparePaging(request *ldap.SearchRequest, baseObject bool) (*ldap.ControlPaging, error) {
 	if qe.pageSize <= 0 && !qe.strictPaging {
-		return nil, false, nil
+		return nil, nil
 	}
 	callerControls := request.Controls
 	request.Controls = make([]ldap.Control, 0, len(callerControls)+1)
 	for _, control := range callerControls {
 		if isNilControl(control) {
-			return nil, false, sdkldap.ErrMalformed
+			return nil, sdkldap.ErrMalformed
 		}
 		if control.GetControlType() != ldap.ControlTypePaging {
 			request.Controls = append(request.Controls, control)
 		}
 	}
 	if baseObject {
-		return nil, false, nil
+		return nil, nil
 	}
 	if qe.pageSize <= 0 || int64(qe.pageSize) > math.MaxUint32 {
-		return nil, false, errors.New("LDAP page size is outside the uint32 range")
+		return nil, errors.New("LDAP page size is outside the uint32 range")
 	}
 	paging := ldap.NewControlPaging(uint32(qe.pageSize))
 	request.Controls = append(request.Controls, paging)
-	return paging, true, nil
+	return paging, nil
 }
 
 func isNilControl(control ldap.Control) bool {
@@ -151,18 +160,18 @@ func inventoryLimitError(message string) error {
 }
 
 func inventoryEntryBytes(entry *ldap.Entry) (int, error) {
-	size := len(entry.DN) + 128
+	size := len(entry.DN) + inventoryEntryOverhead
 	for _, attr := range entry.Attributes {
 		if attr == nil {
 			return 0, fmt.Errorf("%w: complete LDAP search returned nil attribute", sdkldap.ErrMalformed)
 		}
-		size += len(attr.Name) + 96
+		size += len(attr.Name) + inventoryAttributeOverhead
 		// Inventory retains both representations returned by go-ldap.
 		for _, value := range attr.Values {
-			size += len(value) + 32
+			size += len(value) + inventoryValueOverhead
 		}
 		for _, value := range attr.ByteValues {
-			size += len(value) + 32
+			size += len(value) + inventoryValueOverhead
 		}
 	}
 	return size, nil
@@ -199,7 +208,7 @@ func (qe *QueryExecutor) nextCookie(result *ldap.SearchResult, cookies map[[sha2
 		return nil, malformedPagingReceipt()
 	}
 	if len(page.Cookie) != 0 {
-		if len(page.Cookie) > 4096 {
+		if len(page.Cookie) > maxPagingCookieBytes {
 			return nil, errors.New("complete LDAP search has an oversized paging cookie")
 		}
 		hash := sha256.Sum256(page.Cookie)

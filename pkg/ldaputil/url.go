@@ -23,6 +23,6 @@ func ExtractHostFromURL(serverURL string) string {
 	url = strings.TrimPrefix(url, "ldaps://")
 
 	// Split on colon to remove port
-	parts := strings.Split(url, ":")
-	return parts[0]
+	host, _, _ := strings.Cut(url, ":")
+	return host
 }

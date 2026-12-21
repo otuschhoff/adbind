@@ -197,15 +197,15 @@ func (r *Responder) writeReply(requestCtx context.Context, conn net.Conn, reply 
 }
 
 func writeAll(w io.Writer, data []byte) error {
-	for len(data) > 0 {
-		n, err := w.Write(data)
-		if err != nil {
-			return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
-		}
-		if n == 0 {
-			return io.ErrShortWrite
-		}
-		data = data[n:]
+	if len(data) == 0 {
+		return nil
+	}
+	n, err := w.Write(data)
+	if err != nil {
+		return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
 	}
 	return nil
 }
