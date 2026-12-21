@@ -33,6 +33,9 @@ func NewQuery(conn Searcher, baseDN string) *Query {
 // GetClientSiteName retrieves the client's site name via rootDSE query.
 // The msDS-SiteName attribute indicates the site associated with the LDAP connection endpoint.
 func (sq *Query) GetClientSiteName() (string, error) {
+	if sq == nil || sq.domainInfo == nil {
+		return "", errors.New("site query is not configured")
+	}
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"msDS-SiteName"})
 	if err != nil {
 		return "", fmt.Errorf("read site name from rootDSE: %w", err)
@@ -46,19 +49,22 @@ func (sq *Query) GetClientSiteName() (string, error) {
 	return site, nil
 }
 
-// ListSites returns the Active Directory site names from the configuration partition.
-func (sq *Query) ListSites() ([]string, error) {
+func (sq *Query) configurationNamingContext(purpose string) (string, error) {
+	if sq == nil || sq.conn == nil || sq.domainInfo == nil {
+		return "", errors.New("site query is not configured")
+	}
 	rootEntry, err := sq.domainInfo.GetRootDSE([]string{schema.RootDSEConfigurationNamingContext})
 	if err != nil {
-		return nil, fmt.Errorf("read site configuration from rootDSE: %w", err)
+		return "", fmt.Errorf("read %s configuration from rootDSE: %w", purpose, err)
 	}
-
 	configNC, err := ldapattr.SingleAttribute(rootEntry, schema.RootDSEConfigurationNamingContext)
 	if err != nil {
-		return nil, fmt.Errorf("decode site configuration naming context: %w", err)
+		return "", fmt.Errorf("decode %s configuration naming context: %w", purpose, err)
 	}
+	return configNC, nil
+}
 
-	searchBase := "CN=Sites," + configNC
+func (sq *Query) searchConfigEntries(searchBase, filter, attribute string, attrs []string) ([]*ldap.Entry, error) {
 	searchRequest := ldap.NewSearchRequest(
 		searchBase,
 		ldap.ScopeSingleLevel,
@@ -66,67 +72,65 @@ func (sq *Query) ListSites() ([]string, error) {
 		0,
 		0,
 		false,
-		"(objectClass=site)",
-		[]string{"cn"},
+		filter,
+		attrs,
 		nil,
 	)
-
 	result, err := sq.conn.Search(searchRequest)
 	if err != nil {
-		return nil, fmt.Errorf("site search failed: %w", err)
+		return nil, fmt.Errorf("%s search failed: %w", attribute, err)
 	}
 	if result == nil {
-		return nil, &ldapattr.MappingError{Attribute: "site", Kind: ldapattr.ErrInvalidMapping}
+		return nil, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping}
 	}
 	for _, entry := range result.Entries {
 		if entry == nil {
-			return nil, &ldapattr.MappingError{Attribute: "site", Kind: ldapattr.ErrInvalidMapping}
+			return nil, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrInvalidMapping}
 		}
 	}
+	return result.Entries, nil
+}
 
-	sites := ExtractSiteNames(siteInfoFromLDAPEntries(result.Entries))
-	return sites, nil
+// ListSites returns the Active Directory site names from the configuration partition.
+func (sq *Query) ListSites() ([]string, error) {
+	configNC, err := sq.configurationNamingContext("site")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := sq.searchConfigEntries("CN=Sites,"+configNC, "(objectClass=site)", "site", []string{"cn"})
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if name := entry.GetEqualFoldAttributeValue("cn"); name != "" {
+			names = append(names, name)
+		}
+	}
+	SortSiteNames(names)
+	return names, nil
 }
 
 // ListSiteSubnets returns all AD site subnet mappings.
 func (sq *Query) ListSiteSubnets() ([]Subnet, error) {
-	rootEntry, err := sq.domainInfo.GetRootDSE([]string{schema.RootDSEConfigurationNamingContext})
+	configNC, err := sq.configurationNamingContext("subnet")
 	if err != nil {
-		return nil, fmt.Errorf("read subnet configuration from rootDSE: %w", err)
+		return nil, err
 	}
-
-	configNC, err := ldapattr.SingleAttribute(rootEntry, schema.RootDSEConfigurationNamingContext)
+	entries, err := sq.searchConfigEntries("CN=Subnets,CN=Sites,"+configNC, "(objectClass=subnet)", "subnet", []string{"cn", "siteObject"})
 	if err != nil {
-		return nil, fmt.Errorf("decode subnet configuration naming context: %w", err)
+		return nil, err
 	}
-
-	searchBase := "CN=Subnets,CN=Sites," + configNC
-	searchRequest := ldap.NewSearchRequest(
-		searchBase,
-		ldap.ScopeSingleLevel,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		"(objectClass=subnet)",
-		[]string{"cn", "siteObject"},
-		nil,
-	)
-
-	result, err := sq.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("subnet search failed: %w", err)
-	}
-	if result == nil {
-		return nil, &ldapattr.MappingError{Attribute: "subnet", Kind: ldapattr.ErrInvalidMapping}
-	}
-	for _, entry := range result.Entries {
-		if entry == nil {
-			return nil, &ldapattr.MappingError{Attribute: "subnet", Kind: ldapattr.ErrInvalidMapping}
+	subnets := make([]Subnet, 0, len(entries))
+	for _, entry := range entries {
+		subnet, ok := parseSubnetEntry(
+			entry.GetEqualFoldAttributeValue("cn"),
+			entry.GetEqualFoldAttributeValue("siteObject"),
+		)
+		if ok {
+			subnets = append(subnets, subnet)
 		}
 	}
-
-	subnets := ParseSubnets(subnetEntriesFromLDAP(result.Entries))
 	return subnets, nil
 }
 
@@ -155,29 +159,4 @@ func (sq *Query) GetClientSiteWithFallback(_, _ string) (string, string, error) 
 	}
 
 	return "", "", fmt.Errorf("site detection failed: LDAP query returned: %w", err)
-}
-
-// subnetEntriesFromLDAP converts LDAP entries to map format for ParseSubnets.
-func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
-	results := make([]map[string]string, 0, len(entries))
-	for _, entry := range entries {
-		m := map[string]string{
-			"cn":         entry.GetEqualFoldAttributeValue("cn"),
-			"siteObject": entry.GetEqualFoldAttributeValue("siteObject"),
-		}
-		results = append(results, m)
-	}
-	return results
-}
-
-// siteInfoFromLDAPEntries converts LDAP site entries to Info.
-func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*Info {
-	results := make([]*Info, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.GetEqualFoldAttributeValue("cn")
-		if name != "" {
-			results = append(results, &Info{Name: name})
-		}
-	}
-	return results
 }

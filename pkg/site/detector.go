@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -43,6 +43,9 @@ func NewSubnetDetector(subnets []Subnet) *SubnetDetector {
 // Returns the site name if a match is found, empty string otherwise.
 // Matching uses the most specific (longest) prefix match.
 func (sd *SubnetDetector) DetectSite(ip net.IP) (string, error) {
+	if sd == nil {
+		return "", errors.New("subnet detector is nil")
+	}
 	if ip == nil {
 		return "", errors.New("client IP is empty")
 	}
@@ -80,12 +83,8 @@ func ParseSiteNameFromDN(dn string) string {
 	if dn == "" {
 		return ""
 	}
-	parts := strings.SplitN(dn, ",", 2)
-	if len(parts) == 0 {
-		return ""
-	}
-	cn := parts[0]
-	if !strings.HasPrefix(strings.ToLower(cn), "cn=") {
+	cn, _, _ := strings.Cut(dn, ",")
+	if len(cn) < 3 || !strings.EqualFold(cn[:3], "cn=") {
 		return ""
 	}
 	return cn[3:]
@@ -97,36 +96,39 @@ func ParseSiteNameFromDN(dn string) string {
 func ParseSubnets(subnetEntries []map[string]string) []Subnet {
 	results := make([]Subnet, 0, len(subnetEntries))
 	for _, entry := range subnetEntries {
-		cidr := entry["cn"]
-		if cidr == "" {
-			continue
+		subnet, ok := parseSubnetEntry(entry["cn"], entry["siteObject"])
+		if ok {
+			results = append(results, subnet)
 		}
-		_, ipnet, err := net.ParseCIDR(cidr)
-		if err != nil || ipnet == nil {
-			continue
-		}
-
-		siteDN := entry["siteObject"]
-		siteName := ParseSiteNameFromDN(siteDN)
-		if siteName == "" {
-			continue
-		}
-
-		results = append(results, Subnet{Site: siteName, Subnet: ipnet})
 	}
 	return results
 }
 
+func parseSubnetEntry(cidr, siteDN string) (Subnet, bool) {
+	if cidr == "" {
+		return Subnet{}, false
+	}
+	_, ipnet, err := net.ParseCIDR(cidr)
+	if err != nil || ipnet == nil {
+		return Subnet{}, false
+	}
+	siteName := ParseSiteNameFromDN(siteDN)
+	if siteName == "" {
+		return Subnet{}, false
+	}
+	return Subnet{Site: siteName, Subnet: ipnet}, true
+}
+
 // SortSiteNames orders site names lexicographically in place.
 func SortSiteNames(sites []string) {
-	sort.Strings(sites)
+	slices.Sort(sites)
 }
 
 // ExtractSiteNames converts Info records to sorted names.
 func ExtractSiteNames(sites []*Info) []string {
 	names := make([]string, 0, len(sites))
 	for _, site := range sites {
-		if site.Name != "" {
+		if site != nil && site.Name != "" {
 			names = append(names, site.Name)
 		}
 	}

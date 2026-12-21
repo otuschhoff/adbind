@@ -32,12 +32,23 @@ type DefaultEntryConverter struct {
 
 // UserFromEntry converts an LDAP user entry with the converter's configured home path.
 func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) (*ldapattr.UserInfo, error) {
-	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
+	homeDirBasePath := ""
+	if d != nil {
+		homeDirBasePath = d.homeDirBasePath
+	}
+	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath)
 	if err != nil {
 		return nil, fmt.Errorf("map directory user: %w", err)
 	}
 	return user, nil
 }
+
+const (
+	initialTokenSIDCap = 32
+	accountTypeUnknown = 0
+	accountTypeUser    = 1
+	accountTypeGroup   = 2
+)
 
 // Lookup provides SID/name resolution operations.
 type Lookup struct {
@@ -60,6 +71,9 @@ func NewLookup(appLogger *logging.Logger, searcher Searcher, baseDN string, home
 
 // GetUserBySID retrieves user information by Windows SID.
 func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
+	if l == nil || l.searcher == nil || l.converter == nil {
+		return nil, errors.New("SID lookup handler is not configured")
+	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return nil, fmt.Errorf("validate lookup SID: %w", err)
@@ -140,6 +154,9 @@ func (l *Lookup) resolveUserDNBySID(sid string) (string, *ldap.DN, error) {
 // If the initial entry has no DN, its distinguishedName must be unranged.
 // Repeated or ranged tokenGroups attributes cannot establish a complete result.
 func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
+	if l == nil || l.searcher == nil {
+		return nil, errors.New("SID lookup handler is not configured")
+	}
 	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return nil, fmt.Errorf("validate membership SID: %w", err)
@@ -199,8 +216,8 @@ func membershipTargetDN(entry *ldap.Entry, attribute string) (string, error) {
 }
 
 func expandedTokenSIDs(entry *ldap.Entry, objectSID string) ([]string, error) {
-	sids := make([]string, 0, 32)
-	seen := make(map[string]struct{}, 32)
+	sids := make([]string, 0, initialTokenSIDCap)
+	seen := make(map[string]struct{}, initialTokenSIDCap)
 	appendSID := func(candidate string) {
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "" {
@@ -262,6 +279,9 @@ func membershipAttribute(entry *ldap.Entry, attribute string) (*ldap.EntryAttrib
 // Qualifying groups must have an unranged objectSid; a SID returned for
 // different group DNs is ambiguous.
 func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
+	if l == nil || l.searcher == nil {
+		return nil, errors.New("SID lookup handler is not configured")
+	}
 	targetSID, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return nil, fmt.Errorf("validate alias target SID: %w", err)
@@ -285,11 +305,15 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 		return []string{}, nil
 	}
 
-	filterParts := make([]string, 0, len(candidates))
+	var filterBuilder strings.Builder
+	filterBuilder.WriteString("(&(objectClass=group)(|")
 	for _, candidate := range candidates {
-		filterParts = append(filterParts, fmt.Sprintf("(objectSid=%s)", ldap.EscapeFilter(candidate)))
+		filterBuilder.WriteString("(objectSid=")
+		filterBuilder.WriteString(ldap.EscapeFilter(candidate))
+		filterBuilder.WriteByte(')')
 	}
-	filter := fmt.Sprintf("(&(objectClass=group)(|%s))", strings.Join(filterParts, ""))
+	filterBuilder.WriteString("))")
+	filter := filterBuilder.String()
 
 	searchRequest := ldap.NewSearchRequest(
 		l.baseDN,
@@ -385,6 +409,9 @@ func membershipEntrySID(entry *ldap.Entry) (string, error) {
 // LookupSID converts a Windows SID to an account name and type.
 // Returns the account name and type (1=user, 2=group).
 func (l *Lookup) LookupSID(sid string) (string, int, error) {
+	if l == nil || l.searcher == nil {
+		return "", 0, errors.New("SID lookup handler is not configured")
+	}
 	sid, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return "", 0, fmt.Errorf("validate account lookup SID: %w", err)
@@ -420,6 +447,9 @@ func (l *Lookup) LookupSID(sid string) (string, int, error) {
 // LookupName converts an account name to a Windows SID and type.
 // Searches for both users and groups.
 func (l *Lookup) LookupName(name string) (string, int, error) {
+	if l == nil || l.searcher == nil {
+		return "", 0, errors.New("SID lookup handler is not configured")
+	}
 	filter := fmt.Sprintf("(sAMAccountName=%s)", ldap.EscapeFilter(name))
 	searchRequest := ldap.NewSearchRequest(
 		l.baseDN,
@@ -449,21 +479,27 @@ func (l *Lookup) LookupName(name string) (string, int, error) {
 }
 
 func accountKind(entry *ldap.Entry) int {
+	if entry == nil {
+		return accountTypeUnknown
+	}
 	for _, class := range entry.GetEqualFoldAttributeValues("objectClass") {
 		if strings.EqualFold(class, "user") {
-			return 1
+			return accountTypeUser
 		}
 		if strings.EqualFold(class, "group") {
-			return 2
+			return accountTypeGroup
 		}
 	}
-	return 0
+	return accountTypeUnknown
 }
 
 // GetUserGroups retrieves the GID list for all groups a user is a member of.
 // Only includes groups with POSIX gidNumber attributes.
 // Repeated or ranged memberOf attributes cannot establish a complete result.
 func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
+	if l == nil || l.searcher == nil {
+		return nil, errors.New("SID lookup handler is not configured")
+	}
 	const memberOf = "memberOf"
 
 	filter := fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username))
@@ -500,8 +536,9 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 }
 
 func (l *Lookup) collectPOSIXGroupIDs(memberNames []string) ([]uint32, error) {
-	var gids []uint32
+	gids := make([]uint32, 0, len(memberNames))
 	seenGIDs := make(map[uint32]*ldap.DN, len(memberNames))
+	mapper := sidmapper.NewMapper(l.searcher, l.baseDN)
 	for _, groupDN := range memberNames {
 		entry, memberDN, err := l.lookupMembershipEntry(groupDN)
 		if err != nil {
@@ -520,7 +557,7 @@ func (l *Lookup) collectPOSIXGroupIDs(memberNames []string) ([]uint32, error) {
 			}
 			continue
 		}
-		if err := sidmapper.NewMapper(l.searcher, l.baseDN).ValidateID(entry, "group", "gidNumber"); err != nil {
+		if err := mapper.ValidateID(entry, "group", "gidNumber"); err != nil {
 			return nil, fmt.Errorf("verify POSIX membership GID: %w", err)
 		}
 		seenGIDs[gid] = memberDN

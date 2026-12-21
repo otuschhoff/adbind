@@ -36,6 +36,9 @@ func NewDomainSID(conn Searcher, baseDN string) *DomainSID {
 // for its objectSid attribute. The domain SID is used as a base for deriving
 // RID-based UIDs/GIDs or for other domain-wide operations.
 func (ds *DomainSID) GetDomainSID() (string, error) {
+	if ds == nil || ds.conn == nil {
+		return "", errors.New("domain SID searcher is not configured")
+	}
 	if ds.baseDN == "" {
 		return "", errors.New("base DN is not configured")
 	}
@@ -72,6 +75,9 @@ func (ds *DomainSID) GetDomainSID() (string, error) {
 // For example, hostname "dc01" maps to sAMAccountName "dc01$".
 // The returned SID can be used to identify the computer in domain operations.
 func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
+	if ds == nil || ds.conn == nil {
+		return "", errors.New("domain SID searcher is not configured")
+	}
 	if ds.baseDN == "" {
 		return "", errors.New("base DN is not configured")
 	}

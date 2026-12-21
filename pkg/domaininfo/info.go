@@ -34,6 +34,9 @@ func NewDomainInfo(searcher Searcher, baseDN string) *DomainInfo {
 // GetRootDSE retrieves the root DSE (Directory Service Entry) with specified attributes.
 // Root DSE contains forest and domain metadata accessible without authentication.
 func (d *DomainInfo) GetRootDSE(attributes []string) (*ldap.Entry, error) {
+	if d == nil || d.searcher == nil {
+		return nil, errors.New("domain info searcher is not configured")
+	}
 	rootReq := ldap.NewSearchRequest(
 		"",
 		ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false,
@@ -98,6 +101,9 @@ func (d *DomainInfo) GetNetBIOSName() (string, error) {
 // GetDomainGUID retrieves the objectGUID for the domain.
 // If baseDNOverride is provided, uses that instead of the default base DN.
 func (d *DomainInfo) GetDomainGUID(baseDNOverride string) (string, error) {
+	if d == nil || d.searcher == nil {
+		return "", errors.New("domain info searcher is not configured")
+	}
 	baseDN := d.baseDN
 	if baseDNOverride != "" {
 		baseDN = baseDNOverride

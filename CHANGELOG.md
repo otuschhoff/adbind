@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.54 - 2026-12-21
+
+Tag: `v0.23.54` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.54+dev`; release builds inject `v0.23.54`.
+
+- **Directory SID, domain metadata, trust, and site query hardening (`pkg/sidmapper`, `pkg/sidlookup`, `pkg/domainsid`, `pkg/domaininfo`, `pkg/trustdomain`, `pkg/site`)**:
+  - Added nil-receiver and nil-searcher guards across `sidmapper.Mapper`,
+    `sidlookup.Lookup`/`DefaultEntryConverter`, `domainsid.DomainSID`,
+    `domaininfo.DomainInfo`, `trustdomain.TrustDomain`, and
+    `site.SubnetDetector`/`Query`/`ExtractSiteNames`.
+  - Built alias SID LDAP filters directly with `strings.Builder`, hoisted
+    `sidmapper.NewMapper` out of the `collectPOSIXGroupIDs` loop with
+    preallocated GID slices, and extracted named account-type and trust
+    direction/state/type constants.
+  - Eliminated intermediate `[]*Info` and `[]map[string]string` allocations in
+    `site.Query.ListSites`/`ListSiteSubnets`, deduplicated configuration
+    partition searches, and replaced `strings.SplitN` + `strings.ToLower` in
+    `ParseSiteNameFromDN` with zero-alloc `strings.Cut` + `strings.EqualFold`.
+
 ## 0.23.53 - 2026-12-21
 
 Tag: `v0.23.53` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

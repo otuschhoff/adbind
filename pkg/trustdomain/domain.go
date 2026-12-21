@@ -48,6 +48,9 @@ func NewTrustDomain(searcher Searcher, connector Connector, baseDN string, dnsDo
 // GetTrustedDomainGUID retrieves the domain GUID from a trusted domain.
 // This requires valid Kerberos credentials to authenticate to the trusted domain.
 func (td *TrustDomain) GetTrustedDomainGUID(trustedDNSDomain string) (string, error) {
+	if td == nil {
+		return "", errors.New("trusted domain handler is not configured")
+	}
 	if trustedDNSDomain == "" {
 		return "", errors.New("trusted domain DNS name is empty")
 	}
@@ -67,6 +70,9 @@ func (td *TrustDomain) GetTrustedDomainGUID(trustedDNSDomain string) (string, er
 // GetTrustedDomainSites retrieves available AD sites in a trusted domain.
 // This requires valid Kerberos credentials to authenticate to the trusted domain.
 func (td *TrustDomain) GetTrustedDomainSites(trustedDNSDomain string) ([]string, error) {
+	if td == nil {
+		return nil, errors.New("trusted domain handler is not configured")
+	}
 	if trustedDNSDomain == "" {
 		return nil, errors.New("domain DNS name is required")
 	}
@@ -85,6 +91,9 @@ func (td *TrustDomain) GetTrustedDomainSites(trustedDNSDomain string) ([]string,
 
 // ListTrustedDomains returns trusted domain details from the current directory.
 func (td *TrustDomain) ListTrustedDomains() ([]TrustedDomainInfo, error) {
+	if td == nil || td.searcher == nil {
+		return nil, errors.New("trusted domain searcher is not configured")
+	}
 	if td.baseDN == "" {
 		return nil, errors.New("base DN is not configured")
 	}
@@ -143,17 +152,23 @@ func (td *TrustDomain) decodeTrustedDomainEntry(entry *ldap.Entry) (TrustedDomai
 		DNSDomain: entry.GetEqualFoldAttributeValue("trustPartner"),
 		SID:       ldapattr.ExtractSID(entry.GetEqualFoldAttributeValue("securityIdentifier")),
 		TrustType: FormatTrustType(trustType, forest, td.dnsDomain),
-		Inbound:   trustDir&1 != 0,
-		Outbound:  trustDir&2 != 0,
+		Inbound:   trustDir&trustDirInbound != 0,
+		Outbound:  trustDir&trustDirOutbound != 0,
 		Forest:    forest,
-		Online:    trustState != 0 && trustState != 0x03,
+		Online:    trustState != 0 && trustState != trustStateOffline,
 	}, true, nil
 }
 
-// Trust attribute constants for forest determination
+// Trust attribute constants for forest determination.
 const (
 	TrustAttrForestTransitive = 0x00000008
 	TrustAttrWithinForest     = 0x00000020
+
+	trustDirInbound    = 1
+	trustDirOutbound   = 2
+	trustStateOffline  = 0x03
+	trustTypeDownlevel = 1
+	trustTypeUplevel   = 2
 )
 
 // FormatTrustType returns a human-readable trust type string.
@@ -164,10 +179,10 @@ func FormatTrustType(trustType int, forest bool, localDomain string) string {
 		}
 		return "Routed"
 	}
-	if trustType == 1 {
+	if trustType == trustTypeDownlevel {
 		return "External"
 	}
-	if trustType == 2 {
+	if trustType == trustTypeUplevel {
 		return "Forest"
 	}
 	return "Trusted"

@@ -27,6 +27,9 @@ func NewMapper(searcher Searcher, baseDN string) *Mapper {
 }
 
 func (m *Mapper) search(filter, attribute string) (*ldap.Entry, error) {
+	if m == nil || m.searcher == nil {
+		return nil, errors.New("identity mapper searcher is not configured")
+	}
 	result, err := m.searcher.Search(ldap.NewSearchRequest(
 		m.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		filter, []string{attribute, schema.AttrObjectSID}, nil,
