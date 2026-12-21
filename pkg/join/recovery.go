@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
@@ -28,10 +28,16 @@ type RecoveryFailure struct {
 }
 
 func (e *RecoveryFailure) Error() string {
+	if e == nil {
+		return ""
+	}
 	return fmt.Sprintf("recovery_required at %s: inspect %s/journal.json; retain private candidate.keytab and original artifacts; AD changes are not rolled back; do not blindly rerun join or reset credentials", e.Stage, e.Directory)
 }
 
 func (e *RecoveryFailure) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
 	return []error{ErrRecoveryRequired, e.cause}
 }
 
@@ -76,6 +82,9 @@ type joinTransaction struct {
 }
 
 func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath, confPath string) (_ *joinTransaction, err error) {
+	if ctx == nil {
+		return nil, errors.New("join recovery transaction requires a context")
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("start join recovery transaction: %w", ctxErr)
 	}
@@ -136,7 +145,7 @@ func joinArtifactPaths(keytabPath, confPath string) (string, string, []string, e
 	if confPath != "" {
 		paths = append(paths, confPath)
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	return keytabPath, confPath, paths, nil
 }
 
@@ -223,7 +232,8 @@ func (tx *joinTransaction) backupArtifact(index int, path string, isKeytab bool)
 		return err
 	}
 	original.Backup = fmt.Sprintf("original-%d", index)
-	original.SHA256 = fmt.Sprintf("%x", sha256.Sum256(body))
+	sum := sha256.Sum256(body)
+	original.SHA256 = hex.EncodeToString(sum[:])
 	err = tx.stage(original.Backup, body)
 	clear(body)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/kerberos"
@@ -19,7 +20,15 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
-const joinOperationBudget = 2 * time.Minute
+const (
+	joinOperationBudget  = 2 * time.Minute
+	joinCloseTimeout     = 5 * time.Second
+	joinDialTimeout      = 2 * time.Second
+	joinNegativeDNSTTL   = 60 * time.Minute
+	joinFallbackDNSWait  = 20 * time.Millisecond
+	maxJoinDialAddresses = 16
+	maxJoinSearchEntries = 256
+)
 
 type joinDirectoryDialer struct {
 	logger   *logging.Logger
@@ -27,37 +36,32 @@ type joinDirectoryDialer struct {
 }
 
 func (d joinDirectoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if ctx == nil {
+		return nil, errors.New("join LDAP dial requires a context")
+	}
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("split join LDAP address: %w", err)
 	}
-	addresses := []string{host}
-	if net.ParseIP(host) == nil {
-		resolver := d.resolver
-		if resolver == nil {
-			resolver = dns.NewResolverWithOptions(d.logger, dns.ResolverOptions{
-				NegativeTTL: 60 * time.Minute, FallbackWait: 20 * time.Millisecond,
-			})
-		}
-		addresses, err = resolver.LookupHost(ctx, host)
-		if err != nil {
-			return nil, fmt.Errorf("resolve join LDAP host: %w", err)
-		}
+	resolver, addresses, err := d.resolveAddresses(ctx, host)
+	if err != nil {
+		return nil, err
 	}
-	if len(addresses) == 0 || len(addresses) > 16 {
-		return nil, errors.New("join LDAP address lookup must produce 1-16 numeric addresses")
+	var dialControl func(string, string, syscall.RawConn) error
+	if resolver != nil && resolver.LoopGuard() != nil {
+		dialControl = resolver.LoopGuard().Control
 	}
 	var failures error
-	for _, host := range addresses {
-		if net.ParseIP(host) == nil {
+	for _, target := range addresses {
+		if net.ParseIP(target) == nil {
 			return nil, errors.New("join LDAP resolver returned a non-numeric address")
 		}
-		dialer := net.Dialer{Timeout: 2 * time.Second, Control: d.resolver.LoopGuard().Control}
-		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
-		if err == nil {
+		dialer := net.Dialer{Timeout: joinDialTimeout, Control: dialControl}
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(target, port))
+		if dialErr == nil {
 			return conn, nil
 		}
-		failures = errors.Join(failures, err)
+		failures = errors.Join(failures, dialErr)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("dial join LDAP endpoint: %w", ctxErr)
 		}
@@ -65,16 +69,44 @@ func (d joinDirectoryDialer) DialContext(ctx context.Context, network, address s
 	return nil, failures
 }
 
+func (d joinDirectoryDialer) resolveAddresses(ctx context.Context, host string) (*dns.CachingResolver, []string, error) {
+	resolver := d.resolver
+	if net.ParseIP(host) != nil {
+		return resolver, []string{host}, nil
+	}
+	if resolver == nil {
+		resolver = dns.NewResolverWithOptions(d.logger, dns.ResolverOptions{
+			NegativeTTL: joinNegativeDNSTTL, FallbackWait: joinFallbackDNSWait,
+		})
+	}
+	addresses, err := resolver.LookupHost(ctx, host)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve join LDAP host: %w", err)
+	}
+	if len(addresses) == 0 || len(addresses) > maxJoinDialAddresses {
+		return nil, nil, errors.New("join LDAP address lookup must produce 1-16 numeric addresses")
+	}
+	return resolver, addresses, nil
+}
+
 type administrativeBindFailure struct{ cause error }
 
 func (e *administrativeBindFailure) Error() string {
+	if e == nil {
+		return ""
+	}
 	if result, ok := errors.AsType[*ldap.Error](e.cause); ok {
 		return fmt.Sprintf("administrative Bind failed over verified TLS (LDAP result %d); no password retry or plaintext fallback", result.ResultCode)
 	}
 	return "administrative Bind failed over verified TLS; no password retry or plaintext fallback"
 }
 
-func (e *administrativeBindFailure) Unwrap() error { return e.cause }
+func (e *administrativeBindFailure) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
 
 type operationDirectory struct {
 	ctx  context.Context
@@ -83,12 +115,15 @@ type operationDirectory struct {
 }
 
 func (d operationDirectory) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	bounded := *request
-	if bounded.SizeLimit == 0 || bounded.SizeLimit > 256 {
-		bounded.SizeLimit = 256
+	if request == nil {
+		return nil, errors.New("join directory search requires a request")
 	}
-	if bounded.TimeLimit == 0 || bounded.TimeLimit > 5 {
-		bounded.TimeLimit = 5
+	bounded := *request
+	if bounded.SizeLimit == 0 || bounded.SizeLimit > maxJoinSearchEntries {
+		bounded.SizeLimit = maxJoinSearchEntries
+	}
+	if bounded.TimeLimit == 0 || bounded.TimeLimit > joinSearchTimeoutSec {
+		bounded.TimeLimit = joinSearchTimeoutSec
 	}
 	result, err := ldaputil.SearchBounded(d.ctx, d.conn, &bounded, ldaptransport.ProxyFrameLimit)
 	if err != nil {
@@ -133,6 +168,9 @@ func (d operationDirectory) Modify(request *ldap.ModifyRequest) error {
 }
 
 func closeOnCancel(ctx context.Context, conn *ldap.Conn) func() error {
+	if ctx == nil || conn == nil {
+		return func() error { return nil }
+	}
 	done := make(chan error, 1)
 	stop := context.AfterFunc(ctx, func() {
 		done <- conn.Close()
@@ -216,14 +254,13 @@ func verifyCandidateTGT(ctx context.Context, appLogger *logging.Logger, opts *re
 	const (
 		maxVerifyAttempts = 5
 		retryBackoff      = 2 * time.Second
-		closeTimeout      = 5 * time.Second
 	)
 	creds, err := newJoinCredentials(appLogger, opts, candidate, preferredKDC)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		cleanup, cancel := context.WithTimeout(context.Background(), joinCloseTimeout)
 		defer cancel()
 		err = errors.Join(err, creds.Close(cleanup))
 	}()

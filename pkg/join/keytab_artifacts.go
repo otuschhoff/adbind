@@ -13,11 +13,21 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/keytab"
 )
 
+const (
+	aes128Etype int32 = 17
+	aes256Etype int32 = 18
+)
+
 func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 	if kvno <= 0 || uint64(kvno) > uint64(^uint32(0)) || validateHostname(opts.FQDN) != nil || opts.FQDN == "" {
 		return nil, errors.New("key derivation requires the actual host FQDN and positive 32-bit KVNO")
 	}
 	merged := keytab.New()
+	defer func() {
+		for i := range merged.Entries {
+			clear(merged.Entries[i].Key.KeyValue)
+		}
+	}()
 	if existing, err := loadExistingKeytab(opts.KeytabPath); err == nil {
 		copyUnreplacedKeytabEntries(merged, existing, opts.Realm, opts.KeytabPrincipals)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -26,10 +36,12 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 
 	computerPassword := []byte(opts.ComputerPassword)
 	defer clear(computerPassword)
+	salt := strings.ToUpper(opts.Realm) + "host" + strings.ToLower(opts.FQDN)
+	now := time.Now().UTC()
+	encTypes := [...]int32{aes256Etype, aes128Etype}
 	for _, principal := range opts.KeytabPrincipals {
-		for _, encType := range []int32{18, 17} {
-			salt := strings.ToUpper(opts.Realm) + "host" + strings.ToLower(opts.FQDN)
-			if err := merged.AddEntryWithSalt(principal, opts.Realm, computerPassword, salt, "", time.Now().UTC(), uint32(kvno), encType); err != nil {
+		for _, encType := range encTypes {
+			if err := merged.AddEntryWithSalt(principal, opts.Realm, computerPassword, salt, "", now, uint32(kvno), encType); err != nil {
 				return nil, fmt.Errorf("add keytab entry %s etype %d: %w", principal, encType, err)
 			}
 		}
@@ -142,8 +154,10 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) (retErr err
 	if err := preserveArtifactOwner(tmp, path); err != nil {
 		return errors.Join(fmt.Errorf("preserve artifact owner for %s: %w", path, err), tmp.Close())
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if n, err := tmp.Write(data); err != nil {
 		return errors.Join(fmt.Errorf("write temp file for %s: %w", path, err), tmp.Close())
+	} else if n != len(data) {
+		return errors.Join(fmt.Errorf("write temp file for %s: %w", path, io.ErrShortWrite), tmp.Close())
 	}
 	if err := tmp.Chmod(mode); err != nil {
 		return errors.Join(fmt.Errorf("chmod temp file for %s: %w", path, err), tmp.Close())

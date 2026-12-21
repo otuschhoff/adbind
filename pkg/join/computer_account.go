@@ -60,14 +60,15 @@ func finalizeComputerAccount(conn computerDirectory, opts *resolvedOptions, base
 	modReq := ldap.NewModifyRequest("<GUID="+guid+">", nil)
 	modReq.Replace("userPrincipalName", []string{opts.ComputerPrincipal})
 	modReq.Replace("dNSHostName", []string{opts.FQDN})
-	mergedSPNs := mergeOwnedSPNs(entry.GetAttributeValues("servicePrincipalName"), opts.HostSPNs)
-	var missingSPNs []string
+	existingSPNs := entry.GetAttributeValues("servicePrincipalName")
+	mergedSPNs := mergeOwnedSPNs(existingSPNs, opts.HostSPNs)
+	presentSPNs := make(map[string]bool, len(existingSPNs))
+	for _, existing := range existingSPNs {
+		presentSPNs[strings.ToLower(existing)] = true
+	}
+	missingSPNs := make([]string, 0, len(mergedSPNs))
 	for _, spn := range mergedSPNs {
-		present := false
-		for _, existing := range entry.GetAttributeValues("servicePrincipalName") {
-			present = present || strings.EqualFold(existing, spn)
-		}
-		if !present {
+		if !presentSPNs[strings.ToLower(spn)] {
 			missingSPNs = append(missingSPNs, spn)
 		}
 	}

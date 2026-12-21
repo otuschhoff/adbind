@@ -102,6 +102,9 @@ func Run(ctx context.Context, appLogger *logging.Logger, opts Options) (*Result,
 }
 
 func runJoinOperation(ctx context.Context, appLogger *logging.Logger, opts Options, dependencies joinOperationDependencies) (_ *Result, resultErr error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
 	resolved, identityPath, err := prepareJoinOptions(ctx, appLogger, opts)

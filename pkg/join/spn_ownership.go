@@ -110,6 +110,9 @@ func verifySPNAccountOwnership(ctx context.Context, appLogger *logging.Logger, r
 }
 
 func collectMachineSPNPrincipals(kt *keytab.Keytab, realm, account string) []string {
+	if kt == nil {
+		return nil
+	}
 	indexes := selectMachineEntryIndexes(kt, realm, account)
 	seen := make(map[string]bool)
 	var values []string

@@ -1,15 +1,14 @@
 package join
 
 import (
+	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	ldapgssapi "github.com/otuschhoff/adbind/ad/ldap/gssapi"
@@ -18,6 +17,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/ldap/v3"
+)
+
+const (
+	guidByteLen                = 16
+	uacDisallowedComputerFlags = 0x2000 | 0x800 | 2
+	maxJoinSPNs                = 256
 )
 
 func computerIdentityAttributes() []string {
@@ -41,8 +46,11 @@ type exactMetadataSearcher struct {
 }
 
 func (searcher exactMetadataSearcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if request == nil || searcher.Searcher == nil {
+		return nil, errors.New("machine ownership search requires searcher and request")
+	}
 	bounded := *request
-	bounded.SizeLimit, bounded.TimeLimit = 2, 5
+	bounded.SizeLimit, bounded.TimeLimit = joinUniqueSearchLimit, joinSearchTimeoutSec
 	result, err := searcher.Searcher.Search(&bounded)
 	if err != nil {
 		return nil, fmt.Errorf("search for machine ownership: %w", err)
@@ -59,7 +67,7 @@ func computerIdentityValues(entry *ldap.Entry) (string, string, error) {
 	}
 	sid := ldapattr.ExtractSID(entry.GetAttributeValue(schema.AttrObjectSID))
 	guid := entry.GetRawAttributeValue(schema.AttrObjectGUID)
-	if sid == "" || len(guid) != 16 {
+	if sid == "" || len(guid) != guidByteLen {
 		return "", "", errors.New("computer readback has invalid SID or GUID")
 	}
 	return sid, ldapattr.FormatGUID(guid), nil
@@ -75,7 +83,7 @@ func validateComputerObject(entry *ldap.Entry, account string) error {
 		computer = computer || strings.EqualFold(class, "computer")
 	}
 	uac, err := strconv.Atoi(entry.GetAttributeValue(schema.AttrUserAccountControl))
-	if !computer || err != nil || uac&workstationTrustAccountUAC == 0 || uac&(0x2000|0x800|2) != 0 {
+	if !computer || err != nil || uac&workstationTrustAccountUAC == 0 || uac&uacDisallowedComputerFlags != 0 {
 		return errors.New("same-name object is not a workstation computer account; refuse modification")
 	}
 	if _, dnErr := ldap.ParseDN(entry.DN); dnErr != nil || entry.DN == "" {
@@ -121,7 +129,7 @@ func sameDistinguishedName(first, second string) bool {
 
 func uniqueKeytabPrincipals(principals []string) []string {
 	seen := make(map[string]bool, len(principals))
-	var unique []string
+	unique := make([]string, 0, len(principals))
 	for _, principal := range principals {
 		if !seen[principal] {
 			unique = append(unique, principal)
@@ -132,19 +140,24 @@ func uniqueKeytabPrincipals(principals []string) []string {
 }
 
 func mergeOwnedSPNs(existing, required []string) []string {
-	seen := make(map[string]bool)
-	var merged []string
-	for _, spn := range append(append([]string(nil), existing...), required...) {
-		if !seen[strings.ToLower(spn)] {
-			seen[strings.ToLower(spn)] = true
-			merged = append(merged, spn)
+	seen := make(map[string]bool, len(existing)+len(required))
+	merged := make([]string, 0, len(existing)+len(required))
+	add := func(list []string) {
+		for _, spn := range list {
+			key := strings.ToLower(spn)
+			if !seen[key] {
+				seen[key] = true
+				merged = append(merged, spn)
+			}
 		}
 	}
+	add(existing)
+	add(required)
 	return merged
 }
 
 func domainOnlyControls() []ldap.Control {
-	return []ldap.Control{ldap.NewControlString("1.2.840.113556.1.4.1339", true, "")}
+	return []ldap.Control{ldap.NewControlString(oidDomainScopeControl, true, "")}
 }
 
 func validatedComputerDN(name, container, baseDN string) (string, error) {
@@ -196,12 +209,12 @@ func validateContainerRDNs(target *ldap.DN) (bool, error) {
 }
 
 func refuseForeignSPNs(conn computerDirectory, baseDN string, own *ldap.Entry, spns []string) error {
-	if len(spns) > 256 {
+	if len(spns) > maxJoinSPNs {
 		return errors.New("computer SPN set exceeds the bounded 256-value join limit")
 	}
 	for _, spn := range uniqueSPNsCaseInsensitive(spns) {
 		result, err := conn.Search(ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
-			2, 5, false, "(servicePrincipalName="+ldap.EscapeFilter(spn)+")", []string{schema.AttrObjectGUID}, domainOnlyControls()))
+			joinUniqueSearchLimit, joinSearchTimeoutSec, false, "(servicePrincipalName="+ldap.EscapeFilter(spn)+")", []string{schema.AttrObjectGUID}, domainOnlyControls()))
 		if err != nil {
 			return fmt.Errorf("verify SPN ownership before mutation: %w", err)
 		}
@@ -230,17 +243,16 @@ func sameSPNOwner(entry, own *ldap.Entry) bool {
 	}
 	ownDN, err := ldap.ParseDN(own.DN)
 	return err == nil && dn.EqualFold(ownDN) &&
-		strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue(schema.AttrObjectGUID)), hex.EncodeToString(own.GetRawAttributeValue(schema.AttrObjectGUID)))
+		bytes.Equal(entry.GetRawAttributeValue(schema.AttrObjectGUID), own.GetRawAttributeValue(schema.AttrObjectGUID))
 }
 
 func verifyProtectedComputerIdentity(ctx context.Context, appLogger *logging.Logger, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (_ *ldap.Entry, resultErr error) {
-	const closeTimeout = 5 * time.Second
 	creds, err := newJoinCredentials(appLogger, opts, keytabPath, ldapHost)
 	if err != nil {
 		return nil, fmt.Errorf("authenticate candidate machine over verified TLS: %w", err)
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		cleanup, cancel := context.WithTimeout(context.Background(), joinCloseTimeout)
 		defer cancel()
 		resultErr = errors.Join(resultErr, creds.Close(cleanup))
 	}()
@@ -264,7 +276,7 @@ func verifyProtectedComputerIdentity(ctx context.Context, appLogger *logging.Log
 		return nil, fmt.Errorf("authenticate candidate machine over verified TLS: %w", err)
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		cleanup, cancel := context.WithTimeout(context.Background(), joinCloseTimeout)
 		defer cancel()
 		resultErr = errors.Join(resultErr, client.Close(cleanup))
 	}()

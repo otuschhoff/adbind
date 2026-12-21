@@ -6,6 +6,28 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.62 - 2026-12-21
+
+Tag: `v0.23.62` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.62+dev`; release builds inject `v0.23.62`.
+
+- **Active Directory host join and SPN management hardening (`pkg/join`)**:
+  - Fixed a nil `d.resolver` / `LoopGuard()` dereference in
+    `joinDirectoryDialer.DialContext` and added nil `ctx`, receiver, request,
+    and keytab guards across `runJoinOperation`, `DialContext`, `closeOnCancel`,
+    `administrativeBindFailure`, `RecoveryFailure`, `operationDirectory.Search`,
+    `exactMetadataSearcher.Search`, `beginJoinTransaction`, and
+    `collectMachineSPNPrincipals`.
+  - Cleared derived keytab secret bytes on return in `buildMergedKeytab` and
+    added short-write verification (`io.ErrShortWrite`) in `writeFileAtomically`.
+  - Eliminated unnecessary allocations in `ValidateComputerName`,
+    `validateHostname`, `HostComputerName`, `sameSPNOwner` (`bytes.Equal`),
+    `finalizeComputerAccount`, `mergeOwnedSPNs`, `uniqueKeytabPrincipals`,
+    `joinArtifactPaths` (`slices.Sort`), and `backupArtifact`
+    (`hex.EncodeToString`), and consolidated shared OID, timeout, UAC, enctype,
+    and DNS/SPN bound constants.
+
 ## 0.23.61 - 2026-12-21
 
 Tag: `v0.23.61` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

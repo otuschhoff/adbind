@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	ldapgssapi "github.com/otuschhoff/adbind/ad/ldap/gssapi"
@@ -88,8 +87,6 @@ func openMachineSPNClient(
 	ldapURL, ldapHost string,
 	resolver *dns.CachingResolver,
 ) (*adldap.Client, func() error, error) {
-	const closeTimeout = 5 * time.Second
-
 	opts := &resolvedOptions{
 		Domain:            resolved.Domain,
 		Realm:             resolved.Realm,
@@ -103,7 +100,7 @@ func openMachineSPNClient(
 		return nil, nil, fmt.Errorf("initialize machine credentials for AD SPN lookup: %w", err)
 	}
 	closeCreds := func() error {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), joinCloseTimeout)
 		defer cancel()
 		return creds.Close(cleanupCtx)
 	}
@@ -139,7 +136,7 @@ func openMachineSPNClient(
 	}
 
 	cleanup := func() error {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), joinCloseTimeout)
 		defer cancel()
 		return errors.Join(client.Close(cleanupCtx), creds.Close(cleanupCtx))
 	}
