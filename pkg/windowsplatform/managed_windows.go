@@ -13,6 +13,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const (
+	maxServiceNameLen   = 64
+	ntServiceSIDSubAuth = 80
+	sidAdministrators   = "S-1-5-32-544"
+	sidLocalSystem      = "S-1-5-18"
+	fileCreatedStatus   = 2
+)
+
 // ManagedDirectory keeps every ancestor open without delete sharing. Installer
 // operations are relative to this handle, not a second pathname resolution.
 type ManagedDirectory struct {
@@ -22,7 +30,7 @@ type ManagedDirectory struct {
 
 // ServiceSID derives the restricted service SID for a valid service name.
 func ServiceSID(name string) (string, error) {
-	if name == "" || len(name) > 64 || strings.ContainsAny(name, `/\`+"\x00") {
+	if name == "" || len(name) > maxServiceNameLen || strings.ContainsAny(name, `/\`+"\x00") {
 		return "", errors.New("invalid service name")
 	}
 	text, err := windows.NewNTUnicodeString(name)
@@ -48,7 +56,7 @@ func ServiceSID(name string) (string, error) {
 		return "", fmt.Errorf("derive service SID: %w", code)
 	}
 	if size != serviceSIDSize || buffer.revision != 1 || buffer.count != uint8(len(buffer.subAuthority)) ||
-		buffer.authority != windows.SECURITY_NT_AUTHORITY.Value || buffer.subAuthority[0] != 80 {
+		buffer.authority != windows.SECURITY_NT_AUTHORITY.Value || buffer.subAuthority[0] != ntServiceSIDSubAuth {
 		return "", errors.New("invalid service SID returned by Windows")
 	}
 	sub := buffer.subAuthority
@@ -110,7 +118,7 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 		return fmt.Errorf("read managed object security descriptor: %w", err)
 	}
 	owner, _, err := actual.Owner()
-	if err != nil || owner == nil || owner.String() != "S-1-5-32-544" && owner.String() != "S-1-5-18" {
+	if err != nil || owner == nil || owner.String() != sidAdministrators && owner.String() != sidLocalSystem {
 		return errors.Join(errors.New("managed owner must be Administrators or SYSTEM"), err)
 	}
 	control, _, err := actual.Control()
@@ -224,7 +232,7 @@ func (d *ManagedDirectory) walk(clean string, descriptor *windows.SECURITY_DESCR
 			return created, fmt.Errorf("open managed directory component: %w", openErr)
 		}
 		d.handles = append(d.handles, next)
-		if status.Information == 2 { // FILE_CREATED
+		if status.Information == fileCreatedStatus { // FILE_CREATED
 			created = append(created, current)
 		}
 		var info windows.ByHandleFileInformation
@@ -239,10 +247,18 @@ func (d *ManagedDirectory) walk(clean string, descriptor *windows.SECURITY_DESCR
 }
 
 // Handle returns the final directory handle owned by the anchored chain.
-func (d *ManagedDirectory) Handle() windows.Handle { return d.handles[len(d.handles)-1] }
+func (d *ManagedDirectory) Handle() windows.Handle {
+	if d == nil || len(d.handles) == 0 {
+		return windows.InvalidHandle
+	}
+	return d.handles[len(d.handles)-1]
+}
 
 // Close releases every anchored handle in reverse traversal order.
 func (d *ManagedDirectory) Close() error {
+	if d == nil {
+		return nil
+	}
 	var err error
 	for _, handle := range slices.Backward(d.handles) {
 		err = errors.Join(err, windows.CloseHandle(handle))
@@ -262,6 +278,9 @@ func (d *ManagedDirectory) OpenExecutable(name string, create bool) (*os.File, e
 }
 
 func (d *ManagedDirectory) openFile(name string, create, writable, executable bool) (*os.File, error) {
+	if d == nil || len(d.handles) == 0 {
+		return nil, errors.New("managed directory is closed")
+	}
 	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `\/:`) || deviceName(name) {
 		return nil, errors.New("managed file name must be a simple local component")
 	}

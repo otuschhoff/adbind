@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sys/windows"
 )
@@ -90,15 +91,16 @@ func isDriveVolume(volume string) bool {
 }
 
 func deviceName(part string) bool {
-	name := strings.ToUpper(strings.SplitN(part, ".", 2)[0])
+	base, _, _ := strings.Cut(part, ".")
+	name := strings.ToUpper(base)
 	switch name {
 	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	}
-	for _, prefix := range []string{"COM", "LPT"} {
+	for _, prefix := range [...]string{"COM", "LPT"} {
 		if suffix, ok := strings.CutPrefix(name, prefix); ok {
-			number := []rune(suffix)
-			if len(number) == 1 && strings.ContainsRune("123456789\u00b9\u00b2\u00b3", number[0]) {
+			r, size := utf8.DecodeRuneInString(suffix)
+			if size > 0 && size == len(suffix) && strings.ContainsRune("123456789\u00b9\u00b2\u00b3", r) {
 				return true
 			}
 		}

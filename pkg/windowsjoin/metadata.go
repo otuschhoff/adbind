@@ -8,11 +8,18 @@ import (
 	"strings"
 )
 
+const (
+	maxReplMetadataValues     = 128
+	maxReplMetadataValueBytes = 16384
+	maxReplMetadataTotalBytes = 1 << 20
+	maxReplAttrNameLen        = 128
+)
+
 // AD updates replicated lastLogonTimestamp on first authentication. Accept an
 // advance only with exhaustive metadata from the same protected object read.
 func confirmAuthenticationAdvance(before, after string, values []string) error {
 	fail := errors.New("account version advance is not exclusively proven authentication metadata")
-	if !decimalVersion(before) || !decimalVersion(after) || len(values) == 0 || len(values) > 128 {
+	if !decimalVersion(before) || !decimalVersion(after) || len(values) == 0 || len(values) > maxReplMetadataValues {
 		return fail
 	}
 	old, err := strconv.ParseUint(before, 10, 64)
@@ -27,12 +34,12 @@ func confirmAuthenticationAdvance(before, after string, values []string) error {
 }
 
 func authenticationMetadataOnly(old, current uint64, values []string) bool {
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(values))
 	var maximum uint64
 	total := 0
 	for _, value := range values {
 		total += len(value)
-		if len(value) > 16384 || total > 1048576 {
+		if len(value) > maxReplMetadataValueBytes || total > maxReplMetadataTotalBytes {
 			return false
 		}
 		name, local, err := parseReplicationMetadata(value)
@@ -52,7 +59,7 @@ func authenticationMetadataOnly(old, current uint64, values []string) bool {
 func parseReplicationMetadata(value string) (string, uint64, error) {
 	fail := errors.New("replication metadata XML is malformed or ambiguous")
 	decoder := xml.NewDecoder(strings.NewReader(strings.TrimRight(value, "\x00")))
-	metadata := replicationMetadata{fields: make(map[string]string)}
+	metadata := replicationMetadata{fields: make(map[string]string, 8)}
 	for {
 		token, err := decoder.Token()
 		if errors.Is(err, io.EOF) {
@@ -63,7 +70,7 @@ func parseReplicationMetadata(value string) (string, uint64, error) {
 		}
 	}
 	name, version := metadata.fields["pszAttributeName"], metadata.fields["usnLocalChange"]
-	if !metadata.root || !metadata.closed || len(name) == 0 || len(name) > 128 || !decimalVersion(version) {
+	if !metadata.root || !metadata.closed || len(name) == 0 || len(name) > maxReplAttrNameLen || !decimalVersion(version) {
 		return "", 0, fail
 	}
 	if !validReplicationAttribute(name) {

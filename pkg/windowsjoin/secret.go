@@ -18,6 +18,8 @@ func ReadAuthorityPassword(input *os.File, prompt io.Writer) ([]byte, error) {
 	return readConsolePassword(int(input.Fd()), prompt, term.IsTerminal, term.ReadPassword)
 }
 
+const maxAuthorityPasswordBytes = 4096
+
 func readConsolePassword(fd int, prompt io.Writer, terminal func(int) bool, read func(int) ([]byte, error)) ([]byte, error) {
 	if !terminal(fd) {
 		return nil, errors.New("authority password requires an interactive terminal; redirected input is not accepted")
@@ -31,7 +33,7 @@ func readConsolePassword(fd int, prompt io.Writer, terminal func(int) bool, read
 		clear(password)
 		return nil, errors.New("secure authority input failed")
 	}
-	if len(password) == 0 || len(password) > 4096 {
+	if len(password) == 0 || len(password) > maxAuthorityPasswordBytes {
 		clear(password)
 		return nil, errors.New("authority password must be nonempty and at most 4096 bytes")
 	}

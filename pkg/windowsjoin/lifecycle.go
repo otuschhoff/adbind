@@ -126,6 +126,9 @@ type Failure struct {
 }
 
 func (e *Failure) Error() string {
+	if e == nil {
+		return ""
+	}
 	if e.RecoveryRequired {
 		return fmt.Sprintf("recovery_required at %s: retain protected operation evidence; do not blindly rerun join or reset the account", e.Stage)
 	}
@@ -133,6 +136,9 @@ func (e *Failure) Error() string {
 }
 
 func (e *Failure) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
 	if e.RecoveryRequired {
 		return []error{ErrRecoveryRequired, e.cause}
 	}
@@ -193,7 +199,7 @@ func validateCandidate(p Plan, object Identity, data []byte) error {
 	if len(k.Entries) < 1 || len(k.Entries) > maxAESKeyEntries {
 		return errors.New("candidate must contain only usable AES machine keys")
 	}
-	seen := make(map[int32]bool)
+	seen := make(map[int32]bool, len(k.Entries))
 	for _, entry := range k.Entries {
 		keyType, keySize := entry.Key.KeyType, len(entry.Key.KeyValue)
 		validAES := keyType == aes128Etype && keySize == aes128KeyBytes || keyType == aes256Etype && keySize == aes256KeyBytes

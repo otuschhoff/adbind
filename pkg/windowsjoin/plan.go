@@ -144,8 +144,9 @@ func BuildPlan(o Options, hostShort string) (Plan, error) {
 }
 
 func buildAccountPlan(p Plan, o Options, hostShort string) (Plan, error) {
+	hostBase, _, _ := strings.Cut(hostShort, ".")
 	if !accountName.MatchString(p.Account) || hostShort == "" ||
-		strings.EqualFold(strings.TrimSuffix(p.Account, "$"), strings.SplitN(hostShort, ".", 2)[0]) {
+		strings.EqualFold(strings.TrimSuffix(p.Account, "$"), hostBase) {
 		return Plan{}, errors.New("an explicit separate computer-style account (at most 15 characters before $) is required")
 	}
 	ou, err := targetContainer(o.OU, p.BaseDN)
@@ -183,16 +184,18 @@ func targetContainer(container, baseDN string) (*adldap.DN, error) {
 }
 
 func validSID(value string) bool {
-	parts := strings.Split(value, "-")
-	if len(parts) != sidFullPartCount || strings.Join(parts[:sidPrefixParts], "-") != "S-1-5-21" {
+	rest, ok := strings.CutPrefix(value, "S-1-5-21-")
+	if !ok {
 		return false
 	}
-	for _, part := range parts[sidPrefixParts:] {
-		if !validSIDComponent(part) {
+	count := 0
+	for part := range strings.SplitSeq(rest, "-") {
+		count++
+		if count > sidFullPartCount-sidPrefixParts || !validSIDComponent(part) {
 			return false
 		}
 	}
-	return true
+	return count == sidFullPartCount-sidPrefixParts
 }
 
 func validSIDComponent(part string) bool {

@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.60 - 2026-12-21
+
+Tag: `v0.23.60` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.60+dev`; release builds inject `v0.23.60`.
+
+- **Windows platform and dedicated-account join hardening (`pkg/windowsplatform`, `pkg/windowsjoin`)**:
+  - Added nil-receiver and empty-handle guards on `ManagedDirectory` (`Handle`,
+    `Close`, `openFile`) and `StateLock.Close`, eliminated slice/rune
+    allocations in `deviceName` and `takeAllowTrustee`, and extracted named
+    Windows SID, ACL, and service-name constants in `pkg/windowsplatform`.
+  - Added nil `ctx`/receiver guards across `resolveOptions`, `defaultServer`,
+    `discoverServer`, `ldapRemote.bounded`, and `Failure.Error`/`Unwrap` in
+    `pkg/windowsjoin`.
+  - Replaced manual GUID byte-swapping and heap allocations in
+    `parseObjectGUIDAndSID` with a stack zero-GUID check and
+    `ldapattr.FormatGUID`, switched `validSID`, `buildAccountPlan`, and
+    `readJoinLine` to zero-slice-allocation parsing/stack buffers, preallocated
+    validation maps, and extracted named discovery, replication-metadata,
+    proof-bound, password-length, and UAC constants.
+
 ## 0.23.59 - 2026-12-21
 
 Tag: `v0.23.59` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

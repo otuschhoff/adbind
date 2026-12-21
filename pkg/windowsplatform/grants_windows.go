@@ -88,8 +88,19 @@ func takeAllowTrustee(text string) (*windows.SID, string, error) {
 		return nil, "", errors.New("serialized DACL is missing an ACE")
 	}
 	entry, rest, ok := strings.Cut(entry, ")")
-	fields := strings.Split(entry, ";")
-	if !ok || len(fields) != 6 || fields[0] != "A" || fields[3] != "" || fields[4] != "" {
+	if !ok {
+		return nil, "", errors.New("serialized DACL contains an unexpected ACE")
+	}
+	var fields [6]string
+	count := 0
+	for part := range strings.SplitSeq(entry, ";") {
+		if count >= len(fields) {
+			return nil, "", errors.New("serialized DACL contains an unexpected ACE")
+		}
+		fields[count] = part
+		count++
+	}
+	if count != len(fields) || fields[0] != "A" || fields[3] != "" || fields[4] != "" {
 		return nil, "", errors.New("serialized DACL contains an unexpected ACE")
 	}
 	sid, err := windows.StringToSid(fields[5])

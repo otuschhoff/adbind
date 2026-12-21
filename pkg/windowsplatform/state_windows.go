@@ -12,7 +12,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const fileAllAccess windows.ACCESS_MASK = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+const (
+	fileAllAccess      windows.ACCESS_MASK = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+	maxPrivateACLCount                     = 16
+)
 
 // StateLock owns the private state directory and its exclusive instance lock.
 type StateLock struct {
@@ -104,7 +107,7 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 	if err != nil || owner == nil {
 		return errors.Join(errors.New("private state owner is unavailable"), err)
 	}
-	trusted := func(value string) bool { return value == sid || value == "S-1-5-18" || value == "S-1-5-32-544" }
+	trusted := func(value string) bool { return value == sid || value == sidLocalSystem || value == sidAdministrators }
 	if !trusted(owner.String()) {
 		return errors.New("private state owner is not the current user, SYSTEM or Administrators")
 	}
@@ -116,7 +119,7 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 		return errors.New("private state directory requires a protected DACL; inherited permissions are not accepted")
 	}
 	acl, _, err := descriptor.DACL()
-	if err != nil || acl == nil || acl.AceCount == 0 || acl.AceCount > 16 {
+	if err != nil || acl == nil || acl.AceCount == 0 || acl.AceCount > maxPrivateACLCount {
 		return errors.Join(errors.New("private state requires a bounded non-null DACL"), err)
 	}
 	currentUser, err := validatePrivateGrants(acl, sid, directory, allowReadOnly, trusted)
@@ -221,6 +224,9 @@ func OpenState(path string) (*StateLock, error) {
 
 // Close releases the lock and directory handles at most once.
 func (s *StateLock) Close() error {
+	if s == nil {
+		return nil
+	}
 	s.once.Do(func() { s.err = errors.Join(windows.CloseHandle(s.lock), windows.CloseHandle(s.directory)) })
 	return s.err
 }

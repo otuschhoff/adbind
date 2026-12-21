@@ -11,6 +11,11 @@ import (
 	"github.com/otuschhoff/adbind/internal/serviceport"
 )
 
+const (
+	defaultDiscoveryTimeout = 10 * time.Second
+	maxDiscoverySRVRecords  = 128
+)
+
 type optionSources struct {
 	domain func() (string, error)
 	short  func() (string, error)
@@ -20,25 +25,17 @@ type optionSources struct {
 }
 
 func resolveOptions(ctx context.Context, o Options, sources optionSources) (Options, error) {
+	if ctx == nil {
+		return Options{}, errors.New("join option resolution requires a context")
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return Options{}, fmt.Errorf("start Windows join option resolution: %w", ctxErr)
 	}
-	if o.Timeout != 0 && (o.Timeout < time.Second || o.Timeout > 5*time.Minute) {
+	if o.Timeout != 0 && (o.Timeout < time.Second || o.Timeout > maxPlanTimeout) {
 		return Options{}, errors.New("timeout must be between one second and five minutes")
 	}
-	if o.Domain == "" {
-		domain, err := defaultDomain(ctx, sources)
-		if err != nil {
-			return Options{}, err
-		}
-		o.Domain = domain
-	}
-	o.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(o.Domain), "."))
-	if err := ctx.Err(); err != nil {
-		return Options{}, fmt.Errorf("resolve Windows join domain: %w", err)
-	}
-	if !dnsName(o.Domain) {
-		return Options{}, errors.New("a valid AD DNS domain is required; use --domain")
+	if err := resolveDomainOption(ctx, &o, sources); err != nil {
+		return Options{}, err
 	}
 	if err := resolveArtifactOptions(ctx, &o, sources); err != nil {
 		return Options{}, err
@@ -58,6 +55,24 @@ func resolveOptions(ctx context.Context, o Options, sources optionSources) (Opti
 		return Options{}, fmt.Errorf("finish Windows join option resolution: %w", err)
 	}
 	return o, nil
+}
+
+func resolveDomainOption(ctx context.Context, o *Options, sources optionSources) error {
+	if o.Domain == "" {
+		domain, err := defaultDomain(ctx, sources)
+		if err != nil {
+			return err
+		}
+		o.Domain = domain
+	}
+	o.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(o.Domain), "."))
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("resolve Windows join domain: %w", err)
+	}
+	if !dnsName(o.Domain) {
+		return errors.New("a valid AD DNS domain is required; use --domain")
+	}
+	return nil
 }
 
 func resolveArtifactOptions(ctx context.Context, o *Options, sources optionSources) error {
@@ -91,7 +106,7 @@ func resolveAuthorityOption(ctx context.Context, o *Options, sources optionSourc
 		}
 	}
 	o.User = strings.TrimSpace(o.User)
-	if o.User == "" || len(o.User) > 256 || strings.ContainsAny(o.User, "\x00\r\n") {
+	if o.User == "" || len(o.User) > maxAuthorityLen || strings.ContainsAny(o.User, "\x00\r\n") {
 		return errors.New("a delegated authority username is required; use --user")
 	}
 	return qualifyAuthority(o)
@@ -112,7 +127,7 @@ func qualifyAuthority(o *Options) error {
 			return errors.New("down-level username must have a nonempty domain and name")
 		}
 	}
-	if len(o.User) > 256 {
+	if len(o.User) > maxAuthorityLen {
 		return errors.New("qualified authority username exceeds 256 bytes; specify --user")
 	}
 	return nil
@@ -155,10 +170,13 @@ func setNewAccountDefaults(o *Options, sources optionSources) error {
 }
 
 func defaultServer(ctx context.Context, o Options, sources optionSources) (string, error) {
+	if ctx == nil {
+		return "", errors.New("join server discovery requires a context")
+	}
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("start Windows join server discovery: %w", err)
 	}
-	wait := 10 * time.Second
+	wait := defaultDiscoveryTimeout
 	if o.Timeout != 0 && o.Timeout < wait {
 		wait = o.Timeout
 	}
@@ -175,6 +193,9 @@ func defaultServer(ctx context.Context, o Options, sources optionSources) (strin
 }
 
 func discoverServer(ctx context.Context, domain string, lookup func(context.Context, string, string, string) (string, []*net.SRV, error)) (string, error) {
+	if ctx == nil {
+		return "", errors.New("domain controller SRV lookup requires a context")
+	}
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("look up domain controller SRV records: %w", err)
 	}
@@ -185,7 +206,7 @@ func discoverServer(ctx context.Context, domain string, lookup func(context.Cont
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("process domain controller SRV records: %w", err)
 	}
-	if len(records) > 128 {
+	if len(records) > maxDiscoverySRVRecords {
 		return "", errors.New("DC DNS discovery exceeds its record bound; specify --server")
 	}
 	var chosen *net.SRV

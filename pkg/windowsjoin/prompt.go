@@ -22,7 +22,8 @@ func ReadJoinValue(input *os.File, out io.Writer, label string) (string, error) 
 }
 
 func readJoinLine(input io.Reader) (string, error) {
-	var data []byte
+	var buf [maxAuthorityLen + 1]byte
+	data := buf[:0]
 	var unit [1]byte
 	// Do not buffer ahead into the following prompt or secure password input.
 	for {
@@ -30,7 +31,7 @@ func readJoinLine(input io.Reader) (string, error) {
 		if n == 1 && unit[0] == '\n' {
 			return finishJoinLine(data)
 		}
-		if n == 1 && (len(data) > 256 || len(data) == 256 && unit[0] != '\r') {
+		if n == 1 && (len(data) > maxAuthorityLen || len(data) == maxAuthorityLen && unit[0] != '\r') {
 			return "", errors.New("domain/username input exceeds 256 bytes")
 		}
 		if err != nil {

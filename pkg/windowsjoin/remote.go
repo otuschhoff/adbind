@@ -1,9 +1,9 @@
 package windowsjoin
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -21,6 +21,20 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
+const (
+	remoteOperationTimeout = 10 * time.Second
+	maxProofAttributes     = 16
+	maxProofDNBytes        = 2048
+	maxProofValues         = 16
+	maxProofValueBytes     = 2048
+	guidByteLen            = 16
+	domainSIDByteLen       = 28
+	uacAccountDisable      = 0x0002
+	uacNormalAccount       = 0x0200
+	uacWorkstationTrust    = 0x1000
+	uacTrustMask           = 0x3000
+)
+
 // ErrConditionalCleanupUnavailable indicates that compensation cannot prove an atomic conditional delete.
 var ErrConditionalCleanupUnavailable = errors.New("AD does not provide proven atomic identity/version conditional deletion; administrator cleanup required")
 
@@ -35,7 +49,10 @@ type ldapRemote struct {
 }
 
 func (r *ldapRemote) bounded(ctx context.Context, operation func() error) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	if r == nil || ctx == nil {
+		return errors.New("delegated LDAP operation requires context and connection")
+	}
+	ctx, cancel := context.WithTimeout(ctx, remoteOperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("start delegated LDAP operation: %w", err)
@@ -79,23 +96,24 @@ func directorySearch(conn *ldap.Conn, base, filter string, scope int, attributes
 }
 
 func validateProofEntry(entry *ldap.Entry) error {
-	if entry == nil || len(entry.Attributes) > 16 || len(entry.DN) > 2048 {
+	if entry == nil || len(entry.Attributes) > maxProofAttributes || len(entry.DN) > maxProofDNBytes {
 		return errors.New("directory proof exceeds its bounds")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(entry.Attributes))
 	for _, attribute := range entry.Attributes {
 		if attribute == nil {
 			return errors.New("directory proof has a missing attribute")
 		}
-		maxValues, maxBytes := 16, 2048
+		maxValues, maxBytes := maxProofValues, maxProofValueBytes
 		if strings.EqualFold(attribute.Name, "msDS-ReplAttributeMetaData") {
-			maxValues, maxBytes = 128, 16384
+			maxValues, maxBytes = maxReplMetadataValues, maxReplMetadataValueBytes
 		}
-		if len(attribute.Name) > 128 || len(attribute.Values) > maxValues ||
-			len(attribute.ByteValues) > maxValues || seen[strings.ToLower(attribute.Name)] {
+		lowerName := strings.ToLower(attribute.Name)
+		if len(attribute.Name) > maxReplAttrNameLen || len(attribute.Values) > maxValues ||
+			len(attribute.ByteValues) > maxValues || seen[lowerName] {
 			return errors.New("directory proof has malformed/duplicate attributes")
 		}
-		seen[strings.ToLower(attribute.Name)] = true
+		seen[lowerName] = true
 		for _, value := range attribute.ByteValues {
 			if len(value) > maxBytes {
 				return errors.New("directory proof attribute exceeds its bound")
@@ -154,18 +172,14 @@ func confirmRoot(conn *ldap.Conn, p Plan) error {
 func parseObjectGUIDAndSID(entry *ldap.Entry) (string, string, error) {
 	guid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
 	sid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectSID)
-	if len(guid) != 1 || len(guid[0]) != 16 || len(sid) != 1 || len(sid[0]) != 28 {
+	if len(guid) != 1 || len(guid[0]) != guidByteLen || len(sid) != 1 || len(sid[0]) != domainSIDByteLen {
 		return "", "", errors.New("computer GUID/SID proof is invalid")
 	}
-	bytes := append([]byte(nil), guid[0]...)
-	if string(bytes) == string(make([]byte, 16)) {
+	var zeroGUID [guidByteLen]byte
+	if bytes.Equal(guid[0], zeroGUID[:]) {
 		return "", "", errors.New("computer object has an empty GUID")
 	}
-	for _, pair := range [][2]int{{0, 3}, {1, 2}, {4, 5}, {6, 7}} {
-		bytes[pair[0]], bytes[pair[1]] = bytes[pair[1]], bytes[pair[0]]
-	}
-	text := hex.EncodeToString(bytes)
-	guidText := text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
+	guidText := ldapattr.FormatGUID(guid[0])
 	sidText := ldapattr.ExtractSID(string(sid[0]))
 	if !validSID(sidText) {
 		return "", "", errors.New("computer object has an invalid domain SID")
@@ -174,7 +188,7 @@ func parseObjectGUIDAndSID(entry *ldap.Entry) (string, string, error) {
 }
 
 func isValidComputerUAC(flags uint64, allowDisabled bool) bool {
-	return flags&0x3000 == 0x1000 && flags&0x200 == 0 && (allowDisabled || flags&2 == 0)
+	return flags&uacTrustMask == uacWorkstationTrust && flags&uacNormalAccount == 0 && (allowDisabled || flags&uacAccountDisable == 0)
 }
 
 func parseObject(entry *ldap.Entry, allowDisabled bool) (Identity, error) {
