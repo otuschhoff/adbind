@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.46 - 2026-12-21
+
+Tag: `v0.23.46` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.46+dev`; release builds inject `v0.23.46`.
+
+- **Logging dispatcher, syslog sink, and stats hardening (`pkg/logging`, `pkg/stats`)**:
+  - Added panic recovery around `Dispatcher` emergency callbacks and sink
+    `Write` calls, guarded `Dispatcher` and `SyslogSink` against nil receivers
+    and nil contexts, reset `sinkWorker.queue` to `[:0]` when empty to reuse
+    the backing array, preallocated `health.Sinks`, extracted syslog/shutdown
+    constants, and modernized archive sorting to `slices.SortFunc`/`slices.Sort`.
+  - Extracted a shared zero-alloc `latencyBucket` helper and
+    `requestServiceCount` sentinel in `pkg/stats`, added nil `Collector`/logger
+    guards and panic recovery to `StartPeriodicDCStatsLoggerWithInterval`, and
+    modernized DC stats sorting to `slices.SortFunc`.
+
 ## 0.23.45 - 2026-12-21
 
 Tag: `v0.23.45` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

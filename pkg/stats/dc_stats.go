@@ -1,9 +1,10 @@
 package stats
 
 import (
+	"cmp"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -126,14 +127,7 @@ func (c *Collector) recordDCOperation(dc, category, op, _ string, dur time.Durat
 	if dur > 0 {
 		agg.TotalNS += uint64(dur)
 	}
-	bucket := latencyOverfl
-	for index, limit := range []time.Duration{time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Second, 5 * time.Second} {
-		if dur <= limit {
-			bucket = index
-			break
-		}
-	}
-	agg.Latency[bucket]++
+	agg.Latency[latencyBucket(dur)]++
 	observedDCs.totals[key] = agg
 	observedDCs.updateRatingLocked(normalizedDC, key.Category, dur, err)
 	observedDCs.mu.Unlock()
@@ -270,14 +264,12 @@ func (c *Collector) DCOperations() []DCOperationSnapshot {
 	for key, value := range observedDCs.totals {
 		result = append(result, DCOperationSnapshot{DC: key.DC, Service: key.Category, Operation: key.Op, Count: value.Count, Errors: value.Errors, TotalNS: value.TotalNS, Latency: value.Latency})
 	}
-	sort.Slice(result, func(left, right int) bool {
-		if result[left].DC != result[right].DC {
-			return result[left].DC < result[right].DC
-		}
-		if result[left].Service != result[right].Service {
-			return result[left].Service < result[right].Service
-		}
-		return result[left].Operation < result[right].Operation
+	slices.SortFunc(result, func(left, right DCOperationSnapshot) int {
+		return cmp.Or(
+			cmp.Compare(left.DC, right.DC),
+			cmp.Compare(left.Service, right.Service),
+			cmp.Compare(left.Operation, right.Operation),
+		)
 	})
 	return result
 }
@@ -285,18 +277,26 @@ func (c *Collector) DCOperations() []DCOperationSnapshot {
 // ObserveDCDNSQuery records discovery timing and failures under dc without
 // retaining the query or method as a metric label.
 func (c *Collector) ObserveDCDNSQuery(dc, query, method string, dur time.Duration, err error) {
-	c.recordDCOperation(dc, "dns", query, method, dur, err)
+	c.recordDCOperation(dc, dcCatDNS, query, method, dur, err)
 }
 
 // ObserveDCLDAPQuery records an LDAP search under dc, grouping all query types
 // and methods into one search bucket.
 func (c *Collector) ObserveDCLDAPQuery(dc, queryType, method string, dur time.Duration, err error) {
-	c.recordDCOperation(dc, "ldap", queryType, method, dur, err)
+	c.recordDCOperation(dc, dcCatLDAP, queryType, method, dur, err)
 }
 
 // StartPeriodicDCStatsLoggerWithInterval logs cumulative and interval
 // controller statistics until stop signals. A nonpositive interval uses one minute.
 func (c *Collector) StartPeriodicDCStatsLoggerWithInterval(interval time.Duration, stop <-chan struct{}) {
+	if c == nil {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil && c.logger != nil {
+			c.logger.Errorf("[DC-STATS] periodic DC stats logger panicked: %v", recovered)
+		}
+	}()
 	if interval <= 0 {
 		interval = time.Minute
 	}
@@ -315,6 +315,9 @@ func (c *Collector) StartPeriodicDCStatsLoggerWithInterval(interval time.Duratio
 }
 
 func (c *Collector) logDCStatsSnapshot() {
+	if c == nil || c.logger == nil {
+		return
+	}
 	observedDCs := &c.dcs
 	observedDCs.mu.Lock()
 	defer observedDCs.mu.Unlock()
@@ -341,17 +344,13 @@ func sortedDCStatsKeys(totals map[dcOpKey]dcOpAggregate) []dcOpKey {
 	for k := range totals {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].DC != keys[j].DC {
-			return keys[i].DC < keys[j].DC
-		}
-		if keys[i].Category != keys[j].Category {
-			return keys[i].Category < keys[j].Category
-		}
-		if keys[i].Method != keys[j].Method {
-			return keys[i].Method < keys[j].Method
-		}
-		return keys[i].Op < keys[j].Op
+	slices.SortFunc(keys, func(a, b dcOpKey) int {
+		return cmp.Or(
+			cmp.Compare(a.DC, b.DC),
+			cmp.Compare(a.Category, b.Category),
+			cmp.Compare(a.Method, b.Method),
+			cmp.Compare(a.Op, b.Op),
+		)
 	})
 	return keys
 }

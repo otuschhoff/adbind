@@ -24,7 +24,7 @@ type RequestSnapshot struct {
 // value is ready to use; a nil receiver disables recording.
 type RequestCounters struct {
 	mu       sync.Mutex
-	services [7]RequestSnapshot
+	services [requestServiceCount]RequestSnapshot
 }
 
 const (
@@ -35,7 +35,26 @@ const (
 	requestSSH
 	requestSudo
 	requestInfoPipe
+	requestServiceCount
 )
+
+//nolint:gochecknoglobals // Immutable latency bucket upper bounds shared across stats recorders.
+var latencyBucketBounds = [latencyOverfl]time.Duration{
+	time.Millisecond,
+	10 * time.Millisecond,
+	100 * time.Millisecond,
+	time.Second,
+	5 * time.Second,
+}
+
+func latencyBucket(d time.Duration) int {
+	for index, limit := range latencyBucketBounds {
+		if d <= limit {
+			return index
+		}
+	}
+	return latencyOverfl
+}
 
 // ObserveRequest adds one observation for a recognized service. Either a
 // non-nil err or failed counts as an error; context cancellation and deadline
@@ -79,20 +98,13 @@ func (c *RequestCounters) ObserveRequest(service string, duration time.Duration,
 	if duration > 0 {
 		stats.TotalNS += uint64(duration)
 	}
-	bucket := 5
-	for position, limit := range []time.Duration{time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Second, 5 * time.Second} {
-		if duration <= limit {
-			bucket = position
-			break
-		}
-	}
-	stats.Latency[bucket]++
+	stats.Latency[latencyBucket(duration)]++
 }
 
 // Snapshot copies the cumulative counters for each supported service,
 // including services that have not recorded any requests.
 func (c *RequestCounters) Snapshot() []RequestSnapshot {
-	var snapshot [7]RequestSnapshot
+	var snapshot [requestServiceCount]RequestSnapshot
 	if c != nil {
 		c.mu.Lock()
 		snapshot = c.services

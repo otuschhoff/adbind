@@ -2,6 +2,7 @@ package logging
 
 import (
 	"bufio"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -10,7 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -139,11 +140,8 @@ func (s *FileSink) archives() ([]archive, error) {
 		result = append(result, archive{sequence: sequence, path: path})
 		s.sequence = max(s.sequence, sequence)
 	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].sequence == result[j].sequence {
-			return result[i].path < result[j].path
-		}
-		return result[i].sequence < result[j].sequence
+	slices.SortFunc(result, func(a, b archive) int {
+		return cmp.Or(cmp.Compare(a.sequence, b.sequence), cmp.Compare(a.path, b.path))
 	})
 	return result, nil
 }
@@ -290,7 +288,7 @@ func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
 			previous = append(previous, path)
 		}
 	}
-	sort.Strings(previous)
+	slices.Sort(previous)
 	for _, path := range previous {
 		if err := s.archivePreviousRun(ctx, path); err != nil {
 			return err

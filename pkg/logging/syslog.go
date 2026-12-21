@@ -37,8 +37,19 @@ type SyslogSink struct {
 	procid    string
 }
 
+const (
+	maxSyslogHostnameLen = 255
+	maxSyslogAddressLen  = 320
+	maxSyslogDNSNameLen  = 253
+	maxSyslogDNSLabelLen = 63
+	maxSyslogProcIDLen   = 32
+	syslogDaemonFacility = 3
+	syslogWriteTimeout   = 2 * time.Second
+	syslogKeepAlive      = 30 * time.Second
+)
+
 func syslogHostname(host string) bool {
-	if host == "" || len(host) > 255 {
+	if host == "" || len(host) > maxSyslogHostnameLen {
 		return false
 	}
 	for _, c := range host {
@@ -56,7 +67,7 @@ func syslogHostname(host string) bool {
 func ValidateSyslogAddress(address string) (string, error) {
 	host, port, err := net.SplitHostPort(address)
 	number, numberErr := strconv.Atoi(port)
-	if err != nil || numberErr != nil || number < 1 || number > 65535 || len(address) > 320 {
+	if err != nil || numberErr != nil || number < 1 || number > 65535 || len(address) > maxSyslogAddressLen {
 		return "", errors.New("syslog requires a bounded host:port destination")
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
@@ -66,11 +77,11 @@ func ValidateSyslogAddress(address string) (string, error) {
 		return host, nil
 	}
 	name := strings.TrimSuffix(host, ".")
-	if !syslogHostname(name) || len(name) > 253 {
+	if !syslogHostname(name) || len(name) > maxSyslogDNSNameLen {
 		return "", errors.New("invalid syslog destination hostname")
 	}
 	for label := range strings.SplitSeq(name, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		if label == "" || len(label) > maxSyslogDNSLabelLen || label[0] == '-' || label[len(label)-1] == '-' {
 			return "", errors.New("invalid syslog destination DNS label")
 		}
 	}
@@ -132,17 +143,25 @@ func syslogTLSConfig(input *tls.Config, host string) (*tls.Config, error) {
 
 // Description reports the configured destination and whether it uses plaintext TCP.
 func (s *SyslogSink) Description() SinkDescription {
+	if s == nil {
+		return SinkDescription{}
+	}
 	return SinkDescription{Destination: s.opts.Address, Transport: s.opts.Transport, Plaintext: s.opts.Transport == "tcp"}
 }
 
 // Connected reports whether the sink has an open connection, not whether the
 // peer is reachable or has received a record.
-func (s *SyslogSink) Connected() bool { return s.connected.Load() }
+func (s *SyslogSink) Connected() bool {
+	if s == nil {
+		return false
+	}
+	return s.connected.Load()
+}
 
 // FormatSyslog encodes the event as an octet-counted RFC 5424 frame with a
 // JSON message. It requires an ASCII hostname and a numeric process ID.
 func FormatSyslog(record Record, hostname, procid string) (string, error) {
-	if !syslogHostname(hostname) || procid == "" || len(procid) > 32 {
+	if !syslogHostname(hostname) || procid == "" || len(procid) > maxSyslogProcIDLen {
 		return "", errors.New("invalid syslog header identity")
 	}
 	for _, c := range procid {
@@ -157,7 +176,7 @@ func FormatSyslog(record Record, hostname, procid string) (string, error) {
 	record = normalized
 	// daemon facility (3), shared severity, RFC5424 version 1. All metadata is
 	// in the versioned JSON MSG, avoiding an invented enterprise SD-ID.
-	header := fmt.Sprintf("<%d>1 %s %s adbind %s event-%d - ", 3*8+int(record.Event.Severity),
+	header := fmt.Sprintf("<%d>1 %s %s adbind %s event-%d - ", syslogDaemonFacility*8+int(record.Event.Severity),
 		record.Event.Timestamp.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano), hostname, procid, record.Event.ID)
 	bounded, err := encodeEventLimit(record.Event, MaxEventBytes-len(header)-3+1)
 	if err != nil {
@@ -181,8 +200,11 @@ func (s *SyslogSink) disconnect() error {
 }
 
 func (s *SyslogSink) Write(ctx context.Context, record Record) error {
-	if s.closed {
+	if s == nil || s.closed {
 		return os.ErrClosed
+	}
+	if ctx == nil {
+		return errors.New("syslog write requires context")
 	}
 	frame, err := FormatSyslog(record, s.opts.Hostname, s.procid)
 	if err != nil {
@@ -190,7 +212,7 @@ func (s *SyslogSink) Write(ctx context.Context, record Record) error {
 	}
 	// A direct caller also gets a finite budget; the dispatcher may impose a
 	// shorter one. The same budget covers resolution, connect, TLS and write.
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, syslogWriteTimeout)
 	defer cancel()
 	if contextErr := ctx.Err(); contextErr != nil {
 		return fmt.Errorf("before sending syslog frame: %w", contextErr)
@@ -228,7 +250,7 @@ func (s *SyslogSink) connect(ctx context.Context) error {
 	if s.conn != nil {
 		return nil
 	}
-	dialer := &net.Dialer{KeepAlive: 30 * time.Second}
+	dialer := &net.Dialer{KeepAlive: syslogKeepAlive}
 	conn, err := dialer.DialContext(ctx, "tcp", s.opts.Address)
 	if err != nil {
 		return fmt.Errorf("connect syslog transport: %w", err)
@@ -247,6 +269,9 @@ func (s *SyslogSink) connect(ctx context.Context) error {
 
 // Close closes any active connection and prevents future writes from reconnecting.
 func (s *SyslogSink) Close() error {
+	if s == nil {
+		return nil
+	}
 	s.closed = true
 	return s.disconnect()
 }

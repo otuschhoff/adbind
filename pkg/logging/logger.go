@@ -60,6 +60,9 @@ const (
 	SevCrit  Severity = 2
 	SevAlert Severity = 1
 	SevEmerg Severity = 0
+
+	defaultShutdownTimeout = 2 * time.Second
+	maxShutdownTimeout     = 30 * time.Second
 )
 
 // NewLogger creates a new logger instance.
@@ -99,7 +102,7 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 	l := &Logger{
 		debugEnabled: opts.Debug,
 	}
-	if opts.ShutdownTimeout < 0 || opts.ShutdownTimeout > 30*time.Second {
+	if opts.ShutdownTimeout < 0 || opts.ShutdownTimeout > maxShutdownTimeout {
 		return nil, errors.New("logging shutdown timeout must be between zero and 30 seconds")
 	}
 
@@ -124,7 +127,7 @@ func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool)
 	l.initLogWriters()
 	l.shutdownTimeout = opts.ShutdownTimeout
 	if l.shutdownTimeout == 0 {
-		l.shutdownTimeout = 2 * time.Second
+		l.shutdownTimeout = defaultShutdownTimeout
 	}
 	if err := l.warnPlaintextSyslog(opts.Syslog); err != nil {
 		return nil, errors.Join(err, l.Close())
@@ -157,7 +160,7 @@ func resolveFileOptions(opts Options) (*FileOptions, bool, error) {
 	familyPath := ""
 	if opts.AutoSuffixFile {
 		familyPath = path
-		path = withTimestampSuffix(path, time.Now().UTC())
+		path = TimestampedPath(path, time.Now().UTC())
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {

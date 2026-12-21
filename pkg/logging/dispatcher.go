@@ -236,7 +236,7 @@ func startDispatcher(opts DispatcherOptions, specs []SinkSpec) *Dispatcher {
 	go func() {
 		for event := range d.emergency {
 			if d.opts.Emergency != nil {
-				d.opts.Emergency(event)
+				invokeEmergency(d.opts.Emergency, event)
 			}
 		}
 	}()
@@ -252,6 +252,11 @@ func startDispatcher(opts DispatcherOptions, specs []SinkSpec) *Dispatcher {
 		close(d.done)
 	}()
 	return d
+}
+
+func invokeEmergency(fn func(Event), event Event) {
+	defer func() { _ = recover() }()
+	fn(event)
 }
 
 func (d *Dispatcher) emergencyEvent(event Event) {
@@ -300,6 +305,9 @@ func (d *Dispatcher) enqueueLocalEmergency(event Event) {
 // SetGeneration affects newly enqueued events, not records already queued or
 // in flight. The service instance and immutable dispatcher policy do not change.
 func (d *Dispatcher) SetGeneration(generation uint64) error {
+	if d == nil {
+		return ErrClosed
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
@@ -314,6 +322,9 @@ func (d *Dispatcher) SetGeneration(generation uint64) error {
 // queue accepted it, not that any sink completed the write. If all queues
 // reject the event, Emit returns ErrQueueFull.
 func (d *Dispatcher) Emit(event Event) error {
+	if d == nil {
+		return ErrClosed
+	}
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
@@ -386,9 +397,17 @@ func leastUrgent(queue []Record, incoming Severity) int {
 
 // Snapshot copies the current dispatcher and worker health without flushing queues.
 func (d *Dispatcher) Snapshot() Health {
+	if d == nil {
+		return Health{Closed: true}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	health := Health{Closed: d.closed, EmergencyDropped: d.emDropped, Rejected: d.rejected}
+	health := Health{
+		Sinks:            make([]SinkHealth, 0, len(d.workers)),
+		Closed:           d.closed,
+		EmergencyDropped: d.emDropped,
+		Rejected:         d.rejected,
+	}
 	for _, w := range d.workers {
 		w.mu.Lock()
 		state := w.health
@@ -405,6 +424,12 @@ func (d *Dispatcher) Snapshot() Health {
 // Close drains within the caller's process budget. An uninterruptible OS write
 // retains its one worker and owned handles until it returns, not per-event tasks.
 func (d *Dispatcher) Close(ctx context.Context) error {
+	if d == nil {
+		return nil
+	}
+	if ctx == nil {
+		return errors.New("logging dispatcher close requires context")
+	}
 	d.mu.Lock()
 	if !d.closed {
 		d.closed = true
@@ -426,18 +451,22 @@ func (d *Dispatcher) Close(ctx context.Context) error {
 		return err
 	case <-ctx.Done():
 		d.cancel()
-		for _, w := range d.workers {
-			w.mu.Lock()
-			if w.health.State != "closed" {
-				w.health.State, w.health.LastErrorCode = sinkStateDegraded, "drain_timeout"
-			}
-			w.mu.Unlock()
-		}
+		d.markDrainTimeout()
 		return fmt.Errorf("drain logging dispatcher: %w", ctx.Err())
 	}
 }
 
-func (w *sinkWorker) write(ctx context.Context, record Record) error {
+func (d *Dispatcher) markDrainTimeout() {
+	for _, w := range d.workers {
+		w.mu.Lock()
+		if w.health.State != "closed" {
+			w.health.State, w.health.LastErrorCode = sinkStateDegraded, "drain_timeout"
+		}
+		w.mu.Unlock()
+	}
+}
+
+func (w *sinkWorker) write(ctx context.Context, record Record) (writeErr error) {
 	ctx, cancel := context.WithTimeout(ctx, w.dispatcher.opts.WriteTimeout)
 	defer cancel()
 	timerDone := make(chan struct{})
@@ -448,6 +477,14 @@ func (w *sinkWorker) write(ctx context.Context, record Record) error {
 		w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: logCompLogging, Endpoint: w.spec.Name, ErrorCode: errCodeWriteTimout})
 		close(timerDone)
 	})
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if !timer.Stop() {
+				<-timerDone
+			}
+			writeErr = fmt.Errorf("logging sink %s panicked: %v", w.spec.Name, recovered)
+		}
+	}()
 	err := w.spec.Sink.Write(ctx, record)
 	if !timer.Stop() {
 		<-timerDone
@@ -489,7 +526,11 @@ func (w *sinkWorker) run(ctx context.Context) {
 		}
 		record := w.queue[0]
 		w.queue[0] = Record{}
-		w.queue = w.queue[1:]
+		if len(w.queue) == 1 {
+			w.queue = w.queue[:0]
+		} else {
+			w.queue = w.queue[1:]
+		}
 		w.health.QueueEvents = len(w.queue)
 		w.health.QueueBytes -= int64(len(record.Line))
 		lost := w.health.Dropped - w.health.LossReported
