@@ -20,6 +20,9 @@ import (
 // AuthenticateUser performs PAM-style authentication against Active Directory.
 // It binds to LDAP using the user's credentials to verify the password.
 func (c *ADClient) AuthenticateUser(username, password string) error {
+	if c == nil {
+		return errors.New("authentication requires an AD client")
+	}
 	ctx := c.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -31,47 +34,58 @@ func (c *ADClient) AuthenticateUser(username, password string) error {
 // Cancellation errors match both the context status and any caller-supplied cause.
 // An independent setup failure is not replaced by concurrent cancellation.
 func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, password string) error {
+	if c == nil {
+		return errors.New("authentication requires an initialized AD client")
+	}
+	if ctx == nil {
+		return errors.New("authentication requires context")
+	}
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	if strings.TrimSpace(password) == "" {
 		return errors.New("authentication failed: empty password")
 	}
-	// First get user DN
+	if c.queryExecutor == nil {
+		return errors.New("authentication requires an initialized AD client")
+	}
 	dn, err := c.WithContext(ctx).queryExecutor.UserDNByName(username)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			return withCancellationCause(ctx, err)
-		}
-		return fmt.Errorf("look up authentication account: %w", err)
+		return fmt.Errorf("look up authentication account: %w", wrapIfCanceled(ctx, err))
 	}
 	conn, err := c.openAuthBindConnContext(ctx)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
-			err = withCancellationCause(ctx, err)
-		}
-		return fmt.Errorf("authentication failed: %w", err)
+		return fmt.Errorf("authentication failed: %w", wrapIfCanceled(ctx, err))
 	}
+	return c.bindDedicatedAuthConn(ctx, conn, dn, password)
+}
+
+func wrapIfCanceled(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+		return withCancellationCause(ctx, err)
+	}
+	return err
+}
+
+func (c *ADClient) bindDedicatedAuthConn(ctx context.Context, conn *authBindConn, dn, password string) error {
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer func() {
 		// If cancellation started cleanup, stop waits for it to finish.
 		if !stop() {
 			return
 		}
-		if closeErr := conn.Conn.Close(); closeErr != nil {
+		if closeErr := conn.Conn.Close(); closeErr != nil && c.logger != nil {
 			// A teardown error must not change the bind verdict or DC health feedback.
 			c.logger.Warnf("Failed to close dedicated LDAP password bind connection")
 		}
 	}()
 
-	// Try to bind with user credentials
-	err = conn.Bind(dn, password)
+	err := conn.Bind(dn, password)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return withCancellationCause(ctx, ctxErr)
 	}
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
 	}
-
 	return nil
 }
 
@@ -89,7 +103,17 @@ type authBindConn struct {
 }
 
 func (conn *authBindConn) Close() error {
-	return errors.Join(conn.raw.Close(), conn.Conn.Close())
+	if conn == nil {
+		return nil
+	}
+	var rawErr, ldapErr error
+	if conn.raw != nil {
+		rawErr = conn.raw.Close()
+	}
+	if conn.Conn != nil {
+		ldapErr = conn.Conn.Close()
+	}
+	return errors.Join(rawErr, ldapErr)
 }
 
 func (c *ADClient) openAuthBindConn() (*authBindConn, error) {

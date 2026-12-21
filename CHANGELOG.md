@@ -6,6 +6,22 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.44 - 2026-12-21
+
+Tag: `v0.23.44` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.44+dev`; release builds inject `v0.23.44`.
+
+- **LDAP client and proxy bind hardening (`pkg/ldapclient`)**:
+  - Added nil-receiver, nil-context, nil-connection, and nil-logger guards
+    across `NewADClientContext`, `SetDomainSitePreference*`, `selectADServer`,
+    `AuthenticateUser*`, `authBindConn.Close`, `ProxyUserSession`,
+    `BindProxyUser`, `persistentSearcher.SearchContext`, `CLDAPPing*`, and
+    `packetCapture.Log`.
+  - Preallocated filtered cache entries and switched attribute cloning to
+    `slices.Clone` in `persistentSearcher`, replaced hardcoded `389` with
+    `serviceport.LDAP`, and extracted `proxyBindTimeout`.
+
 ## 0.23.43 - 2026-12-21
 
 Tag: `v0.23.43` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

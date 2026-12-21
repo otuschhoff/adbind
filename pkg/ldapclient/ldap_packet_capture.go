@@ -105,7 +105,7 @@ func (p *packetCapture) Log(data []byte) {
 		return
 	}
 	if _, err := fmt.Fprintf(p.file, "[%s] %s len=%d payload=omitted\n", time.Now().UTC().Format(time.RFC3339Nano), p.direction, len(data)); err != nil {
-		if err := p.file.Close(); err != nil {
+		if err := p.file.Close(); err != nil && p.logger != nil {
 			p.logger.Warnf("Failed to close LDAP packet capture")
 		}
 		p.file = nil

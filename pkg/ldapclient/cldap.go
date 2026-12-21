@@ -39,6 +39,9 @@ func CLDAPPingContext(ctx context.Context, logger *logging.Logger, dcAddr, clien
 
 // CLDAPPingWithResolver uses the caller's resolver, or standalone OS DNS if nil.
 func CLDAPPingWithResolver(ctx context.Context, logger *logging.Logger, dcAddr, clientAddr string, resolver *dns.CachingResolver) (*NetlogonResponse, error) {
+	if ctx == nil {
+		return nil, errors.New("CLDAP query requires context")
+	}
 	lookup := func(ctx context.Context, host string) ([]string, error) {
 		return dns.LookupHostCachedContext(ctx, logger, host)
 	}
@@ -87,6 +90,9 @@ func (c *ADClient) GetClientSiteViaCLDAP(dcAddr, clientAddr string) (string, err
 func (c *ADClient) GetClientSiteViaCLDAPContext(ctx context.Context, dcAddr, clientAddr string) (string, error) {
 	if c == nil {
 		return "", errors.New("CLDAP requires an AD client")
+	}
+	if ctx == nil {
+		return "", errors.New("CLDAP query requires context")
 	}
 	if dcAddr == "" {
 		dcAddr = c.serverHost

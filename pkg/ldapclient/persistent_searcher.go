@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/otuschhoff/adbind/ad/schema"
@@ -55,11 +56,17 @@ func (s *persistentSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.Se
 }
 
 func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if s == nil {
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("LDAP searcher is nil")}
+	}
+	if ctx == nil {
+		return nil, errors.New("LDAP search requires context")
+	}
 	if searchRequest == nil {
 		return nil, &ldap.Error{ResultCode: ldap.LDAPResultProtocolError, Err: errors.New("LDAP search request is required")}
 	}
 	request := *searchRequest
-	request.Attributes = append([]string(nil), searchRequest.Attributes...)
+	request.Attributes = slices.Clone(searchRequest.Attributes)
 	noAttributes := len(request.Attributes) == 1 && request.Attributes[0] == "1.1"
 	if len(request.Attributes) == 0 {
 		request.Attributes = []string{"*"}
@@ -79,16 +86,20 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 		return sr, nil
 	}
 	if s.cacheWriter.State.ActiveStore() != nil && !noAttributes && !s.noCacheWrites {
-		var entries []*ldap.Entry
-		for _, entry := range sr.Entries {
-			if entry == nil || entry.DN == "" {
-				continue
-			}
-			entries = append(entries, entry)
-		}
-		// The live result is complete even if optional cache admission fails.
-		// The cache owner reports the failure; refresh workflows remain strict.
-		_ = s.cacheWriter.SaveProjectedEntries(s.dc, entries, searchRequest.Attributes)
+		s.cacheSearchEntries(sr.Entries, searchRequest.Attributes)
 	}
 	return sr, nil
+}
+
+func (s *persistentSearcher) cacheSearchEntries(raw []*ldap.Entry, attributes []string) {
+	entries := make([]*ldap.Entry, 0, len(raw))
+	for _, entry := range raw {
+		if entry == nil || entry.DN == "" {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	// The live result is complete even if optional cache admission fails.
+	// The cache owner reports the failure; refresh workflows remain strict.
+	_ = s.cacheWriter.SaveProjectedEntries(s.dc, entries, attributes)
 }

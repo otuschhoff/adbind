@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/serviceport"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -35,11 +36,17 @@ import (
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
 func (c *ADClient) SetDomainSitePreference(domain string, site string, resolver dcrouter.DiscoveryResolver) {
+	if c == nil {
+		return
+	}
 	c.routing.SetDomainSitePreference(domain, site, resolver)
 }
 
 // SetDomainSitePreferenceWithMatchedIP records the client site name and matched local IP.
 func (c *ADClient) SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string, resolver dcrouter.DiscoveryResolver) {
+	if c == nil {
+		return
+	}
 	c.routing.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP, resolver)
 }
 
@@ -245,6 +252,9 @@ type SiteSubnet = site.Subnet
 // from the configured domain when omitted, and initializes directory queries.
 // The context bounds setup; use WithContext to scope subsequent queries.
 func NewADClientContext(ctx context.Context, appLogger *logging.Logger, config Config) (*ADClient, error) {
+	if ctx == nil {
+		return nil, errors.New("LDAP client setup requires context")
+	}
 	if config.Routing == nil {
 		config.Routing = dcrouter.NewOwner(appLogger)
 	}
@@ -310,12 +320,16 @@ func selectADServer(appLogger *logging.Logger, config Config) (string, error) {
 	}
 	router := config.Routing.GetDomainRouter(config.DNSDomain)
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
-		server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
-		appLogger.Infof("Auto-discovered domain controller: %s", server)
+		server := fmt.Sprintf("ldap://%s:%d", dc.FQDN, serviceport.LDAP)
+		if appLogger != nil {
+			appLogger.Infof("Auto-discovered domain controller: %s", server)
+		}
 		return server, nil
 	}
-	server := fmt.Sprintf("ldap://%s:389", config.DNSDomain)
-	appLogger.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
+	server := fmt.Sprintf("ldap://%s:%d", config.DNSDomain, serviceport.LDAP)
+	if appLogger != nil {
+		appLogger.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
+	}
 	return server, nil
 }
 
