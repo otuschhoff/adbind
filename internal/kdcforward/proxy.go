@@ -11,17 +11,32 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/types"
 )
 
+const (
+	maxProxyMessageOverhead = 4096
+	maxProxyMessageBytes    = MaxFrame + maxProxyMessageOverhead
+	kerberosContentType     = "application/kerberos"
+)
+
 // ProxyRoundTrip reads and closes one bounded Kerberos proxy request.
 func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(context.Context, string) ([]string, error), options Options) (*http.Response, error) {
+	if request == nil || request.Body == nil {
+		return nil, errors.New("KDC proxy round trip requires HTTP request body")
+	}
 	defer func() { _ = request.Body.Close() }() // The request reader is owned here.
+	if ctx == nil {
+		return nil, errors.New("KDC proxy round trip requires context")
+	}
+	if provider == nil {
+		return nil, errors.New("KDC proxy round trip requires candidate provider")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start KDC proxy round trip: %w", err)
 	}
-	encoded, err := io.ReadAll(io.LimitReader(request.Body, MaxFrame+4097))
+	encoded, err := io.ReadAll(io.LimitReader(request.Body, maxProxyMessageBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read KDC proxy request body: %w", err)
 	}
-	if len(encoded) > MaxFrame+4096 {
+	if len(encoded) > maxProxyMessageBytes {
 		return nil, errors.New("oversized KDC proxy message")
 	}
 	var message types.KDCProxyMessage
@@ -54,7 +69,7 @@ func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(co
 	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"application/kerberos"}},
+		Header:     http.Header{"Content-Type": []string{kerberosContentType}},
 		Body:       io.NopCloser(bytes.NewReader(body)),
 		Request:    request,
 	}, nil

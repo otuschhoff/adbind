@@ -53,6 +53,9 @@ type outcome struct {
 // up to four concurrent attempts. Auto transport retries UDP transport failures
 // (and RESPONSE_TOO_BIG) over TCP.
 func Race(ctx context.Context, payload []byte, candidates []string, realm, transport string, options Options) ([]byte, error) {
+	if ctx == nil {
+		return nil, errors.New("KDC race requires context")
+	}
 	if len(candidates) == 0 {
 		return nil, errors.New("no KDC response")
 	}
@@ -159,13 +162,15 @@ func coordinateRace(
 
 func (options Options) safeAttempt(ctx context.Context, payload []byte, candidate, realm, transport string) outcome {
 	var out outcome
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			out = outcome{err: fmt.Errorf("kdc forward attempt panicked: %v", recovered)}
-		}
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				out = outcome{err: fmt.Errorf("kdc forward attempt panicked: %v", recovered)}
+			}
+		}()
+		data, err := options.attempt(ctx, payload, candidate, realm, transport)
+		out = outcome{data: data, err: err}
 	}()
-	data, err := options.attempt(ctx, payload, candidate, realm, transport)
-	out = outcome{data: data, err: err}
 	return out
 }
 
@@ -251,12 +256,13 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 		bufPtr = &fresh
 	}
 	buffer := *bufPtr
+	readN := 0
 	defer func() {
-		clear(buffer[:n])
+		clear(buffer[:readN])
 		udpBufferPool.Put(bufPtr)
 	}()
-	n, err = conn.Read(buffer)
-	reply := slices.Clone(buffer[:n])
+	readN, err = conn.Read(buffer)
+	reply := slices.Clone(buffer[:readN])
 	if err != nil {
 		return reply, fmt.Errorf("read KDC UDP response: %w", err)
 	}

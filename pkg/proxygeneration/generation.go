@@ -3,6 +3,7 @@ package proxygeneration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -24,6 +25,9 @@ import (
 // Wire transfers a started, protected domain to generation-owned forwarding,
 // cache and authentication resources. On error the caller still owns the domain.
 func Wire(appLogger *logging.Logger, cfg *config.Config, current *domain.Domain, stateDirectory string, routing *dcrouter.Owner) (reconfigure.Candidate, error) {
+	if cfg == nil || current == nil {
+		return reconfigure.Candidate{}, errors.New("proxy generation requires configuration and active domain")
+	}
 	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
 		return reconfigure.Candidate{}, fmt.Errorf("resolve proxy settings: %w", err)
@@ -41,18 +45,9 @@ func Wire(appLogger *logging.Logger, cfg *config.Config, current *domain.Domain,
 	}
 	var backend *ldapproxy.Backend
 	if settings.LDAP.Enabled {
-		policy, err := cfg.CacheLimits.LDAPPolicy()
+		candidate.LDAP, backend, err = wireLDAPProxy(appLogger, cfg, current, settings.LDAP, settings.LDAPProxy, stateDirectory)
 		if err != nil {
-			return reconfigure.Candidate{}, fmt.Errorf("resolve LDAP cache policy: %w", err)
-		}
-		backend, err = ldapproxy.NewBackendWithCachePolicy(appLogger, current, policy)
-		if err != nil {
-			return reconfigure.Candidate{}, fmt.Errorf("create LDAP proxy backend: %w", err)
-		}
-		candidate.LDAP, err = ldapproxy.PrepareWithBackend(appLogger, settings.LDAP, settings.LDAPProxy, filepath.Join(stateDirectory, "ldap"), cfg.ServiceLimits, backend)
-		if err != nil {
-			backend.Close()
-			return reconfigure.Candidate{}, fmt.Errorf("prepare LDAP proxy: %w", err)
+			return reconfigure.Candidate{}, err
 		}
 	}
 	candidate.Retire = func() {
@@ -77,6 +72,26 @@ func Wire(appLogger *logging.Logger, cfg *config.Config, current *domain.Domain,
 	return candidate, nil
 }
 
+func wireLDAPProxy(
+	appLogger *logging.Logger, cfg *config.Config, current *domain.Domain,
+	listener config.EffectiveListener, proxyPolicy config.EffectiveLDAPProxy, stateDirectory string,
+) (*ldapproxy.Server, *ldapproxy.Backend, error) {
+	policy, err := cfg.CacheLimits.LDAPPolicy()
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve LDAP cache policy: %w", err)
+	}
+	backend, err := ldapproxy.NewBackendWithCachePolicy(appLogger, current, policy)
+	if err != nil {
+		return nil, nil, fmt.Errorf("create LDAP proxy backend: %w", err)
+	}
+	server, err := ldapproxy.PrepareWithBackend(appLogger, listener, proxyPolicy, filepath.Join(stateDirectory, "ldap"), cfg.ServiceLimits, backend)
+	if err != nil {
+		backend.Close()
+		return nil, nil, fmt.Errorf("prepare LDAP proxy: %w", err)
+	}
+	return server, backend, nil
+}
+
 func dnsForwarder(
 	appLogger *logging.Logger, cfg *config.Config, current *domain.Domain, resolver dns.Resolver,
 ) func(context.Context, []byte) ([]byte, error) {
@@ -85,13 +100,15 @@ func dnsForwarder(
 		if err != nil {
 			return nil, fmt.Errorf("get DNS controllers: %w", err)
 		}
-		var addresses []string
+		addresses := make([]string, 0, len(controllers))
 		for _, controller := range controllers {
 			for _, address := range controller.IPs {
 				addresses = append(addresses, address.String())
 			}
 		}
-		resolver.GetServerTierManager().SetDomainServers(cfg.Domain.DNSDomain, addresses)
+		if tiers := resolver.GetServerTierManager(); tiers != nil {
+			tiers.SetDomainServers(cfg.Domain.DNSDomain, addresses)
+		}
 		return dns.QueryWithResolver(ctx, appLogger, resolver, body)
 	}
 }
@@ -99,18 +116,20 @@ func dnsForwarder(
 func kerberosForwarder(
 	cfg *config.Config, current *domain.Domain, kerberos *krb5.Owner,
 ) func(context.Context, []byte, string) ([]byte, string, string, error) {
+	kerberosPort := strconv.Itoa(serviceport.Kerberos)
+	realm := strings.ToUpper(cfg.Domain.DNSDomain)
 	return func(ctx context.Context, body []byte, transport string) ([]byte, string, string, error) {
 		controllers, err := current.GetKrbDCs()
 		if err != nil {
 			return nil, "", "", fmt.Errorf("get Kerberos controllers: %w", err)
 		}
-		var addresses []string
+		addresses := make([]string, 0, len(controllers))
 		for _, controller := range controllers {
 			for _, address := range controller.IPs {
-				addresses = append(addresses, net.JoinHostPort(address.String(), strconv.Itoa(serviceport.Kerberos)))
+				addresses = append(addresses, net.JoinHostPort(address.String(), kerberosPort))
 			}
 		}
-		forward, err := kerberos.SnapshotForwarder(map[string][]string{strings.ToUpper(cfg.Domain.DNSDomain): addresses})
+		forward, err := kerberos.SnapshotForwarder(map[string][]string{realm: addresses})
 		if err != nil {
 			return nil, "", "", fmt.Errorf("snapshot Kerberos forwarding routes: %w", err)
 		}

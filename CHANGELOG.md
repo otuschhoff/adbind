@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.51 - 2026-12-21
+
+Tag: `v0.23.51` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.51+dev`; release builds inject `v0.23.51`.
+
+- **KDC forwarder, NSS session loop, and proxy generation hardening (`internal/kdcforward`, `internal/nsssession`, `pkg/proxygeneration`)**:
+  - Fixed `Options.safeAttempt` panic recovery in `internal/kdcforward` so recovered
+    panics propagate as errors rather than returning a zero outcome, separated
+    read/write byte counts before `defer clear(buffer[:readN])` in `exchange`,
+    added nil guards in `Race` and `ProxyRoundTrip`, and extracted named HTTP
+    KDC proxy size and content-type constants.
+  - Added nil `ctx`/`conn`/`protocol` guards and replaced
+    `io.Copy(conn, bytes.NewReader(reply))` with zero-alloc `writeAll` in
+    `internal/nsssession`.
+  - Added nil `cfg`/`current`/`GetServerTierManager()` guards, preallocated
+    upstream address slices, and hoisted Kerberos port/realm resolution out of
+    the per-request closure in `pkg/proxygeneration`.
+
 ## 0.23.50 - 2026-12-21
 
 Tag: `v0.23.50` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

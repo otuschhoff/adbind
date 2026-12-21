@@ -2,7 +2,6 @@
 package nsssession
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -43,6 +42,9 @@ func Serve[T interface{ Clear() }](
 	limits netutil.Limits,
 	protocol Protocol[T],
 ) (serveErr error) {
+	if ctx == nil || conn == nil || protocol.Read == nil || protocol.Respond == nil {
+		return errors.New("NSS session requires context, connection, reader and responder")
+	}
 	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
 		return err //nolint:wrapcheck // Preserve the disconnect monitor's diagnostic.
@@ -52,6 +54,16 @@ func Serve[T interface{ Clear() }](
 	defer stopClose()
 	var enumeration identityquery.EnumerationSession
 	defer enumeration.Close()
+	return serveLoop(ctx, conn, limits, protocol, &enumeration)
+}
+
+func serveLoop[T interface{ Clear() }](
+	ctx context.Context,
+	conn net.Conn,
+	limits netutil.Limits,
+	protocol Protocol[T],
+	enumeration *identityquery.EnumerationSession,
+) error {
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(limits.IOTimeout)); err != nil {
 			return liveError(ctx, err)
@@ -63,7 +75,7 @@ func Serve[T interface{ Clear() }](
 		if err != nil {
 			return liveError(ctx, fmt.Errorf("%s framing: %w", protocol.Name, err))
 		}
-		reply, exit, queryErr := protocol.respond(ctx, limits.RequestTimeout, request, &enumeration)
+		reply, exit, queryErr := protocol.respond(ctx, limits.RequestTimeout, request, enumeration)
 		if err := writeReply(conn, limits.IOTimeout, protocol.Name, reply); err != nil {
 			return liveError(ctx, err)
 		}
@@ -98,8 +110,22 @@ func writeReply(conn net.Conn, timeout time.Duration, name string, reply []byte)
 	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return err //nolint:wrapcheck // Deadline failures historically have no framing prefix.
 	}
-	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+	if err := writeAll(conn, reply); err != nil {
 		return fmt.Errorf("%s response: %w", name, err)
+	}
+	return nil
+}
+
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
 	}
 	return nil
 }
