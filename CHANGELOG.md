@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.48 - 2026-12-21
+
+Tag: `v0.23.48` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.48+dev`; release builds inject `v0.23.48`.
+
+- **nslcd and userdb query responder hardening (`pkg/nslcdquery`, `pkg/userdbquery`)**:
+  - Added nil `Responder`, `borrow`, `UserInfo`, and `GroupInfo` guards across
+    both query responders, replaced `io.Copy(conn, bytes.NewReader(reply))`
+    with direct `writeAll(conn, reply)` writes, and extracted wire/buffer
+    constants (`nslcdWordBytes`, `varlinkReaderBufferBytes`, `invalidUserDBID`).
+  - Preallocated `encodeReply` output buffers and added zero-alloc
+    `appendString` in `pkg/nslcdquery`; pooled per-connection `*bufio.Reader`
+    instances via `sync.Pool`, preallocated `record.Members`, replaced
+    `absence()` allocations with sentinel `errRecordNotOwned`, and switched
+    selector sorting to `slices.Sort` in `pkg/userdbquery`.
+
 ## 0.23.47 - 2026-12-21
 
 Tag: `v0.23.47` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

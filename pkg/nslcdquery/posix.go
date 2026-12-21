@@ -12,6 +12,10 @@ import (
 func qualified(name, domain string) string { return name + "@" + domain }
 
 func appendUser(e *encoder, user *ldapattr.UserInfo) {
+	if user == nil {
+		e.err = queryError(identityquery.Unavailable, "nslcd user record is nil")
+		return
+	}
 	e.word(protocol.NSLCDResultBegin)
 	e.text(qualified(user.Username, user.Domain))
 	e.text("*")
@@ -23,11 +27,14 @@ func appendUser(e *encoder, user *ldapattr.UserInfo) {
 }
 
 func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder, group *ldapattr.GroupInfo) error {
+	if group == nil {
+		return queryError(identityquery.Unavailable, "nslcd group record is nil")
+	}
 	e.word(protocol.NSLCDResultBegin)
 	e.text(qualified(group.Name, group.Domain))
 	e.text("*")
 	e.word(group.GID)
-	if len(group.Members) > maxBodySize/4 {
+	if len(group.Members) > maxBodySize/nslcdWordBytes {
 		return queryError(identityquery.TooLarge, "nslcd group member count exceeds stream budget")
 	}
 	e.count(len(group.Members))
@@ -38,6 +45,9 @@ func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
 			return fmt.Errorf("resolve nslcd group member: %w", err)
+		}
+		if user == nil {
+			return queryError(identityquery.Unavailable, "nslcd group member record is nil")
 		}
 		e.text(qualified(user.Username, user.Domain))
 	}

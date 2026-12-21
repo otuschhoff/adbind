@@ -19,7 +19,9 @@ func publicName(name string) bool {
 		strings.TrimSpace(name) == name && !strings.ContainsAny(name, ":/\\") && protocol.UserDBValidText(name)
 }
 
-func absence() error { return queryError(identityquery.NotFound, "userdb record is not owned") }
+var errRecordNotOwned = queryError(identityquery.NotFound, "userdb record is not owned")
+
+func absence() error { return errRecordNotOwned }
 
 func normalizedPath(value string) bool {
 	if value == "" || strings.Contains(value, "//") {
@@ -121,6 +123,9 @@ func recordSelectorError(parameter string, errs ...error) error {
 }
 
 func userRecord(info *ldapattr.UserInfo, provider string) (json.RawMessage, error) {
+	if info == nil {
+		return nil, queryError(identityquery.Unavailable, "userdb user record is nil")
+	}
 	name := canonicalName(info.Username, info.Domain)
 	if !publicName(name) {
 		return nil, queryError(identityquery.InvalidMapping, "invalid userdb user name")
@@ -154,6 +159,9 @@ func userRecord(info *ldapattr.UserInfo, provider string) (json.RawMessage, erro
 }
 
 func groupRecord(ctx context.Context, service *identityquery.Service, info *ldapattr.GroupInfo, provider string) (json.RawMessage, error) {
+	if info == nil {
+		return nil, queryError(identityquery.Unavailable, "userdb group record is nil")
+	}
 	name := canonicalName(info.Name, info.Domain)
 	if !publicName(name) {
 		return nil, queryError(identityquery.InvalidMapping, "invalid userdb group name")
@@ -166,7 +174,7 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 		GID       uint32   `json:"gid"`
 		Members   []string `json:"members"`
 		Service   string   `json:"service"`
-	}{name, info.GID, []string{}, provider}
+	}{name, info.GID, make([]string, 0, len(info.Members)), provider}
 	base, err := json.Marshal(struct {
 		Record     any  `json:"record"`
 		Incomplete bool `json:"incomplete"`
@@ -176,26 +184,17 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 	}
 	size := len(base)
 	for _, member := range info.Members {
-		entry, err := service.UserByName(ctx, member)
+		value, encodedLen, err := resolveGroupMemberName(ctx, service, member)
 		if err != nil {
-			return nil, fmt.Errorf("resolve userdb group member: %w", err)
+			return nil, err
 		}
-		value := canonicalName(entry.Username, entry.Domain)
-		if !publicName(value) {
-			return nil, queryError(identityquery.InvalidMapping, "invalid userdb group member name")
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, fmt.Errorf("encode userdb group member: %w", err)
-		}
-		n := len(encoded)
 		if len(record.Members) != 0 {
-			n++
+			encodedLen++
 		}
-		if n > protocol.UserDBMaxResponse-size {
+		if encodedLen > protocol.UserDBMaxResponse-size {
 			return nil, queryError(identityquery.TooLarge, "userdb group JSON exceeds response budget")
 		}
-		size += n
+		size += encodedLen
 		record.Members = append(record.Members, value)
 	}
 	data, encodeErr := json.Marshal(struct {
@@ -208,8 +207,27 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 	return data, nil
 }
 
+func resolveGroupMemberName(ctx context.Context, service *identityquery.Service, member string) (string, int, error) {
+	entry, err := service.UserByName(ctx, member)
+	if err != nil {
+		return "", 0, fmt.Errorf("resolve userdb group member: %w", err)
+	}
+	if entry == nil {
+		return "", 0, queryError(identityquery.Unavailable, "userdb group member record is nil")
+	}
+	value := canonicalName(entry.Username, entry.Domain)
+	if !publicName(value) {
+		return "", 0, queryError(identityquery.InvalidMapping, "invalid userdb group member name")
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", 0, fmt.Errorf("encode userdb group member: %w", err)
+	}
+	return value, len(encoded), nil
+}
+
 func (r *Responder) records(ctx context.Context, service *identityquery.Service, method string, selected selectors) ([]json.RawMessage, error) {
-	if method == "GetMemberships" {
+	if method == methodGetMemberships {
 		return membershipRecords(ctx, service, selected)
 	}
 	if selected.name == "" && selected.id == nil {
@@ -217,7 +235,7 @@ func (r *Responder) records(ctx context.Context, service *identityquery.Service,
 	}
 	var record json.RawMessage
 	var err error
-	if method == "GetUserRecord" {
+	if method == methodGetUserRecord {
 		var info *ldapattr.UserInfo
 		info, err = user(ctx, service, selected.name, selected.id)
 		if err == nil {
@@ -284,7 +302,7 @@ func encodeMembershipRecords(pairs []identityquery.MembershipPair) ([]json.RawMe
 
 func (r *Responder) enumerate(ctx context.Context, service *identityquery.Service, method string) ([]json.RawMessage, error) {
 	var encoder identityquery.EnumerationEncoder
-	if method == "GetUserRecord" {
+	if method == methodGetUserRecord {
 		encoder.User = func(_ context.Context, info *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
 			record, err := userRecord(info, r.options.Service)
 			return identityquery.EnumerationRecord{Data: record}, err

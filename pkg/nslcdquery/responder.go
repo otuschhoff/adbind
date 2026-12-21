@@ -2,7 +2,6 @@
 package nslcdquery
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -23,7 +22,8 @@ import (
 const (
 	ConnectionBytes            = netutil.FramedQueryConnectionBytes
 	EnumerationConnectionBytes = netutil.FramedQueryEnumerationConnectionBytes
-	maxBodySize                = protocol.NSLCDMaxResponse - protocol.NSLCDHeaderSize - 4
+	nslcdWordBytes             = 4
+	maxBodySize                = protocol.NSLCDMaxResponse - protocol.NSLCDHeaderSize - nslcdWordBytes
 )
 
 // Options enables optional nslcd enumeration and directory-backed query families.
@@ -67,6 +67,9 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 
 // ConnectionReservation reports the maximum working-memory reservation for one connection.
 func (r *Responder) ConnectionReservation() int64 {
+	if r == nil {
+		return ConnectionBytes
+	}
 	reservation := ConnectionBytes
 	if r.options.Enumeration {
 		reservation = EnumerationConnectionBytes
@@ -123,8 +126,8 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 // Serve owns one complete request and response. Original clients retain this
 // stream for enumeration; they do not send another request on it.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if ctx == nil || conn == nil {
-		return errors.New("nslcd requires a lifecycle and connection")
+	if r == nil || ctx == nil || conn == nil {
+		return errors.New("nslcd requires a responder, lifecycle and connection")
 	}
 	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
@@ -177,7 +180,7 @@ func (r *Responder) writeReply(requestCtx context.Context, conn net.Conn, reply 
 	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return fmt.Errorf("set nslcd reply write deadline: %w", err)
 	}
-	_, writeErr := io.Copy(conn, bytes.NewReader(reply))
+	writeErr := writeAll(conn, reply)
 	if writeErr == nil {
 		return nil
 	}
@@ -193,8 +196,25 @@ func (r *Responder) writeReply(requestCtx context.Context, conn net.Conn, reply 
 	return fmt.Errorf("nslcd response: %w", writeErr)
 }
 
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
 // Respond processes one validated nslcd request and encodes its complete response.
 func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest) ([]byte, error) {
+	if r == nil || r.borrow == nil {
+		return nil, queryError(identityquery.Unavailable, "nslcd responder is unavailable")
+	}
 	if ctx == nil || request == nil {
 		return nil, queryError(identityquery.InvalidRequest, "nslcd requires request and context")
 	}
@@ -274,6 +294,9 @@ func checkBorrowResult(ctx context.Context, called bool, err error) error {
 
 func encodeReply(action uint32, body []byte) ([]byte, error) {
 	var e encoder
+	if len(body) <= maxBodySize {
+		e.body = make([]byte, 0, protocol.NSLCDHeaderSize+len(body)+nslcdWordBytes)
+	}
 	e.word(protocol.NSLCDVersion)
 	e.word(action)
 	e.append(body)
@@ -311,8 +334,19 @@ func (e *encoder) append(data []byte) {
 	e.body = append(e.body, data...)
 }
 
+func (e *encoder) appendString(data string) {
+	if e.err != nil {
+		return
+	}
+	if len(data) > protocol.NSLCDMaxResponse-len(e.body) {
+		e.err = queryError(identityquery.TooLarge, "nslcd response exceeds stream budget")
+		return
+	}
+	e.body = append(e.body, data...)
+}
+
 func (e *encoder) word(value uint32) {
-	var data [4]byte
+	var data [nslcdWordBytes]byte
 	binary.BigEndian.PutUint32(data[:], value)
 	e.append(data[:])
 }
@@ -334,11 +368,11 @@ func (e *encoder) text(value string) {
 		return
 	}
 	e.count(len(value))
-	e.append([]byte(value))
+	e.appendString(value)
 }
 
 func (e *encoder) texts(values []string) {
-	if len(values) > maxBodySize/4 {
+	if len(values) > maxBodySize/nslcdWordBytes {
 		e.err = queryError(identityquery.TooLarge, "nslcd string list exceeds stream budget")
 		return
 	}

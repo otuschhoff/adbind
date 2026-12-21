@@ -10,8 +10,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"sort"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
@@ -19,6 +20,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
+
+const (
+	varlinkReaderBufferBytes = 4096
+	invalidUserDBID          = ^uint32(0)
+)
+
+//nolint:gochecknoglobals // Shared reader pool avoids per-connection bufio.Reader allocations.
+var userdbReaderPool = sync.Pool{
+	New: func() any { return bufio.NewReaderSize(nil, varlinkReaderBufferBytes) },
+}
 
 // Options configures the owned provider service and optional enumeration.
 type Options struct {
@@ -140,7 +151,7 @@ func (r *Responder) selectors(request *protocol.UserDBRequest) (selectors, error
 	for key := range request.Parameters {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, key := range keys {
 		if key == "service" {
 			continue
@@ -187,7 +198,7 @@ func parseNumericSelector(key string, raw json.RawMessage, nullAsOmitted bool) (
 		return nil, false, nil
 	}
 	var id uint32
-	if isNull || json.Unmarshal(raw, &id) != nil || id == ^uint32(0) {
+	if isNull || json.Unmarshal(raw, &id) != nil || id == invalidUserDBID {
 		return nil, false, invalidParameter(key)
 	}
 	return &id, true, nil
@@ -195,6 +206,9 @@ func parseNumericSelector(key string, raw json.RawMessage, nullAsOmitted bool) (
 
 // Respond validates and processes one decoded userdb Varlink request.
 func (r *Responder) Respond(ctx context.Context, request *protocol.UserDBRequest) ([]byte, error) {
+	if r == nil || r.borrow == nil {
+		return nil, queryError(identityquery.Unavailable, "userdb responder is unavailable")
+	}
 	if ctx == nil || request == nil {
 		return nil, queryError(identityquery.InvalidRequest, "userdb requires request and context")
 	}
@@ -345,8 +359,8 @@ func errorReply(err error) ([]byte, error) {
 
 // Serve owns and processes a framed stream of userdb Varlink requests.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if ctx == nil || conn == nil {
-		return errors.New("userdb requires lifecycle and connection")
+	if r == nil || ctx == nil || conn == nil {
+		return errors.New("userdb requires responder, lifecycle and connection")
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
@@ -355,7 +369,16 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
-	reader := bufio.NewReaderSize(conn, 4096)
+	reader, ok := userdbReaderPool.Get().(*bufio.Reader)
+	if !ok || reader == nil {
+		reader = bufio.NewReaderSize(conn, varlinkReaderBufferBytes)
+	} else {
+		reader.Reset(conn)
+	}
+	defer func() {
+		reader.Reset(nil)
+		userdbReaderPool.Put(reader)
+	}()
 	return r.serveStream(ctx, conn, reader)
 }
 
@@ -429,7 +452,7 @@ func (r *Responder) writeReply(ctx context.Context, conn net.Conn, reply []byte)
 	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return fmt.Errorf("set userdb reply write deadline: %w", err)
 	}
-	_, writeErr := io.Copy(conn, bytes.NewReader(reply))
+	writeErr := writeAll(conn, reply)
 	if writeErr == nil {
 		return nil
 	}
@@ -443,4 +466,18 @@ func (r *Responder) writeReply(ctx context.Context, conn net.Conn, reply []byte)
 		}
 	}
 	return fmt.Errorf("userdb response: %w", writeErr)
+}
+
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
 }
