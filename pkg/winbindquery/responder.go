@@ -29,8 +29,10 @@ const (
 )
 
 const (
-	fstringSize = 256
-	fromNSS     = 0x20000
+	fstringSize              = 256
+	fromNSS                  = 0x20000
+	wbFlagRecursiveBootstrap = 0x800
+	winbindWordBytes         = 4
 )
 
 // Responder serves public native-winbind queries from a source-profiled identity service.
@@ -74,7 +76,7 @@ func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits ne
 
 // ConnectionReservation reports the byte reservation required for one connection.
 func (r *Responder) ConnectionReservation() int64 {
-	if r.enumeration {
+	if r != nil && r.enumeration {
 		return EnumerationConnectionBytes
 	}
 	return ConnectionBytes
@@ -102,8 +104,8 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 // Serve handles a public Winbind connection, requiring interface negotiation
 // before dispatching other commands.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
-	if ctx == nil || conn == nil {
-		return errors.New("native winbind requires a lifecycle and connection")
+	if r == nil || ctx == nil || conn == nil {
+		return errors.New("native winbind requires a responder, lifecycle and connection")
 	}
 	negotiated := false
 	return nsssession.Serve(ctx, conn, r.limits, nsssession.Protocol[*protocol.NativeWinbindRequest]{ //nolint:wrapcheck // Keep the existing transport error surface.
@@ -142,6 +144,9 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NativeWinbind
 }
 
 func (r *Responder) respond(ctx context.Context, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, error) {
+	if r == nil || r.borrow == nil {
+		return nil, queryError(identityquery.Unavailable, "native winbind responder is unavailable")
+	}
 	data, extra, err := r.handle(ctx, request, enumeration)
 	if err == nil {
 		var encodeErr error
@@ -183,7 +188,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 	if command == protocol.CmdNameInterfaceVersion {
 		// Stock clients mark their recursive socket-version bootstrap this way;
 		// it grants neither private-pipe access nor internal dispatch.
-		allowedFlags |= 0x800
+		allowedFlags |= wbFlagRecursiveBootstrap
 	}
 	if request.WBFlags & ^allowedFlags != 0 || request.Flags != 0 && command != protocol.CmdNameDSGetDCName {
 		return nil, nil, queryError(identityquery.Unsupported, "unsupported public request flags")
@@ -254,7 +259,7 @@ func nativeVersionReply(version int) ([]byte, []byte, error) {
 	if value < 0 || value > math.MaxUint32 {
 		return nil, nil, queryError(identityquery.InvalidMapping, "interface version is outside the native uint32 range")
 	}
-	data := make([]byte, 4)
+	data := make([]byte, winbindWordBytes)
 	binary.LittleEndian.PutUint32(data, uint32(value))
 	return data, nil, nil
 }
@@ -328,14 +333,14 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 			return nil, nil, fmt.Errorf("look up winbind user groups: %w", err)
 		}
 		count := 1 + len(membership.Supplementary)
-		if count > protocol.NativeWinbindMaxExtra/4 {
+		if count > protocol.NativeWinbindMaxExtra/winbindWordBytes {
 			return nil, nil, queryError(identityquery.TooLarge, "native membership exceeds profile limit")
 		}
-		data, extra := make([]byte, 4), make([]byte, 4*count)
+		data, extra := make([]byte, winbindWordBytes), make([]byte, winbindWordBytes*count)
 		binary.LittleEndian.PutUint32(data, uint32(count))
 		binary.LittleEndian.PutUint32(extra, membership.Primary)
 		for i, gid := range membership.Supplementary {
-			binary.LittleEndian.PutUint32(extra[4*(i+1):], gid)
+			binary.LittleEndian.PutUint32(extra[winbindWordBytes*(i+1):], gid)
 		}
 		return data, extra, nil
 	}

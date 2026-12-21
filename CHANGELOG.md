@@ -6,6 +6,20 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.50 - 2026-12-21
+
+Tag: `v0.23.50` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.50+dev`; release builds inject `v0.23.50`.
+
+- **SSSD autofs/SSH/sudo and native winbind responder hardening (`pkg/sssdautofs`, `pkg/sssdssh`, `pkg/sssdsudo`, `pkg/winbindquery`)**:
+  - Added nil `Responder`/`borrow` guards across all four responders, replaced
+    per-word `word(...)` slice allocations with zero-alloc
+    `binary.LittleEndian.AppendUint32`, reused a shared immutable
+    `emptyAutofsReplyBody` on `NotFound`/`EnumerationEnd`, replaced
+    `io.Copy(conn, bytes.NewReader(reply))` with direct `writeAll(conn, reply)`,
+    and extracted named wire-ABI errno, flag, and word-size constants.
+
 ## 0.23.49 - 2026-12-21
 
 Tag: `v0.23.49` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

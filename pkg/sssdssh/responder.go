@@ -22,9 +22,24 @@ import (
 )
 
 const (
-	userKeys = 0xe1
-	hostKeys = 0xe2
-	maxBody  = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+	cmdGetVersion     = 1
+	userKeys          = 0xe1
+	hostKeys          = 0xe2
+	maxBody           = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+	sshWordBytes      = 4
+	sshFlagAlias      = 1
+	sshFlagDomain     = 2
+	sshValidFlagsMask = sshFlagAlias | sshFlagDomain
+
+	sshErrnoNoEnt      uint32 = 2
+	sshErrnoIO         uint32 = 5
+	sshErrnoAgain      uint32 = 11
+	sshErrnoAccess     uint32 = 13
+	sshErrnoInvalid    uint32 = 22
+	sshErrnoMsgSize    uint32 = 90
+	sshErrnoNotSupport uint32 = 95
+	sshErrnoTimeout    uint32 = 110
+	sshErrnoCancelled  uint32 = 125
 )
 
 // Responder serves bounded SSSD SSH key requests from a read-only query generation.
@@ -82,17 +97,17 @@ func problem(code identityquery.Code, text string) error {
 }
 
 func word(n uint32) []byte {
-	result := make([]byte, 4)
+	result := make([]byte, sshWordBytes)
 	binary.LittleEndian.PutUint32(result, n)
 	return result
 }
 
 func sizedText(data []byte, defaultDomain bool) (string, []byte, error) {
-	if len(data) < 4 {
+	if len(data) < sshWordBytes {
 		return "", nil, problem(identityquery.InvalidRequest, "missing SSH text length")
 	}
 	n := binary.LittleEndian.Uint32(data)
-	data = data[4:]
+	data = data[sshWordBytes:]
 	if n == 0 && defaultDomain {
 		return "", data, nil
 	}
@@ -111,19 +126,19 @@ func sizedText(data []byte, defaultDomain bool) (string, []byte, error) {
 }
 
 func parse(data []byte, host bool) (string, string, string, error) {
-	if len(data) < 4 {
+	if len(data) < sshWordBytes {
 		return "", "", "", problem(identityquery.InvalidRequest, "missing SSH flags")
 	}
 	flags := binary.LittleEndian.Uint32(data)
-	if flags & ^uint32(3) != 0 || !host && flags&1 != 0 {
+	if flags & ^uint32(sshValidFlagsMask) != 0 || !host && flags&sshFlagAlias != 0 {
 		return "", "", "", problem(identityquery.InvalidRequest, "unsupported SSH request flags")
 	}
-	name, data, err := sizedText(data[4:], false)
+	name, data, err := sizedText(data[sshWordBytes:], false)
 	var alias, domain string
-	if err == nil && flags&1 != 0 {
+	if err == nil && flags&sshFlagAlias != 0 {
 		alias, data, err = sizedText(data, false)
 	}
-	if err == nil && flags&2 != 0 {
+	if err == nil && flags&sshFlagDomain != 0 {
 		domain, data, err = sizedText(data, true)
 	}
 	if err == nil && len(data) != 0 {
@@ -147,24 +162,27 @@ func encode(record sshkeys.Record) ([]byte, error) {
 		keyCount++
 	}
 	data := make([]byte, 0, size)
-	data = append(data, word(keyCount)...)
-	data = append(data, word(0)...)
+	data = binary.LittleEndian.AppendUint32(data, keyCount)
+	data = binary.LittleEndian.AppendUint32(data, 0)
 	for _, key := range record.Keys {
 		nameSize, keySize := len(record.Name), len(key)
 		if nameSize > maxBody || keySize > maxBody {
 			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
 		}
-		data = append(data, word(0)...)
-		data = append(data, word(uint32(nameSize)+1)...)
+		data = binary.LittleEndian.AppendUint32(data, 0)
+		data = binary.LittleEndian.AppendUint32(data, uint32(nameSize)+1)
 		data = append(data, record.Name...)
 		data = append(data, 0)
-		data = append(data, word(uint32(keySize))...)
+		data = binary.LittleEndian.AppendUint32(data, uint32(keySize))
 		data = append(data, key...)
 	}
 	return data, nil
 }
 
 func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) ([]byte, error) {
+	if r == nil || r.borrow == nil {
+		return nil, problem(identityquery.Unavailable, "SSH responder is unavailable")
+	}
 	if ctx == nil || request == nil {
 		return nil, problem(identityquery.InvalidRequest, "SSH request requires context and frame")
 	}
@@ -174,7 +192,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 	if len(request.Body) > maxBody {
 		return nil, problem(identityquery.TooLarge, "SSH request exceeds packet budget")
 	}
-	if request.Command == 1 {
+	if request.Command == cmdGetVersion {
 		return versionReply(request.Body)
 	}
 	if request.Command != userKeys && request.Command != hostKeys {
@@ -184,14 +202,18 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 	if err != nil {
 		return nil, err
 	}
+	return r.lookupSSHKeys(ctx, request.Command == userKeys, name, alias, domain)
+}
+
+func (r *Responder) lookupSSHKeys(ctx context.Context, user bool, name, alias, domain string) ([]byte, error) {
 	var body []byte
-	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		if service == nil {
 			return problem(identityquery.Unavailable, "SSH query generation unavailable")
 		}
 		var record sshkeys.Record
 		var queryErr error
-		if request.Command == userKeys {
+		if user {
 			record, queryErr = service.SSHUserKeys(ctx, name, domain)
 		} else {
 			record, queryErr = service.SSHHostKeys(ctx, name, alias, domain)
@@ -206,7 +228,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 }
 
 func versionReply(body []byte) ([]byte, error) {
-	if len(body) != 4 {
+	if len(body) != sshWordBytes {
 		return nil, problem(identityquery.InvalidRequest, "SSH version must be one uint32")
 	}
 	return word(0), nil
@@ -221,25 +243,25 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) 
 	switch identityquery.CodeOf(err) {
 	case identityquery.Found:
 	case identityquery.NotFound:
-		status = 2
+		status = sshErrnoNoEnt
 	case identityquery.InvalidRequest:
-		status = 22
+		status = sshErrnoInvalid
 	case identityquery.Unsupported:
-		status = 95
+		status = sshErrnoNotSupport
 	case identityquery.Denied:
-		status = 13
+		status = sshErrnoAccess
 	case identityquery.Busy:
-		status = 11
+		status = sshErrnoAgain
 	case identityquery.TooLarge:
-		status = 90
+		status = sshErrnoMsgSize
 	case identityquery.Deadline:
-		status = 110
+		status = sshErrnoTimeout
 	case identityquery.Cancelled:
-		status = 125
+		status = sshErrnoCancelled
 	case identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable, identityquery.EnumerationEnd:
-		status = 5
+		status = sshErrnoIO
 	default:
-		status = 5
+		status = sshErrnoIO
 	}
 	if status != 0 {
 		body = nil
@@ -247,7 +269,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) 
 	reply, encodeErr := protocol.MarshalSSSDResponse(request.Command, status, body)
 	if encodeErr != nil {
 		var fallbackErr error
-		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, 90, nil)
+		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, sshErrnoMsgSize, nil)
 		encodeErr = errors.Join(encodeErr, fallbackErr)
 	}
 	return reply, errors.Join(err, encodeErr)
@@ -255,8 +277,8 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) 
 
 // Serve handles framed SSH key requests until the connection or context ends.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if ctx == nil || conn == nil {
-		return errors.New("SSSD SSH requires lifecycle and connection")
+	if r == nil || ctx == nil || conn == nil {
+		return errors.New("SSSD SSH requires responder, lifecycle and connection")
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
@@ -284,7 +306,7 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
 			return fmt.Errorf("set SSH reply write deadline: %w", err)
 		}
-		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+		if err := writeAll(conn, reply); err != nil {
 			if ctx.Err() == nil {
 				return fmt.Errorf("SSSD SSH response: %w", err)
 			}
@@ -293,6 +315,20 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		if observed != nil {
 			return queryErr
 		}
+	}
+	return nil
+}
+
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
 	}
 	return nil
 }

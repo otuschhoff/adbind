@@ -22,9 +22,23 @@ import (
 )
 
 const (
-	getRules    = 0xc1
-	getDefaults = 0xc2
-	maxBody     = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+	cmdGetVersion       = 1
+	sudoProtocolVersion = 1
+	getRules            = 0xc1
+	getDefaults         = 0xc2
+	maxBody             = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+	sudoWordBytes       = 4
+	invalidSudoUID      = ^uint32(0)
+
+	sudoErrnoNoEnt      uint32 = 2
+	sudoErrnoIO         uint32 = 5
+	sudoErrnoAgain      uint32 = 11
+	sudoErrnoAccess     uint32 = 13
+	sudoErrnoInvalid    uint32 = 22
+	sudoErrnoMsgSize    uint32 = 90
+	sudoErrnoNotSupport uint32 = 95
+	sudoErrnoTimeout    uint32 = 110
+	sudoErrnoCancelled  uint32 = 125
 )
 
 // Responder serves bounded SSSD sudo requests from a read-only query generation.
@@ -76,28 +90,28 @@ func problem(code identityquery.Code, message string) error {
 }
 
 func word(n uint32) []byte {
-	data := make([]byte, 4)
+	data := make([]byte, sudoWordBytes)
 	binary.LittleEndian.PutUint32(data, n)
 	return data
 }
 
 func parse(data []byte) (string, uint32, error) {
-	if len(data) < 6 || len(data) > 4+sudorules.MaxName+1 || data[len(data)-1] != 0 || bytes.IndexByte(data[4:len(data)-1], 0) != -1 {
+	if len(data) < 6 || len(data) > sudoWordBytes+sudorules.MaxName+1 || data[len(data)-1] != 0 || bytes.IndexByte(data[sudoWordBytes:len(data)-1], 0) != -1 {
 		return "", 0, problem(identityquery.InvalidRequest, "sudo requires one uint32 UID and a bounded terminated name")
 	}
-	name := string(data[4 : len(data)-1])
+	name := string(data[sudoWordBytes : len(data)-1])
 	if !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return "", 0, problem(identityquery.InvalidRequest, "sudo requires a valid user name")
 	}
 	uid := binary.LittleEndian.Uint32(data)
-	if uid == ^uint32(0) {
+	if uid == invalidSudoUID {
 		return "", 0, problem(identityquery.InvalidRequest, "sudo invoking UID is invalid")
 	}
 	return name, uid, nil
 }
 
 func ruleSize(record sudorules.Rule, budget int) (int, error) {
-	size := 4
+	size := sudoWordBytes
 	for _, attr := range record.Attributes {
 		if len(attr.Name) > budget-size-5 {
 			return 0, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
@@ -117,7 +131,7 @@ func encode(records []sudorules.Rule) ([]byte, error) {
 	size := 9
 	var ruleCount uint32
 	for _, record := range records {
-		if size > maxBody-4 {
+		if size > maxBody-sudoWordBytes {
 			return nil, problem(identityquery.TooLarge, "sudo response exceeds packet budget")
 		}
 		n, err := ruleSize(record, maxBody-size)
@@ -128,9 +142,9 @@ func encode(records []sudorules.Rule) ([]byte, error) {
 		ruleCount++
 	}
 	body := make([]byte, 0, size)
-	body = append(body, word(0)...)
+	body = binary.LittleEndian.AppendUint32(body, 0)
 	body = append(body, 0)
-	body = append(body, word(ruleCount)...)
+	body = binary.LittleEndian.AppendUint32(body, ruleCount)
 	for _, record := range records {
 		var err error
 		body, err = appendRule(body, record)
@@ -146,7 +160,7 @@ func appendRule(body []byte, record sudorules.Rule) ([]byte, error) {
 	if attributeCount > maxBody/5 {
 		return nil, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
 	}
-	body = append(body, word(uint32(attributeCount))...)
+	body = binary.LittleEndian.AppendUint32(body, uint32(attributeCount))
 	for _, attr := range record.Attributes {
 		valueCount := len(attr.Values)
 		if valueCount > maxBody {
@@ -154,7 +168,7 @@ func appendRule(body []byte, record sudorules.Rule) ([]byte, error) {
 		}
 		body = append(body, attr.Name...)
 		body = append(body, 0)
-		body = append(body, word(uint32(valueCount))...)
+		body = binary.LittleEndian.AppendUint32(body, uint32(valueCount))
 		for _, value := range attr.Values {
 			body = append(body, value...)
 			body = append(body, 0)
@@ -164,6 +178,9 @@ func appendRule(body []byte, record sudorules.Rule) ([]byte, error) {
 }
 
 func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, state *session) ([]byte, error) {
+	if r == nil || r.borrow == nil {
+		return nil, problem(identityquery.Unavailable, "sudo responder is unavailable")
+	}
 	if ctx == nil || request == nil || state == nil {
 		return nil, problem(identityquery.InvalidRequest, "sudo request requires context, frame and session")
 	}
@@ -173,13 +190,13 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 	if len(request.Body) > maxBody {
 		return nil, problem(identityquery.TooLarge, "sudo request exceeds packet budget")
 	}
-	if request.Command == 1 {
+	if request.Command == cmdGetVersion {
 		state.negotiated = false
-		if len(request.Body) != 4 {
+		if len(request.Body) != sudoWordBytes {
 			return nil, problem(identityquery.InvalidRequest, "sudo version must be one uint32")
 		}
-		state.negotiated = binary.LittleEndian.Uint32(request.Body) == 1
-		return word(1), nil
+		state.negotiated = binary.LittleEndian.Uint32(request.Body) == sudoProtocolVersion
+		return word(sudoProtocolVersion), nil
 	}
 	if request.Command != getRules && request.Command != getDefaults {
 		return nil, problem(identityquery.Unsupported, "command is not available on the sudo endpoint")
@@ -191,12 +208,16 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 	if err != nil {
 		return nil, err
 	}
+	return r.lookupSudoRules(ctx, name, uid, request.Command == getDefaults)
+}
+
+func (r *Responder) lookupSudoRules(ctx context.Context, name string, uid uint32, defaults bool) ([]byte, error) {
 	var body []byte
-	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
 		if service == nil {
 			return problem(identityquery.Unavailable, "sudo query generation unavailable")
 		}
-		records, queryErr := service.SudoRules(ctx, name, uid, request.Command == getDefaults)
+		records, queryErr := service.SudoRules(ctx, name, uid, defaults)
 		if queryErr != nil {
 			return fmt.Errorf("look up sudo rules: %w", queryErr)
 		}
@@ -215,25 +236,25 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	switch identityquery.CodeOf(err) {
 	case identityquery.Found:
 	case identityquery.NotFound:
-		status = 2
+		status = sudoErrnoNoEnt
 	case identityquery.InvalidRequest:
-		status = 22
+		status = sudoErrnoInvalid
 	case identityquery.Unsupported:
-		status = 95
+		status = sudoErrnoNotSupport
 	case identityquery.Denied:
-		status = 13
+		status = sudoErrnoAccess
 	case identityquery.Busy:
-		status = 11
+		status = sudoErrnoAgain
 	case identityquery.TooLarge:
-		status = 90
+		status = sudoErrnoMsgSize
 	case identityquery.Deadline:
-		status = 110
+		status = sudoErrnoTimeout
 	case identityquery.Cancelled:
-		status = 125
+		status = sudoErrnoCancelled
 	case identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable, identityquery.EnumerationEnd:
-		status = 5
+		status = sudoErrnoIO
 	default:
-		status = 5
+		status = sudoErrnoIO
 	}
 	if status != 0 {
 		body = nil
@@ -245,7 +266,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	reply, encodeErr := protocol.MarshalSSSDResponse(request.Command, status, body)
 	if encodeErr != nil {
 		var fallbackErr error
-		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, 0, word(90))
+		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, 0, word(sudoErrnoMsgSize))
 		encodeErr = errors.Join(encodeErr, fallbackErr)
 	}
 	return reply, errors.Join(err, encodeErr)
@@ -253,8 +274,8 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 
 // Serve handles framed sudo requests until the connection or context ends.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if ctx == nil || conn == nil {
-		return errors.New("SSSD sudo requires lifecycle and connection")
+	if r == nil || ctx == nil || conn == nil {
+		return errors.New("SSSD sudo requires responder, lifecycle and connection")
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
@@ -283,7 +304,7 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
 			return fmt.Errorf("set sudo reply write deadline: %w", err)
 		}
-		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+		if err := writeAll(conn, reply); err != nil {
 			if ctx.Err() == nil {
 				return fmt.Errorf("SSSD sudo response: %w", err)
 			}
@@ -292,6 +313,20 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		if observed != nil {
 			return queryErr
 		}
+	}
+	return nil
+}
+
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
 	}
 	return nil
 }

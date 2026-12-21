@@ -90,8 +90,19 @@ const (
 	autofsWordBytes       = 4
 	autofsPageRangeBytes  = 8
 	autofsEmptyReplyBytes = 8
+	autofsCmdGetVersion   = 1
+	autofsErrnoIO         = 5
+	autofsErrnoAgain      = 11
+	autofsErrnoAccess     = 13
+	autofsErrnoInvalid    = 22
 	autofsErrnoMsgSize    = 90
+	autofsErrnoNotSupport = 95
+	autofsErrnoTimeout    = 110
+	autofsErrnoCancelled  = 125
 )
+
+//nolint:gochecknoglobals // Shared immutable zero-count absence body for SSSD autofs replies.
+var emptyAutofsReplyBody = [autofsEmptyReplyBytes]byte{}
 
 func word(n uint32) []byte {
 	data := make([]byte, autofsWordBytes)
@@ -125,15 +136,15 @@ func encodeEntry(entry automountmap.Entry) ([]byte, error) {
 		return nil, problem(identityquery.TooLarge, "autofs record exceeds packet budget")
 	}
 	size := 12 + keySize + 1 + infoSize + 1
-	if size > maxBody-4 {
+	if size > maxBody-autofsWordBytes {
 		return nil, problem(identityquery.TooLarge, "autofs record exceeds packet budget")
 	}
 	body := make([]byte, 0, size)
-	body = append(body, word(uint32(size))...)
-	body = append(body, word(uint32(keySize)+1)...)
+	body = binary.LittleEndian.AppendUint32(body, uint32(size))
+	body = binary.LittleEndian.AppendUint32(body, uint32(keySize)+1)
 	body = append(body, entry.Key...)
 	body = append(body, 0)
-	body = append(body, word(uint32(infoSize)+1)...)
+	body = binary.LittleEndian.AppendUint32(body, uint32(infoSize)+1)
 	body = append(body, entry.Information...)
 	return append(body, 0), nil
 }
@@ -169,6 +180,9 @@ func (s *session) lease(ctx context.Context, service *identityquery.Service, map
 }
 
 func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, state *session) ([]byte, error) {
+	if r == nil || r.borrow == nil {
+		return nil, problem(identityquery.Unavailable, "autofs responder is unavailable")
+	}
 	if request == nil || ctx == nil || state == nil {
 		return nil, problem(identityquery.InvalidRequest, "autofs request requires context and session")
 	}
@@ -178,7 +192,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 	if len(request.Body) > maxBody {
 		return nil, problem(identityquery.TooLarge, "autofs request exceeds packet budget")
 	}
-	if request.Command == 1 {
+	if request.Command == autofsCmdGetVersion {
 		return autofsVersion(request.Body)
 	}
 	if request.Command == endMap {
@@ -294,7 +308,9 @@ func autofsKeyBody(ctx context.Context, service *identityquery.Service, mapname,
 		return nil, problem(identityquery.TooLarge, "autofs record exceeds packet budget")
 	}
 	wireSize := uint32(size) + 1
-	body := append(word(8+wireSize), word(wireSize)...)
+	body := make([]byte, 0, 8+size+1)
+	body = binary.LittleEndian.AppendUint32(body, 8+wireSize)
+	body = binary.LittleEndian.AppendUint32(body, wireSize)
 	body = append(body, value...)
 	return append(body, 0), nil
 }
@@ -315,27 +331,27 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	switch identityquery.CodeOf(err) {
 	case identityquery.Found:
 	case identityquery.NotFound, identityquery.EnumerationEnd:
-		body = make([]byte, autofsEmptyReplyBytes)
+		body = emptyAutofsReplyBody[:]
 	case identityquery.InvalidRequest:
-		status, body = 22, nil
+		status, body = autofsErrnoInvalid, nil
 	case identityquery.Unsupported:
-		status, body = 95, nil
+		status, body = autofsErrnoNotSupport, nil
 	case identityquery.Busy:
-		status, body = 11, nil
+		status, body = autofsErrnoAgain, nil
 	case identityquery.Denied:
-		status, body = 13, nil
+		status, body = autofsErrnoAccess, nil
 	case identityquery.TooLarge:
 		status, body = autofsErrnoMsgSize, nil
 	case identityquery.Deadline:
-		status, body = 110, nil
+		status, body = autofsErrnoTimeout, nil
 	case identityquery.Cancelled:
-		status, body = 125, nil
+		status, body = autofsErrnoCancelled, nil
 	case identityquery.InvalidMapping, identityquery.Ambiguous, identityquery.Unavailable:
-		status, body = 5, nil
+		status, body = autofsErrnoIO, nil
 	default:
 		// Legacy autofs translates EHOSTDOWN into ENOENT. EIO preserves
 		// unavailable/invalid/incomplete source failures on every client.
-		status, body = 5, nil
+		status, body = autofsErrnoIO, nil
 	}
 	reply, encodeErr := protocol.MarshalSSSDResponse(request.Command, status, body)
 	if encodeErr != nil {
@@ -348,8 +364,8 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 
 // Serve handles framed autofs requests until the connection or context ends.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if ctx == nil || conn == nil {
-		return errors.New("SSSD autofs requires lifecycle and connection")
+	if r == nil || ctx == nil || conn == nil {
+		return errors.New("SSSD autofs requires responder, lifecycle and connection")
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
@@ -379,7 +395,7 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
 			return fmt.Errorf("set autofs reply write deadline: %w", err)
 		}
-		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+		if err := writeAll(conn, reply); err != nil {
 			if ctx.Err() == nil {
 				return fmt.Errorf("SSSD autofs response: %w", err)
 			}
@@ -388,6 +404,20 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		if observed != nil {
 			return queryErr
 		}
+	}
+	return nil
+}
+
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err //nolint:wrapcheck // Callers wrap writeAll errors with protocol context.
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
 	}
 	return nil
 }
