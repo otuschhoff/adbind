@@ -6,6 +6,8 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
+const maxCBORNestedLevels = 16
+
 //nolint:gochecknoglobals // Immutable, concurrent-safe mode shared across stores.
 var cacheEncoder = func() cbor.EncMode {
 	mode, err := (cbor.EncOptions{
@@ -26,7 +28,7 @@ var cacheDecoder = func() cbor.DecMode {
 		ByteStringToTime:   cbor.ByteStringToTimeAllowed,
 		DupMapKey:          cbor.DupMapKeyEnforcedAPF,
 		IndefLength:        cbor.IndefLengthForbidden,
-		MaxNestedLevels:    16,
+		MaxNestedLevels:    maxCBORNestedLevels,
 	}).DecMode()
 	if err != nil {
 		panic(err)

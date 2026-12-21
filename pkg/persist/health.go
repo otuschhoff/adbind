@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	// ErrCorrupt identifies failures to decode a persisted JSON value.
+	// ErrCorrupt identifies failures to decode a persisted CBOR value.
 	ErrCorrupt = errors.New("persisted cache record is corrupt")
 	// ErrUnavailable indicates that an operation requiring persistence has no usable store or bucket.
 	ErrUnavailable = errors.New("cache persistence unavailable")
@@ -137,7 +137,7 @@ func (tracker *HealthTracker) ReportFailure(area Area, operation Operation, err 
 	if tracker == nil {
 		return
 	}
-	if event, emit := tracker.record(area, operation, err, time.Now()); emit {
+	if event, emit := tracker.record(area, operation, err, time.Now()); emit && tracker.logger != nil {
 		if err := tracker.logger.Emit(event); err != nil {
 			tracker.logger.Error("[PERSIST] Failed to emit bounded persistence diagnostic")
 		}

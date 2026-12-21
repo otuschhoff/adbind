@@ -1,6 +1,7 @@
 package persist
 
 import (
+	"bytes"
 	"sync"
 	"time"
 )
@@ -71,7 +72,7 @@ func (c *storeReadCache) put(revision uint64, key string, expiry time.Time, body
 	if revision%2 != 0 || len(body) > readCacheMaxValue {
 		return
 	}
-	copied := append([]byte(nil), body...)
+	copied := bytes.Clone(body)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {

@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,10 +28,23 @@ const DefaultBadgerDir = "/var/lib/adbind/db"
 // CacheFilename is the CBOR cache file created when opening a directory.
 const CacheFilename = "adbind-cbor-v1.db"
 
-const bucketKV = "kv-cbor-v1"
+const (
+	bucketKV          = "kv-cbor-v1"
+	legacyBucketKV    = "kv"
+	cacheDirMode      = 0o750
+	cacheFileMode     = 0o600
+	boltOpenTimeout   = time.Second
+	pruneInterval     = time.Minute
+	pruneBatchLimit   = 128
+	expiryHeaderBytes = 8
+	stackKeyBufSize   = 128
+)
 
 //nolint:gochecknoglobals // Immutable bucket name bytes shared across read/write transactions.
-var bucketKVBytes = []byte(bucketKV)
+var (
+	bucketKVBytes       = []byte(bucketKV)
+	legacyBucketKVBytes = []byte(legacyBucketKV)
+)
 
 // ErrIncompatibleFormat indicates that an explicit path names a legacy cache.
 var ErrIncompatibleFormat = errors.New("incompatible persistent cache format")
@@ -156,11 +169,11 @@ func Open(appLogger *logging.Logger, dir string, opts ...OpenOption) (*Store, er
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve database path %s: %w", dbPath, err)
 	}
-	if mkdirErr := os.MkdirAll(filepath.Dir(absPath), 0o750); mkdirErr != nil {
+	if mkdirErr := os.MkdirAll(filepath.Dir(absPath), cacheDirMode); mkdirErr != nil {
 		return nil, fmt.Errorf("failed to create database directory %s: %w", filepath.Dir(absPath), mkdirErr)
 	}
 
-	db, err := bolt.Open(absPath, 0o600, &bolt.Options{Timeout: 1 * time.Second})
+	db, err := bolt.Open(absPath, cacheFileMode, &bolt.Options{Timeout: boltOpenTimeout})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open bbolt db %s: %w", absPath, err)
 	}
@@ -170,7 +183,9 @@ func Open(appLogger *logging.Logger, dir string, opts ...OpenOption) (*Store, er
 
 	store := &Store{db: db, path: absPath, stop: make(chan struct{})}
 	for _, opt := range opts {
-		opt(store)
+		if opt != nil {
+			opt(store)
+		}
 	}
 	if store.health == nil {
 		store.health = &HealthTracker{logger: appLogger}
@@ -182,24 +197,29 @@ func Open(appLogger *logging.Logger, dir string, opts ...OpenOption) (*Store, er
 
 func (s *Store) pruneLoop() {
 	defer s.wg.Done()
-	ticker := time.NewTicker(time.Minute)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.ReportFailure(StoreMaintenance, Prune, fmt.Errorf("cache prune loop panicked: %v", recovered))
+		}
+	}()
+	ticker := time.NewTicker(pruneInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-s.stop:
 			return
 		case <-ticker.C:
-			_, err := s.PruneExpired(128)
+			_, err := s.PruneExpired(pruneBatchLimit)
 			s.ReportFailure(StoreMaintenance, Prune, err)
 		}
 	}
 }
 
 func initRecordBucket(tx *bolt.Tx) error {
-	if tx.Bucket([]byte("kv")) != nil {
+	if tx.Bucket(legacyBucketKVBytes) != nil {
 		return ErrIncompatibleFormat
 	}
-	if _, err := tx.CreateBucketIfNotExists([]byte(bucketKV)); err != nil {
+	if _, err := tx.CreateBucketIfNotExists(bucketKVBytes); err != nil {
 		return fmt.Errorf("create cache record bucket: %w", err)
 	}
 	return nil
@@ -259,28 +279,28 @@ func (s *Store) Dir() string {
 }
 
 func encodeValue(expiry time.Time, payload []byte) []byte {
-	b := make([]byte, 8+len(payload))
+	b := make([]byte, expiryHeaderBytes+len(payload))
 	var exp uint64
 	if !expiry.IsZero() {
 		exp = uint64(expiry.UTC().UnixNano())
 	}
-	binary.BigEndian.PutUint64(b[:8], exp)
-	copy(b[8:], payload)
+	binary.BigEndian.PutUint64(b[:expiryHeaderBytes], exp)
+	copy(b[expiryHeaderBytes:], payload)
 	return b
 }
 
 func decodeValue(v []byte) (time.Time, []byte) {
 	// The bytes store signed Unix nanoseconds in big-endian order; zero
 	// is the existing no-expiry marker.
-	if len(v) < 8 {
+	if len(v) < expiryHeaderBytes {
 		// Defensive fallback: treat as legacy/no-expiry payload.
 		return time.Time{}, v
 	}
-	expNanos := int64(binary.BigEndian.Uint64(v[:8])) //nolint:gosec // Preserves the signed UnixNano encoding used by encodeValue.
+	expNanos := int64(binary.BigEndian.Uint64(v[:expiryHeaderBytes])) //nolint:gosec // Preserves the signed UnixNano encoding used by encodeValue.
 	if expNanos == 0 {
-		return time.Time{}, v[8:]
+		return time.Time{}, v[expiryHeaderBytes:]
 	}
-	return time.Unix(0, expNanos).UTC(), v[8:]
+	return time.Unix(0, expNanos).UTC(), v[expiryHeaderBytes:]
 }
 
 func isExpired(expiry time.Time) bool {
@@ -302,7 +322,7 @@ func (s *Store) SetCBOR(key string, value any) error {
 		return fmt.Errorf("encode cache record: %w", err)
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(bucketKV))
+		b := tx.Bucket(bucketKVBytes)
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -325,7 +345,7 @@ func (s *Store) SetCBORWithExpiry(key string, value any, expiry time.Time) error
 		return s.Delete(key)
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(bucketKV))
+		b := tx.Bucket(bucketKVBytes)
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -367,7 +387,7 @@ func (s *Store) getCBORFromDB(revBefore uint64, key string, out any) (bool, erro
 	if b == nil {
 		return false, fmt.Errorf("read cache record: %w", ErrUnavailable)
 	}
-	var keyBuf [128]byte
+	var keyBuf [stackKeyBufSize]byte
 	keyBytes := appendKeyBytes(keyBuf[:0], key)
 	v := b.Get(keyBytes)
 	if v == nil {
@@ -405,7 +425,7 @@ func (s *Store) Delete(key string) error {
 		return nil
 	}
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(bucketKV))
+		b := tx.Bucket(bucketKVBytes)
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -421,7 +441,7 @@ func (s *Store) DeletePrefix(prefix string) error {
 	}
 	prefixBytes := []byte(prefix)
 	return s.update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(bucketKV))
+		b := tx.Bucket(bucketKVBytes)
 		if b == nil {
 			return ErrUnavailable
 		}
@@ -443,6 +463,9 @@ func (s *Store) IterateCBORPrefix(prefix string, dstFactory func() any, onItem f
 }
 
 func scanContextErr(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("scan cache records requires context")
+	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("scan cache records: %w", err)
 	}
@@ -526,6 +549,9 @@ func (s *Store) IterateCBORPrefixContext(ctx context.Context, prefix string, dst
 	if err := scanContextErr(ctx); err != nil {
 		return err
 	}
+	if dstFactory == nil || onItem == nil {
+		return errors.New("scan cache records requires destination factory and item callback")
+	}
 	if s == nil || s.db == nil {
 		return nil
 	}
@@ -560,16 +586,17 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 		return 0, nil
 	}
 	prefixBytes := []byte(prefix)
+	now := time.Now().UTC()
 	count := 0
 	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(bucketKV))
+		b := tx.Bucket(bucketKVBytes)
 		if b == nil {
 			return ErrUnavailable
 		}
 		c := b.Cursor()
 		for k, v := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, v = c.Next() {
 			expiry, _ := decodeValue(v)
-			if isExpired(expiry) {
+			if isExpiredAt(expiry, now) {
 				continue
 			}
 			count++
@@ -586,14 +613,28 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 // It is valid only for the duration of that callback.
 type Transaction struct{ tx *bolt.Tx }
 
+func (tx *Transaction) bucket() (*bolt.Bucket, error) {
+	if tx == nil || tx.tx == nil {
+		return nil, ErrUnavailable
+	}
+	b := tx.tx.Bucket(bucketKVBytes)
+	if b == nil {
+		return nil, ErrUnavailable
+	}
+	return b, nil
+}
+
 // Update runs update in a serialized write transaction. A callback error rolls
 // back all changes; the callback must use the supplied Transaction for writes.
 func (s *Store) Update(update func(*Transaction) error) error {
 	if s == nil || s.db == nil {
 		return ErrUnavailable
 	}
+	if update == nil {
+		return errors.New("cache transaction callback is nil")
+	}
 	return s.update(func(tx *bolt.Tx) error {
-		if tx.Bucket([]byte(bucketKV)) == nil {
+		if tx.Bucket(bucketKVBytes) == nil {
 			return ErrUnavailable
 		}
 		return update(&Transaction{tx})
@@ -603,7 +644,11 @@ func (s *Store) Update(update func(*Transaction) error) error {
 // GetCBOR decodes a live record from the transaction's view, including changes
 // made in the same transaction. Missing and expired records are cache misses.
 func (tx *Transaction) GetCBOR(key string, out any) (bool, error) {
-	value := tx.tx.Bucket([]byte(bucketKV)).Get([]byte(key))
+	b, err := tx.bucket()
+	if err != nil {
+		return false, err
+	}
+	value := b.Get([]byte(key))
 	if value == nil {
 		return false, nil
 	}
@@ -630,6 +675,10 @@ func (tx *Transaction) SetCBORWithPayloadLimit(key string, value any, expiry tim
 }
 
 func (tx *Transaction) setCBORWithExpiry(key string, value any, expiry time.Time, maxBytes int) error {
+	b, err := tx.bucket()
+	if err != nil {
+		return err
+	}
 	body, err := marshalCacheRecord(value)
 	if err != nil {
 		return fmt.Errorf("encode transactional cache record: %w", err)
@@ -637,7 +686,7 @@ func (tx *Transaction) setCBORWithExpiry(key string, value any, expiry time.Time
 	if maxBytes > 0 && len(body) > maxBytes {
 		return fmt.Errorf("encoded cache record exceeds %d-byte payload limit", maxBytes)
 	}
-	if err := tx.tx.Bucket([]byte(bucketKV)).Put([]byte(key), encodeValue(expiry, body)); err != nil {
+	if err := b.Put([]byte(key), encodeValue(expiry, body)); err != nil {
 		return fmt.Errorf("write transactional cache record: %w", err)
 	}
 	return nil
@@ -645,7 +694,11 @@ func (tx *Transaction) setCBORWithExpiry(key string, value any, expiry time.Time
 
 // Delete removes key, if present, from the transaction's view.
 func (tx *Transaction) Delete(key string) error {
-	if err := tx.tx.Bucket([]byte(bucketKV)).Delete([]byte(key)); err != nil {
+	b, err := tx.bucket()
+	if err != nil {
+		return err
+	}
+	if err := b.Delete([]byte(key)); err != nil {
 		return fmt.Errorf("delete transactional cache record: %w", err)
 	}
 	return nil
@@ -664,12 +717,18 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 	if maxEntries <= 0 || maxBytes <= 0 {
 		return errors.New("invalid cache limits")
 	}
+	b, err := tx.bucket()
+	if err != nil {
+		return err
+	}
+	prefixBytes := []byte(prefix)
+	now := time.Now().UTC()
 	var entries []cacheEntry
 	total := 0
-	cursor := tx.tx.Bucket([]byte(bucketKV)).Cursor()
-	for key, value := cursor.Seek([]byte(prefix)); key != nil && bytes.HasPrefix(key, []byte(prefix)); key, value = cursor.Next() {
+	cursor := b.Cursor()
+	for key, value := cursor.Seek(prefixBytes); key != nil && bytes.HasPrefix(key, prefixBytes); key, value = cursor.Next() {
 		expiry, _ := decodeValue(value)
-		if isExpired(expiry) {
+		if isExpiredAt(expiry, now) {
 			if err := cursor.Delete(); err != nil {
 				return fmt.Errorf("remove expired record while enforcing cache limits: %w", err)
 			}
@@ -682,17 +741,20 @@ func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) er
 		entries = append(entries, cacheEntry{key: bytes.Clone(key), size: size, expiry: expiry})
 		total += size
 	}
-	return tx.evictOldest(entries, total, maxEntries, maxBytes)
+	return evictOldest(b, entries, total, maxEntries, maxBytes)
 }
 
-func (tx *Transaction) evictOldest(entries []cacheEntry, total, maxEntries, maxBytes int) error {
-	sort.Slice(entries, func(left, right int) bool { return entries[left].expiry.Before(entries[right].expiry) })
+func evictOldest(b *bolt.Bucket, entries []cacheEntry, total, maxEntries, maxBytes int) error {
+	if len(entries) <= maxEntries && total <= maxBytes {
+		return nil
+	}
+	slices.SortFunc(entries, func(left, right cacheEntry) int { return left.expiry.Compare(right.expiry) })
 	for i, entry := range entries {
 		if len(entries)-i <= maxEntries && total <= maxBytes {
 			break
 		}
-		if err := tx.Delete(string(entry.key)); err != nil {
-			return err
+		if err := b.Delete(entry.key); err != nil {
+			return fmt.Errorf("delete evicted cache record: %w", err)
 		}
 		total -= entry.size
 	}
@@ -724,7 +786,7 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 	defer s.writeMu.Unlock()
 	var expired [][]byte
 	err := s.db.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(bucketKV))
+		bucket := tx.Bucket(bucketKVBytes)
 		if bucket == nil {
 			return ErrUnavailable
 		}
@@ -738,7 +800,7 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 		return 0, nil
 	}
 	err = s.updateLocked(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(bucketKV))
+		bucket := tx.Bucket(bucketKVBytes)
 		if bucket == nil {
 			return ErrUnavailable
 		}
@@ -761,11 +823,12 @@ func (s *Store) findExpired(cursor *bolt.Cursor, limit int) [][]byte {
 			key, value = cursor.Next()
 		}
 	}
+	now := time.Now().UTC()
 	var expired [][]byte
 	for examined := 0; key != nil && examined < limit; examined++ {
 		s.pruneAfter = append(s.pruneAfter[:0], key...)
 		expiry, _ := decodeValue(value)
-		if isExpired(expiry) {
+		if isExpiredAt(expiry, now) {
 			expired = append(expired, bytes.Clone(key))
 		}
 		key, value = cursor.Next()

@@ -6,6 +6,23 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.38 - 2026-12-21
+
+Tag: `v0.23.38` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.38+dev`; release builds inject `v0.23.38`.
+
+- **Persistent CBOR store hardening and scan optimization (`pkg/persist`)**:
+  - Guarded `HealthTracker.ReportFailure` against a nil logger, guarded `Open`,
+    `Update`, `IterateCBORPrefixContext`, and `Transaction` methods against nil
+    options, contexts, callbacks, and receivers, and added panic recovery to
+    `Store.pruneLoop`.
+  - Reused `bucketKVBytes` across all bucket lookups, hoisted `[]byte(prefix)`
+    and `time.Now().UTC()` out of scan loops (`CountPrefix`, `EnforceLimits`,
+    `findExpired`), added an early exit in `evictOldest` when already within
+    limits, switched to `slices.SortFunc` and direct `[]byte` deletes, and
+    extracted named storage/CBOR constants.
+
 ## 0.23.37 - 2026-12-21
 
 Tag: `v0.23.37` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
