@@ -231,9 +231,9 @@ func (c *Config) IsProxyProfile() bool {
 	return c != nil && c.Profile() == WindowsProxyProfile
 }
 
-// Profile applies the Linux default without validating host support; c must be nonnil.
+// Profile applies the Linux default without validating host support.
 func (c *Config) Profile() string {
-	if c.Runtime.Profile == "" {
+	if c == nil || c.Runtime.Profile == "" {
 		return LinuxWinbindProfile
 	}
 	return c.Runtime.Profile

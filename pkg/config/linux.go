@@ -240,7 +240,7 @@ func validateLinuxKDCOverride(raw string) error {
 	}
 	if port := endpoint.Port(); port != "" {
 		number, err := strconv.Atoi(port)
-		if err != nil || number < 1 || number > 65535 {
+		if err != nil || number < 1 || number > maxTCPUDPPort {
 			return errors.New("port must be 1-65535")
 		}
 	}

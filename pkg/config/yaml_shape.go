@@ -220,12 +220,15 @@ func validateYAMLQueryShape(node *yaml.Node, path string) error {
 	}
 }
 
+//nolint:gochecknoglobals // Immutable YAML query-database path prefix table.
+var yamlDatabaseBases = [...]string{
+	"identity_queries.services", "identity_queries.hosts", "identity_queries.networks",
+	"identity_queries.automount", "identity_queries.ssh.users", "identity_queries.ssh.hosts",
+	"identity_queries.sudo", "identity_queries.subids", "identity_queries.certificates",
+}
+
 func validateYAMLDatabaseShape(node *yaml.Node, path string) error {
-	for _, base := range []string{
-		"identity_queries.services", "identity_queries.hosts", "identity_queries.networks",
-		"identity_queries.automount", "identity_queries.ssh.users", "identity_queries.ssh.hosts",
-		"identity_queries.sudo", "identity_queries.subids", "identity_queries.certificates",
-	} {
+	for _, base := range yamlDatabaseBases {
 		if path == base {
 			return requireYAMLMapping(node, path)
 		}

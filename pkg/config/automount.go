@@ -85,11 +85,18 @@ func (c *Config) AutomountSyncEnabled() bool {
 }
 
 const (
-	defaultAutomountRefresh = 5 * time.Minute
-	defaultAutomountIdle    = 5 * time.Minute
-	defaultAutomountMount   = 90 * time.Second
-	maxAutomountMasterMap   = 255
-	maxAutomountBaseDNBytes = 4096
+	defaultAutomountRefresh  = 5 * time.Minute
+	minAutomountRefresh      = 30 * time.Second
+	maxAutomountRefresh      = 24 * time.Hour
+	defaultAutomountIdle     = 5 * time.Minute
+	maxAutomountIdle         = 24 * time.Hour
+	defaultAutomountMount    = 90 * time.Second
+	maxAutomountMount        = time.Hour
+	maxAutomountMasterMap    = 255
+	maxAutomountBaseDNBytes  = 4096
+	maxAutomountMountRoots   = 64
+	defaultAutomountPageSize = 500
+	maxAutomountPageSize     = 1000
 )
 
 // EffectiveAutomountSync validates policy only; it never inspects host resources.
@@ -120,7 +127,9 @@ func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 	if settings.AllowedFSTypes == nil {
 		settings.AllowedFSTypes = []string{"nfs", "nfs4", "cifs"}
 	}
-	if !slices.Contains([]string{"rfc2307bis", "nis", "sun"}, settings.Schema) {
+	switch settings.Schema {
+	case "rfc2307bis", "nis", "sun":
+	default:
 		return EffectiveAutomountSync{}, errors.New("automount_sync.schema must be rfc2307bis, nis or sun")
 	}
 	if !automountText(settings.MasterMap, maxAutomountMasterMap) {
@@ -171,25 +180,25 @@ func validateAutomountBaseDN(base string, enabled bool) error {
 }
 
 func validateAutomountIntervals(settings *EffectiveAutomountSync) error {
-	if settings.RefreshInterval < 30*time.Second || settings.RefreshInterval > 24*time.Hour {
+	if settings.RefreshInterval < minAutomountRefresh || settings.RefreshInterval > maxAutomountRefresh {
 		return errors.New("automount_sync.refresh_interval must be between 30s and 24h")
 	}
-	if settings.IdleTimeout != 0 && (settings.IdleTimeout < time.Second || settings.IdleTimeout > 24*time.Hour) {
+	if settings.IdleTimeout != 0 && (settings.IdleTimeout < time.Second || settings.IdleTimeout > maxAutomountIdle) {
 		return errors.New("automount_sync.idle_timeout must be zero or between 1s and 24h")
 	}
-	if settings.MountTimeout < time.Second || settings.MountTimeout > time.Hour {
+	if settings.MountTimeout < time.Second || settings.MountTimeout > maxAutomountMount {
 		return errors.New("automount_sync.mount_timeout must be between 1s and 1h")
 	}
 	return nil
 }
 
 func validateAutomountMountRoots(roots []string, enabled bool) error {
-	if len(roots) > 64 || (len(roots) == 0 && (roots != nil || enabled)) {
+	if len(roots) > maxAutomountMountRoots || (len(roots) == 0 && (roots != nil || enabled)) {
 		return errors.New("automount_sync.allowed_mount_roots requires 1-64 paths when supplied or enabled")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(roots))
 	for _, root := range roots {
-		if !automountText(root, 4096) || !path.IsAbs(root) || path.Clean(root) != root || root == "/" || seen[root] {
+		if !automountText(root, maxAutomountBaseDNBytes) || !path.IsAbs(root) || path.Clean(root) != root || root == "/" || seen[root] {
 			return errors.New("automount_sync.allowed_mount_roots must contain unique canonical absolute paths other than /")
 		}
 		seen[root] = true
@@ -198,13 +207,13 @@ func validateAutomountMountRoots(roots []string, enabled bool) error {
 }
 
 func validateAutomountFSTypes(types []string) error {
-	supported := []string{"nfs", "nfs4", "cifs", "ext4", "xfs", "btrfs", "iso9660", "none"}
+	supported := [...]string{"nfs", "nfs4", "cifs", "ext4", "xfs", "btrfs", "iso9660", "none"}
 	if len(types) == 0 || len(types) > len(supported) {
 		return errors.New("automount_sync.allowed_fstypes must be a nonempty subset of supported types")
 	}
-	seen := make(map[string]bool)
+	seen := make(map[string]bool, len(types))
 	for _, fstype := range types {
-		if !slices.Contains(supported, fstype) || seen[fstype] {
+		if !slices.Contains(supported[:], fstype) || seen[fstype] {
 			return errors.New("automount_sync.allowed_fstypes contains an unsupported or duplicate type")
 		}
 		seen[fstype] = true
@@ -222,11 +231,11 @@ func automountDuration(raw *AutomountDuration, fallback time.Duration) time.Dura
 // AutomountPageSize uses 500 for an unset LDAP page size or the loader's default
 // of 1000, and caps larger sizes at 1000. Lower explicit values are not validated here.
 func (c *Config) AutomountPageSize() int {
-	if c.LDAP.PageSize == 0 || c.ldapPageSizeDefaulted && c.LDAP.PageSize == 1000 {
-		return 500
+	if c == nil || c.LDAP.PageSize == 0 || c.ldapPageSizeDefaulted && c.LDAP.PageSize == maxAutomountPageSize {
+		return defaultAutomountPageSize
 	}
-	if c.LDAP.PageSize > 1000 {
-		return 1000
+	if c.LDAP.PageSize > maxAutomountPageSize {
+		return maxAutomountPageSize
 	}
 	return c.LDAP.PageSize
 }

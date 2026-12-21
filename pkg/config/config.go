@@ -26,7 +26,14 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-const defaultKerberosKeytabPath = "/etc/krb5.keytab"
+const (
+	defaultKerberosKeytabPath = "/etc/krb5.keytab"
+	maxConfigFileBytes        = 1 << 20
+	defaultLDAPPageSize       = 1000
+	defaultProtocolVersion    = 33
+	defaultNegativeTTLMins    = 60
+	defaultDNSFallbackWaitMS  = 20
+)
 
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
@@ -138,7 +145,7 @@ func LoadConfig(appLogger *logging.Logger, path string) (*Config, error) {
 // LoadConfigPlan parses configuration without activating or requiring its runtime.
 // Filesystem read errors retain their causes for [errors.Is] and [errors.As].
 func LoadConfigPlan(appLogger *logging.Logger, path string) (*Config, error) {
-	data, err := netutil.ReadRegularFile(path, 1<<20)
+	data, err := netutil.ReadRegularFile(path, maxConfigFileBytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
@@ -178,7 +185,7 @@ func ParseRuntimeConfigPlan(appLogger *logging.Logger, data []byte) (*Config, er
 }
 
 func parseConfigPlan(appLogger *logging.Logger, data []byte, discoverDomain, resolveIdentity bool) (*Config, error) {
-	if len(data) == 0 || len(data) > 1<<20 {
+	if len(data) == 0 || len(data) > maxConfigFileBytes {
 		return nil, errors.New("configuration snapshot must be nonempty and at most 1 MiB")
 	}
 	config := Config{LDAP: LDAPConfig{UseTLS: true}}
@@ -221,7 +228,7 @@ func (c *Config) applyPlanDefaults(logger *logging.Logger, discoverDomain, resol
 		return err
 	}
 	if c.LDAP.PageSize == 0 {
-		c.LDAP.PageSize = 1000
+		c.LDAP.PageSize = defaultLDAPPageSize
 		c.ldapPageSizeDefaulted = true
 	}
 	if c.WinbindEnabled() || c.ReadOnlyQueriesEnabled() {
@@ -240,13 +247,13 @@ func (c *Config) applyCommonDefaults() {
 		c.SocketPath = "/run/samba/winbindd/pipe"
 	}
 	if c.ProtocolVersion == 0 && (c.WinbindEnabled() || c.IsProxyProfile()) {
-		c.ProtocolVersion = 33
+		c.ProtocolVersion = defaultProtocolVersion
 	}
 	if c.DNSCache.NegativeTTLMins <= 0 {
-		c.DNSCache.NegativeTTLMins = 60
+		c.DNSCache.NegativeTTLMins = defaultNegativeTTLMins
 	}
 	if c.DNSCache.DNSFallbackWaitMS <= 0 {
-		c.DNSCache.DNSFallbackWaitMS = 20
+		c.DNSCache.DNSFallbackWaitMS = defaultDNSFallbackWaitMS
 	}
 }
 

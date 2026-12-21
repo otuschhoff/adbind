@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func effectiveLogging(raw *LoggingConfig, domain string) (EffectiveLogging, error) {
@@ -13,22 +15,22 @@ func effectiveLogging(raw *LoggingConfig, domain string) (EffectiveLogging, erro
 }
 
 func validateEffectiveLoggingLimits(result EffectiveLogging) error {
-	if result.MaxSizeMiB < 1 || result.MaxSizeMiB > 1024 || result.MaxRetainedFiles < 1 || result.MaxRetainedFiles > 1000 {
+	if result.MaxSizeMiB < 1 || result.MaxSizeMiB > maxLogFileSizeMiB || result.MaxRetainedFiles < 1 || result.MaxRetainedFiles > maxLogRetainedFiles {
 		return errors.New("logging limits exceed supported ranges")
 	}
-	if result.MaxQueueEvents < 1 || result.MaxQueueEvents > 65536 || result.MaxQueueBytes < 65536 || result.MaxQueueBytes > 64<<20 {
+	if result.MaxQueueEvents < 1 || result.MaxQueueEvents > maxLogQueueEvents || result.MaxQueueBytes < logging.MaxEventBytes || result.MaxQueueBytes > maxLogQueueBytes {
 		return errors.New("logging limits exceed supported ranges")
 	}
 	return nil
 }
 
 func validateEffectiveSyslog(syslog SyslogConfig, result *EffectiveLogging, domain string) error {
-	if result.SyslogTransport != "tcp" && result.SyslogTransport != "tls" {
+	if result.SyslogTransport != transportTCP && result.SyslogTransport != protectionModeTLS {
 		return errors.New("logging.syslog.transport must be tcp or tls")
 	}
 	if result.SyslogAddress == "" {
 		port := "514"
-		if result.SyslogTransport == "tls" {
+		if result.SyslogTransport == protectionModeTLS {
 			port = "6514"
 		}
 		result.SyslogAddress = net.JoinHostPort("syslog."+domain, port)
@@ -39,7 +41,7 @@ func validateEffectiveSyslog(syslog SyslogConfig, result *EffectiveLogging, doma
 	if (syslog.TLSCertificate == "") != (syslog.TLSPrivateKey == "") {
 		return errors.New("logging.syslog requires both client certificate and private key")
 	}
-	if result.SyslogTransport != "tls" && (syslog.TLSCAFile != "" || syslog.TLSCertificate != "" || syslog.TLSPrivateKey != "") {
+	if result.SyslogTransport != protectionModeTLS && (syslog.TLSCAFile != "" || syslog.TLSCertificate != "" || syslog.TLSPrivateKey != "") {
 		return errors.New("logging.syslog TLS settings require transport: tls")
 	}
 	return nil
@@ -55,15 +57,15 @@ func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (Effectiv
 		NativeLocalEnabled: profile == LinuxWinbindProfile,
 		EventLogEnabled:    *cmp.Or(cfg.EventLog.Enabled, new(profile == WindowsProxyProfile)),
 		SyslogEnabled:      *cmp.Or(syslog.Enabled, new(false)),
-		SyslogTransport:    defaultString(syslog.Transport, "tcp"), SyslogAddress: syslog.Address,
+		SyslogTransport:    defaultString(syslog.Transport, transportTCP), SyslogAddress: syslog.Address,
 		SyslogCAFile: syslog.TLSCAFile, SyslogCertFile: syslog.TLSCertificate, SyslogKeyFile: syslog.TLSPrivateKey,
 		FileEnabled:      *cmp.Or(file.Enabled, new(false)),
 		FilePath:         file.Path,
-		MaxSizeMiB:       *cmp.Or(file.MaxSizeMiB, new(10)),
-		MaxRetainedFiles: *cmp.Or(file.MaxRetainedFiles, new(7)),
+		MaxSizeMiB:       *cmp.Or(file.MaxSizeMiB, new(defaultLogSizeMiB)),
+		MaxRetainedFiles: *cmp.Or(file.MaxRetainedFiles, new(defaultLogRetainedFiles)),
 		Compress:         *cmp.Or(file.Compress, new(true)),
-		MaxQueueEvents:   *cmp.Or(cfg.MaxQueueEvents, new(1024)),
-		MaxQueueBytes:    *cmp.Or(cfg.MaxQueueBytes, new(int64(4<<20))),
+		MaxQueueEvents:   *cmp.Or(cfg.MaxQueueEvents, new(defaultLogQueueEvents)),
+		MaxQueueBytes:    *cmp.Or(cfg.MaxQueueBytes, new(defaultLogQueueBytes)),
 	}
 	if err := validateEffectiveSyslog(syslog, &result, domain); err != nil {
 		return result, err
@@ -80,7 +82,7 @@ func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (Effectiv
 func validateProxySyslogAddress(address string) error {
 	host, port, err := net.SplitHostPort(address)
 	number, portErr := strconv.Atoi(port)
-	if err != nil || portErr != nil || number < 1 || number > 65535 {
+	if err != nil || portErr != nil || number < 1 || number > maxTCPUDPPort {
 		return errors.New("logging.syslog.address requires a host and port 1-65535")
 	}
 	ip, ipErr := netip.ParseAddr(host)

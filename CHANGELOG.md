@@ -6,6 +6,24 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.63 - 2026-12-21
+
+Tag: `v0.23.63` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.63+dev`; release builds inject `v0.23.63`.
+
+- **Configuration loading, defaults, and validation hardening (`pkg/config`)**:
+  - Added nil-receiver guards to `Config.Profile`, `Config.LDAPTrust`,
+    `Config.AutomountPageSize`, and `Config.EffectiveQueryAccess`.
+  - Consolidated named configuration, logging, password-cache, automount, and
+    port-bound constants across `config.go`, `logging.go`, `proxy_logging.go`,
+    `password_cache.go`, `automount.go`, and `linux.go`, and captured
+    `time.Now()` once per certificate chain validation in
+    `syslogClientCertificate`.
+  - Replaced per-call slice literals with fixed-size stack arrays in
+    `cache_limits.go`, `automount.go`, `query_access.go`, and `yaml_shape.go`
+    and preallocated the deduplication map in `validateAutomountMaps`.
+
 ## 0.23.62 - 2026-12-21
 
 Tag: `v0.23.62` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

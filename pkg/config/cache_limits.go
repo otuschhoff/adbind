@@ -20,7 +20,7 @@ const (
 
 func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
 	ldap := ldapcache.DefaultPolicy()
-	for _, setting := range []struct {
+	for _, setting := range [...]struct {
 		value    *int
 		fallback int
 	}{
@@ -40,7 +40,7 @@ func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
 }
 
 func (limits CacheLimitsConfig) validate() error {
-	for _, value := range []int{limits.DNSMaxEntries, limits.DNSMaxBytes, limits.LDAPMaxEntries, limits.LDAPMaxBytes, limits.LDAPMaxRecordBytes, limits.LDAPTTLSeconds, limits.WatchedDNLimit} {
+	for _, value := range [...]int{limits.DNSMaxEntries, limits.DNSMaxBytes, limits.LDAPMaxEntries, limits.LDAPMaxBytes, limits.LDAPMaxRecordBytes, limits.LDAPTTLSeconds, limits.WatchedDNLimit} {
 		if value < 0 {
 			return errors.New("cache_limits values must be non-negative; zero selects defaults")
 		}

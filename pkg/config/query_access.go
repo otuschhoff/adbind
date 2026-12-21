@@ -55,14 +55,14 @@ func (c QueryAccessConfig) clone() QueryAccessConfig {
 // EffectiveQueryAccess requires Linux policy and validates all sensitive-family
 // allowlists, returning slices detached from the source configuration.
 func (c *Config) EffectiveQueryAccess() (QueryAccessConfig, error) {
-	if c.Profile() != LinuxWinbindProfile {
+	if c == nil || c.Profile() != LinuxWinbindProfile {
 		return QueryAccessConfig{}, errors.New("identity query access requires linux_winbind")
 	}
 	var access QueryAccessConfig
 	if c.IdentityQueries != nil {
 		access = c.IdentityQueries.Access.clone()
 	}
-	for _, family := range []queryaccess.Family{queryaccess.SSH, queryaccess.Sudo, queryaccess.InfoPipe} {
+	for _, family := range [...]queryaccess.Family{queryaccess.SSH, queryaccess.Sudo, queryaccess.InfoPipe} {
 		if _, err := access.Policy(family); err != nil {
 			return QueryAccessConfig{}, fmt.Errorf("identity_queries.access.%s: %w", family, err)
 		}
