@@ -203,7 +203,7 @@ func (manager *Manager) recordReloadFailureLocked(fingerprint [32]byte, commitFa
 
 // Reload validates, prepares, and atomically publishes changed configuration.
 func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (err error) {
-	if manager == nil {
+	if manager == nil || manager.lifecycle == nil {
 		return ErrClosed
 	}
 	if ctx == nil || source == nil || manager.prepare == nil {
@@ -352,6 +352,11 @@ func (manager *Manager) discardCandidate(ctx context.Context, candidate Candidat
 	manager.retired[entry] = true
 	manager.mu.Unlock()
 	go manager.dispose(entry)
+	select {
+	case <-entry.disposed:
+		return errors.Join(cause, entry.closeErr)
+	default:
+	}
 	select {
 	case <-entry.disposed:
 		return errors.Join(cause, entry.closeErr)

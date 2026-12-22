@@ -100,7 +100,7 @@ func NewWork(limits Limits) *Work {
 // conn is not already tracked. After success, the caller must call [Work.Remove].
 // A rejection does not close conn.
 func (work *Work) Add(conn net.Conn) bool {
-	if work == nil || conn == nil {
+	if work == nil || work.done == nil || conn == nil {
 		return false
 	}
 	work.mu.Lock()
@@ -117,12 +117,21 @@ func (work *Work) Add(conn net.Conn) bool {
 	return true
 }
 
+func closeConnSafe(conn net.Conn) {
+	if conn == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	_ = conn.Close()
+}
+
 // Remove closes conn, ignoring close errors, and releases its slot if tracked.
 func (work *Work) Remove(conn net.Conn) {
-	if conn != nil {
-		_ = conn.Close()
+	if conn == nil {
+		return
 	}
-	if work == nil || conn == nil {
+	if work == nil || work.done == nil {
+		closeConnSafe(conn)
 		return
 	}
 	work.mu.Lock()
@@ -130,15 +139,16 @@ func (work *Work) Remove(conn net.Conn) {
 	delete(work.connections, conn)
 	work.mu.Unlock()
 	if exists {
-		work.wg.Done()
+		defer work.wg.Done()
 	}
+	closeConnSafe(conn)
 }
 
 // Acquire reserves a worker slot and size bytes without waiting. It returns
 // false after shutdown, for a negative size, or if either limit would be
 // exceeded. Pair each successful call with [Work.Release].
 func (work *Work) Acquire(size int64) bool {
-	if work == nil {
+	if work == nil || work.done == nil {
 		return false
 	}
 	work.mu.Lock()
@@ -156,7 +166,7 @@ func (work *Work) Acquire(size int64) bool {
 // Release frees one worker slot and the bytes reserved by a successful
 // [Work.Acquire] call. Pass the same size exactly once.
 func (work *Work) Release(size int64) {
-	if work == nil || size < 0 {
+	if work == nil || work.done == nil || size < 0 {
 		return
 	}
 	work.mu.Lock()
@@ -174,29 +184,42 @@ func (work *Work) Release(size int64) {
 // connections without waiting for connections and workers to drain.
 // It ignores close errors and can be called repeatedly.
 func (work *Work) Stop() {
-	if work == nil {
+	if work == nil || work.done == nil {
 		return
 	}
 	work.stopOnce.Do(func() {
 		work.mu.Lock()
 		work.stopped = true
-		work.cancel()
-		connections := make([]net.Conn, 0, len(work.connections))
-		for conn := range work.connections {
-			connections = append(connections, conn)
+		if work.cancel != nil {
+			work.cancel()
+		}
+		idle := len(work.connections) == 0 && work.workers == 0
+		var connections []net.Conn
+		if len(work.connections) > 0 {
+			connections = make([]net.Conn, 0, len(work.connections))
+			for conn := range work.connections {
+				connections = append(connections, conn)
+			}
 		}
 		work.mu.Unlock()
 		for _, conn := range connections {
-			_ = conn.Close()
+			closeConnSafe(conn)
 		}
-		go func() { work.wg.Wait(); close(work.done) }()
+		if idle {
+			close(work.done)
+			return
+		}
+		go func() {
+			work.wg.Wait()
+			close(work.done)
+		}()
 	})
 }
 
 // Wait calls [Work.Stop], then waits for all tracked connections and
 // reservations to drain. It returns an error if the shutdown timeout expires.
 func (work *Work) Wait() error {
-	if work == nil {
+	if work == nil || work.done == nil {
 		return nil
 	}
 	work.Stop()
@@ -205,13 +228,17 @@ func (work *Work) Wait() error {
 		return nil
 	default:
 	}
-	timer := time.NewTimer(work.Limits.ShutdownTimeout)
+	timeout := work.Limits.ShutdownTimeout
+	if timeout <= 0 {
+		timeout = defaultShutdownTimeout
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-work.done:
 		return nil
 	case <-timer.C:
-		return fmt.Errorf("shutdown exceeded %s", work.Limits.ShutdownTimeout)
+		return fmt.Errorf("shutdown exceeded %s", timeout)
 	}
 }
 
@@ -222,10 +249,15 @@ func (work *Work) WaitContext(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("work shutdown requires context")
 	}
-	if work == nil {
+	if work == nil || work.done == nil {
 		return nil
 	}
 	work.Stop()
+	select {
+	case <-work.done:
+		return nil
+	default:
+	}
 	select {
 	case <-work.done:
 		return nil
@@ -259,10 +291,17 @@ type AdmissionSnapshot struct {
 
 // Admission returns a consistent snapshot of usage and rejection counters.
 func (work *Work) Admission() AdmissionSnapshot {
-	if work == nil {
+	if work == nil || work.done == nil {
 		return AdmissionSnapshot{Stopped: true}
 	}
 	work.mu.Lock()
 	defer work.mu.Unlock()
-	return AdmissionSnapshot{Connections: len(work.connections), Workers: work.workers, ReservedBytes: work.bytes, RejectedConnections: work.rejectedConnections, RejectedWork: work.rejectedWork, Stopped: work.stopped}
+	return AdmissionSnapshot{
+		Connections:         len(work.connections),
+		Workers:             work.workers,
+		ReservedBytes:       work.bytes,
+		RejectedConnections: work.rejectedConnections,
+		RejectedWork:        work.rejectedWork,
+		Stopped:             work.stopped,
+	}
 }

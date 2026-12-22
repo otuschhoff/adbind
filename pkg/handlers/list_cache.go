@@ -9,7 +9,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-const legacyListCacheTTL = 30 * time.Second
+const (
+	legacyListCacheTTL       = 30 * time.Second
+	maxListCachePayloadBytes = 8 << 20
+)
 
 type listReplyCache struct {
 	mu        sync.Mutex
@@ -58,7 +61,13 @@ func (c *listReplyCache) set(payload []byte, count uint32) {
 	if c.ttl <= 0 {
 		return
 	}
-	c.payload = append(c.payload[:0], payload...)
+	if len(payload) == 0 || len(payload) > maxListCachePayloadBytes {
+		c.payload = nil
+		c.count = 0
+		c.expiresAt = time.Time{}
+		return
+	}
+	c.payload = bytes.Clone(payload)
 	c.count = count
 	c.expiresAt = time.Now().Add(c.ttl)
 }

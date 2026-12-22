@@ -66,10 +66,61 @@ func TestWorkWaitAlreadyComplete(t *testing.T) {
 	work := NewWork(Limits{ShutdownTimeout: time.Nanosecond})
 	work.Stop()
 	<-work.done
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
 	for range 100 {
 		if err := work.Wait(); err != nil {
 			t.Fatalf("completed work reported a new timeout: %v", err)
 		}
+		if err := work.WaitContext(canceled); err != nil {
+			t.Fatalf("completed work WaitContext with canceled ctx failed: %v", err)
+		}
+	}
+}
+
+func TestWorkZeroValueDoesNotPanic(t *testing.T) {
+	var zero Work
+	left, right := net.Pipe()
+	defer func() {
+		_ = left.Close()
+		_ = right.Close()
+	}()
+	if zero.Add(left) {
+		t.Fatal("zero Work must not admit connections")
+	}
+	zero.Remove(left)
+	if zero.Acquire(1) {
+		t.Fatal("zero Work must not admit work")
+	}
+	zero.Release(1)
+	zero.Stop()
+	if err := zero.Wait(); err != nil {
+		t.Fatalf("zero Work.Wait = %v", err)
+	}
+	if err := zero.WaitContext(t.Context()); err != nil {
+		t.Fatalf("zero Work.WaitContext = %v", err)
+	}
+	if !zero.Admission().Stopped {
+		t.Fatal("zero Work.Admission().Stopped = false, want true")
+	}
+}
+
+type panicCloseConn struct {
+	net.Conn
+}
+
+func (*panicCloseConn) Close() error { panic("synthetic conn close panic") }
+
+func TestWorkPanickingConnCloseDoesNotDeadlock(t *testing.T) {
+	work := NewWork(Limits{ShutdownTimeout: time.Second})
+	conn := &panicCloseConn{}
+	if !work.Add(conn) {
+		t.Fatal("failed to add panicking conn")
+	}
+	work.Stop()
+	work.Remove(conn)
+	if err := work.Wait(); err != nil {
+		t.Fatalf("Wait after panicking conn close = %v", err)
 	}
 }
 

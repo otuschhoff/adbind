@@ -149,3 +149,26 @@ func TestGetCBORNegativeCacheInvalidationAndBounds(t *testing.T) {
 		t.Fatalf("closed store negative-cached read must error: found=%t err=%v", found, getErr)
 	}
 }
+
+func TestStoreReadCacheRejectsStaleRevisionAndOversizedKey(t *testing.T) {
+	var cache storeReadCache
+	expiry := time.Now().Add(time.Minute)
+
+	cache.put(4, "fresh", expiry, []byte("new"))
+	cache.put(2, "stale", expiry, []byte("old"))
+	cache.putMissing(2, "stale-miss")
+
+	rec, state := cache.lookup(4, "fresh")
+	if state != readCacheHit || string(rec.body) != "new" {
+		t.Fatalf("stale revision rolled back newer cache: state=%d body=%q", state, rec.body)
+	}
+	if _, staleState := cache.lookup(2, "stale"); staleState != readCacheMiss {
+		t.Fatalf("stale revision was cached: state=%d", staleState)
+	}
+
+	oversizedKey := string(make([]byte, readCacheMaxBytes+1))
+	cache.put(4, oversizedKey, expiry, []byte("x"))
+	if _, bigState := cache.lookup(4, oversizedKey); bigState != readCacheMiss {
+		t.Fatalf("oversized key bypassed byte budget: state=%d", bigState)
+	}
+}

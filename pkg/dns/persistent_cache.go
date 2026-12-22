@@ -72,7 +72,8 @@ type PersistentHostCache struct {
 
 // NewPersistentCache creates an SRV cache that persists entries in store and hydrates them into memory.
 func NewPersistentCache(appLogger *logging.Logger, store *persist.Store, negativeTTL time.Duration, debug bool) *PersistentSRVCache {
-	mem := &MemoryCache{logger: appLogger, data: make(map[string]*cacheEntry), ttl: negativeTTL, debug: debug}
+	mem := NewMemoryCache(appLogger, negativeTTL)
+	mem.SetDebug(debug)
 	pc := &PersistentSRVCache{logger: appLogger, mem: mem, store: store}
 	pc.hydrate()
 	return pc
@@ -80,7 +81,8 @@ func NewPersistentCache(appLogger *logging.Logger, store *persist.Store, negativ
 
 // NewPersistentHostCache creates an address cache that persists entries in store and hydrates them into memory.
 func NewPersistentHostCache(appLogger *logging.Logger, store *persist.Store, negativeTTL time.Duration, debug bool) *PersistentHostCache {
-	mem := &MemoryHostCache{logger: appLogger, data: make(map[string]*hostCacheEntry), ttl: negativeTTL, debug: debug}
+	mem := NewMemoryHostCache(appLogger, negativeTTL)
+	mem.SetDebug(debug)
 	ph := &PersistentHostCache{logger: appLogger, mem: mem, store: store}
 	ph.hydrate()
 	return ph
@@ -156,21 +158,19 @@ func (c *PersistentSRVCache) hydrate() {
 			return nil
 		}
 		cacheKey := strings.TrimPrefix(key, dnsSRVPrefix)
-		c.mem.mu.Lock()
-		defer c.mem.mu.Unlock()
 		if entry.Negative {
-			c.mem.data[cacheKey] = &cacheEntry{records: nil, expiry: entry.ExpiresAt, negative: true}
+			c.mem.store.setAt(cacheKey, nil, entry.ExpiresAt, true)
 			return nil
 		}
 		records := make([]*net.SRV, 0, len(entry.Records))
 		for _, rec := range entry.Records {
 			records = append(records, &net.SRV{Target: ensureTrailingDot(rec.Target), Port: rec.Port, Priority: rec.Priority, Weight: rec.Weight})
 		}
-		c.mem.data[cacheKey] = &cacheEntry{records: records, expiry: entry.ExpiresAt, negative: false}
+		c.mem.store.setAt(cacheKey, records, entry.ExpiresAt, false)
 		return nil
 	})
 	c.store.ReportFailure(persist.DNSSRV, persist.Hydrate, err)
-	if err == nil && c.mem.debug && c.logger != nil {
+	if err == nil && c.mem.store.debugEnabled() && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Hydrated persistent SRV cache")
 	}
 }
@@ -233,17 +233,15 @@ func (c *PersistentHostCache) hydrate() {
 			return nil
 		}
 		host := strings.TrimPrefix(key, dnsHostPrefix)
-		c.mem.mu.Lock()
-		defer c.mem.mu.Unlock()
 		if entry.Negative {
-			c.mem.data[host] = &hostCacheEntry{addresses: nil, expiry: entry.ExpiresAt, negative: true}
+			c.mem.store.setAt(host, nil, entry.ExpiresAt, true)
 			return nil
 		}
-		c.mem.data[host] = &hostCacheEntry{addresses: slices.Clone(entry.Addresses), expiry: entry.ExpiresAt, negative: false}
+		c.mem.store.setAt(host, slices.Clone(entry.Addresses), entry.ExpiresAt, false)
 		return nil
 	})
 	c.store.ReportFailure(persist.DNSHost, persist.Hydrate, err)
-	if err == nil && c.mem.debug && c.logger != nil {
+	if err == nil && c.mem.store.debugEnabled() && c.logger != nil {
 		c.logger.Infof("[DNS-CACHE] Hydrated persistent host cache")
 	}
 }

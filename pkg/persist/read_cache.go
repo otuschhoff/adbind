@@ -69,18 +69,18 @@ func (c *storeReadCache) lookup(revision uint64, key string) (cachedRecord, read
 }
 
 func (c *storeReadCache) put(revision uint64, key string, expiry time.Time, body []byte) {
-	if revision%2 != 0 || len(body) > readCacheMaxValue {
+	if revision%2 != 0 || len(body) > readCacheMaxValue || len(key) > readCacheMaxBytes-len(body) {
 		return
 	}
-	copied := bytes.Clone(body)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed || revision < c.revision {
 		return
 	}
 	if c.revision != revision {
 		c.resetRevisionLocked(revision)
 	}
+	copied := bytes.Clone(body)
 	if c.entries == nil {
 		c.entries = make(map[string]cachedRecord, readCacheInitCap)
 	}
@@ -104,7 +104,7 @@ func (c *storeReadCache) putMissing(revision uint64, key string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed || revision < c.revision {
 		return
 	}
 	if c.revision != revision {

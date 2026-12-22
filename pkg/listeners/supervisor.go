@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/netip"
@@ -59,20 +60,37 @@ func (e Endpoint) Network() string {
 	return e.Transport + "6"
 }
 
+func addrIP(address net.Addr) (netip.Addr, bool) {
+	switch typed := address.(type) {
+	case *net.TCPAddr:
+		if typed == nil {
+			return netip.Addr{}, false
+		}
+		return netip.AddrFromSlice(typed.IP)
+	case *net.UDPAddr:
+		if typed == nil {
+			return netip.Addr{}, false
+		}
+		return netip.AddrFromSlice(typed.IP)
+	}
+	host, _, err := net.SplitHostPort(address.String())
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	ip, err := netip.ParseAddr(host)
+	return ip, err == nil
+}
+
 // Allows reports whether address satisfies the endpoint's explicit or loopback client policy.
 func (e Endpoint) Allows(address net.Addr) bool {
 	if address == nil {
 		return false
 	}
-	host, _, err := net.SplitHostPort(address.String())
-	if err != nil {
+	ip, ok := addrIP(address)
+	if !ok {
 		return false
 	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return false
-	}
-	ip = ip.Unmap()
+	ip = ip.WithZone("").Unmap()
 	if len(e.AllowedClients) == 0 {
 		return e.Address.Addr().IsLoopback() && ip.IsLoopback()
 	}
@@ -87,7 +105,7 @@ func (e Endpoint) Allows(address net.Addr) bool {
 // Validate checks endpoint bounds, transport/address combinations, client policy, and conflicts.
 func Validate(endpoints []Endpoint) error {
 	if len(endpoints) == 0 || len(endpoints) > maxEndpoints {
-		return errors.New("listener supervision requires 1-32 endpoints")
+		return fmt.Errorf("listener supervision requires 1-%d endpoints", maxEndpoints)
 	}
 	for i, e := range endpoints {
 		if err := validateEndpoint(i, e); err != nil {
@@ -122,7 +140,7 @@ func validateEndpoint(index int, e Endpoint) error {
 			return fmt.Errorf("invalid listener service name %d", index)
 		}
 	}
-	if address == netip.MustParseAddr("255.255.255.255") {
+	if address == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
 		return fmt.Errorf("broadcast listener endpoint %d is invalid", index)
 	}
 	if len(e.AllowedClients) > maxAllowedClients {
@@ -237,7 +255,11 @@ func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options)
 		opts.Jitter = rand.Float64
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Supervisor{cancel: cancel, done: make(chan struct{})}
+	s := &Supervisor{
+		snapshots: make([]Snapshot, 0, len(endpoints)),
+		cancel:    cancel,
+		done:      make(chan struct{}),
+	}
 	var wg sync.WaitGroup
 	for _, e := range endpoints {
 		state := stateDisabled
@@ -246,17 +268,28 @@ func Start(ctx context.Context, endpoints []Endpoint, bind Binder, opts Options)
 		}
 		s.snapshots = append(s.snapshots, Snapshot{Service: e.Service, Address: e.Address, Transport: e.Transport, State: state})
 	}
+	enabledCount := 0
 	for i, e := range endpoints {
 		if !e.Enabled {
 			continue
 		}
+		enabledCount++
 		e.AllowedClients = slices.Clone(e.AllowedClients)
 		idx, ep := i, e
 		wg.Go(func() {
 			s.run(ctx, idx, ep, bind, opts)
 		})
 	}
-	go func() { wg.Wait(); close(s.done) }()
+	if enabledCount == 0 {
+		cancel()
+		close(s.done)
+		return s, nil
+	}
+	go func() {
+		wg.Wait()
+		cancel()
+		close(s.done)
+	}()
 	return s, nil
 }
 
@@ -266,11 +299,24 @@ func retryDelay(failures uint64, jitter float64) time.Duration {
 		delay *= 2
 	}
 	delay = min(delay, maxRetryDelay)
-	if jitter < 0 || jitter > 1 || jitter != jitter {
+	if jitter < 0 || jitter > 1 || math.IsNaN(jitter) {
 		jitter = defaultJitter
 	}
 	delay = min(time.Duration(float64(delay)*(jitterBase+jitterSpan*jitter)), maxRetryDelay)
 	return delay
+}
+
+//nolint:nonamedreturns // Recover a jitter callback panic.
+func sampleJitter(fn func() float64) (value float64) {
+	if fn == nil {
+		return defaultJitter
+	}
+	defer func() {
+		if recover() != nil {
+			value = defaultJitter
+		}
+	}()
+	return fn()
 }
 
 func (s *Supervisor) run(ctx context.Context, index int, e Endpoint, bind Binder, opts Options) {
@@ -327,9 +373,11 @@ func (r *endpointRun) publish() {
 }
 
 func (r *endpointRun) emit(kind string) {
-	if r.opts.Event != nil {
-		r.opts.Event(Event{Kind: kind, Snapshot: r.current})
+	if r.opts.Event == nil {
+		return
 	}
+	defer func() { _ = recover() }()
+	r.opts.Event(Event{Kind: kind, Snapshot: r.current})
 }
 
 func (r *endpointRun) finish() {
@@ -406,7 +454,7 @@ func (r *endpointRun) waitRetry(ctx context.Context, err error) bool {
 		r.current.ErrorCode = uint64(code)
 	}
 	now := r.opts.Clock.Now()
-	delay := retryDelay(r.current.RetryCount, r.opts.Jitter())
+	delay := retryDelay(r.current.RetryCount, sampleJitter(r.opts.Jitter))
 	r.current.NextRetry = now.Add(delay)
 	r.publish()
 	if r.lastError != r.current.Error || r.lastLog.IsZero() || now.Sub(r.lastLog) >= bindFailureLogInterval {

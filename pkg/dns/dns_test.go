@@ -43,6 +43,38 @@ func TestMemoryCache_PositiveHit(t *testing.T) {
 	if len(records) != 2 {
 		t.Fatalf("expected 2 records, got %d", len(records))
 	}
+	// Mutating a returned SRV struct must not mutate cached state.
+	records[0].Target = "mutated.example.com"
+	again, _, _ := cache.Get("_ldap._tcp.dc._msdcs.example.com")
+	if len(again) != 2 || again[0].Target != "dc1.example.com" {
+		t.Fatalf("SRV mutation leaked into cache: %+v", again)
+	}
+}
+
+func TestMemoryCachesZeroValueAndBoundedCapacity(t *testing.T) {
+	var zeroSRV MemoryCache
+	zeroSRV.Set("k", []*net.SRV{{Target: "dc1.example.com", Port: 389}}, time.Minute)
+	if recs, neg, exp := zeroSRV.Get("k"); neg || exp || len(recs) != 1 {
+		t.Fatalf("zero MemoryCache Get = (%v, %t, %t)", recs, neg, exp)
+	}
+
+	var zeroHost MemoryHostCache
+	zeroHost.Set("h", []string{"10.0.0.1"}, time.Minute)
+	if addrs, neg, exp := zeroHost.Get("h"); neg || exp || len(addrs) != 1 {
+		t.Fatalf("zero MemoryHostCache Get = (%v, %t, %t)", addrs, neg, exp)
+	}
+
+	bounded := &MemoryHostCache{store: ttlCache[string]{maxEntries: 2}}
+	bounded.Set("expired", []string{"10.0.0.1"}, -time.Second)
+	bounded.Set("live1", []string{"10.0.0.2"}, time.Minute)
+	bounded.Set("live2", []string{"10.0.0.3"}, 2*time.Minute)
+	bounded.Set("live3", []string{"10.0.0.4"}, 3*time.Minute)
+	bounded.store.mu.RLock()
+	count := len(bounded.store.data)
+	bounded.store.mu.RUnlock()
+	if count > 2 {
+		t.Fatalf("bounded cache exceeded maxEntries: got %d, want <= 2", count)
+	}
 }
 
 // TestMemoryCache_NegativeHit tests negative cache hits.

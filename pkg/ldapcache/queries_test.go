@@ -206,3 +206,22 @@ func TestQueryInvalidationUsesLDAPDNCaseAndMultiValueEquivalence(t *testing.T) {
 		t.Fatal("case-equivalent changed object retained stale membership")
 	}
 }
+
+func TestZeroValueQueryCacheDoesNotPanic(t *testing.T) {
+	var zero QueryCache
+	if zero.Revision() != 0 {
+		t.Fatal("zero cache revision non-zero")
+	}
+	if stats := zero.Stats(); stats != (QueryCacheStats{}) {
+		t.Fatalf("zero cache stats = %+v", stats)
+	}
+	if _, ok := zero.Get([32]byte{1}); ok {
+		t.Fatal("zero cache Get returned hit")
+	}
+	if _, ok := zero.Reuse([32]byte{1}, "CN=alice,DC=example,DC=test", []string{"cn"}, nil, func(*ldap.Entry) (bool, bool) { return true, true }, false, time.Minute); ok {
+		t.Fatal("zero cache Reuse returned hit")
+	}
+	if _, _, err := zero.Put([32]byte{1}, [32]byte{1}, querySnapshot("CN=alice,DC=example,DC=test"), time.Minute, 0); err == nil {
+		t.Fatal("zero cache Put succeeded")
+	}
+}

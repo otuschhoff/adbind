@@ -81,3 +81,22 @@ func TestFlightsWorkerPanicRecoversAndDrains(t *testing.T) {
 		t.Fatalf("Close after panicked worker failed: %v", closeErr)
 	}
 }
+
+func TestFlightsCompletedFlightIsNotReusedByNewCaller(t *testing.T) {
+	var flights Flights
+	val1, err1, _ := flights.Do(t.Context(), "k", func(context.Context) (any, error) {
+		return "first", nil
+	})
+	if err1 != nil || val1 != "first" {
+		t.Fatalf("first Do = (%v, %v)", val1, err1)
+	}
+	if lookups, waiters := flights.Snapshot(); lookups != 0 || waiters != 0 {
+		t.Fatalf("completed flight remained pending: %d lookups, %d waiters", lookups, waiters)
+	}
+	val2, err2, shared := flights.Do(t.Context(), "k", func(context.Context) (any, error) {
+		return "second", nil
+	})
+	if err2 != nil || val2 != "second" || shared {
+		t.Fatalf("second Do = (%v, %v, shared=%t), want (second, nil, false)", val2, err2, shared)
+	}
+}

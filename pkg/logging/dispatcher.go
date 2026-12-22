@@ -305,7 +305,7 @@ func (d *Dispatcher) enqueueLocalEmergency(event Event) {
 // SetGeneration affects newly enqueued events, not records already queued or
 // in flight. The service instance and immutable dispatcher policy do not change.
 func (d *Dispatcher) SetGeneration(generation uint64) error {
-	if d == nil {
+	if d == nil || d.done == nil {
 		return ErrClosed
 	}
 	d.mu.Lock()
@@ -322,7 +322,7 @@ func (d *Dispatcher) SetGeneration(generation uint64) error {
 // queue accepted it, not that any sink completed the write. If all queues
 // reject the event, Emit returns ErrQueueFull.
 func (d *Dispatcher) Emit(event Event) error {
-	if d == nil {
+	if d == nil || d.done == nil {
 		return ErrClosed
 	}
 	d.mu.Lock()
@@ -424,7 +424,7 @@ func (d *Dispatcher) Snapshot() Health {
 // Close drains within the caller's process budget. An uninterruptible OS write
 // retains its one worker and owned handles until it returns, not per-event tasks.
 func (d *Dispatcher) Close(ctx context.Context) error {
-	if d == nil {
+	if d == nil || d.done == nil {
 		return nil
 	}
 	if ctx == nil {
@@ -444,16 +444,25 @@ func (d *Dispatcher) Close(ctx context.Context) error {
 	d.mu.Unlock()
 	select {
 	case <-d.done:
-		var err error
-		for _, w := range d.workers {
-			err = errors.Join(err, w.err)
-		}
-		return err
+		return d.workerCloseErrors()
+	default:
+	}
+	select {
+	case <-d.done:
+		return d.workerCloseErrors()
 	case <-ctx.Done():
 		d.cancel()
 		d.markDrainTimeout()
 		return fmt.Errorf("drain logging dispatcher: %w", ctx.Err())
 	}
+}
+
+func (d *Dispatcher) workerCloseErrors() error {
+	var err error
+	for _, w := range d.workers {
+		err = errors.Join(err, w.err)
+	}
+	return err
 }
 
 func (d *Dispatcher) markDrainTimeout() {
@@ -525,11 +534,13 @@ func (w *sinkWorker) run(ctx context.Context) {
 			continue
 		}
 		record := w.queue[0]
-		w.queue[0] = Record{}
 		if len(w.queue) == 1 {
+			w.queue[0] = Record{}
 			w.queue = w.queue[:0]
 		} else {
-			w.queue = w.queue[1:]
+			copy(w.queue, w.queue[1:])
+			w.queue[len(w.queue)-1] = Record{}
+			w.queue = w.queue[:len(w.queue)-1]
 		}
 		w.health.QueueEvents = len(w.queue)
 		w.health.QueueBytes -= int64(len(record.Line))
@@ -555,7 +566,7 @@ func (w *sinkWorker) waitForWork(ctx context.Context) {
 }
 
 func (w *sinkWorker) retryDelay(ctx context.Context, backoff time.Duration, err error) {
-	w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: sinkErrorCode(err)})
+	w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: logCompLogging, Endpoint: w.spec.Name, ErrorCode: sinkErrorCode(err)})
 	timer := time.NewTimer(backoff)
 	select {
 	case <-timer.C:
@@ -566,7 +577,7 @@ func (w *sinkWorker) retryDelay(ctx context.Context, backoff time.Duration, err 
 }
 
 func (w *sinkWorker) closeSink() {
-	err := w.spec.Sink.Close()
+	err := closeSinkSafe(w.spec.Name, w.spec.Sink)
 	w.mu.Lock()
 	w.err = err
 	w.health.State = "closed"
@@ -576,8 +587,20 @@ func (w *sinkWorker) closeSink() {
 	}
 	w.mu.Unlock()
 	if err != nil {
-		w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: "close_failed"})
+		w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: logCompLogging, Endpoint: w.spec.Name, ErrorCode: "close_failed"})
 	}
+}
+
+func closeSinkSafe(name string, sink Sink) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("logging sink %s close panicked: %v", name, recovered)
+		}
+	}()
+	if closeErr := sink.Close(); closeErr != nil {
+		return fmt.Errorf("close logging sink %s: %w", name, closeErr)
+	}
+	return nil
 }
 
 func (w *sinkWorker) deliver(ctx context.Context, record Record, lost uint64) error {

@@ -303,3 +303,42 @@ func TestDisabledEndpointsAndFailureClasses(t *testing.T) {
 		}
 	}
 }
+
+func TestEventCallbackPanicDoesNotKillHealthyListener(t *testing.T) {
+	c := newClock()
+	var attempts atomic.Int32
+	bound := &testBound{fail: make(chan error)}
+	s, err := Start(context.Background(), []Endpoint{endpoint("tcp")}, func(context.Context, Endpoint) (Bound, error) {
+		if attempts.Add(1) == 1 {
+			return nil, errors.New("transient bind failure")
+		}
+		return bound, nil
+	}, Options{
+		Clock:  c,
+		Event:  func(Event) { panic("observer panic") },
+		Jitter: func() float64 { panic("jitter panic") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextTimer(t, c).fire()
+	deadline := time.Now().Add(2 * time.Second)
+	for s.Snapshot().Readiness != readinessReady {
+		if time.Now().After(deadline) {
+			t.Fatalf("listener did not recover after observer panic: %+v", s.Snapshot())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close after observer panic = %v", err)
+	}
+
+	ep := endpoint("tcp")
+	var nilTCP *net.TCPAddr
+	if ep.Allows(nilTCP) {
+		t.Fatal("typed-nil TCPAddr must not be allowed")
+	}
+	if !ep.Allows(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}) {
+		t.Fatal("loopback TCPAddr must be allowed")
+	}
+}

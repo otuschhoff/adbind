@@ -35,6 +35,10 @@ func TestLegacyListCacheParity(t *testing.T) {
 		if resp, ok := h.listGroupsCacheGet(); ok || resp != nil {
 			t.Fatal("empty list should replace the previous entry without becoming a hit")
 		}
+		h.listGroupsCacheSet(make([]byte, maxListCachePayloadBytes+1), 1)
+		if resp, ok := h.listGroupsCacheGet(); ok || resp != nil {
+			t.Fatal("oversized list payload should not be cached")
+		}
 	})
 }
 

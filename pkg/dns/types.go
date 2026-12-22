@@ -125,17 +125,3 @@ type ResolverOptions struct {
 	// no cached DNS-role DC servers exist and OS resolv.conf has no usable servers.
 	BootstrapFallbackDNS string
 }
-
-// cacheEntry represents a single DNS cache entry.
-type cacheEntry struct {
-	records  []*net.SRV
-	expiry   time.Time
-	negative bool // true if this is a negative cache entry (lookup failed)
-}
-
-// hostCacheEntry represents a cached A/AAAA record entry.
-type hostCacheEntry struct {
-	addresses []string
-	expiry    time.Time
-	negative  bool
-}

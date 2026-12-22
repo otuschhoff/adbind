@@ -82,7 +82,7 @@ func (f *Flights) Do(ctx context.Context, key string, fn func(context.Context) (
 		current = &flightCall{done: make(chan struct{}), cancel: cancel}
 		f.pending[key] = current
 		f.active[current] = struct{}{}
-		go f.run(workerCtx, current, fn)
+		go f.run(workerCtx, key, current, fn)
 	} else {
 		current.shared = true
 	}
@@ -102,7 +102,9 @@ func (f *Flights) Do(ctx context.Context, key string, fn func(context.Context) (
 	shared := current.shared
 	last := current.waiters == 0
 	if last {
-		delete(f.pending, key)
+		if f.pending[key] == current {
+			delete(f.pending, key)
+		}
 		current.cancel()
 	}
 	f.mu.Unlock()
@@ -112,7 +114,7 @@ func (f *Flights) Do(ctx context.Context, key string, fn func(context.Context) (
 	return result, err, shared
 }
 
-func (f *Flights) run(ctx context.Context, current *flightCall, fn func(context.Context) (any, error)) {
+func (f *Flights) run(ctx context.Context, key string, current *flightCall, fn func(context.Context) (any, error)) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			current.result = nil
@@ -120,6 +122,9 @@ func (f *Flights) run(ctx context.Context, current *flightCall, fn func(context.
 		}
 		current.cancel()
 		f.mu.Lock()
+		if f.pending[key] == current {
+			delete(f.pending, key)
+		}
 		delete(f.active, current)
 		close(current.done)
 		if f.closed && len(f.active) == 0 {

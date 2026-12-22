@@ -304,3 +304,30 @@ func TestSinkErrorsUseSafeActionableCodes(t *testing.T) {
 		}
 	}
 }
+
+type panicCloseSink struct{}
+
+func (*panicCloseSink) Write(context.Context, Record) error { return nil }
+func (*panicCloseSink) Close() error                        { panic("synthetic close panic") }
+
+func TestDispatcherZeroValueAndRecoverClosePanic(t *testing.T) {
+	var zero Dispatcher
+	if err := zero.Emit(fixtureEvent(SevInfo, "zero")); !errors.Is(err, ErrClosed) {
+		t.Fatalf("zero Emit = %v, want ErrClosed", err)
+	}
+	if err := zero.SetGeneration(1); !errors.Is(err, ErrClosed) {
+		t.Fatalf("zero SetGeneration = %v, want ErrClosed", err)
+	}
+	if err := zero.Close(t.Context()); err != nil {
+		t.Fatalf("zero Close = %v", err)
+	}
+
+	d, err := NewDispatcher(DispatcherOptions{}, SinkSpec{Name: "panicclose", Local: true, Sink: &panicCloseSink{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeErr := d.Close(t.Context())
+	if closeErr == nil || !strings.Contains(closeErr.Error(), "close panicked") {
+		t.Fatalf("Close error = %v, want recovered close panic", closeErr)
+	}
+}

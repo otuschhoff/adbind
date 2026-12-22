@@ -6,6 +6,44 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.81 - 2026-12-22
+
+Tags: `v0.23.81` (application; AD SDK remains `ad/v0.65.23`, PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.81+dev`; release builds inject `v0.23.81`.
+
+- **Core runtime hardening (`pkg/netutil`, `pkg/persist`, `pkg/dns`, `pkg/handlers`, `pkg/logging`, `pkg/ldapcache`, `pkg/listeners`, `pkg/ldapproxy`, `pkg/reconfigure`)**:
+  - `pkg/netutil`: Removed completed flights from `Flights.pending` on worker
+    exit so new callers cannot join finished flights and receive stale results;
+    hardened `Work` with zero-value guards, panic-safe connection close in
+    `Remove`/`Stop`, synchronous idle `Stop`, default non-positive
+    `ShutdownTimeout` handling, and a non-blocking `WaitContext` fast path.
+  - `pkg/persist`: Rejected stale revision rollbacks (`revision < c.revision`)
+    and oversized keys in `storeReadCache.put`/`putMissing`, and deferred
+    `bytes.Clone` until after revision/closed checks.
+  - `pkg/dns`: Unified `MemoryCache` and `MemoryHostCache` onto a bounded
+    generic `ttlCache` (default cap 4,096 with expired-first and oldest-expiry
+    eviction, zero-value safe) and deep-cloned `*net.SRV` records on `Set`/`Get`.
+  - `pkg/handlers`: Bounded `listReplyCache` payloads to 8 MiB and replaced
+    slice reuse with `bytes.Clone` so peak backing arrays are not pinned.
+  - `pkg/logging`: Recovered panics in `Sink.Close()`, compacted `sinkWorker`
+    queues in-place on dequeue, guarded zero-value `Dispatcher` methods, added
+    a non-blocking `Close` fast path, and replaced magic `"logging"` strings.
+  - `pkg/ldapcache`: Precomputed `byDN` canonical DN maps on `queryRecord` so
+    `Put` conflict checks and `Reuse` run in O(1) without re-parsing DNs under
+    lock; avoided `rawValues` allocations in `snapshotBytes`; guarded zero-value
+    `QueryCache` methods.
+  - `pkg/listeners`: Added zero-allocation `*net.TCPAddr`/`*net.UDPAddr` fast
+    paths and IPv6 zone normalization in `Endpoint.Allows`, isolated panics in
+    `opts.Event` and `opts.Jitter`, and canceled derived contexts cleanly on
+    exit without spawning a goroutine when all endpoints are disabled.
+  - `pkg/ldapproxy` and `pkg/reconfigure`: Made `credentialStore` hot-path
+    lookups O(1) via lazy per-record expiry, avoided `hash.Sum(nil)` allocation
+    in `verifier`, added nil guards in `observeDirectory` and
+    `newCredentialStore`, extracted named constants, guarded zero-value
+    `reconfigure.Manager.Reload`, and added a non-blocking fast path in
+    `discardCandidate`.
+
 ## 0.23.80 - 2026-12-22
 
 Tags: `v0.23.80` (application), `ad/v0.65.23` (AD SDK; PKI module remains `pki/v0.2.15`).
