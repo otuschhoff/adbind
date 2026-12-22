@@ -1,6 +1,7 @@
 package adtls_test
 
 import (
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -83,6 +84,10 @@ func TestPreparedTrustVerifyClientAndServerTLSConfig(t *testing.T) {
 	}
 	if _, noKeyErr := adtls.ServerTLSConfig(&tls.Certificate{Certificate: serverLeaf.Certificate}, trust, adtls.ServerConfigOptions{}); noKeyErr == nil {
 		t.Fatal("expected missing PrivateKey to be rejected")
+	}
+	var typedNilKey *ecdsa.PrivateKey
+	if _, typedNilErr := adtls.ServerTLSConfig(&tls.Certificate{Certificate: serverLeaf.Certificate, PrivateKey: typedNilKey}, trust, adtls.ServerConfigOptions{}); typedNilErr == nil {
+		t.Fatal("expected typed-nil PrivateKey to be rejected")
 	}
 	if _, lowErr := adtls.ServerTLSConfig(serverLeaf, trust, adtls.ServerConfigOptions{MinVersion: tls.VersionTLS10}); lowErr == nil {
 		t.Fatal("expected TLS 1.0 MinVersion to be rejected")

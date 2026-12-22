@@ -894,13 +894,13 @@ func restoreOriginalLeaf(chains [][]*x509.Certificate, leaf *x509.Certificate) {
 }
 
 func isExpiredLeafError(err error, leaf *x509.Certificate, now time.Time) bool {
-	var certErr x509.CertificateInvalidError
-	return errors.As(err, &certErr) && certErr.Reason == x509.Expired && now.After(leaf.NotAfter)
+	certErr, ok := errors.AsType[x509.CertificateInvalidError](err)
+	return ok && certErr.Reason == x509.Expired && now.After(leaf.NotAfter)
 }
 
 func isUnknownAuthorityError(err error) bool {
-	var unknownErr x509.UnknownAuthorityError
-	return errors.As(err, &unknownErr)
+	_, ok := errors.AsType[x509.UnknownAuthorityError](err)
+	return ok
 }
 
 func enforceCAPolicy(
@@ -934,8 +934,11 @@ func enforceCAPolicy(
 }
 
 func chainCAsValidAndPermitted(chain []*x509.Certificate, deny []CASelector, now time.Time) bool {
+	if len(chain) == 0 {
+		return false
+	}
 	if len(chain) == 1 {
-		return !matchesAnySelector(chain[0], deny)
+		return chain[0] != nil && !matchesAnySelector(chain[0], deny)
 	}
 	for _, ca := range chain[1:] {
 		if ca == nil || now.Before(ca.NotBefore) || now.After(ca.NotAfter) {

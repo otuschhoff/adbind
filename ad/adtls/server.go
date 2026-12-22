@@ -108,7 +108,10 @@ func ServerTLSConfig(
 	clientTrust *PreparedTrust,
 	opts ServerConfigOptions,
 ) (*tls.Config, error) {
-	if serverCert == nil || len(serverCert.Certificate) == 0 || serverCert.PrivateKey == nil {
+	if serverCert == nil || len(serverCert.Certificate) == 0 {
+		return nil, errors.New("server TLS certificate and private key are required")
+	}
+	if _, err := extractValidSigner(serverCert.PrivateKey); err != nil {
 		return nil, errors.New("server TLS certificate and private key are required")
 	}
 	minVersion := opts.MinVersion

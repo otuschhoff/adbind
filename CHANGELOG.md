@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.74 - 2026-12-22
+
+Tags: `v0.23.74` (application), `ad/v0.65.17` (AD SDK; PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.74+dev`; release builds inject `v0.23.74`.
+
+- **AD SDK TLS hardening (`ad/adtls`)**:
+  - Updated `ServerTLSConfig` to validate `serverCert.PrivateKey` through
+    `extractValidSigner`, rejecting non-`crypto.Signer` and typed-nil private
+    keys upfront.
+  - Replaced string-based OID comparisons in `cert.go` with
+    `asn1.ObjectIdentifier.Equal`, pre-converted PEM boundary markers once per
+    `ParseCABundlePEM` call, and lazily allocated the deduplication map in
+    `ExtractCertificatePrincipals`.
+  - Added `cert == nil` and empty/nil-leaf guards in `minChainSignatureStrength`
+    and `chainCAsValidAndPermitted`, inlined single-use `publicKeyStrengthBits`,
+    preallocated the `reasons` slice in `AssessTLSStrength`, and switched
+    `isExpiredLeafError` and `isUnknownAuthorityError` to `errors.AsType`.
+  - Added regression tests covering typed-nil `ServerTLSConfig` private keys and
+    nil `PeerCertificates` entries in `AssessTLSStrength`.
+
 ## 0.23.73 - 2026-12-22
 
 Tags: `v0.23.73` (application), `ad/v0.65.16` (AD SDK; PKI module remains `pki/v0.2.14`).

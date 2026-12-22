@@ -25,23 +25,34 @@ import (
 )
 
 const (
-	maxCertFileBytes        = 1 << 20
-	maxKeyFileBytes         = 256 << 10
-	maxCABundleBytes        = 4 << 20
-	maxCABundleCerts        = 512
-	sanTagOtherName         = 0
-	otherNameExplicitTag    = 0
-	pemTypeCertificate      = "CERTIFICATE"
-	pemBeginCertificate     = "-----BEGIN CERTIFICATE-----"
-	pemEndCertificate       = "-----END CERTIFICATE-----"
-	pemBeginMarker          = "-----BEGIN"
-	pemEndMarker            = "-----END"
-	oidSubjectAltNameString = "2.5.29.17"
-	oidPKINITClientAuth     = "1.3.6.1.5.2.3.4"
-	oidMSSmartcardLogon     = "1.3.6.1.4.1.311.20.2.2"
-	oidMSUserPrincipal      = "1.3.6.1.4.1.311.20.2.3"
-	oidPKINITSAN            = "1.3.6.1.5.2.2"
+	maxCertFileBytes     = 1 << 20
+	maxKeyFileBytes      = 256 << 10
+	maxCABundleBytes     = 4 << 20
+	maxCABundleCerts     = 512
+	sanTagOtherName      = 0
+	otherNameExplicitTag = 0
+	pemTypeCertificate   = "CERTIFICATE"
+	pemBeginCertificate  = "-----BEGIN CERTIFICATE-----"
+	pemEndCertificate    = "-----END CERTIFICATE-----"
+	pemBeginMarker       = "-----BEGIN"
+	pemEndMarker         = "-----END"
 )
+
+func oidSubjectAltName() asn1.ObjectIdentifier { return asn1.ObjectIdentifier{2, 5, 29, 17} }
+
+func oidPKINITClientAuth() asn1.ObjectIdentifier {
+	return asn1.ObjectIdentifier{1, 3, 6, 1, 5, 2, 3, 4}
+}
+
+func oidMSSmartcardLogon() asn1.ObjectIdentifier {
+	return asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 2}
+}
+
+func oidMSUserPrincipal() asn1.ObjectIdentifier {
+	return asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 3}
+}
+
+func oidPKINITSAN() asn1.ObjectIdentifier { return asn1.ObjectIdentifier{1, 3, 6, 1, 5, 2, 2} }
 
 // ErrClientCertificateInvalid indicates a client certificate failed structural,
 // signer-binding, validity-window, KeyUsage, or EKU validation.
@@ -277,11 +288,13 @@ func validateClientPKINITEKU(leaf *x509.Certificate) error {
 	hasClientAuth := slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) ||
 		slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny)
 	hasPKINIT := false
+	smartcardOID := oidMSSmartcardLogon()
+	pkinitOID := oidPKINITClientAuth()
 	for _, oid := range leaf.UnknownExtKeyUsage {
-		switch oid.String() {
-		case oidMSSmartcardLogon:
+		switch {
+		case oid.Equal(smartcardOID):
 			return nil
-		case oidPKINITClientAuth:
+		case oid.Equal(pkinitOID):
 			hasPKINIT = true
 		}
 	}
@@ -328,12 +341,25 @@ func LoadCABundle(path string) ([][]byte, error) {
 	return ParseCABundlePEM(body)
 }
 
+type pemCertMarkers struct {
+	beginCert []byte
+	endCert   []byte
+	beginAny  []byte
+	endAny    []byte
+}
+
 // ParseCABundlePEM strictly decodes PEM-encoded X.509 certificates using
 // per-block framing. It rejects empty bundles, non-CERTIFICATE PEM blocks,
 // PEM headers, non-whitespace data before/between/after blocks, nested or
 // mismatched BEGIN/END markers, malformed DER certificates, and bundles
 // exceeding 512 certificates.
 func ParseCABundlePEM(body []byte) ([][]byte, error) {
+	markers := pemCertMarkers{
+		beginCert: []byte(pemBeginCertificate),
+		endCert:   []byte(pemEndCertificate),
+		beginAny:  []byte(pemBeginMarker),
+		endAny:    []byte(pemEndMarker),
+	}
 	rest := body
 	var certs [][]byte
 	for {
@@ -344,7 +370,7 @@ func ParseCABundlePEM(body []byte) ([][]byte, error) {
 		if len(certs) >= maxCABundleCerts {
 			return nil, fmt.Errorf("certificate bundle exceeds %d certificates", maxCABundleCerts)
 		}
-		framed, remaining, frameErr := nextFramedCertPEM(rest)
+		framed, remaining, frameErr := nextFramedCertPEM(rest, markers)
 		if frameErr != nil {
 			return nil, frameErr
 		}
@@ -378,17 +404,17 @@ func decodeFramedCertPEM(framed []byte, index int) ([]byte, error) {
 	return block.Bytes, nil
 }
 
-func nextFramedCertPEM(rest []byte) ([]byte, []byte, error) {
-	if !bytes.HasPrefix(rest, []byte(pemBeginCertificate)) {
+func nextFramedCertPEM(rest []byte, markers pemCertMarkers) ([]byte, []byte, error) {
+	if !bytes.HasPrefix(rest, markers.beginCert) {
 		return nil, nil, errors.New("unexpected or malformed PEM data (expected BEGIN CERTIFICATE)")
 	}
-	beginTail := rest[len(pemBeginCertificate):]
+	beginTail := rest[len(markers.beginCert):]
 	beginNL := bytes.IndexByte(beginTail, '\n')
 	if beginNL < 0 || !isLineEndingSpace(beginTail[:beginNL]) {
 		return nil, nil, errors.New("malformed BEGIN CERTIFICATE header line")
 	}
-	bodyStart := len(pemBeginCertificate) + beginNL + 1
-	endOffset := bytes.Index(rest[bodyStart:], []byte(pemEndCertificate))
+	bodyStart := len(markers.beginCert) + beginNL + 1
+	endOffset := bytes.Index(rest[bodyStart:], markers.endCert)
 	if endOffset < 0 {
 		return nil, nil, errors.New("truncated PEM certificate block (missing END CERTIFICATE)")
 	}
@@ -396,10 +422,10 @@ func nextFramedCertPEM(rest []byte) ([]byte, []byte, error) {
 	if endOffset > 0 && body[endOffset-1] != '\n' {
 		return nil, nil, errors.New("malformed END CERTIFICATE footer line")
 	}
-	if bytes.Contains(body, []byte(pemBeginMarker)) || bytes.Contains(body, []byte(pemEndMarker)) {
+	if bytes.Contains(body, markers.beginAny) || bytes.Contains(body, markers.endAny) {
 		return nil, nil, errors.New("nested or mismatched PEM marker inside certificate block")
 	}
-	afterEnd := bodyStart + endOffset + len(pemEndCertificate)
+	afterEnd := bodyStart + endOffset + len(markers.endCert)
 	endTail := rest[afterEnd:]
 	endNL := bytes.IndexByte(endTail, '\n')
 	if endNL < 0 {
@@ -434,15 +460,22 @@ func ExtractCertificatePrincipals(cert *x509.Certificate) ([]string, error) {
 	if cert == nil {
 		return nil, errors.New("certificate is nil")
 	}
+	sanOID := oidSubjectAltName()
 	var out []string
-	seen := make(map[string]struct{})
+	var seen map[string]struct{}
 	for _, ext := range cert.Extensions {
-		if ext.Id.String() != oidSubjectAltNameString {
+		if !ext.Id.Equal(sanOID) {
 			continue
 		}
 		names, err := parseSANOtherNames(ext.Value)
 		if err != nil {
 			return nil, err
+		}
+		if len(names) == 0 {
+			continue
+		}
+		if seen == nil {
+			seen = make(map[string]struct{}, len(names))
 		}
 		for _, n := range names {
 			key := strings.ToLower(n)
@@ -503,14 +536,14 @@ func decodeOtherNamePrincipal(raw []byte) (string, bool, error) {
 	if valErr != nil || len(rem) != 0 || val.Class != asn1.ClassContextSpecific || val.Tag != otherNameExplicitTag {
 		return "", false, errors.New("decode SAN otherName value")
 	}
-	switch typeID.String() {
-	case oidMSUserPrincipal:
+	switch {
+	case typeID.Equal(oidMSUserPrincipal()):
 		var upn string
 		if rest, err := asn1.Unmarshal(val.Bytes, &upn); err != nil || len(rest) != 0 || !utf8.ValidString(upn) || upn == "" {
 			return "", false, errors.New("malformed MS UPN SAN value")
 		}
 		return upn, true, nil
-	case oidPKINITSAN:
+	case typeID.Equal(oidPKINITSAN()):
 		var kp krb5PrincipalNameASN1
 		if rest, err := asn1.Unmarshal(val.Bytes, &kp); err != nil || len(rest) != 0 || kp.Realm == "" || len(kp.PrincipalName.NameString) == 0 {
 			return "", false, errors.New("malformed PKINIT SAN value")

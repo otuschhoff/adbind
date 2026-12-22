@@ -80,11 +80,6 @@ func PublicKeyStrength(pub crypto.PublicKey) (string, int) {
 	}
 }
 
-func publicKeyStrengthBits(pub crypto.PublicKey) int {
-	_, bits := PublicKeyStrength(pub)
-	return bits
-}
-
 func rsaClassicalStrength(modBits int) int {
 	switch {
 	case modBits >= rsaBits256:
@@ -249,7 +244,7 @@ func AssessTLSStrength(state tls.ConnectionState) TLSStrengthAssessment {
 		}
 	}
 
-	var reasons []string
+	reasons := make([]string, 0, 3)
 	if res.CipherBits == 0 {
 		reasons = append(reasons, fmt.Sprintf("unsupported cipher suite 0x%04x", state.CipherSuite))
 	}
@@ -354,7 +349,7 @@ func minChainKeyStrength(chain []*x509.Certificate) (int, bool) {
 		if cert == nil {
 			return 0, false
 		}
-		kb := publicKeyStrengthBits(cert.PublicKey)
+		_, kb := PublicKeyStrength(cert.PublicKey)
 		if kb == 0 {
 			return 0, false
 		}
@@ -368,6 +363,9 @@ func minChainKeyStrength(chain []*x509.Certificate) (int, bool) {
 func minChainSignatureStrength(certs []*x509.Certificate) (int, bool) {
 	minSig := 0
 	for _, cert := range certs {
+		if cert == nil {
+			return 0, false
+		}
 		sb := SignatureStrength(cert.SignatureAlgorithm)
 		if sb == 0 {
 			return 0, false

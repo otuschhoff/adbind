@@ -239,6 +239,16 @@ func TestAssessTLSStrengthChainsAndUnavailable(t *testing.T) {
 	if unavail.OverallBits != 0 || unavail.UnavailableReason == "" {
 		t.Fatalf("expected OverallBits=0 with UnavailableReason, got %+v", unavail)
 	}
+
+	// Nil certificate entry in PeerCertificates must not panic and must yield OverallBits == 0.
+	nilEntry := adtls.AssessTLSStrength(tls.ConnectionState{
+		CipherSuite:      tls.TLS_AES_256_GCM_SHA384,
+		CurveID:          tls.X25519,
+		PeerCertificates: []*x509.Certificate{leafCert, nil},
+	})
+	if nilEntry.OverallBits != 0 || nilEntry.UnavailableReason == "" {
+		t.Fatalf("expected nil PeerCertificates entry to yield OverallBits=0, got %+v", nilEntry)
+	}
 }
 
 func TestOnVerifiedAbortAndPrePopulatedClientCertificateEvidence(t *testing.T) {
