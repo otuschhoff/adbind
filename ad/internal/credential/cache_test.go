@@ -180,3 +180,132 @@ func TestQueuedUseRechecksExpiryAfterSerialization(t *testing.T) {
 		t.Fatal("released reference retained", err)
 	}
 }
+
+func TestLeaseZeroValueAndInvalidArgumentsDoNotPanic(t *testing.T) {
+	var nilLease *Lease
+	nilLease.Release()
+	if nilLease.Identity() != "" || !nilLease.Released() {
+		t.Fatalf("unexpected nil lease state: identity=%q released=%t", nilLease.Identity(), nilLease.Released())
+	}
+	if err := nilLease.Use(t.Context(), func(*client.Client) error { return nil }); err == nil {
+		t.Fatal("expected error for nil lease Use")
+	}
+	if _, _, err := nilLease.MarshalInitialTGT(); err == nil {
+		t.Fatal("expected error for nil lease MarshalInitialTGT")
+	}
+	if _, err := nilLease.Retain(); err == nil {
+		t.Fatal("expected error for nil lease Retain")
+	}
+	if err := nilLease.ReserveSPN("ldap/dc.example.test", 1); err == nil {
+		t.Fatal("expected error for nil lease ReserveSPN")
+	}
+
+	zero := &Lease{}
+	zero.Release()
+	if zero.Identity() != "" {
+		t.Fatalf("unexpected zero lease identity: %q", zero.Identity())
+	}
+	if err := zero.Use(t.Context(), func(*client.Client) error { return nil }); err == nil {
+		t.Fatal("expected error for zero lease Use")
+	}
+	if _, _, err := zero.MarshalInitialTGT(); err == nil {
+		t.Fatal("expected error for zero lease MarshalInitialTGT")
+	}
+	if _, err := zero.Retain(); err == nil {
+		t.Fatal("expected error for zero lease Retain")
+	}
+	if err := zero.ReserveSPN("", 1); err == nil {
+		t.Fatal("expected error for empty SPN")
+	}
+}
+
+func TestGetOrCreateNilCreatorAndCapacityReclaim(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	api, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{
+		MaxClients: 1,
+		TTL:        time.Second,
+		Now:        func() time.Time { return time.Unix(0, clock.Load()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := api.Close(t.Context()); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	if _, _, nilErr := api.GetOrCreate("k", nil); nilErr == nil || !strings.Contains(nilErr.Error(), "missing Kerberos client factory") {
+		t.Fatalf("nil creator error = %v, want missing factory error", nilErr)
+	}
+	factory := func() (*client.Client, error) {
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	}
+	if _, _, err := api.GetOrCreate("k1", factory); err != nil {
+		t.Fatalf("first GetOrCreate failed: %v", err)
+	}
+	api.Clear()
+	if _, _, err := api.GetOrCreate("k2", factory); err != nil {
+		t.Fatalf("GetOrCreate after Clear failed (legacy leak): %v", err)
+	}
+	clock.Add(int64(2 * time.Second))
+	if _, _, err := api.GetOrCreate("k3", factory); err != nil {
+		t.Fatalf("GetOrCreate after expiry failed (legacy leak): %v", err)
+	}
+}
+
+func TestCanceledWaiterDoesNotBlockOnUnresponsiveCreator(t *testing.T) {
+	cache, ok := NewMemoryClientCache().(*Cache)
+	if !ok {
+		t.Fatal("expected concrete *Cache")
+	}
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := cache.Acquire(ctx, "stuck", func(context.Context) (*client.Client, error) {
+			close(entered)
+			<-unblock
+			return nil, context.Canceled
+		})
+		done <- err
+	}()
+	<-entered
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Acquire error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		close(unblock)
+		t.Fatal("Acquire blocked on unresponsive creator after caller cancellation")
+	}
+	close(unblock)
+	if err := cache.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMarshalInitialTGTChecksReleasedLease(t *testing.T) {
+	cache, ok := NewMemoryClientCache().(*Cache)
+	if !ok {
+		t.Fatal("expected concrete *Cache")
+	}
+	defer func() {
+		if err := cache.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	lease, _, err := cache.Acquire(t.Context(), "tgt", func(context.Context) (*client.Client, error) {
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.Release()
+	if _, _, err := lease.MarshalInitialTGT(); !errors.Is(err, context.Canceled) {
+		t.Fatalf("MarshalInitialTGT after Release = %v, want context.Canceled", err)
+	}
+}

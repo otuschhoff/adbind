@@ -13,10 +13,9 @@ import (
 	"github.com/otuschhoff/gokrb5/v9/credentials"
 )
 
-// ErrClientCapacity indicates that the cache is full and has no idle client to evict.
-var ErrClientCapacity = errors.New("kerberos client capacity exhausted")
-
 var (
+	// ErrClientCapacity indicates that the cache is full and has no idle client to evict.
+	ErrClientCapacity = errors.New("kerberos client capacity exhausted")
 	// ErrClientExpired indicates that the client can no longer be used.
 	ErrClientExpired = errors.New("kerberos client credentials expired")
 	// ErrTicketCapacity indicates that the client cannot reserve another service ticket slot.
@@ -29,6 +28,12 @@ const (
 	defaultClientTimeout = 5 * time.Second
 	defaultMaxClients    = 16
 	defaultClientTTL     = 15 * time.Minute
+	minAllowedClients    = 1
+	maxAllowedClients    = 1024
+	minClientTTL         = time.Second
+	maxClientTTL         = 24 * time.Hour
+	maxCacheKeyLen       = 4096
+	defaultPruneInterval = time.Second
 )
 
 // ClientCacheOptions configures the client limit, lifetime, and clock.
@@ -39,26 +44,33 @@ type ClientCacheOptions struct {
 	Now        func() time.Time
 }
 
+type flightKey struct {
+	generation uint64
+	key        string
+}
+
 type cachedClient struct {
-	value               *client.Client
-	identity            string
-	spns                map[string]bool
-	control             *Control
-	operation           chan struct{}
-	refs                int
-	retired, destroying bool
-	expires, used       time.Time
+	value      *client.Client
+	identity   string
+	spns       map[string]struct{}
+	control    *Control
+	operation  chan struct{}
+	refs       int
+	retired    bool
+	destroying bool
+	expires    time.Time
+	used       time.Time
 }
 
 type clientCreation struct {
 	done     chan struct{}
 	cancel   context.CancelFunc
 	waiters  int
-	complete bool
 	timeout  time.Duration
-	timedOut bool
 	entry    *cachedClient
 	err      error
+	complete bool
+	timedOut bool
 }
 
 // Lease holds a reference to a cached Kerberos client until Release is called.
@@ -72,8 +84,11 @@ type Lease struct {
 
 // Release drops the lease's reference. Calling it again has no effect.
 func (lease *Lease) Release() {
-	if lease != nil {
-		lease.once.Do(func() { lease.released.Store(true); lease.cache.release(lease.entry) })
+	if lease != nil && lease.cache != nil && lease.entry != nil {
+		lease.once.Do(func() {
+			lease.released.Store(true)
+			lease.cache.release(lease.entry)
+		})
 	}
 }
 
@@ -84,30 +99,37 @@ type Control struct {
 	Expires   time.Time
 }
 
+func (lease *Lease) acquireRef(checkExpiry bool) (time.Time, error) {
+	lease.cache.mu.Lock()
+	defer lease.cache.mu.Unlock()
+	if lease.cache.workerErr != nil {
+		return time.Time{}, lease.cache.workerErr
+	}
+	if lease.released.Load() || lease.entry.destroying || lease.cache.closed {
+		return time.Time{}, context.Canceled
+	}
+	now, err := lease.cache.clockNow()
+	if err != nil {
+		return time.Time{}, err
+	}
+	if checkExpiry && !now.Before(lease.entry.expires) {
+		return time.Time{}, ErrClientExpired
+	}
+	lease.entry.refs++
+	return now, nil
+}
+
 // Use serializes a Kerberos operation under the caller's scoped budget or the
 // legacy finite default. Cache close cancels both queued and active uses.
 func (lease *Lease) Use(ctx context.Context, operation func(*client.Client) error) error {
-	if lease == nil || ctx == nil || operation == nil {
+	if lease == nil || lease.cache == nil || lease.entry == nil || ctx == nil || operation == nil {
 		return errors.New("invalid Kerberos client operation")
 	}
 	ctx, cancel := context.WithTimeout(ctx, operationbudget.Timeout(ctx, defaultClientTimeout))
 	defer cancel()
-	lease.cache.mu.Lock()
-	if lease.released.Load() || lease.entry.destroying || lease.cache.closed {
-		lease.cache.mu.Unlock()
-		return context.Canceled
-	}
-	now, err := lease.cache.clockNow()
-	if err != nil {
-		lease.cache.mu.Unlock()
+	if _, err := lease.acquireRef(true); err != nil {
 		return err
 	}
-	if !now.Before(lease.entry.expires) {
-		lease.cache.mu.Unlock()
-		return ErrClientExpired
-	}
-	lease.entry.refs++
-	lease.cache.mu.Unlock()
 	defer lease.cache.release(lease.entry)
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(lease.cache.lifecycle, func() {
@@ -129,7 +151,7 @@ func (lease *Lease) Use(ctx context.Context, operation func(*client.Client) erro
 		return fmt.Errorf("use Kerberos lease: %w", ctxErr)
 	}
 	lease.cache.mu.Lock()
-	now, err = lease.cache.clockNow()
+	now, err := lease.cache.clockNow()
 	expired := err == nil && !now.Before(lease.entry.expires)
 	lease.cache.mu.Unlock()
 	if err != nil {
@@ -149,8 +171,8 @@ func (lease *Lease) Use(ctx context.Context, operation func(*client.Client) erro
 type Cache struct {
 	mu               sync.Mutex
 	entries          map[string]*cachedClient
-	live             map[*cachedClient]bool
-	pending          map[string]*clientCreation
+	live             map[*cachedClient]struct{}
+	pending          map[flightKey]*clientCreation
 	legacy           map[*client.Client]*Lease
 	maxClients       int
 	ttl              time.Duration
@@ -163,7 +185,7 @@ type Cache struct {
 	changed          chan struct{}
 	workerDone       chan struct{}
 	workerErr        error
-	closed, debug    bool
+	closed           bool
 	workerStarted    bool
 }
 
@@ -201,7 +223,7 @@ func NewMemoryClientCacheWithOptions(options ClientCacheOptions) (ClientCache, e
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	if options.MaxClients < 1 || options.MaxClients > 1024 || options.TTL < time.Second || options.TTL > 24*time.Hour {
+	if options.MaxClients < minAllowedClients || options.MaxClients > maxAllowedClients || options.TTL < minClientTTL || options.TTL > maxClientTTL {
 		return nil, errors.New("invalid Kerberos client cache limits")
 	}
 	return newMemoryClientCache(options), nil
@@ -212,8 +234,8 @@ func newMemoryClientCache(options ClientCacheOptions) *Cache {
 	generation, cancel := context.WithCancel(lifecycle)
 	return &Cache{
 		entries:          map[string]*cachedClient{},
-		live:             map[*cachedClient]bool{},
-		pending:          map[string]*clientCreation{},
+		live:             map[*cachedClient]struct{}{},
+		pending:          map[flightKey]*clientCreation{},
 		legacy:           map[*client.Client]*Lease{},
 		maxClients:       options.MaxClients,
 		ttl:              options.TTL,
@@ -231,12 +253,15 @@ func newMemoryClientCache(options ClientCacheOptions) *Cache {
 // If the cache key doesn't match or the client is nil, the creator function
 // is called to build a new client.
 func (c *Cache) GetOrCreate(cacheKey string, creator func() (*client.Client, error)) (*client.Client, bool, error) {
+	if creator == nil {
+		return nil, false, errors.New("missing Kerberos client factory")
+	}
 	lease, cached, err := c.Acquire(context.Background(), cacheKey, func(context.Context) (*client.Client, error) { return creator() })
 	if err != nil || lease == nil {
 		return nil, cached, err
 	}
 	c.mu.Lock()
-	if c.closed {
+	if c.closed || lease.entry.retired {
 		c.mu.Unlock()
 		lease.Release()
 		return nil, false, context.Canceled
@@ -286,13 +311,9 @@ func (c *Cache) acquireForEpoch(ctx context.Context, key string, epoch *uint64, 
 
 //nolint:gocognit // Admission coordinates cache failure, capacity, and shared creation.
 func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, creator func(context.Context) (*client.Client, *Control, error)) (*Lease, bool, error) {
-	if ctx == nil {
-		return nil, false, errors.New("kerberos context is nil")
-	}
 	if err := validateAcquireRequest(ctx, key, creator); err != nil {
 		return nil, false, err
 	}
-	c.Prune()
 	c.mu.Lock()
 	if c.workerErr != nil {
 		err := c.workerErr
@@ -310,20 +331,43 @@ func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, crea
 			c.mu.Unlock()
 			return nil, false, err
 		}
+		if !now.Before(entry.expires) {
+			delete(c.entries, key)
+			entry.retired = true
+			legacy := c.detachLegacyLocked(entry)
+			c.mu.Unlock()
+			c.finishRetired(entry, legacy)
+			return nil, false, errRetryClientAcquire
+		}
 		entry.refs++
 		entry.used = now
 		c.mu.Unlock()
 		return &Lease{Client: entry.value, cache: c, entry: entry}, true, nil
 	}
-	flightKey := fmt.Sprintf("%d:%s", c.generation, key)
+	fkey := flightKey{generation: c.generation, key: key}
 	timeout := operationbudget.Timeout(ctx, defaultClientTimeout)
-	creation := c.pending[flightKey]
+	creation := c.pending[fkey]
 	if creation != nil && creation.waiters == 0 {
 		done := creation.done
 		c.mu.Unlock()
-		return nil, false, awaitAbandonedCreation(ctx, done)
+		select {
+		case <-done:
+			return nil, false, errRetryClientAcquire
+		case <-ctx.Done():
+			return nil, false, fmt.Errorf("wait for abandoned Kerberos creation: %w", ctx.Err())
+		}
 	}
 	if creation == nil && len(c.live)+len(c.pending) >= c.maxClients {
+		expired, expiredLegacy, err := c.retireExpiredLocked()
+		if err != nil {
+			c.mu.Unlock()
+			return nil, false, err
+		}
+		if len(expired) > 0 {
+			c.mu.Unlock()
+			c.finishRetiredBatch(expired, expiredLegacy)
+			return nil, false, errRetryClientAcquire
+		}
 		victim := c.retireIdleLRULocked()
 		c.mu.Unlock()
 		if victim == nil {
@@ -338,29 +382,23 @@ func (c *Cache) acquireOnce(ctx context.Context, key string, epoch *uint64, crea
 		work, cancel := context.WithTimeout(c.generationCtx, timeout)
 		work = operationbudget.Copy(work, ctx)
 		creation = &clientCreation{done: make(chan struct{}), cancel: cancel, timeout: timeout}
-		c.pending[flightKey] = creation
+		c.pending[fkey] = creation
 		generation := c.generation
-		go c.create(work, generation, key, flightKey, creation, creator)
+		go c.create(work, generation, key, fkey, creation, creator)
 	}
 	creation.waiters++
 	c.mu.Unlock()
 	return c.awaitCreation(ctx, creation, shared)
 }
 
-func awaitAbandonedCreation(ctx context.Context, done <-chan struct{}) error {
-	select {
-	case <-done:
-		return errRetryClientAcquire
-	case <-ctx.Done():
-		return fmt.Errorf("wait for abandoned Kerberos creation: %w", ctx.Err())
-	}
-}
-
 func validateAcquireRequest(ctx context.Context, key string, creator func(context.Context) (*client.Client, *Control, error)) error {
+	if ctx == nil {
+		return errors.New("kerberos context is nil")
+	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("validate Kerberos cache acquire: %w", err)
 	}
-	if key == "" || len(key) > 4096 || creator == nil {
+	if key == "" || len(key) > maxCacheKeyLen || creator == nil {
 		return errors.New("invalid Kerberos client cache request")
 	}
 	return nil
@@ -413,21 +451,30 @@ func (c *Cache) leaveCreation(creation *clientCreation) {
 	c.mu.Lock()
 	creation.waiters--
 	entry := creation.entry
-	last := !creation.complete && creation.waiters == 0
-	if last {
+	if !creation.complete && creation.waiters == 0 {
 		creation.cancel()
 	}
 	c.mu.Unlock()
 	if entry != nil {
 		c.release(entry)
 	}
-	if last {
-		<-creation.done
-	}
 }
 
-func (c *Cache) create(ctx context.Context, generation uint64, key, flightKey string, creation *clientCreation, creator func(context.Context) (*client.Client, *Control, error)) {
+func (c *Cache) create(ctx context.Context, generation uint64, key string, fkey flightKey, creation *clientCreation, creator func(context.Context) (*client.Client, *Control, error)) {
 	defer creation.cancel()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			c.mu.Lock()
+			if !creation.complete {
+				creation.err = errors.New("kerberos client creation panicked")
+				creation.complete = true
+				delete(c.pending, fkey)
+				close(creation.done)
+				c.notifyLocked()
+			}
+			c.mu.Unlock()
+		}
+	}()
 	value, control, err := callClientFactory(ctx, creator)
 	var now time.Time
 	c.mu.Lock()
@@ -449,29 +496,27 @@ func (c *Cache) create(ctx context.Context, generation uint64, key, flightKey st
 	if err == nil && value != nil {
 		creation.entry = c.storeClientLocked(key, value, control, creation.waiters, now)
 	}
-	creation.err, creation.complete = err, true
+	creation.err = err
+	creation.complete = true
 	creation.timedOut = !c.closed && c.generation == generation &&
 		errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)
 	creation.cancel()
-	delete(c.pending, flightKey)
+	delete(c.pending, fkey)
 	close(creation.done)
 	c.notifyLocked()
 	c.mu.Unlock()
 }
 
-func callClientFactory(ctx context.Context, creator func(context.Context) (*client.Client, *Control, error)) (*client.Client, *Control, error) {
-	var value *client.Client
-	var control *Control
-	var err error
-	func() {
-		defer func() {
-			if recover() != nil {
-				err = errors.New("kerberos client factory panicked")
-			}
-		}()
-		value, control, err = creator(ctx)
+//nolint:nonamedreturns // Recover a factory panic as an error.
+func callClientFactory(ctx context.Context, creator func(context.Context) (*client.Client, *Control, error)) (value *client.Client, control *Control, err error) {
+	defer func() {
+		if recover() != nil {
+			value = nil
+			control = nil
+			err = errors.New("kerberos client factory panicked")
+		}
 	}()
-	return value, control, err
+	return creator(ctx)
 }
 
 func (c *Cache) creationErrorLocked(generation uint64, creation *clientCreation, control *Control, now time.Time) error {
@@ -491,7 +536,7 @@ func (c *Cache) storeClientLocked(key string, value *client.Client, control *Con
 	entry := &cachedClient{
 		value:     value,
 		identity:  key,
-		spns:      map[string]bool{},
+		spns:      map[string]struct{}{},
 		control:   control,
 		operation: make(chan struct{}, 1),
 		refs:      refs,
@@ -501,7 +546,8 @@ func (c *Cache) storeClientLocked(key string, value *client.Client, control *Con
 	if control != nil && !control.Expires.IsZero() && control.Expires.Before(entry.expires) {
 		entry.expires = control.Expires
 	}
-	c.entries[key], c.live[entry] = entry, true
+	c.entries[key] = entry
+	c.live[entry] = struct{}{}
 	return entry
 }
 
@@ -518,26 +564,39 @@ func (c *Cache) release(entry *cachedClient) {
 
 // BorrowExisting leases value if it is still a fresh client managed by the cache.
 func (c *Cache) BorrowExisting(value *client.Client) (*Lease, error) {
-	c.Prune()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		return nil, context.Canceled
 	}
 	if c.workerErr != nil {
-		return nil, c.workerErr
+		err := c.workerErr
+		c.mu.Unlock()
+		return nil, err
 	}
-	for _, entry := range c.entries {
-		if entry.value == value && !entry.retired {
-			now, err := c.clockNow()
-			if err != nil {
-				return nil, err
-			}
-			entry.refs++
-			entry.used = now
-			return &Lease{Client: value, cache: c, entry: entry}, nil
+	for key, entry := range c.entries {
+		if entry.value != value || entry.retired {
+			continue
 		}
+		now, err := c.clockNow()
+		if err != nil {
+			c.mu.Unlock()
+			return nil, err
+		}
+		if !now.Before(entry.expires) {
+			delete(c.entries, key)
+			entry.retired = true
+			legacy := c.detachLegacyLocked(entry)
+			c.mu.Unlock()
+			c.finishRetired(entry, legacy)
+			return nil, errors.New("kerberos client is not a fresh managed resource")
+		}
+		entry.refs++
+		entry.used = now
+		c.mu.Unlock()
+		return &Lease{Client: value, cache: c, entry: entry}, nil
 	}
+	c.mu.Unlock()
 	return nil, errors.New("kerberos client is not a fresh managed resource")
 }
 
@@ -557,44 +616,96 @@ func (c *Cache) destroy(entry *cachedClient) {
 }
 
 func destroyClient(value *client.Client, control *Control) {
-	value.Destroy()
-	if control != nil && control.Snapshot != nil {
-		EraseCredentialExport(control.Snapshot)
+	if value != nil {
+		func() {
+			defer func() { _ = recover() }()
+			value.Destroy()
+		}()
 	}
+	if control != nil && control.Snapshot != nil {
+		func() {
+			defer func() { _ = recover() }()
+			EraseCredentialExport(control.Snapshot)
+		}()
+	}
+}
+
+func (c *Cache) detachLegacyLocked(entry *cachedClient) *Lease {
+	legacy := c.legacy[entry.value]
+	if legacy != nil && legacy.entry == entry {
+		delete(c.legacy, entry.value)
+		return legacy
+	}
+	return nil
+}
+
+func (c *Cache) finishRetired(entry *cachedClient, legacy *Lease) {
+	if legacy != nil {
+		legacy.Release()
+	}
+	c.destroy(entry)
+}
+
+func (c *Cache) finishRetiredBatch(entries []*cachedClient, legacies []*Lease) {
+	for _, legacy := range legacies {
+		legacy.Release()
+	}
+	for _, entry := range entries {
+		c.destroy(entry)
+	}
+}
+
+func (c *Cache) retireExpiredLocked() ([]*cachedClient, []*Lease, error) {
+	if len(c.entries) == 0 {
+		return nil, nil, nil
+	}
+	now, err := c.clockNow()
+	if err != nil {
+		return nil, nil, err
+	}
+	var expired []*cachedClient
+	var legacies []*Lease
+	for key, entry := range c.entries {
+		if !now.Before(entry.expires) {
+			delete(c.entries, key)
+			entry.retired = true
+			expired = append(expired, entry)
+			if legacy := c.detachLegacyLocked(entry); legacy != nil {
+				legacies = append(legacies, legacy)
+			}
+		}
+	}
+	return expired, legacies, nil
 }
 
 // Prune retires expired entries, destroying them once no leases remain.
 // Clock failures are reported by subsequent acquisitions and Close.
 func (c *Cache) Prune() {
 	var expired []*cachedClient
+	var legacies []*Lease
 	func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.workerErr != nil || len(c.entries) == 0 {
 			return
 		}
-		now, err := c.clockNow()
-		if err != nil {
-			if c.workerErr == nil {
-				c.workerErr = fmt.Errorf("kerberos cache pruning failed: %w", err)
-				c.notifyLocked()
-			}
-			return
-		}
-		for key, entry := range c.entries {
-			if !now.Before(entry.expires) {
-				delete(c.entries, key)
-				entry.retired = true
-				expired = append(expired, entry)
-			}
+		var err error
+		expired, legacies, err = c.retireExpiredLocked()
+		if err != nil && c.workerErr == nil {
+			c.workerErr = fmt.Errorf("kerberos cache pruning failed: %w", err)
+			c.notifyLocked()
 		}
 	}()
-	for _, entry := range expired {
-		c.destroy(entry)
-	}
+	c.finishRetiredBatch(expired, legacies)
 }
 
-func (c *Cache) notifyLocked() { close(c.changed); c.changed = make(chan struct{}) }
+func (c *Cache) notifyLocked() {
+	if !c.closed {
+		return
+	}
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
 
 // Clear removes all cached clients.
 func (c *Cache) Clear() {
@@ -603,15 +714,17 @@ func (c *Cache) Clear() {
 	c.generation++
 	c.generationCtx, c.generationCancel = context.WithCancel(c.lifecycle)
 	retired := make([]*cachedClient, 0, len(c.entries))
+	var legacies []*Lease
 	for key, entry := range c.entries {
 		delete(c.entries, key)
 		entry.retired = true
 		retired = append(retired, entry)
+		if legacy := c.detachLegacyLocked(entry); legacy != nil {
+			legacies = append(legacies, legacy)
+		}
 	}
 	c.mu.Unlock()
-	for _, entry := range retired {
-		c.destroy(entry)
-	}
+	c.finishRetiredBatch(retired, legacies)
 }
 
 // Close cancels cache work and waits for the worker and resources to drain,
@@ -628,7 +741,7 @@ func (c *Cache) Close(ctx context.Context) error {
 	c.closed = true
 	c.stop()
 	legacy := c.legacy
-	c.legacy = map[*client.Client]*Lease{}
+	c.legacy = nil
 	c.mu.Unlock()
 	c.Clear()
 	for _, lease := range legacy {
@@ -640,6 +753,7 @@ func (c *Cache) Close(ctx context.Context) error {
 		changed := c.changed
 		c.mu.Unlock()
 		if finished {
+			// Prefer a completed worker outcome over a simultaneously expired ctx.
 			select {
 			case <-c.workerDone:
 				return c.workerFailure()
@@ -673,12 +787,8 @@ func (c *Cache) closeContextError(ctx context.Context) error {
 	return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
 }
 
-// SetDebug enables/disables debug logging for cache operations.
-func (c *Cache) SetDebug(enabled bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.debug = enabled
-}
+// SetDebug is retained for ClientCache compatibility.
+func (c *Cache) SetDebug(bool) {}
 
 // Transport lets a lease scope its client's transport to the current operation.
 type Transport interface {
@@ -700,27 +810,26 @@ func (c *Cache) startWorkerLocked() {
 		return
 	}
 	c.workerStarted = true
-	cache := c
 	go func() {
-		defer close(cache.workerDone)
+		defer close(c.workerDone)
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				cache.mu.Lock()
-				cache.workerErr = fmt.Errorf("kerberos cache pruning worker panicked: %v", recovered)
-				cache.notifyLocked()
-				cache.mu.Unlock()
+				c.mu.Lock()
+				c.workerErr = fmt.Errorf("kerberos cache pruning worker panicked: %v", recovered)
+				c.notifyLocked()
+				c.mu.Unlock()
 			}
 		}()
-		ticker := time.NewTicker(time.Second)
+		ticker := time.NewTicker(defaultPruneInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				cache.Prune()
-				if cache.workerFailure() != nil {
+				c.Prune()
+				if c.workerFailure() != nil {
 					return
 				}
-			case <-cache.lifecycle.Done():
+			case <-c.lifecycle.Done():
 				return
 			}
 		}
@@ -750,14 +859,33 @@ func (c *Cache) PendingWaiters() int {
 }
 
 // Identity returns the cache key associated with the leased client.
-func (lease *Lease) Identity() string { return lease.entry.identity }
+func (lease *Lease) Identity() string {
+	if lease == nil || lease.entry == nil {
+		return ""
+	}
+	return lease.entry.identity
+}
 
 // Released reports whether Release has marked this lease as released.
-func (lease *Lease) Released() bool { return lease.released.Load() }
+func (lease *Lease) Released() bool {
+	if lease == nil {
+		return true
+	}
+	return lease.released.Load()
+}
 
 // MarshalInitialTGT serializes the original AS snapshot on a retained lease.
 // The caller must guarantee password provenance and clear the returned bytes.
 func (lease *Lease) MarshalInitialTGT() ([]byte, time.Time, error) {
+	if lease == nil || lease.cache == nil || lease.entry == nil {
+		return nil, time.Time{}, errors.New("invalid Kerberos client lease")
+	}
+	now, err := lease.acquireRef(false)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer lease.cache.release(lease.entry)
+
 	control := lease.entry.control
 	if control == nil || control.Snapshot == nil || len(control.Snapshot.GetEntries()) != 1 {
 		return nil, time.Time{}, errors.New("original TGT snapshot unavailable")
@@ -767,7 +895,7 @@ func (lease *Lease) MarshalInitialTGT() ([]byte, time.Time, error) {
 	if offset > 0 {
 		expires = expires.Add(-offset)
 	}
-	if !time.Now().Before(expires) {
+	if !now.Before(expires) {
 		return nil, time.Time{}, ErrClientExpired
 	}
 	data, err := control.Snapshot.Marshal()
@@ -776,8 +904,14 @@ func (lease *Lease) MarshalInitialTGT() ([]byte, time.Time, error) {
 
 // Retain takes another reference to the client, which must be released separately.
 func (lease *Lease) Retain() (*Lease, error) {
+	if lease == nil || lease.cache == nil || lease.entry == nil {
+		return nil, errors.New("invalid Kerberos client lease")
+	}
 	lease.cache.mu.Lock()
 	defer lease.cache.mu.Unlock()
+	if lease.cache.workerErr != nil {
+		return nil, lease.cache.workerErr
+	}
 	if lease.released.Load() || lease.entry.destroying || lease.cache.closed {
 		return nil, context.Canceled
 	}
@@ -788,9 +922,15 @@ func (lease *Lease) Retain() (*Lease, error) {
 // ReserveSPN records a service identity against the ticket limit. It must be
 // called within Use so access is serialized with other operations on the client.
 func (lease *Lease) ReserveSPN(identity string, limit int) error {
-	if !lease.entry.spns[identity] && len(lease.entry.spns) >= limit {
+	if lease == nil || lease.entry == nil || identity == "" {
+		return errors.New("invalid Kerberos service reservation")
+	}
+	if limit <= 0 {
 		return ErrTicketCapacity
 	}
-	lease.entry.spns[identity] = true
+	if _, ok := lease.entry.spns[identity]; !ok && len(lease.entry.spns) >= limit {
+		return ErrTicketCapacity
+	}
+	lease.entry.spns[identity] = struct{}{}
 	return nil
 }
