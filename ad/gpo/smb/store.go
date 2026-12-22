@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,8 +40,9 @@ const (
 // Compile-time assertions that *Store satisfies both gpo.FileStore and
 // gpo.MutableFileStore.
 var (
-	_ gpo.FileStore        = (*Store)(nil)
-	_ gpo.MutableFileStore = (*Store)(nil)
+	_ gpo.FileStore              = (*Store)(nil)
+	_ gpo.MutableFileStore       = (*Store)(nil)
+	_ gpo.BoundedDirectoryReader = (*Store)(nil)
 )
 
 // Options configures a direct SMB2/3 SYSVOL connection via [Dial].
@@ -285,6 +287,52 @@ func (s *Store) ReadDir(ctx context.Context, relPath string) ([]gpo.DirEntry, er
 			IsDir: info.IsDir(),
 		})
 	}
+	return entries, nil
+}
+
+// ReadDirLimit lists at most limit immediate entries on the mounted share.
+//
+//nolint:gocognit // Bounded paging handles filtered entries and partial EOF separately.
+func (s *Store) ReadDirLimit(ctx context.Context, relPath string, limit int) ([]gpo.DirEntry, error) {
+	if limit <= 0 {
+		return nil, errors.New("smb: directory limit must be positive")
+	}
+	share, err := s.activeShare(ctx)
+	if err != nil {
+		return nil, err
+	}
+	smbPath, err := normalizeSMBPath(relPath)
+	if err != nil {
+		return nil, err
+	}
+	file, err := share.Open(smbPath)
+	if err != nil {
+		return nil, fmt.Errorf("smb: open directory %q: %w", relPath, err)
+	}
+	defer func() { _ = file.Close() }()
+	entries := make([]gpo.DirEntry, 0, min(limit, 128))
+	for len(entries) < limit {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("smb: read directory %q: %w", relPath, err)
+		}
+		infos, readErr := file.Readdir(min(limit-len(entries), 128))
+		for _, info := range infos {
+			if info == nil || info.Name() == "." || info.Name() == ".." {
+				continue
+			}
+			entries = append(entries, gpo.DirEntry{Name: info.Name(), IsDir: info.IsDir()})
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return nil, fmt.Errorf("smb: readdir %q: %w", relPath, readErr)
+		}
+		if len(infos) == 0 {
+			break
+		}
+	}
+	slices.SortFunc(entries, func(a, b gpo.DirEntry) int { return strings.Compare(a.Name, b.Name) })
 	return entries, nil
 }
 

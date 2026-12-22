@@ -25,7 +25,11 @@ const (
 	defaultSYSVOLConcurrency = 4
 	maxSYSVOLConcurrency     = 16
 	defaultSYSVOLTimeout     = 30 * time.Second
+	maxSYSVOLFlights         = 64
 )
+
+// ErrSYSVOLCapacity indicates that too many distinct SYSVOL fetches are in flight.
+var ErrSYSVOLCapacity = flight.ErrCapacity
 
 // Policy pairs a GPO's Active Directory LDAP metadata with its parsed SYSVOL
 // contents.
@@ -119,8 +123,8 @@ func WithContinueOnError(enabled bool) ClientOption {
 	}
 }
 
-// WithConcurrency configures the maximum number of GPO SYSVOL trees fetched
-// concurrently over the shared SMB2 session in [Client.ListWithSYSVOL].
+// WithConcurrency configures the client-wide maximum number of concurrently
+// fetched GPO SYSVOL trees and sessions opened by fetch and list operations.
 // Values <= 0 use the default (4); values above 16 are clamped to 16.
 func WithConcurrency(n int) ClientOption {
 	return func(c *Client) {
@@ -152,6 +156,8 @@ type Client struct {
 
 	topologyFlight flight.Group
 	sysvolFlight   *flight.Group
+	sysvolSessions chan struct{}
+	sysvolWork     chan struct{}
 }
 
 // NewClient constructs a high-level GPO client backed by an existing
@@ -160,7 +166,7 @@ type Client struct {
 func NewClient(ad *adclient.Client, opts ...ClientOption) *Client {
 	c := &Client{
 		ad:           ad,
-		sysvolFlight: flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout),
+		sysvolFlight: flight.NewWithTimeoutAndLimit(observe.Hooks{}, defaultSYSVOLTimeout, maxSYSVOLFlights),
 	}
 	if ad != nil {
 		c.querier = ad
@@ -180,7 +186,7 @@ func NewClient(ad *adclient.Client, opts ...ClientOption) *Client {
 func NewClientWithQuerier(q directory.Querier, opts ...ClientOption) *Client {
 	c := &Client{
 		querier:      q,
-		sysvolFlight: flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout),
+		sysvolFlight: flight.NewWithTimeoutAndLimit(observe.Hooks{}, defaultSYSVOLTimeout, maxSYSVOLFlights),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -289,7 +295,8 @@ func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 // FetchSYSVOL downloads and parses the SYSVOL policy files for gpoGUID.
 // Concurrent calls for the same (domain, GUID) coalesce into a single in-flight
 // SYSVOL read (bounded to 30s per in-flight fetch) while honoring each caller's
-// context cancellation.
+// context cancellation. A maximum of 64 distinct fetches may be active or
+// queued; excess distinct requests return [ErrSYSVOLCapacity].
 // When [WithFileStore] was configured, that store is used directly; otherwise
 // a short-lived SMB2/3 SYSVOL session is opened and closed automatically.
 func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDetails, error) {
@@ -310,11 +317,20 @@ func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDet
 	group := c.sysvolFlightGroup()
 	key := strings.ToLower(domain) + "\x00" + normalizedGUID
 	raw, err, shared := group.Do(ctx, key, func(workCtx context.Context) (any, error) {
+		sessions, work := c.sysvolLimits()
+		if admitErr := acquireSYSVOLSlot(workCtx, sessions); admitErr != nil {
+			return gpo.SYSVOLDetails{}, admitErr
+		}
+		defer func() { <-sessions }()
 		store, closeStore, openErr := c.acquireFileStore(workCtx)
 		if openErr != nil {
 			return gpo.SYSVOLDetails{}, openErr
 		}
 		defer func() { _ = closeStore() }()
+		if admitErr := acquireSYSVOLSlot(workCtx, work); admitErr != nil {
+			return gpo.SYSVOLDetails{}, admitErr
+		}
+		defer func() { <-work }()
 		return gpo.FetchSYSVOL(workCtx, store, domain, normalizedGUID)
 	})
 	if err != nil {
@@ -334,9 +350,37 @@ func (c *Client) sysvolFlightGroup() *flight.Group {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.sysvolFlight == nil {
-		c.sysvolFlight = flight.NewWithTimeout(observe.Hooks{}, defaultSYSVOLTimeout)
+		c.sysvolFlight = flight.NewWithTimeoutAndLimit(observe.Hooks{}, defaultSYSVOLTimeout, maxSYSVOLFlights)
 	}
 	return c.sysvolFlight
+}
+
+func (c *Client) sysvolLimits() (chan struct{}, chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sysvolWork == nil {
+		limit := c.concurrency
+		if limit <= 0 {
+			limit = defaultSYSVOLConcurrency
+		}
+		limit = min(limit, maxSYSVOLConcurrency)
+		c.sysvolSessions = make(chan struct{}, limit)
+		c.sysvolWork = make(chan struct{}, limit)
+	}
+	return c.sysvolSessions, c.sysvolWork
+}
+
+func acquireSYSVOLSlot(ctx context.Context, slots chan struct{}) error {
+	select {
+	case slots <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-slots
+			return fmt.Errorf("smb: admit SYSVOL work: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("smb: admit SYSVOL work: %w", ctx.Err())
+	}
 }
 
 // GetWithSYSVOL fetches both the LDAP metadata and parsed SYSVOL contents for
@@ -371,6 +415,11 @@ func (c *Client) ListWithSYSVOL(ctx context.Context) ([]Policy, error) {
 	if err != nil {
 		return nil, err
 	}
+	sessions, _ := c.sysvolLimits()
+	if admitErr := acquireSYSVOLSlot(ctx, sessions); admitErr != nil {
+		return nil, admitErr
+	}
+	defer func() { <-sessions }()
 	store, closeStore, err := c.acquireFileStore(ctx)
 	if err != nil {
 		return nil, err
@@ -458,6 +507,11 @@ func (c *Client) fetchOnePolicy(
 	if err := ctx.Err(); err != nil {
 		return Policy{}, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, err)
 	}
+	_, work := c.sysvolLimits()
+	if err := acquireSYSVOLSlot(ctx, work); err != nil {
+		return Policy{}, err
+	}
+	defer func() { <-work }()
 	details, err := gpo.FetchSYSVOL(ctx, store, domain, item.GUID)
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !c.continueOnError {

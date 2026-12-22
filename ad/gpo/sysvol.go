@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -20,6 +22,7 @@ const (
 
 	maxSYSVOLWalkDepth  = 32
 	maxSYSVOLFiles      = 4096
+	maxSYSVOLEntries    = 8192
 	maxSYSVOLTotalBytes = 128 << 20
 )
 
@@ -41,6 +44,7 @@ func PolicyPath(domain, gpoGUID string) (string, error) {
 type sysvolWalkState struct {
 	basePolicyPath string
 	files          int
+	entries        int
 	totalBytes     int64
 	details        *SYSVOLDetails
 }
@@ -74,6 +78,7 @@ func FetchSYSVOL(ctx context.Context, store FileStore, domain, gpoGUID string) (
 	return details, nil
 }
 
+//nolint:gocognit // The traversal distinguishes cancellation, root errors, and partial results.
 func walkSYSVOL(ctx context.Context, store FileStore, currentPath string, depth int, state *sysvolWalkState) error {
 	if state.details.Truncated {
 		return nil
@@ -86,13 +91,28 @@ func walkSYSVOL(ctx context.Context, store FileStore, currentPath string, depth 
 		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("skipped %s: max directory depth %d exceeded", currentPath, maxSYSVOLWalkDepth))
 		return nil
 	}
-	entries, err := store.ReadDir(ctx, currentPath)
+	var entries []DirEntry
+	var err error
+	if bounded, ok := store.(BoundedDirectoryReader); ok {
+		entries, err = bounded.ReadDirLimit(ctx, currentPath, maxSYSVOLEntries-state.entries+1)
+	} else {
+		entries, err = store.ReadDir(ctx, currentPath)
+	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("read SYSVOL directory %s: %w", currentPath, ctx.Err())
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("read SYSVOL directory %s: %w", currentPath, err)
+		}
 		if currentPath == state.basePolicyPath {
 			return fmt.Errorf("read SYSVOL policy directory %s: %w", currentPath, err)
 		}
 		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("read dir %s: %v", currentPath, err))
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("read SYSVOL directory %s: %w", currentPath, err)
 	}
 	for _, entry := range entries {
 		if err := walkSYSVOLEntry(ctx, store, currentPath, entry, depth, state); err != nil {
@@ -109,6 +129,12 @@ func walkSYSVOLEntry(ctx context.Context, store FileStore, currentPath string, e
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("walk SYSVOL %s: %w", currentPath, err)
 	}
+	if state.entries >= maxSYSVOLEntries {
+		state.details.Truncated = true
+		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("skipped entries in %s: max entry count %d exceeded", currentPath, maxSYSVOLEntries))
+		return nil
+	}
+	state.entries++
 	if entry.Name == "" || entry.Name == "." || entry.Name == ".." || strings.ContainsAny(entry.Name, `/\`) {
 		return nil
 	}
@@ -121,28 +147,40 @@ func walkSYSVOLEntry(ctx context.Context, store FileStore, currentPath string, e
 		return nil
 	}
 	state.files++
-	loadSYSVOLFile(ctx, store, entryPath, state)
-	return nil
+	return loadSYSVOLFile(ctx, store, entryPath, state)
 }
 
-func loadSYSVOLFile(ctx context.Context, store FileStore, entryPath string, state *sysvolWalkState) {
+func loadSYSVOLFile(ctx context.Context, store FileStore, entryPath string, state *sysvolWalkState) error {
 	relPath := strings.TrimPrefix(entryPath, state.basePolicyPath+"/")
 	data, err := store.ReadFile(ctx, entryPath)
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("read SYSVOL file %s: %w", relPath, ctx.Err())
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("read SYSVOL file %s: %w", relPath, err)
+		}
 		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("read %s: %v", relPath, err))
-		return
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("read SYSVOL file %s: %w", relPath, err)
 	}
 	if len(data) > MaxSYSVOLFileBytes || state.totalBytes+int64(len(data)) > maxSYSVOLTotalBytes {
 		state.details.Truncated = true
 		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("skipped %s: SYSVOL size budget exceeded", relPath))
-		return
+		return nil
 	}
 	state.totalBytes += int64(len(data))
 	prefFile, parseErr := ParseFile(relPath, data, state.details)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("parse SYSVOL file %s: %w", relPath, err)
+	}
 	if parseErr != nil {
 		state.details.Warnings = append(state.details.Warnings, fmt.Sprintf("parse %s: %v", relPath, parseErr))
 	}
 	state.details.Files = append(state.details.Files, prefFile)
+	return nil
 }
 
 // ParseFile categorizes and parses a single SYSVOL policy file into details,
@@ -154,16 +192,18 @@ func ParseFile(relPath string, data []byte, details *SYSVOLDetails) (PolicyFile,
 
 	// Handle binary policy formats first without converting raw bytes into RawXML.
 	if lowerBase == "registry.pol" {
-		if reg := ParseRegistryPOL(data, scope); len(reg) > 0 && details != nil {
-			details.RegistrySettings = append(details.RegistrySettings, reg...)
-		}
-		return PolicyFile{
+		file := PolicyFile{
 			Path:      relPath,
 			Scope:     scope,
 			Extension: "Administrative Templates (Registry)",
 			Format:    FormatPOL,
 			Content:   fmt.Sprintf("[Binary Registry Policy File (%d bytes)]", len(data)),
-		}, nil
+		}
+		reg, err := ParseRegistryPOLStrict(data, scope)
+		if err == nil && len(reg) > 0 && details != nil {
+			details.RegistrySettings = append(details.RegistrySettings, reg...)
+		}
+		return file, err
 	}
 	if strings.HasSuffix(lowerBase, ".aas") {
 		return PolicyFile{
@@ -434,6 +474,48 @@ func (s fsFileStore) ReadDir(ctx context.Context, name string) ([]DirEntry, erro
 		out = append(out, DirEntry{Name: entry.Name(), IsDir: entry.IsDir()})
 	}
 	return out, nil
+}
+
+// ReadDirLimit reads at most limit immediate entries where the filesystem
+// supports incremental directory reads.
+func (s fsFileStore) ReadDirLimit(ctx context.Context, name string, limit int) ([]DirEntry, error) {
+	if ctx == nil || s.fsys == nil || limit <= 0 {
+		return nil, fmt.Errorf("%w: context, filesystem, and positive directory limit required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("read dir %s: %w", name, err)
+	}
+	f, err := s.fsys.Open(strings.TrimPrefix(name, "/"))
+	if err != nil {
+		if _, ok := s.fsys.(fs.ReadDirFS); !ok {
+			return nil, fmt.Errorf("read dir %s: %w", name, err)
+		}
+		return s.readDirFallback(ctx, name, limit)
+	}
+	defer func() { _ = f.Close() }()
+	dir, ok := f.(fs.ReadDirFile)
+	if !ok {
+		return s.readDirFallback(ctx, name, limit)
+	}
+	raw, readErr := dir.ReadDir(limit)
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		return nil, fmt.Errorf("read dir %s: %w", name, readErr)
+	}
+	out := make([]DirEntry, 0, len(raw))
+	for _, entry := range raw {
+		out = append(out, DirEntry{Name: entry.Name(), IsDir: entry.IsDir()})
+	}
+	slices.SortFunc(out, func(a, b DirEntry) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+func (s fsFileStore) readDirFallback(ctx context.Context, name string, limit int) ([]DirEntry, error) {
+	// Some fs.FS implementations offer only fs.ReadDirFS.
+	entries, readErr := s.ReadDir(ctx, name)
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	return entries, readErr
 }
 
 func (s fsFileStore) ReadFile(ctx context.Context, name string) ([]byte, error) {

@@ -11,6 +11,42 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+func TestDistinctWorkLimitKeepsCoalescing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		group := NewWithTimeoutAndLimit(observe.Hooks{}, time.Minute, 1)
+		release := make(chan struct{})
+		done := make(chan error, 2)
+		go func() {
+			_, err, _ := group.Do(t.Context(), "first", func(context.Context) (any, error) {
+				<-release
+				return nil, nil
+			})
+			done <- err
+		}()
+		synctest.Wait()
+		if _, err, _ := group.Do(t.Context(), "second", func(context.Context) (any, error) { return nil, nil }); !errors.Is(err, ErrCapacity) {
+			t.Fatalf("distinct work limit: %v", err)
+		}
+		go func() {
+			_, err, shared := group.Do(t.Context(), "first", func(context.Context) (any, error) {
+				t.Error("duplicate worker started")
+				return nil, nil
+			})
+			if !shared {
+				t.Error("existing work was not shared")
+			}
+			done <- err
+		}()
+		synctest.Wait()
+		close(release)
+		for range 2 {
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestCompletionWaitsForOwnedWorkBookkeeping(t *testing.T) {
 	observed, release := make(chan struct{}), make(chan struct{})
 	group := New(observe.Hooks{Observe: func(context.Context, observe.Event) {

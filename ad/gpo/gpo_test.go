@@ -4,12 +4,172 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"unicode/utf16"
 
 	"github.com/otuschhoff/adbind/ad/gpo"
 )
+
+func TestRegistryPOLStrictValidation(t *testing.T) {
+	input := []gpo.RegistrySetting{{Key: `Software\A;B]C`, ValueName: "X;Y]Z", ValueData: "ok", Type: gpo.RegTypeSZ}}
+	encoded, err := gpo.EncodeRegistryPOL(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := gpo.ParseRegistryPOLStrict(encoded, gpo.ScopeComputer)
+	if err != nil || len(got) != 1 || got[0].Key != input[0].Key || got[0].ValueName != input[0].ValueName {
+		t.Fatalf("round trip: %+v, %v", got, err)
+	}
+	for _, malformed := range [][]byte{encoded[:len(encoded)-2], encoded[:7], append(encoded, 1)} {
+		if got, err := gpo.ParseRegistryPOLStrict(malformed, gpo.ScopeComputer); !errors.Is(err, gpo.ErrMalformed) || got != nil {
+			t.Fatalf("malformed file returned %+v, %v", got, err)
+		}
+		var details gpo.SYSVOLDetails
+		if _, err := gpo.ParseFile("Machine/Registry.pol", malformed, &details); !errors.Is(err, gpo.ErrMalformed) {
+			t.Fatalf("ParseFile did not report malformed policy: %v", err)
+		}
+	}
+}
+
+func TestGPPXMLStructuralLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+		valid bool
+	}{
+		{"at limit", gpo.MaxGPPXMLElements - 1, true},
+		{"over limit", gpo.MaxGPPXMLElements, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("<Drives>" + strings.Repeat("<Drive/>", tc.count) + "</Drives>")
+			drives, err := gpo.ParseDrivesXML(data, gpo.ScopeUser)
+			if tc.valid && (err != nil || len(drives) != tc.count) {
+				t.Fatalf("got %d drives, %v", len(drives), err)
+			}
+			if !tc.valid && (!errors.Is(err, gpo.ErrMalformed) || drives != nil) {
+				t.Fatalf("over-limit result = %d drives, %v", len(drives), err)
+			}
+		})
+	}
+	if _, err := gpo.ParseDrivesXML(make([]byte, gpo.MaxGPPXMLBytes+1), gpo.ScopeUser); !errors.Is(err, gpo.ErrMalformed) {
+		t.Fatalf("oversized XML: %v", err)
+	}
+	atLimit := []byte("<Drives" + strings.Repeat(" x='y'", gpo.MaxGPPXMLAttributes) + "/>")
+	if _, err := gpo.ParseDrivesXML(atLimit, gpo.ScopeUser); err != nil {
+		t.Fatalf("attributes at limit: %v", err)
+	}
+	attributes := []byte("<Drives" + strings.Repeat(" x='y'", gpo.MaxGPPXMLAttributes+1) + "/>")
+	if _, err := gpo.ParseDrivesXML(attributes, gpo.ScopeUser); !errors.Is(err, gpo.ErrMalformed) {
+		t.Fatalf("too many attributes: %v", err)
+	}
+	quoted := []byte("<Drives note='" + strings.Repeat("=", gpo.MaxGPPXMLAttributes+1) + "'/>")
+	if _, err := gpo.ParseDrivesXML(quoted, gpo.ScopeUser); err != nil {
+		t.Fatalf("equals signs in an attribute value counted as attributes: %v", err)
+	}
+	commented := []byte("<!--" + strings.Repeat("x=y ", gpo.MaxGPPXMLAttributes+1) + "--><Drives/>")
+	if _, err := gpo.ParseDrivesXML(commented, gpo.ScopeUser); err != nil {
+		t.Fatalf("equals signs in a comment counted as attributes: %v", err)
+	}
+}
+
+type sysvolTestStore struct {
+	readDir  func(context.Context, string) ([]gpo.DirEntry, error)
+	readFile func(context.Context, string) ([]byte, error)
+}
+
+func (s sysvolTestStore) ReadDir(ctx context.Context, path string) ([]gpo.DirEntry, error) {
+	return s.readDir(ctx, path)
+}
+
+func (s sysvolTestStore) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	return s.readFile(ctx, path)
+}
+
+func TestFetchSYSVOLCancellationAndDirectoryBudget(t *testing.T) {
+	const guid = "{31B2F340-016D-11D2-945F-00C04FB984F9}"
+	ctx, cancel := context.WithCancel(t.Context())
+	store := sysvolTestStore{
+		readDir: func(context.Context, string) ([]gpo.DirEntry, error) {
+			return []gpo.DirEntry{{Name: "last.txt"}}, nil
+		},
+		readFile: func(context.Context, string) ([]byte, error) {
+			cancel()
+			return nil, context.Canceled
+		},
+	}
+	if _, err := gpo.FetchSYSVOL(ctx, store, "example.com", guid); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cancellation: %v", err)
+	}
+	store.readDir = func(_ context.Context, path string) ([]gpo.DirEntry, error) {
+		if strings.HasSuffix(path, guid) {
+			return []gpo.DirEntry{{Name: "subdir", IsDir: true}}, nil
+		}
+		return nil, context.DeadlineExceeded
+	}
+	if _, err := gpo.FetchSYSVOL(t.Context(), store, "example.com", guid); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("lost subdirectory deadline: %v", err)
+	}
+	for _, tc := range []struct {
+		count     int
+		truncated bool
+	}{{8192, false}, {8193, true}} {
+		var reads int
+		store.readDir = func(_ context.Context, path string) ([]gpo.DirEntry, error) {
+			reads++
+			if !strings.HasSuffix(path, guid) {
+				return nil, nil
+			}
+			entries := make([]gpo.DirEntry, tc.count)
+			for i := range entries {
+				entries[i] = gpo.DirEntry{Name: fmt.Sprintf("dir%d", i), IsDir: true}
+			}
+			return entries, nil
+		}
+		details, err := gpo.FetchSYSVOL(t.Context(), store, "example.com", guid)
+		if err != nil || details.Truncated != tc.truncated || reads != 8193 || (tc.truncated && len(details.Warnings) == 0) {
+			t.Fatalf("directory budget %d: reads=%d details=%+v err=%v", tc.count, reads, details, err)
+		}
+	}
+}
+
+type readDirOnlyFS struct{ fstest.MapFS }
+
+func (readDirOnlyFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
+
+func TestFSStoreBoundedDirectoryRead(t *testing.T) {
+	store := gpo.FSStore(fstest.MapFS{
+		"dir/a": &fstest.MapFile{},
+		"dir/b": &fstest.MapFile{},
+		"dir/c": &fstest.MapFile{},
+	})
+	bounded, ok := store.(gpo.BoundedDirectoryReader)
+	if !ok {
+		t.Fatal("FSStore does not support bounded directory reads")
+	}
+	entries, err := bounded.ReadDirLimit(t.Context(), "dir", 2)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("bounded read = %+v, %v", entries, err)
+	}
+	if _, limitErr := bounded.ReadDirLimit(t.Context(), "dir", 0); !errors.Is(limitErr, gpo.ErrMalformed) {
+		t.Fatalf("invalid limit: %v", limitErr)
+	}
+	fallback := gpo.FSStore(readDirOnlyFS{fstest.MapFS{
+		"dir/a": &fstest.MapFile{},
+		"dir/b": &fstest.MapFile{},
+	}})
+	bounded, ok = fallback.(gpo.BoundedDirectoryReader)
+	if !ok {
+		t.Fatal("fallback store does not support bounded directory reads")
+	}
+	entries, err = bounded.ReadDirLimit(t.Context(), "dir", 1)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("fallback read = %+v, %v", entries, err)
+	}
+}
 
 func TestMetadataHelpers(t *testing.T) {
 	t.Parallel()

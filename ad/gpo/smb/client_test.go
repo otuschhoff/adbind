@@ -3,11 +3,13 @@ package smb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/gpo"
@@ -247,6 +249,108 @@ type blockingStore struct {
 	started   chan struct{}
 	release   chan struct{}
 	readCount atomic.Int32
+}
+
+type admissionStore struct {
+	entered chan string
+	release chan struct{}
+}
+
+func (s *admissionStore) ReadDir(ctx context.Context, path string) ([]gpo.DirEntry, error) {
+	select {
+	case s.entered <- path:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case <-s.release:
+		return nil, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *admissionStore) ReadFile(context.Context, string) ([]byte, error) {
+	return nil, errors.New("unexpected read")
+}
+
+func TestSYSVOLClientWideAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &admissionStore{entered: make(chan string, 4), release: make(chan struct{})}
+		client := NewClientWithQuerier(nil, WithDomainBase("DC=example,DC=com"), WithDomain("example.com"), WithFileStore(store), WithConcurrency(1))
+		const first = "{31B2F340-016D-11D2-945F-00C04FB984F9}"
+		const second = "{6AC1786C-016F-11D2-945F-00C04FB984F9}"
+		firstDone := make(chan error, 1)
+		go func() { _, err := client.FetchSYSVOL(t.Context(), first); firstDone <- err }()
+		<-store.entered
+
+		ctx, cancel := context.WithCancel(t.Context())
+		queued := make(chan error, 1)
+		go func() { _, err := client.FetchSYSVOL(ctx, second); queued <- err }()
+		synctest.Wait()
+		select {
+		case path := <-store.entered:
+			t.Fatalf("second distinct fetch bypassed admission: %s", path)
+		default:
+		}
+		cancel()
+		if err := <-queued; !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued cancellation: %v", err)
+		}
+
+		listDone := make(chan error, 1)
+		go func() {
+			_, err := client.fetchPoliciesConcurrently(t.Context(), store, "example.com", []gpo.GPO{{GUID: second}})
+			listDone <- err
+		}()
+		synctest.Wait()
+		select {
+		case path := <-store.entered:
+			t.Fatalf("list worker bypassed shared admission: %s", path)
+		default:
+		}
+		close(store.release)
+		if err := <-firstDone; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-listDone; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSYSVOLPendingCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &admissionStore{entered: make(chan string, 1), release: make(chan struct{})}
+		client := NewClientWithQuerier(nil, WithDomainBase("DC=example,DC=com"), WithDomain("example.com"), WithFileStore(store), WithConcurrency(1))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, maxSYSVOLFlights+1)
+		guid := func(i int) string { return fmt.Sprintf("{%08X-016D-11D2-945F-00C04FB984F9}", i) }
+		for i := range maxSYSVOLFlights {
+			go func() { _, err := client.FetchSYSVOL(ctx, guid(i)); done <- err }()
+		}
+		synctest.Wait()
+		if pending, _ := client.sysvolFlight.Snapshot(); pending != maxSYSVOLFlights {
+			cancel()
+			t.Fatalf("pending = %d, want %d", pending, maxSYSVOLFlights)
+		}
+		if _, err := client.FetchSYSVOL(ctx, guid(maxSYSVOLFlights)); !errors.Is(err, ErrSYSVOLCapacity) {
+			cancel()
+			t.Fatalf("excess fetch: %v", err)
+		}
+		go func() { _, err := client.FetchSYSVOL(ctx, guid(0)); done <- err }()
+		synctest.Wait()
+		if pending, waiters := client.sysvolFlight.Snapshot(); pending != maxSYSVOLFlights || waiters != maxSYSVOLFlights+1 {
+			cancel()
+			t.Fatalf("coalescing at capacity: pending=%d waiters=%d", pending, waiters)
+		}
+		cancel()
+		for range maxSYSVOLFlights + 1 {
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled fetch: %v", err)
+			}
+		}
+	})
 }
 
 func (b *blockingStore) ReadDir(ctx context.Context, relPath string) ([]gpo.DirEntry, error) {

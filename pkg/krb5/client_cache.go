@@ -98,7 +98,12 @@ func (lease *ClientLease) Use(ctx context.Context, operation func(*client.Client
 		lease.cache.mu.Unlock()
 		return context.Canceled
 	}
-	if !lease.cache.now().Before(lease.entry.expires) {
+	now, err := lease.cache.clockNow()
+	if err != nil {
+		lease.cache.mu.Unlock()
+		return err
+	}
+	if !now.Before(lease.entry.expires) {
 		lease.cache.mu.Unlock()
 		return ErrClientExpired
 	}
@@ -121,12 +126,16 @@ func (lease *ClientLease) Use(ctx context.Context, operation func(*client.Client
 		return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
 	}
 	defer func() { <-lease.entry.operation }()
-	if err := ctx.Err(); err != nil {
-		return err //nolint:wrapcheck // Preserve the exact context error for callers.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr //nolint:wrapcheck // Preserve the exact context error for callers.
 	}
 	lease.cache.mu.Lock()
-	expired := !lease.cache.now().Before(lease.entry.expires)
+	now, err = lease.cache.clockNow()
+	expired := err == nil && !now.Before(lease.entry.expires)
 	lease.cache.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	if expired {
 		return ErrClientExpired
 	}
@@ -154,8 +163,19 @@ type MemoryClientCache struct {
 	stop             context.CancelFunc
 	changed          chan struct{}
 	workerDone       chan struct{}
+	workerErr        error
 	closed, debug    bool
 	workerStarted    bool
+}
+
+//nolint:nonamedreturns // Recover a clock panic as an error.
+func (c *MemoryClientCache) clockNow() (now time.Time, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("kerberos cache clock panicked: %v", recovered)
+		}
+	}()
+	return c.now(), nil
 }
 
 // NewMemoryClientCache creates a Kerberos client cache with default limits.
@@ -267,6 +287,7 @@ func (c *MemoryClientCache) acquireForEpoch(ctx context.Context, key string, epo
 	}
 }
 
+//nolint:gocognit // Admission coordinates cache failure, capacity, and shared creation.
 func (c *MemoryClientCache) acquireOnce(ctx context.Context, key string, epoch *uint64, creator func(context.Context) (*client.Client, *clientControl, error)) (*ClientLease, bool, error) {
 	if ctx == nil {
 		return nil, false, errors.New("kerberos context is nil")
@@ -276,14 +297,24 @@ func (c *MemoryClientCache) acquireOnce(ctx context.Context, key string, epoch *
 	}
 	c.Prune()
 	c.mu.Lock()
+	if c.workerErr != nil {
+		err := c.workerErr
+		c.mu.Unlock()
+		return nil, false, err
+	}
 	if c.closed || (epoch != nil && c.generation != *epoch) {
 		c.mu.Unlock()
 		return nil, false, context.Canceled
 	}
 	c.startWorkerLocked()
 	if entry := c.entries[key]; entry != nil && !entry.retired {
+		now, err := c.clockNow()
+		if err != nil {
+			c.mu.Unlock()
+			return nil, false, err
+		}
 		entry.refs++
-		entry.used = c.now()
+		entry.used = now
 		c.mu.Unlock()
 		return &ClientLease{Client: entry.value, cache: c, entry: entry}, true, nil
 	}
@@ -395,12 +426,16 @@ func (c *MemoryClientCache) leaveCreation(creation *clientCreation) {
 func (c *MemoryClientCache) create(ctx context.Context, generation uint64, key, flightKey string, creation *clientCreation, creator func(context.Context) (*client.Client, *clientControl, error)) {
 	defer creation.cancel()
 	value, control, err := callClientFactory(ctx, creator)
+	var now time.Time
 	c.mu.Lock()
 	if err == nil {
 		err = ctx.Err()
 	}
+	if err == nil && value != nil {
+		now, err = c.clockNow()
+	}
 	if err == nil {
-		err = c.creationErrorLocked(generation, creation, control)
+		err = c.creationErrorLocked(generation, creation, control, now)
 	}
 	if err != nil && value != nil {
 		c.mu.Unlock()
@@ -409,7 +444,7 @@ func (c *MemoryClientCache) create(ctx context.Context, generation uint64, key, 
 		value = nil
 	}
 	if err == nil && value != nil {
-		creation.entry = c.storeClientLocked(key, value, control, creation.waiters)
+		creation.entry = c.storeClientLocked(key, value, control, creation.waiters, now)
 	}
 	creation.err, creation.complete = err, true
 	creation.cancel()
@@ -434,8 +469,11 @@ func callClientFactory(ctx context.Context, creator func(context.Context) (*clie
 	return value, control, err
 }
 
-func (c *MemoryClientCache) creationErrorLocked(generation uint64, creation *clientCreation, control *clientControl) error {
-	if control != nil && !control.expires.IsZero() && !c.now().Before(control.expires) {
+func (c *MemoryClientCache) creationErrorLocked(generation uint64, creation *clientCreation, control *clientControl, now time.Time) error {
+	if c.workerErr != nil {
+		return c.workerErr
+	}
+	if control != nil && !control.expires.IsZero() && !now.Before(control.expires) {
 		return ErrClientExpired
 	}
 	if c.closed || c.generation != generation || creation.waiters == 0 {
@@ -444,7 +482,7 @@ func (c *MemoryClientCache) creationErrorLocked(generation uint64, creation *cli
 	return nil
 }
 
-func (c *MemoryClientCache) storeClientLocked(key string, value *client.Client, control *clientControl, refs int) *cachedClient {
+func (c *MemoryClientCache) storeClientLocked(key string, value *client.Client, control *clientControl, refs int, now time.Time) *cachedClient {
 	entry := &cachedClient{
 		value:     value,
 		identity:  key,
@@ -452,8 +490,8 @@ func (c *MemoryClientCache) storeClientLocked(key string, value *client.Client, 
 		control:   control,
 		operation: make(chan struct{}, 1),
 		refs:      refs,
-		expires:   c.now().Add(c.ttl),
-		used:      c.now(),
+		expires:   now.Add(c.ttl),
+		used:      now,
 	}
 	if control != nil && !control.expires.IsZero() && control.expires.Before(entry.expires) {
 		entry.expires = control.expires
@@ -481,10 +519,17 @@ func (c *MemoryClientCache) BorrowExisting(value *client.Client) (*ClientLease, 
 	if c.closed {
 		return nil, context.Canceled
 	}
+	if c.workerErr != nil {
+		return nil, c.workerErr
+	}
 	for _, entry := range c.entries {
 		if entry.value == value && !entry.retired {
+			now, err := c.clockNow()
+			if err != nil {
+				return nil, err
+			}
 			entry.refs++
-			entry.used = c.now()
+			entry.used = now
 			return &ClientLease{Client: value, cache: c, entry: entry}, nil
 		}
 	}
@@ -514,17 +559,31 @@ func destroyClient(value *client.Client, control *clientControl) {
 }
 
 // Prune retires expired entries, destroying them once no leases remain.
+// Clock failures are reported by subsequent acquisitions and Close.
 func (c *MemoryClientCache) Prune() {
-	c.mu.Lock()
 	var expired []*cachedClient
-	for key, entry := range c.entries {
-		if !c.now().Before(entry.expires) {
-			delete(c.entries, key)
-			entry.retired = true
-			expired = append(expired, entry)
+	func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.workerErr != nil || len(c.entries) == 0 {
+			return
 		}
-	}
-	c.mu.Unlock()
+		now, err := c.clockNow()
+		if err != nil {
+			if c.workerErr == nil {
+				c.workerErr = fmt.Errorf("kerberos cache pruning failed: %w", err)
+				c.notifyLocked()
+			}
+			return
+		}
+		for key, entry := range c.entries {
+			if !now.Before(entry.expires) {
+				delete(c.entries, key)
+				entry.retired = true
+				expired = append(expired, entry)
+			}
+		}
+	}()
 	for _, entry := range expired {
 		c.destroy(entry)
 	}
@@ -578,22 +637,35 @@ func (c *MemoryClientCache) Close(ctx context.Context) error {
 		if finished {
 			select {
 			case <-c.workerDone:
-				return nil
+				return c.workerFailure()
 			default:
 			}
 			select {
 			case <-c.workerDone:
-				return nil
+				return c.workerFailure()
 			case <-ctx.Done():
-				return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
+				return c.closeContextError(ctx)
 			}
 		}
 		select {
 		case <-changed:
 		case <-ctx.Done():
-			return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
+			return c.closeContextError(ctx)
 		}
 	}
+}
+
+func (c *MemoryClientCache) workerFailure() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.workerErr
+}
+
+func (c *MemoryClientCache) closeContextError(ctx context.Context) error {
+	if err := c.workerFailure(); err != nil {
+		return errors.Join(err, ctx.Err())
+	}
+	return ctx.Err() //nolint:wrapcheck // Preserve the exact context error for callers.
 }
 
 // SetDebug enables/disables debug logging for cache operations.
@@ -617,13 +689,23 @@ func (c *MemoryClientCache) startWorkerLocked() {
 	cache := c
 	go func() {
 		defer close(cache.workerDone)
-		defer func() { _ = recover() }()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				cache.mu.Lock()
+				cache.workerErr = fmt.Errorf("kerberos cache pruning worker panicked: %v", recovered)
+				cache.notifyLocked()
+				cache.mu.Unlock()
+			}
+		}()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
 				cache.Prune()
+				if cache.workerFailure() != nil {
+					return
+				}
 			case <-cache.lifecycle.Done():
 				return
 			}

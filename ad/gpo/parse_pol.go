@@ -46,54 +46,86 @@ const (
 
 // ParseRegistryPOL decodes a binary [MS-GPREG] Registry.pol file into
 // [RegistrySetting] entries for the given scope ([ScopeComputer] or [ScopeUser]).
+// Malformed files return nil. Use [ParseRegistryPOLStrict] to inspect errors.
 func ParseRegistryPOL(data []byte, scope string) []RegistrySetting {
-	if len(data) < polHeaderSize || len(data) > MaxSYSVOLFileBytes || string(data[:4]) != polHeaderSignature {
-		return nil
+	settings, _ := ParseRegistryPOLStrict(data, scope)
+	return settings
+}
+
+// ParseRegistryPOLStrict decodes a Registry.pol file and rejects malformed or
+// truncated records rather than returning partial settings.
+func ParseRegistryPOLStrict(data []byte, scope string) ([]RegistrySetting, error) {
+	if len(data) < polHeaderSize || len(data) > MaxSYSVOLFileBytes || string(data[:4]) != polHeaderSignature ||
+		binary.LittleEndian.Uint32(data[4:8]) != polVersion1 {
+		return nil, fmt.Errorf("%w: invalid Registry.pol header or size", ErrMalformed)
 	}
 	offset := polHeaderSize
 	var settings []RegistrySetting
 	hive := defaultHiveForScope(scope)
 
-	for offset+polUTF16UnitSize <= len(data) {
+	for offset < len(data) {
+		if len(data)-offset < polUTF16UnitSize {
+			return nil, fmt.Errorf("%w: truncated Registry.pol record at offset %d", ErrMalformed, offset)
+		}
 		code := binary.LittleEndian.Uint16(data[offset : offset+polUTF16UnitSize])
 		if code != polOpenBracket {
-			offset += polUTF16UnitSize
-			continue
+			return nil, fmt.Errorf("%w: missing Registry.pol opening bracket at offset %d", ErrMalformed, offset)
 		}
 		setting, nextOffset, ok := parsePOLRecord(data, offset+polUTF16UnitSize, hive, scope)
 		if !ok {
-			break
+			return nil, fmt.Errorf("%w: invalid Registry.pol record at offset %d", ErrMalformed, offset)
 		}
 		settings = append(settings, setting)
 		offset = nextOffset
 	}
-	return settings
+	return settings, nil
 }
 
 func parsePOLRecord(data []byte, offset int, hive, scope string) (RegistrySetting, int, bool) {
-	key, offset := readPOLUTF16String(data, offset)
-	offset = skipPOLDelimiter(data, offset, polSemicolon)
-	valName, offset := readPOLUTF16String(data, offset)
-	offset = skipPOLDelimiter(data, offset, polSemicolon)
+	key, offset, ok := readPOLUTF16String(data, offset)
+	if !ok {
+		return RegistrySetting{}, offset, false
+	}
+	offset, ok = skipPOLDelimiter(data, offset, polSemicolon)
+	if !ok {
+		return RegistrySetting{}, offset, false
+	}
+	valName, offset, ok := readPOLUTF16String(data, offset)
+	if !ok {
+		return RegistrySetting{}, offset, false
+	}
+	offset, ok = skipPOLDelimiter(data, offset, polSemicolon)
+	if !ok {
+		return RegistrySetting{}, offset, false
+	}
 
 	if offset+polUint32Size > len(data) {
 		return RegistrySetting{}, offset, false
 	}
 	regType := binary.LittleEndian.Uint32(data[offset : offset+polUint32Size])
-	offset = skipPOLDelimiter(data, offset+polUint32Size, polSemicolon)
+	offset, ok = skipPOLDelimiter(data, offset+polUint32Size, polSemicolon)
+	if !ok {
+		return RegistrySetting{}, offset, false
+	}
 
 	if offset+polUint32Size > len(data) {
 		return RegistrySetting{}, offset, false
 	}
 	valSize := binary.LittleEndian.Uint32(data[offset : offset+polUint32Size])
-	offset = skipPOLDelimiter(data, offset+polUint32Size, polSemicolon)
+	offset, ok = skipPOLDelimiter(data, offset+polUint32Size, polSemicolon)
+	if !ok {
+		return RegistrySetting{}, offset, false
+	}
 
 	remaining := len(data) - offset
 	if remaining < 0 || int64(valSize) > int64(remaining) {
 		return RegistrySetting{}, offset, false
 	}
 	valBytes := data[offset : offset+int(valSize)]
-	offset = skipPOLDelimiter(data, offset+int(valSize), polCloseBracket)
+	offset, ok = skipPOLDelimiter(data, offset+int(valSize), polCloseBracket)
+	if !ok {
+		return RegistrySetting{}, offset, false
+	}
 
 	typeName, valStr := formatPOLValue(regType, valBytes)
 	return RegistrySetting{
@@ -107,28 +139,21 @@ func parsePOLRecord(data []byte, offset int, hive, scope string) (RegistrySettin
 	}, offset, true
 }
 
-func readPOLUTF16String(b []byte, start int) (string, int) {
-	end := start
-	next := start
-	for end+polUTF16UnitSize <= len(b) {
+func readPOLUTF16String(b []byte, start int) (string, int, bool) {
+	for end := start; end+polUTF16UnitSize <= len(b); end += polUTF16UnitSize {
 		code := binary.LittleEndian.Uint16(b[end : end+polUTF16UnitSize])
-		next = end + polUTF16UnitSize
-		if code == 0 || code == polSemicolon || code == polCloseBracket {
-			break
+		if code == 0 {
+			return decodeUTF16WithOrder(b[start:end], binary.LittleEndian), end + polUTF16UnitSize, true
 		}
-		end = next
 	}
-	if end == start {
-		return "", next
-	}
-	return decodeUTF16WithOrder(b[start:end], binary.LittleEndian), next
+	return "", len(b), false
 }
 
-func skipPOLDelimiter(data []byte, offset int, want uint16) int {
+func skipPOLDelimiter(data []byte, offset int, want uint16) (int, bool) {
 	if offset+polUTF16UnitSize <= len(data) && binary.LittleEndian.Uint16(data[offset:offset+polUTF16UnitSize]) == want {
-		return offset + polUTF16UnitSize
+		return offset + polUTF16UnitSize, true
 	}
-	return offset
+	return offset, false
 }
 
 func formatPOLValue(regType uint32, valBytes []byte) (string, string) {

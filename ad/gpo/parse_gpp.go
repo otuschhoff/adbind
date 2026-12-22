@@ -1,9 +1,12 @@
 package gpo
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -11,6 +14,13 @@ const (
 	xmlBoolTrue = "1"
 	hiveHKLM    = "HKLM"
 	hiveHKCU    = "HKCU"
+
+	// MaxGPPXMLBytes bounds the size of one Group Policy Preferences document.
+	MaxGPPXMLBytes = 4 << 20
+	// MaxGPPXMLElements bounds the number of XML elements in one document.
+	MaxGPPXMLElements = 16384
+	// MaxGPPXMLAttributes bounds the number of XML attributes in one document.
+	MaxGPPXMLAttributes = 65536
 )
 
 type gppFilters struct {
@@ -40,13 +50,109 @@ func joinFilterGroups(filters gppFilters) string {
 }
 
 func unmarshalGPPXML(data []byte, dest any, kind string) error {
-	if len(data) > MaxSYSVOLFileBytes {
-		return fmt.Errorf("%w: %s XML exceeds %d-byte limit", ErrMalformed, kind, MaxSYSVOLFileBytes)
+	if len(data) > MaxGPPXMLBytes {
+		return fmt.Errorf("%w: %s XML exceeds %d-byte limit", ErrMalformed, kind, MaxGPPXMLBytes)
+	}
+	if tooManyGPPAttributes(data) {
+		return fmt.Errorf("%w: %s XML exceeds structural limits", ErrMalformed, kind)
+	}
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	elements, attributes := 0, 0
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("parse %s XML: %w", kind, err)
+		}
+		if start, ok := token.(xml.StartElement); ok {
+			elements++
+			attributes += len(start.Attr)
+			if elements > MaxGPPXMLElements || attributes > MaxGPPXMLAttributes {
+				return fmt.Errorf("%w: %s XML exceeds structural limits", ErrMalformed, kind)
+			}
+		}
 	}
 	if err := xml.Unmarshal(data, dest); err != nil {
 		return fmt.Errorf("parse %s XML: %w", kind, err)
 	}
 	return nil
+}
+
+// Check attributes before Token allocates a complete start element.
+//
+//nolint:gocognit // The lexical scan must track XML quoting, directives, and comments.
+func tooManyGPPAttributes(data []byte) bool {
+	attributes := 0
+	for i := 0; i < len(data); {
+		if data[i] != '<' {
+			i++
+			continue
+		}
+		switch {
+		case bytes.HasPrefix(data[i:], []byte("<!--")):
+			end := bytes.Index(data[i+4:], []byte("-->"))
+			if end < 0 {
+				return false
+			}
+			i += 4 + end + 3
+			continue
+		case bytes.HasPrefix(data[i:], []byte("<![CDATA[")):
+			end := bytes.Index(data[i+9:], []byte("]]>"))
+			if end < 0 {
+				return false
+			}
+			i += 9 + end + 3
+			continue
+		case bytes.HasPrefix(data[i:], []byte("<?")):
+			end := bytes.Index(data[i+2:], []byte("?>"))
+			if end < 0 {
+				return false
+			}
+			i += 2 + end + 2
+			continue
+		}
+		directive := i+1 < len(data) && data[i+1] == '!'
+		endTag := i+1 < len(data) && data[i+1] == '/'
+		var quote byte
+		depth := 0
+	tag:
+		for i++; i < len(data); i++ {
+			ch := data[i]
+			if quote != 0 {
+				if ch == quote {
+					quote = 0
+				}
+				continue
+			}
+			switch ch {
+			case '\'', '"':
+				quote = ch
+			case '[':
+				if directive {
+					depth++
+				}
+			case ']':
+				if directive && depth > 0 {
+					depth--
+				}
+			case '>':
+				if depth == 0 {
+					i++
+					break tag
+				}
+			case '=':
+				if !directive && !endTag {
+					attributes++
+					if attributes > MaxGPPXMLAttributes {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 type gppDrivesXML struct {

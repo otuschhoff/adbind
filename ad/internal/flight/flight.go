@@ -20,6 +20,9 @@ const Timeout = 5 * time.Second
 // ErrClosed indicates that the owner no longer admits work.
 var ErrClosed = errors.New("shared work owner closed")
 
+// ErrCapacity indicates that the owner cannot admit another distinct key.
+var ErrCapacity = errors.New("shared work capacity exhausted")
+
 type call struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
@@ -39,6 +42,7 @@ type Group struct {
 	drained chan struct{}
 	hooks   observe.Hooks
 	timeout time.Duration
+	limit   int
 }
 
 // New creates a shared work owner with the default producer budget.
@@ -50,6 +54,12 @@ func New(hooks observe.Hooks) *Group {
 // and zero-value owners preserve the legacy Timeout.
 func NewWithTimeout(hooks observe.Hooks, timeout time.Duration) *Group {
 	return &Group{hooks: hooks, timeout: timeout}
+}
+
+// NewWithTimeoutAndLimit bounds distinct active workers while allowing callers
+// to join work already in flight.
+func NewWithTimeoutAndLimit(hooks observe.Hooks, timeout time.Duration, limit int) *Group {
+	return &Group{hooks: hooks, timeout: timeout, limit: limit}
 }
 
 func (group *Group) initialize() {
@@ -95,6 +105,10 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 	}
 	current := group.pending[key]
 	if current == nil {
+		if group.limit > 0 && len(group.active) >= group.limit {
+			group.mu.Unlock()
+			return nil, ErrCapacity, false
+		}
 		workerCtx, cancel := context.WithTimeout(context.Background(), timeout)
 		workerCtx = operationbudget.Copy(workerCtx, ctx)
 		workerCtx = observe.WithScope(workerCtx, observe.ScopeFromContext(ctx))

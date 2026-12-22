@@ -75,6 +75,13 @@ type FileStore interface {
 	ReadFile(ctx context.Context, path string) ([]byte, error)
 }
 
+// BoundedDirectoryReader lets FetchSYSVOL avoid loading an entire directory.
+// ReadDirLimit takes a positive limit and returns at most that many entries;
+// their order is unspecified.
+type BoundedDirectoryReader interface {
+	ReadDirLimit(ctx context.Context, path string, limit int) ([]DirEntry, error)
+}
+
 // MutableFileStore extends [FileStore] with write and delete operations for
 // modifying SYSVOL policy files (such as GPT.INI, Registry.pol, or GPP XML).
 type MutableFileStore interface {

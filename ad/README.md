@@ -48,6 +48,14 @@ the original Go 1.26.10 toolchain directive and qualification record.
 | [ldap/gssapi](ldap/gssapi) | Optional borrowed Kerberos binder |
 | [observe](observe) | Instance hooks and redacted operation outcomes |
 
+SYSVOL walks cap files, directory entries, depth, and total bytes; truncation is
+reported in `SYSVOLDetails`. Stores can implement `BoundedDirectoryReader` to
+avoid materializing large directories. GPP XML is limited to 4 MiB, 16,384
+elements, and 65,536 attributes per file. Use `ParseRegistryPOLStrict` to report
+malformed records.
+GPO SMB clients share the `WithConcurrency` limit across fetches and admit at
+most 64 distinct in-flight fetches; excess requests return `ErrSYSVOLCapacity`.
+
 Every import starts with `github.com/otuschhoff/adbind/ad/`:
 
 ```go
