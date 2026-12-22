@@ -76,7 +76,14 @@ func TestParseGUIDRoundTrip(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"", "not-a-guid", "00299570246d11d0a76800aa006e0529", "zzzzzzzz-246d-11d0-a768-00aa006e0529"} {
+	for _, bad := range []string{
+		"",
+		"not-a-guid",
+		"00299570246d11d0a76800aa006e0529",
+		"zzzzzzzz-246d-11d0-a768-00aa006e0529",
+		"{" + want,
+		want + "}",
+	} {
 		if _, err := secdesc.ParseGUID(bad); !errors.Is(err, secdesc.ErrMalformed) {
 			t.Fatalf("ParseGUID(%q) err = %v, want ErrMalformed", bad, err)
 		}

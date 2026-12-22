@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,7 +13,6 @@ const (
 	sidAuthorityBits   = 48
 	sidAuthorityMax    = (uint64(1) << sidAuthorityBits) - 1
 	sidAuthorityBytes  = 6
-	sidMinParts        = 3
 	aceAlignment       = 4
 	hexBase            = 16
 	uuidCanonicalLen   = 36
@@ -34,29 +32,26 @@ const (
 // notation. The identifier authority may be decimal or "0x"-prefixed hex (up to
 // 48 bits), and up to 15 uint32 subauthorities are permitted.
 func ParseSID(text string) (SID, error) {
-	parts := strings.Split(text, "-")
-	if len(parts) < sidMinParts || (parts[0] != "S" && parts[0] != "s") {
+	prefix, rest, ok := strings.Cut(text, "-")
+	if !ok || (prefix != "S" && prefix != "s") {
 		return SID{}, fmt.Errorf("%w: invalid sid syntax %q", ErrMalformed, text)
 	}
-	rev, err := strconv.ParseUint(parts[1], decimalBase, bitsPerByte)
+	revPart, rest, ok := strings.Cut(rest, "-")
+	if !ok {
+		return SID{}, fmt.Errorf("%w: invalid sid syntax %q", ErrMalformed, text)
+	}
+	rev, err := strconv.ParseUint(revPart, decimalBase, bitsPerByte)
 	if err != nil || rev != sidRevision {
 		return SID{}, fmt.Errorf("%w: invalid sid revision in %q", ErrMalformed, text)
 	}
-	authVal, err := parseSIDAuthority(parts[2])
+	authPart, subRest, hasSubs := strings.Cut(rest, "-")
+	authVal, err := parseSIDAuthority(authPart)
 	if err != nil {
 		return SID{}, fmt.Errorf("%w: invalid sid authority in %q: %w", ErrMalformed, text, err)
 	}
-	subParts := parts[sidMinParts:]
-	if len(subParts) > sidMaxSubAuth {
-		return SID{}, fmt.Errorf("%w: sid subauthority count %d exceeds %d", ErrMalformed, len(subParts), sidMaxSubAuth)
-	}
-	subs := make([]uint32, len(subParts))
-	for i, part := range subParts {
-		v, parseErr := strconv.ParseUint(part, decimalBase, uint32BitSize)
-		if parseErr != nil {
-			return SID{}, fmt.Errorf("%w: invalid sid subauthority %q in %q", ErrMalformed, part, text)
-		}
-		subs[i] = uint32(v)
+	subs, err := parseSIDSubAuthorities(subRest, hasSubs, text)
+	if err != nil {
+		return SID{}, err
 	}
 	var auth [sidAuthorityBytes]byte
 	for i := sidAuthorityBytes - 1; i >= 0; i-- {
@@ -68,6 +63,33 @@ func ParseSID(text string) (SID, error) {
 		IdentifierAuthority: auth,
 		SubAuthorities:      subs,
 	}, nil
+}
+
+func parseSIDSubAuthorities(rest string, hasSubs bool, full string) ([]uint32, error) {
+	if !hasSubs {
+		return []uint32{}, nil
+	}
+	var stack [sidMaxSubAuth]uint32
+	count := 0
+	for {
+		part, next, more := strings.Cut(rest, "-")
+		if count >= sidMaxSubAuth {
+			return nil, fmt.Errorf("%w: sid subauthority count exceeds %d", ErrMalformed, sidMaxSubAuth)
+		}
+		v, err := strconv.ParseUint(part, decimalBase, uint32BitSize)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid sid subauthority %q in %q", ErrMalformed, part, full)
+		}
+		stack[count] = uint32(v)
+		count++
+		if !more {
+			break
+		}
+		rest = next
+	}
+	subs := make([]uint32, count)
+	copy(subs, stack[:count])
+	return subs, nil
 }
 
 func parseSIDAuthority(raw string) (uint64, error) {
@@ -92,22 +114,41 @@ func EncodeSID(s SID) ([]byte, error) {
 	if len(s.SubAuthorities) > sidMaxSubAuth {
 		return nil, fmt.Errorf("%w: sid subauthority count %d exceeds %d", ErrMalformed, len(s.SubAuthorities), sidMaxSubAuth)
 	}
-	out := make([]byte, sidMinSize+sidSubAuthSize*len(s.SubAuthorities))
-	out[0] = s.Revision
-	out[1] = uint8(len(s.SubAuthorities)) //nolint:gosec // Bounded by sidMaxSubAuth (15) above.
-	copy(out[2:sidMinSize], s.IdentifierAuthority[:])
-	for i, sub := range s.SubAuthorities {
-		offset := sidMinSize + sidSubAuthSize*i
-		binary.LittleEndian.PutUint32(out[offset:offset+sidSubAuthSize], sub)
+	return appendSID(make([]byte, 0, sidMinSize+sidSubAuthSize*len(s.SubAuthorities)), s)
+}
+
+func appendSID(dst []byte, s SID) ([]byte, error) {
+	if s.Revision != sidRevision {
+		return nil, fmt.Errorf("%w: unsupported sid revision %d", ErrMalformed, s.Revision)
 	}
-	return out, nil
+	if len(s.SubAuthorities) > sidMaxSubAuth {
+		return nil, fmt.Errorf("%w: sid subauthority count %d exceeds %d", ErrMalformed, len(s.SubAuthorities), sidMaxSubAuth)
+	}
+	dst = append(dst, s.Revision, uint8(len(s.SubAuthorities))) //nolint:gosec // Bounded by sidMaxSubAuth (15) above.
+	dst = append(dst, s.IdentifierAuthority[:]...)
+	for _, sub := range s.SubAuthorities {
+		dst = binary.LittleEndian.AppendUint32(dst, sub)
+	}
+	return dst, nil
+}
+
+func stripGUIDBraces(text string) (string, bool) {
+	hasOpen := strings.HasPrefix(text, "{")
+	hasClose := strings.HasSuffix(text, "}")
+	if hasOpen != hasClose {
+		return "", false
+	}
+	if hasOpen {
+		return text[1 : len(text)-1], true
+	}
+	return text, true
 }
 
 // ParseGUID parses a canonical hyphenated UUID string (with optional "{...}"
 // braces) into a 16-byte Windows mixed-endian [GUID].
 func ParseGUID(text string) (GUID, error) {
-	s := strings.TrimPrefix(strings.TrimSuffix(text, "}"), "{")
-	if len(s) != uuidCanonicalLen ||
+	s, ok := stripGUIDBraces(text)
+	if !ok || len(s) != uuidCanonicalLen ||
 		s[uuidDashPos1] != '-' || s[uuidDashPos2] != '-' ||
 		s[uuidDashPos3] != '-' || s[uuidDashPos4] != '-' {
 		return GUID{}, fmt.Errorf("%w: invalid guid syntax %q", ErrMalformed, text)
@@ -224,27 +265,22 @@ func encodeACL(acl ACL) ([]byte, error) {
 		return nil, fmt.Errorf("%w: unsupported acl revision %d", ErrMalformed, rev)
 	}
 
-	encodedACEs := make([][]byte, len(acl.ACEs))
-	totalSize := aclHeaderSize
+	const avgACESize = 36
+	out := make([]byte, aclHeaderSize, aclHeaderSize+len(acl.ACEs)*avgACESize)
 	for i, ace := range acl.ACEs {
-		buf, err := encodeACE(ace)
+		var err error
+		out, err = appendACE(out, ace)
 		if err != nil {
 			return nil, fmt.Errorf("ace %d: %w", i, err)
 		}
-		encodedACEs[i] = buf
-		totalSize += len(buf)
-	}
-	if totalSize > math.MaxUint16 {
-		return nil, fmt.Errorf("%w: acl size %d exceeds uint16", ErrMalformed, totalSize)
+		if len(out) > math.MaxUint16 {
+			return nil, fmt.Errorf("%w: acl size %d exceeds uint16", ErrMalformed, len(out))
+		}
 	}
 
-	out := make([]byte, aclHeaderSize, totalSize)
 	out[0] = rev
-	binary.LittleEndian.PutUint16(out[2:4], uint16(totalSize))
+	binary.LittleEndian.PutUint16(out[2:4], uint16(len(out)))      //nolint:gosec // Bounded by math.MaxUint16 above.
 	binary.LittleEndian.PutUint16(out[4:6], uint16(len(acl.ACEs))) //nolint:gosec // Bounded by math.MaxUint16 above.
-	for _, buf := range encodedACEs {
-		out = append(out, buf...)
-	}
 	return out, nil
 }
 
@@ -257,89 +293,70 @@ func defaultACLRevision(aces []ACE) uint8 {
 	return aclRevisionStd
 }
 
-func encodeACE(ace ACE) ([]byte, error) {
-	var body []byte
+func appendACE(dst []byte, ace ACE) ([]byte, error) {
+	start := len(dst)
+	dst = append(dst, ace.Type, ace.Flags, 0, 0)
 	var err error
 	switch {
 	case isStandardACEType(ace.Type):
-		body, err = encodeStandardACEBody(ace)
+		dst, err = appendStandardACEBody(dst, ace)
 	case isObjectACEType(ace.Type):
-		body, err = encodeObjectACEBody(ace)
+		dst, err = appendObjectACEBody(dst, ace)
 	default:
-		body = slices.Clone(ace.RawBody)
+		dst = append(dst, ace.RawBody...)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	rawSize := aceHeaderSize + len(body)
-	paddedSize := alignUp(rawSize, aceAlignment)
-	if paddedSize > math.MaxUint16 {
-		return nil, fmt.Errorf("%w: ace size %d exceeds uint16", ErrMalformed, paddedSize)
+	if pad := (aceAlignment - ((len(dst) - start) % aceAlignment)) % aceAlignment; pad > 0 {
+		var zeros [aceAlignment]byte
+		dst = append(dst, zeros[:pad]...)
 	}
-	out := make([]byte, paddedSize)
-	out[0] = ace.Type
-	out[1] = ace.Flags
-	binary.LittleEndian.PutUint16(out[2:4], uint16(paddedSize)) //nolint:gosec // Bounded by math.MaxUint16 above.
-	copy(out[aceHeaderSize:], body)
-	return out, nil
+	aceSize := len(dst) - start
+	if aceSize > math.MaxUint16 {
+		return nil, fmt.Errorf("%w: ace size %d exceeds uint16", ErrMalformed, aceSize)
+	}
+	binary.LittleEndian.PutUint16(dst[start+2:start+4], uint16(aceSize)) //nolint:gosec // Bounded by math.MaxUint16 above.
+	return dst, nil
 }
 
-func encodeStandardACEBody(ace ACE) ([]byte, error) {
-	sidBytes, err := EncodeSID(ace.SID)
+func appendStandardACEBody(dst []byte, ace ACE) ([]byte, error) {
+	dst = binary.LittleEndian.AppendUint32(dst, ace.AccessMask)
+	dst, err := appendSID(dst, ace.SID)
 	if err != nil {
 		return nil, err
 	}
-	appLen := 0
-	if isCallbackACE(ace.Type) {
-		appLen = len(ace.ApplicationData)
+	if isCallbackACE(ace.Type) && len(ace.ApplicationData) > 0 {
+		dst = append(dst, ace.ApplicationData...)
 	}
-	body := make([]byte, accessMaskSize+len(sidBytes)+appLen)
-	binary.LittleEndian.PutUint32(body[0:accessMaskSize], ace.AccessMask)
-	copy(body[accessMaskSize:], sidBytes)
-	if appLen > 0 {
-		copy(body[accessMaskSize+len(sidBytes):], ace.ApplicationData)
-	}
-	return body, nil
+	return dst, nil
 }
 
-func encodeObjectACEBody(ace ACE) ([]byte, error) {
-	sidBytes, err := EncodeSID(ace.SID)
-	if err != nil {
-		return nil, err
-	}
+func appendObjectACEBody(dst []byte, ace ACE) ([]byte, error) {
 	var objFlags uint32
-	guidBytes := 0
 	if ace.ObjectType != nil {
 		objFlags |= ObjectACEObjectTypePresent
-		guidBytes += guidByteLen
 	}
 	if ace.InheritedObjectType != nil {
 		objFlags |= ObjectACEInheritedObjectTypePresent
-		guidBytes += guidByteLen
 	}
-	appLen := 0
-	if isCallbackACE(ace.Type) {
-		appLen = len(ace.ApplicationData)
-	}
-
-	body := make([]byte, accessMaskSize+objectFlagsSize+guidBytes+len(sidBytes)+appLen)
-	binary.LittleEndian.PutUint32(body[0:accessMaskSize], ace.AccessMask)
-	binary.LittleEndian.PutUint32(body[accessMaskSize:accessMaskSize+objectFlagsSize], objFlags)
-	pos := accessMaskSize + objectFlagsSize
+	dst = binary.LittleEndian.AppendUint32(dst, ace.AccessMask)
+	dst = binary.LittleEndian.AppendUint32(dst, objFlags)
 	if ace.ObjectType != nil {
-		copy(body[pos:pos+guidByteLen], ace.ObjectType[:])
-		pos += guidByteLen
+		dst = append(dst, ace.ObjectType[:]...)
 	}
 	if ace.InheritedObjectType != nil {
-		copy(body[pos:pos+guidByteLen], ace.InheritedObjectType[:])
-		pos += guidByteLen
+		dst = append(dst, ace.InheritedObjectType[:]...)
 	}
-	copy(body[pos:], sidBytes)
-	if appLen > 0 {
-		copy(body[pos+len(sidBytes):], ace.ApplicationData)
+	dst, err := appendSID(dst, ace.SID)
+	if err != nil {
+		return nil, err
 	}
-	return body, nil
+	if isCallbackACE(ace.Type) && len(ace.ApplicationData) > 0 {
+		dst = append(dst, ace.ApplicationData...)
+	}
+	return dst, nil
 }
 
 func isStandardACEType(aceType uint8) bool {
@@ -361,12 +378,4 @@ func isObjectACEType(aceType uint8) bool {
 	default:
 		return false
 	}
-}
-
-func alignUp(n, align int) int {
-	rem := n % align
-	if rem == 0 {
-		return n
-	}
-	return n + (align - rem)
 }

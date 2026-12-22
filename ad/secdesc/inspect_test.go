@@ -114,6 +114,19 @@ func TestInspectDACLRights(t *testing.T) {
 	if !allow || deny || uncertain {
 		t.Fatalf("NULL DACL = (allow=%v, deny=%v, uncertain=%v), want (true, false, false)", allow, deny, uncertain)
 	}
+
+	// Unknown ACE type with empty RawBody must still mark uncertain.
+	unknownSD := secdesc.SecurityDescriptor{
+		Control: secdesc.ControlSelfRelative | secdesc.ControlDACLPresent,
+		DACL:    &secdesc.ACL{Revision: 2, ACEs: []secdesc.ACE{{Type: 0xFE}}},
+	}
+	allow, deny, uncertain = secdesc.InspectDACLRights(unknownSD, trustee.String(), secdesc.RightWriteProperty)
+	if allow || deny || !uncertain {
+		t.Fatalf("empty-body unknown ACE = (allow=%v, deny=%v, uncertain=%v), want (false, false, true)", allow, deny, uncertain)
+	}
+	if _, ok := secdesc.WellKnownSchemaGUIDName("{bf9679c0-0de6-11d0-a285-00aa003049e2"); ok {
+		t.Fatal("WellKnownSchemaGUIDName accepted mismatched opening brace")
+	}
 }
 
 func TestInspectMemberWriteRights(t *testing.T) {

@@ -2,6 +2,7 @@ package secdesc
 
 import (
 	"fmt"
+	"math/bits"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,9 +45,9 @@ func wellKnownSIDs() [24]wellKnownSIDEntry {
 // WellKnownSIDName maps a well-known Windows Security Identifier string
 // (such as "S-1-1-0" or "S-1-5-18") to its canonical display name.
 func WellKnownSIDName(sid string) (string, bool) {
-	target := strings.ToUpper(strings.TrimSpace(sid))
+	target := strings.TrimSpace(sid)
 	for _, entry := range wellKnownSIDs() {
-		if entry.sid == target {
+		if strings.EqualFold(entry.sid, target) {
 			return entry.name, true
 		}
 	}
@@ -103,9 +104,12 @@ func wellKnownSchemaGUIDs() [17]schemaGUIDEntry {
 // WellKnownSchemaGUIDName resolves a canonical AD schema/extended-right/property-set
 // GUID string (with optional "{...}" braces, case-insensitive) to its name.
 func WellKnownSchemaGUIDName(guid string) (string, bool) {
-	trimmed := strings.ToLower(strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(guid), "}"), "{"))
+	trimmed, ok := stripGUIDBraces(strings.TrimSpace(guid))
+	if !ok {
+		return "", false
+	}
 	for _, entry := range wellKnownSchemaGUIDs() {
-		if entry.guid == trimmed {
+		if strings.EqualFold(entry.guid, trimmed) {
 			return entry.name, true
 		}
 	}
@@ -167,8 +171,24 @@ func parseAccessRightToken(token string) (uint32, bool) {
 		}
 		return uint32(v), true
 	}
-	normalized := strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(token, "_", ""), "-", ""))
-	switch normalized {
+	const maxNormalizedRightLen = 32
+	var buf [maxNormalizedRightLen]byte
+	n := 0
+	for i := range len(token) {
+		c := token[i]
+		if c == '_' || c == '-' {
+			continue
+		}
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if n >= len(buf) {
+			return 0, false
+		}
+		buf[n] = c
+		n++
+	}
+	switch string(buf[:n]) {
 	case "CREATECHILD":
 		return RightCreateChild, true
 	case "DELETECHILD":
@@ -271,7 +291,7 @@ func FormatACEFlags(flags uint8) []string {
 		{ACEFlagSuccessfulAccess, "SUCCESSFUL_ACCESS"},
 		{ACEFlagFailedAccess, "FAILED_ACCESS"},
 	}
-	var names []string
+	names := make([]string, 0, min(bits.OnesCount8(flags), len(table)))
 	for _, entry := range table {
 		if flags&entry.bit != 0 {
 			names = append(names, entry.name)
@@ -290,16 +310,10 @@ const MaxDescriptorBytes = 1 << 20
 var (
 	// SchemaGUIDMember is the schemaIDGUID for the "member" attribute
 	// (bf9679c0-0de6-11d0-a285-00aa003049e2).
-	SchemaGUIDMember = GUID{
-		0xc0, 0x79, 0x96, 0xbf, 0xe6, 0x0d, 0xd0, 0x11,
-		0xa2, 0x85, 0x00, 0xaa, 0x00, 0x30, 0x49, 0xe2,
-	}
+	SchemaGUIDMember = memberSchemaGUID()
 	// SchemaGUIDMembershipSet is the attributeSecurityGUID for the
 	// "Membership-Property-Set" (bc0ac240-79a9-11d0-9020-00c04fc2d4cf).
-	SchemaGUIDMembershipSet = GUID{
-		0x40, 0xc2, 0x0a, 0xbc, 0xa9, 0x79, 0xd0, 0x11,
-		0x90, 0x20, 0x00, 0xc0, 0x4f, 0xc2, 0xd4, 0xcf,
-	}
+	SchemaGUIDMembershipSet = membershipSetSchemaGUID()
 )
 
 // InspectMemberWriteRights decodes a bounded raw nTSecurityDescriptor blob and
@@ -370,7 +384,7 @@ func evalACEForTrustee(ace ACE, targetSID SID, rightMask uint32, objectGUIDs []G
 	if ace.Flags&ACEFlagInheritOnly != 0 {
 		return false, false, false
 	}
-	if len(ace.RawBody) > 0 {
+	if len(ace.RawBody) > 0 || (!isStandardACEType(ace.Type) && !isObjectACEType(ace.Type)) {
 		return false, false, true
 	}
 	if !sidEqual(ace.SID, targetSID) ||

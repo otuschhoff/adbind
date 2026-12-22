@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 )
 
@@ -74,7 +75,7 @@ func FormatAccessMask(mask uint32) []string {
 		{RightGenericWrite, "GENERIC_WRITE"},
 		{RightGenericRead, "GENERIC_READ"},
 	}
-	var names []string
+	names := make([]string, 0, min(bits.OnesCount32(mask), len(rights)))
 	for _, right := range rights {
 		if mask&right.bit != 0 {
 			names = append(names, right.name)
@@ -258,7 +259,7 @@ func BuildDACL(control uint16, aces []ACE) SecurityDescriptor {
 	rev := uint8(aclRevisionStd)
 	cloned := make([]ACE, len(aces))
 	for i, ace := range aces {
-		if ace.HasObjectFields {
+		if ace.HasObjectFields || isObjectACEType(ace.Type) {
 			rev = aclRevisionDS
 		}
 		cloned[i] = cloneACE(ace)
@@ -289,6 +290,13 @@ type ACEFilter struct {
 // It returns [ErrIndexOutOfRange] if any index is outside [1, len(aces)], or
 // [ErrInheritedACE] if a targeted ACE has [ACEFlagInherited] set.
 func RemoveACEsByIndex(aces []ACE, indexes []int) ([]ACE, []RemovedACE, error) {
+	if len(indexes) == 0 {
+		kept := make([]ACE, len(aces))
+		for i, ace := range aces {
+			kept[i] = cloneACE(ace)
+		}
+		return kept, nil, nil
+	}
 	idxSet := make(map[int]struct{}, len(indexes))
 	for _, idx := range indexes {
 		if idx < 1 || idx > len(aces) {
@@ -297,7 +305,7 @@ func RemoveACEsByIndex(aces []ACE, indexes []int) ([]ACE, []RemovedACE, error) {
 		idxSet[idx] = struct{}{}
 	}
 	kept := make([]ACE, 0, len(aces))
-	var removed []RemovedACE
+	removed := make([]RemovedACE, 0, len(idxSet))
 	for i, ace := range aces {
 		idx := i + 1
 		if _, targeted := idxSet[idx]; !targeted {

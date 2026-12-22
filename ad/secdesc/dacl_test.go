@@ -130,6 +130,13 @@ func TestACEHelpers(t *testing.T) {
 		t.Fatal("ACEs with different ApplicationData compared equal")
 	}
 
+	// BuildDACL selects ACL revision 4 when an object ACE type is present even if HasObjectFields is false.
+	objNoFlag := secdesc.ACE{Type: secdesc.ACETypeAccessAllowedObject, AccessMask: secdesc.RightReadProperty, SID: sid}
+	sd := secdesc.BuildDACL(0, []secdesc.ACE{objNoFlag})
+	if sd.DACL == nil || sd.DACL.Revision != 4 {
+		t.Fatalf("BuildDACL(object ACE without HasObjectFields) revision = %+v, want 4", sd.DACL)
+	}
+
 	// InsertACECanonical deduplicates non-inherited ACE and sorts canonically.
 	inheritedAllow := stdAllow
 	inheritedAllow.Flags = secdesc.ACEFlagInherited

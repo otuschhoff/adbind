@@ -6,6 +6,29 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.76 - 2026-12-22
+
+Tags: `v0.23.76` (application), `ad/v0.65.19` (AD SDK; PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.76+dev`; release builds inject `v0.23.76`.
+
+- **AD SDK security descriptor hardening (`ad/secdesc`)**:
+  - Refactored `encodeACL`, `appendACE`, `appendStandardACEBody`,
+    `appendObjectACEBody`, and `appendSID` to encode ACEs directly into the ACL
+    output buffer, eliminating per-ACE heap allocations and removing the
+    single-use `alignUp` helper.
+  - Replaced `strings.Split` in `ParseSID` with iterative `strings.Cut` and a
+    stack subauthority buffer, and added `stripGUIDBraces` so `ParseGUID` and
+    `WellKnownSchemaGUIDName` reject mismatched single-sided braces.
+  - Updated `evalACEForTrustee` to mark `uncertain = true` for any unknown ACE
+    type even when `RawBody` is empty, updated `BuildDACL` to select ACL
+    revision 4 when `isObjectACEType(ace.Type)` is true, replaced multi-alloc
+    normalization in `parseAccessRightToken` with a stack buffer, preallocated
+    `FormatAccessMask`, `FormatACEFlags`, and `RemoveACEsByIndex`, and
+    deduplicated the `SchemaGUIDMember`/`SchemaGUIDMembershipSet` wire literals.
+  - Added regression tests covering mismatched GUID braces, empty-body unknown
+    ACE uncertainty, and `BuildDACL` revision 4 selection.
+
 ## 0.23.75 - 2026-12-22
 
 Tags: `v0.23.75` (application), `ad/v0.65.18` (AD SDK), `pki/v0.2.15` (PKI module).
