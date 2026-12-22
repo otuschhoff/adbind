@@ -88,6 +88,9 @@ func ValidatePendingRequest(rawCSR []byte, requestAttrs string, policy CSRValida
 	if len(rawCSR) == 0 {
 		return CSRValidationResult{}, fmt.Errorf("%w: empty CSR payload", ErrCSRValidation)
 	}
+	if len(rawCSR) > maxCSRFileBytes {
+		return CSRValidationResult{}, fmt.Errorf("%w: CSR payload exceeds maximum size of %d bytes", ErrCSRValidation, maxCSRFileBytes)
+	}
 	if policy.DenyRequestAttributesSAN && hasRequestAttributeSAN(requestAttrs) {
 		return CSRValidationResult{}, fmt.Errorf("%w: RequestAttributes contains forbidden SAN attribute", ErrCSRValidation)
 	}

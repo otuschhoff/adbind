@@ -191,14 +191,18 @@ func (d *ADComputerDirectory) LookupComputer(ctx context.Context, samAccountName
 
 func (d *ADComputerDirectory) resolveBaseDN(ctx context.Context) (string, error) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.baseDN != "" {
-		return d.baseDN, nil
+		baseDN := d.baseDN
+		d.mu.Unlock()
+		return baseDN, nil
 	}
 	if preset := strings.TrimSpace(d.BaseDN); preset != "" {
 		d.baseDN = preset
+		d.mu.Unlock()
 		return preset, nil
 	}
+	d.mu.Unlock()
+
 	root, err := directory.ReadRootDSE(ctx, d.Client)
 	if err != nil {
 		return "", fmt.Errorf("read RootDSE: %w", err)
@@ -206,8 +210,13 @@ func (d *ADComputerDirectory) resolveBaseDN(ctx context.Context) (string, error)
 	if root.DefaultNamingContext == "" {
 		return "", errors.New("RootDSE missing defaultNamingContext")
 	}
-	d.baseDN = root.DefaultNamingContext
-	return d.baseDN, nil
+	d.mu.Lock()
+	if d.baseDN == "" {
+		d.baseDN = root.DefaultNamingContext
+	}
+	baseDN := d.baseDN
+	d.mu.Unlock()
+	return baseDN, nil
 }
 
 // DefaultDNSVerifier checks that an alias DNS name either equals canonicalHost,
@@ -219,6 +228,7 @@ type DefaultDNSVerifier struct {
 
 // VerifyHostDNS verifies that alias resolves consistently with canonicalHost.
 func (v *DefaultDNSVerifier) VerifyHostDNS(ctx context.Context, alias, canonicalHost string) error {
+	ctx = safeContext(ctx)
 	a := normalizeFQDN(alias)
 	c := normalizeFQDN(canonicalHost)
 	if a == "" || c == "" {
@@ -234,7 +244,10 @@ func (v *DefaultDNSVerifier) VerifyHostDNS(ctx context.Context, alias, canonical
 		}
 	}
 
-	resolver := v.Resolver
+	var resolver *net.Resolver
+	if v != nil {
+		resolver = v.Resolver
+	}
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
@@ -246,14 +259,21 @@ func (v *DefaultDNSVerifier) VerifyHostDNS(ctx context.Context, alias, canonical
 	if err != nil {
 		return fmt.Errorf("DNS lookup for canonical host %q failed: %w", c, err)
 	}
-	for _, aip := range aliasIPs {
-		for _, hip := range hostIPs {
+	if ipsOverlap(aliasIPs, hostIPs) {
+		return nil
+	}
+	return fmt.Errorf("%w: DNS alias %q does not CNAME to or share an IP with %q", ErrCSRValidation, a, c)
+}
+
+func ipsOverlap(left, right []net.IPAddr) bool {
+	for _, aip := range left {
+		for _, hip := range right {
 			if aip.IP.Equal(hip.IP) {
-				return nil
+				return true
 			}
 		}
 	}
-	return fmt.Errorf("%w: DNS alias %q does not CNAME to or share an IP with %q", ErrCSRValidation, a, c)
+	return false
 }
 
 // ValidatorConfig configures a Validator instance.
@@ -340,18 +360,24 @@ type cachedComputerResult struct {
 	err  error
 }
 
+type dnsCacheKey struct {
+	alias     string
+	canonical string
+}
+
 type cycleCache struct {
 	mu        sync.Mutex
 	computers map[string]cachedComputerResult
-	dns       map[string]error
+	dns       map[dnsCacheKey]error
 	compSF    singleflight.Group
 	dnsSF     singleflight.Group
 }
 
 type evaluatedRequest struct {
-	req    PendingRequest
-	result CSRValidationResult
-	err    error
+	req       PendingRequest
+	result    CSRValidationResult
+	err       error
+	evaluated bool
 }
 
 // ProcessOnce fetches the current pending queue and evaluates every request
@@ -360,6 +386,10 @@ type evaluatedRequest struct {
 // are applied sequentially in deterministic order.
 func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 	var stats ValidationStats
+	if v == nil || v.store == nil || v.directory == nil {
+		return stats, errors.New("validator is not initialized")
+	}
+	ctx = safeContext(ctx)
 	pending, err := v.store.ListPending(ctx, cmp.Or(v.cfg.BatchLimit, DefaultValidatorBatchLimit))
 	if err != nil {
 		return stats, fmt.Errorf("fetch pending requests: %w", err)
@@ -380,13 +410,16 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 
 	cache := &cycleCache{
 		computers: make(map[string]cachedComputerResult, min(len(matched), 16)),
-		dns:       make(map[string]error, min(len(matched), 16)),
+		dns:       make(map[dnsCacheKey]error, min(len(matched), 16)),
 	}
 	results := v.evaluateBatch(ctx, matched, cache)
 
 	for _, item := range results {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return stats, fmt.Errorf("validation interrupted: %w", ctxErr)
+		}
+		if !item.evaluated {
+			continue
 		}
 		v.applyEvaluation(ctx, item, &stats)
 	}
@@ -401,8 +434,7 @@ func (v *Validator) evaluateBatch(ctx context.Context, matched []PendingRequest,
 			if ctx.Err() != nil {
 				break
 			}
-			res, err := v.evaluateRequest(ctx, req, cache)
-			results[i] = evaluatedRequest{req: req, result: res, err: err}
+			results[i] = v.evaluateRequestSafe(ctx, req, cache)
 		}
 		return results
 	}
@@ -429,7 +461,7 @@ func (v *Validator) evaluateBatch(ctx context.Context, matched []PendingRequest,
 }
 
 func (v *Validator) evaluateRequestSafe(ctx context.Context, req PendingRequest, cache *cycleCache) evaluatedRequest {
-	out := evaluatedRequest{req: req}
+	out := evaluatedRequest{req: req, evaluated: true}
 	func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
@@ -538,7 +570,7 @@ func (v *Validator) lookupComputerCached(ctx context.Context, sam string, cache 
 }
 
 func (v *Validator) verifyDNSCached(ctx context.Context, alias, canonicalHost string, cache *cycleCache) error {
-	key := normalizeFQDN(alias) + "\x00" + normalizeFQDN(canonicalHost)
+	key := dnsCacheKey{alias: normalizeFQDN(alias), canonical: normalizeFQDN(canonicalHost)}
 	cache.mu.Lock()
 	if err, ok := cache.dns[key]; ok {
 		cache.mu.Unlock()
@@ -546,7 +578,8 @@ func (v *Validator) verifyDNSCached(ctx context.Context, alias, canonicalHost st
 	}
 	cache.mu.Unlock()
 
-	val, _, _ := cache.dnsSF.Do(key, func() (any, error) {
+	flightKey := key.alias + "\x00" + key.canonical
+	val, _, _ := cache.dnsSF.Do(flightKey, func() (any, error) {
 		dnsErr := v.dns.VerifyHostDNS(ctx, alias, canonicalHost)
 		if dnsErr != nil {
 			dnsErr = fmt.Errorf("verify DNS %q against %q: %w", alias, canonicalHost, dnsErr)
@@ -626,6 +659,9 @@ func (v *Validator) handleApproval(ctx context.Context, req PendingRequest, res 
 func decodeRawRequestDER(raw []byte) ([]byte, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("empty raw request")
+	}
+	if len(raw) > maxCSRFileBytes {
+		return nil, fmt.Errorf("raw request exceeds maximum size of %d bytes", maxCSRFileBytes)
 	}
 	if raw[0] == asn1SequenceTag {
 		return raw, nil

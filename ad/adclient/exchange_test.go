@@ -36,18 +36,28 @@ func TestADKerberosAcquisitionWithMalformedAAAA(t *testing.T) {
 
 func listenSyntheticTCPOnlyKDC(t *testing.T) (net.Listener, net.PacketConn) {
 	t.Helper()
+	var held []interface{ Close() error }
+	defer func() {
+		for _, c := range held {
+			_ = c.Close()
+		}
+	}()
 	for range 128 {
-		// Bind UDP first so Windows Hyper-V/WinNAT UDP port exclusions never
-		// reject the ephemeral port chosen for TCP.
-		udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
+		// Alternate UDP-first and TCP-first while holding failed sockets open
+		// briefly so Windows's ephemeral allocator advances past any 100-port
+		// Hyper-V/WinNAT TCP or UDP exclusion block.
+		if udpConn, err := net.ListenPacket("udp", "127.0.0.1:0"); err == nil {
+			if listener, tcpErr := net.Listen("tcp", udpConn.LocalAddr().String()); tcpErr == nil {
+				return listener, udpConn
+			}
+			held = append(held, udpConn)
 		}
-		listener, tcpErr := net.Listen("tcp", udpConn.LocalAddr().String())
-		if tcpErr == nil {
-			return listener, udpConn
+		if listener, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
+			if udpConn, udpErr := net.ListenPacket("udp", listener.Addr().String()); udpErr == nil {
+				return listener, udpConn
+			}
+			held = append(held, listener)
 		}
-		_ = udpConn.Close()
 	}
 	t.Fatal("unable to reserve matching TCP and UDP ports for synthetic KDC")
 	return nil, nil

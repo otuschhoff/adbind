@@ -128,10 +128,12 @@ func fetchComputerSPNInfoWithBaseDN(ctx context.Context, adCli *adclient.Client,
 	return decodeComputerSPNEntry(entries[0]), nil
 }
 
+// decodeComputerSPNEntry decodes AD computer attributes. Account Enabled
+// fails closed (false) unless userAccountControl is present, parses cleanly,
+// and does not have UACAccountDisable set.
 func decodeComputerSPNEntry(entry adclient.Entry) ComputerSPNInfo {
 	info := ComputerSPNInfo{
-		DN:      entry.DN,
-		Enabled: true,
+		DN: entry.DN,
 	}
 	for _, attr := range entry.Attributes {
 		if len(attr.Values) == 0 {

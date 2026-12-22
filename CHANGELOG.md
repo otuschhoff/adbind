@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.85 - 2026-12-22
+
+Tags: `v0.23.85` (application), `ad/v0.65.25` (AD SDK), `pki/v0.2.16` (PKI module).
+
+CLI development defaults advance to `v0.23.85+dev`; release builds inject `v0.23.85`.
+
+- **PKI validator hardening & Windows CI flake fix (`pki`, `ad/adclient`)**:
+  - `pki`: Made `decodeComputerSPNEntry` fail closed (`Enabled: false` unless
+    `userAccountControl` is present, parses cleanly, and lacks
+    `UACAccountDisable`); enforced `maxCSRFileBytes` (256 KiB) in both
+    `ValidatePendingRequest` and `decodeRawRequestDER`; used
+    `evaluateRequestSafe` for single-item batches and guarded `item.evaluated`
+    before applying approvals; added nil/context guards in `ProcessOnce` and
+    `DefaultDNSVerifier.VerifyHostDNS`; released `ADComputerDirectory.mu`
+    across `ReadRootDSE` network I/O; switched `cycleCache.dns` to a comparable
+    `dnsCacheKey` struct.
+  - `ad/adclient`: Hardened `listenSyntheticTCPOnlyKDC` to alternate UDP-first
+    and TCP-first while holding failed sockets open across the burst so
+    Windows's ephemeral allocator advances past 100-port Hyper-V/WinNAT
+    exclusion blocks.
+
 ## 0.23.84 - 2026-12-22
 
 Tags: `v0.23.84` (application), `ad/v0.65.24` (AD SDK; PKI module remains `pki/v0.2.15`).
