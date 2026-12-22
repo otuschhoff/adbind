@@ -24,13 +24,29 @@ type gppFilterGroup struct {
 }
 
 func joinFilterGroups(filters gppFilters) string {
-	var groups []string
+	switch len(filters.FilterGroup) {
+	case 0:
+		return ""
+	case 1:
+		return filters.FilterGroup[0].Name
+	}
+	groups := make([]string, 0, len(filters.FilterGroup))
 	for _, fg := range filters.FilterGroup {
 		if fg.Name != "" {
 			groups = append(groups, fg.Name)
 		}
 	}
 	return strings.Join(groups, ", ")
+}
+
+func unmarshalGPPXML(data []byte, dest any, kind string) error {
+	if len(data) > MaxSYSVOLFileBytes {
+		return fmt.Errorf("%w: %s XML exceeds %d-byte limit", ErrMalformed, kind, MaxSYSVOLFileBytes)
+	}
+	if err := xml.Unmarshal(data, dest); err != nil {
+		return fmt.Errorf("parse %s XML: %w", kind, err)
+	}
+	return nil
 }
 
 type gppDrivesXML struct {
@@ -67,8 +83,8 @@ type gppDriveProperties struct {
 // ParseDrivesXML decodes raw XML bytes from Drives.xml or DriveMaps.xml.
 func ParseDrivesXML(data []byte, scope string) ([]DriveMap, error) {
 	var root gppDrivesXML
-	if err := xml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse Drives XML: %w", err)
+	if err := unmarshalGPPXML(data, &root, "Drives"); err != nil {
+		return nil, err
 	}
 	maps := make([]DriveMap, 0, len(root.Drives))
 	for _, drive := range root.Drives {
@@ -118,8 +134,8 @@ type gppSharedPrinterProps struct {
 // ParsePrintersXML decodes raw XML bytes from Printers.xml.
 func ParsePrintersXML(data []byte, scope string) ([]Printer, error) {
 	var root gppPrintersXML
-	if err := xml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse Printers XML: %w", err)
+	if err := unmarshalGPPXML(data, &root, "Printers"); err != nil {
+		return nil, err
 	}
 	printers := make([]Printer, 0, len(root.SharedPrinters))
 	for _, p := range root.SharedPrinters {
@@ -163,8 +179,8 @@ type gppShortcutProps struct {
 // ParseShortcutsXML decodes raw XML bytes from Shortcuts.xml.
 func ParseShortcutsXML(data []byte, scope string) ([]Shortcut, error) {
 	var root gppShortcutsXML
-	if err := xml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse Shortcuts XML: %w", err)
+	if err := unmarshalGPPXML(data, &root, "Shortcuts"); err != nil {
+		return nil, err
 	}
 	shortcuts := make([]Shortcut, 0, len(root.Shortcuts))
 	for _, sc := range root.Shortcuts {
@@ -207,8 +223,8 @@ type gppRegistryProps struct {
 // ParseRegistryXML decodes raw XML bytes from Registry.xml.
 func ParseRegistryXML(data []byte, scope string) ([]RegistrySetting, error) {
 	var root gppRegistryXML
-	if err := xml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse Registry XML: %w", err)
+	if err := unmarshalGPPXML(data, &root, "Registry"); err != nil {
+		return nil, err
 	}
 	settings := make([]RegistrySetting, 0, len(root.Settings))
 	for _, item := range root.Settings {
@@ -253,8 +269,8 @@ type gppEnvVarProps struct {
 // ParseEnvironmentVarsXML decodes raw XML bytes from EnvironmentVariables.xml.
 func ParseEnvironmentVarsXML(data []byte, scope string) ([]EnvVar, error) {
 	var root gppEnvVarsXML
-	if err := xml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse EnvironmentVariables XML: %w", err)
+	if err := unmarshalGPPXML(data, &root, "EnvironmentVariables"); err != nil {
+		return nil, err
 	}
 	vars := make([]EnvVar, 0, len(root.Vars))
 	for _, v := range root.Vars {
@@ -295,24 +311,23 @@ type gppTaskProps struct {
 // ParseScheduledTasksXML decodes raw XML bytes from ScheduledTasks.xml.
 func ParseScheduledTasksXML(data []byte, scope string) ([]ScheduledTask, error) {
 	var root gppTasksXML
-	if err := xml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse ScheduledTasks XML: %w", err)
+	if err := unmarshalGPPXML(data, &root, "ScheduledTasks"); err != nil {
+		return nil, err
 	}
-	all := make([]gppTaskXML, 0, len(root.Tasks)+len(root.TasksV2))
-	all = append(all, root.Tasks...)
-	all = append(all, root.TasksV2...)
-	tasks := make([]ScheduledTask, 0, len(all))
-	for _, t := range all {
-		tasks = append(tasks, ScheduledTask{
-			Name:        cmp.Or(t.Name, t.Properties.Name),
-			Action:      t.Properties.Action,
-			AppName:     t.Properties.AppName,
-			Arguments:   t.Properties.Args,
-			RunAs:       t.Properties.RunAs,
-			Scope:       scope,
-			Disabled:    t.Disabled == xmlBoolTrue,
-			FilterGroup: joinFilterGroups(t.Filters),
-		})
+	tasks := make([]ScheduledTask, 0, len(root.Tasks)+len(root.TasksV2))
+	for _, group := range [2][]gppTaskXML{root.Tasks, root.TasksV2} {
+		for _, t := range group {
+			tasks = append(tasks, ScheduledTask{
+				Name:        cmp.Or(t.Name, t.Properties.Name),
+				Action:      t.Properties.Action,
+				AppName:     t.Properties.AppName,
+				Arguments:   t.Properties.Args,
+				RunAs:       t.Properties.RunAs,
+				Scope:       scope,
+				Disabled:    t.Disabled == xmlBoolTrue,
+				FilterGroup: joinFilterGroups(t.Filters),
+			})
+		}
 	}
 	return tasks, nil
 }
@@ -350,32 +365,35 @@ type gppGroupMember struct {
 // ParseLocalUsersGroupsXML decodes raw XML bytes from Groups.xml.
 func ParseLocalUsersGroupsXML(data []byte, scope string) ([]LocalGroup, error) {
 	var root gppGroupsXML
-	if err := xml.Unmarshal(data, &root); err != nil {
-		return nil, fmt.Errorf("parse LocalUsersGroups XML: %w", err)
+	if err := unmarshalGPPXML(data, &root, "LocalUsersGroups"); err != nil {
+		return nil, err
 	}
-	all := make([]gppGroupXML, 0, len(root.Groups)+len(root.Users))
-	all = append(all, root.Groups...)
-	all = append(all, root.Users...)
-	items := make([]LocalGroup, 0, len(all))
-	for _, g := range all {
-		var memberNames []string
-		for _, m := range g.Properties.Members.Members {
-			if m.Name != "" {
-				memberNames = append(memberNames, m.Name)
-			}
+	items := make([]LocalGroup, 0, len(root.Groups)+len(root.Users))
+	for _, list := range [2][]gppGroupXML{root.Groups, root.Users} {
+		for _, g := range list {
+			items = append(items, toLocalGroup(g, scope))
 		}
-		items = append(items, LocalGroup{
-			Name:        cmp.Or(g.Name, g.Properties.GroupName, g.Properties.UserName),
-			GroupName:   g.Properties.GroupName,
-			UserName:    g.Properties.UserName,
-			Action:      g.Properties.Action,
-			Members:     strings.Join(memberNames, ", "),
-			Scope:       scope,
-			Disabled:    g.Disabled == xmlBoolTrue,
-			FilterGroup: joinFilterGroups(g.Filters),
-		})
 	}
 	return items, nil
+}
+
+func toLocalGroup(g gppGroupXML, scope string) LocalGroup {
+	memberNames := make([]string, 0, len(g.Properties.Members.Members))
+	for _, m := range g.Properties.Members.Members {
+		if m.Name != "" {
+			memberNames = append(memberNames, m.Name)
+		}
+	}
+	return LocalGroup{
+		Name:        cmp.Or(g.Name, g.Properties.GroupName, g.Properties.UserName),
+		GroupName:   g.Properties.GroupName,
+		UserName:    g.Properties.UserName,
+		Action:      g.Properties.Action,
+		Members:     strings.Join(memberNames, ", "),
+		Scope:       scope,
+		Disabled:    g.Disabled == xmlBoolTrue,
+		FilterGroup: joinFilterGroups(g.Filters),
+	}
 }
 
 func defaultHiveForScope(scope string) string {

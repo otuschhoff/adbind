@@ -134,12 +134,11 @@ func checkTerminalPolicy(current *operation, message *dnsmessage.Message, query 
 }
 
 func hostPolicyFailure(err error) bool {
-	for _, guard := range []error{context.Canceled, ErrClosed, ErrTopologyChanged, ErrCapacity, dnswire.ErrNamespaceScope} {
-		if errors.Is(err, guard) {
-			return true
-		}
-	}
-	return false
+	return errors.Is(err, context.Canceled) ||
+		errors.Is(err, ErrClosed) ||
+		errors.Is(err, ErrTopologyChanged) ||
+		errors.Is(err, ErrCapacity) ||
+		errors.Is(err, dnswire.ErrNamespaceScope)
 }
 
 func familyEvidence(err error) error {
@@ -187,6 +186,9 @@ func (client *Client) runLookup(
 	admissionKind, finishKind dnsmessage.Type,
 	lookup func(*operation, string) error,
 ) error {
+	if client == nil {
+		return ErrClosed
+	}
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_"+stage)
 	var err error
 	defer func() { observed(err) }()
@@ -214,13 +216,13 @@ func (client *Client) lookupHost(current *operation, name string) (HostResult, e
 		firstKind, secondKind = secondKind, firstKind
 	}
 	current.hostKind = firstKind
-	current.hostFailures = make(map[*endpoint]uint64)
+	current.hostFailures = make(map[*endpoint]uint64, len(current.plan))
 	first, canonicalFirst, errFirst := client.lookup(current, name, firstKind, &remaining)
 	if hostPolicyFailure(errFirst) {
 		return HostResult{}, errFirst
 	}
 	if errFirst == nil && len(first) > 0 {
-		current.hostAnswers = make(map[netip.AddrPort]bool)
+		current.hostAnswers = make(map[netip.AddrPort]bool, len(current.used))
 		for endpoint := range current.used {
 			current.hostAnswers[endpoint.server] = true
 		}
@@ -280,7 +282,12 @@ func retainPartialFamily(current *operation, kind dnsmessage.Type, cause error) 
 }
 
 func hostAddresses(records []dnsmessage.Resource, limit int) ([]netip.Addr, error) {
-	var addresses []netip.Addr
+	const mapDedupThreshold = 8
+	addresses := make([]netip.Addr, 0, min(len(records), limit))
+	var seen map[netip.Addr]struct{}
+	if len(records) > mapDedupThreshold {
+		seen = make(map[netip.Addr]struct{}, min(len(records), limit))
+	}
 	for _, record := range records {
 		var address netip.Addr
 		switch body := record.Body.(type) {
@@ -291,7 +298,13 @@ func hostAddresses(records []dnsmessage.Resource, limit int) ([]netip.Addr, erro
 		default:
 			return nil, ErrMalformed
 		}
-		if !slices.Contains(addresses, address) {
+		if seen != nil {
+			if _, dup := seen[address]; dup {
+				continue
+			}
+			seen[address] = struct{}{}
+			addresses = append(addresses, address)
+		} else if !slices.Contains(addresses, address) {
 			addresses = append(addresses, address)
 		}
 		if len(addresses) > limit {

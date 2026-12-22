@@ -85,8 +85,11 @@ func ExtensionName(guid string) string {
 // gPCUserExtensionNames string ("[{CSE-GUID}{Tool-GUID}][...]") into unique,
 // name-sorted [Extension] entries.
 func ParseExtensionNames(raw string) []Extension {
+	if raw == "" {
+		return nil
+	}
 	var items []Extension
-	seen := make(map[string]struct{})
+	var seen map[string]struct{}
 
 	for i := 0; i < len(raw); i++ {
 		if raw[i] != '[' || i+1 >= len(raw) || raw[i+1] != '{' {
@@ -99,6 +102,9 @@ func ParseExtensionNames(raw string) []Extension {
 		guid, err := NormalizeGUID(raw[i+1 : i+2+end+1])
 		if err != nil {
 			continue
+		}
+		if seen == nil {
+			seen = make(map[string]struct{}, 4)
 		}
 		if _, exists := seen[guid]; exists {
 			continue
@@ -156,6 +162,9 @@ func CombineVersion(user, computer uint16) uint32 {
 // ParseGPLink parses an Active Directory gPLink attribute string
 // ("[LDAP://CN={...},...;0][LDAP://...;2]") into ordered [Link] entries.
 func ParseGPLink(raw string) []Link {
+	if raw == "" {
+		return nil
+	}
 	var links []Link
 	order := 0
 	lower := strings.ToLower(raw)
@@ -202,7 +211,12 @@ func ParseGPLink(raw string) []Link {
 // [Link.Enabled] or [Link.Enforced] on an existing Link should clear Options
 // to 0 so the bitmask is recomputed from those booleans.
 func FormatGPLink(links []Link) string {
+	if len(links) == 0 {
+		return ""
+	}
+	const avgGPLinkSegmentLen = 80
 	var b strings.Builder
+	b.Grow(len(links) * avgGPLinkSegmentLen)
 	for _, link := range links {
 		dn := strings.TrimSpace(link.DN)
 		if !isSafeGPLinkDN(dn) {

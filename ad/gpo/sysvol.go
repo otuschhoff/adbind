@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -26,7 +27,8 @@ const (
 // SYSVOL path "<domain>/Policies/{GUID}" using forward slashes.
 func PolicyPath(domain, gpoGUID string) (string, error) {
 	domain = strings.TrimSpace(domain)
-	if domain == "" || domain == "." || domain == ".." || strings.ContainsAny(domain, `/\`) {
+	if domain == "" || domain == "." || domain == ".." ||
+		strings.ContainsAny(domain, `/\`) || strings.ContainsFunc(domain, unicode.IsControl) {
 		return "", fmt.Errorf("%w: invalid domain %q", ErrInvalidPath, domain)
 	}
 	normalizedGUID, err := NormalizeGUID(gpoGUID)
@@ -173,7 +175,7 @@ func ParseFile(relPath string, data []byte, details *SYSVOLDetails) (PolicyFile,
 		}, nil
 	}
 
-	text := decodeSYSVOLText(data)
+	text, transcoded := decodeSYSVOLText(data)
 	file := PolicyFile{
 		Path:      relPath,
 		Scope:     scope,
@@ -185,34 +187,61 @@ func ParseFile(relPath string, data []byte, details *SYSVOLDetails) (PolicyFile,
 	if parseTextSYSVOLFile(lowerBase, scope, text, &file, details) {
 		return file, nil
 	}
-	return parseXMLSYSVOLFile(baseName, lowerBase, scope, data, text, file, details)
+	xmlData := data
+	if transcoded {
+		xmlData = []byte(stripUTF16XMLDeclaration(text))
+	}
+	return parseXMLSYSVOLFile(baseName, lowerBase, scope, xmlData, text, file, details)
 }
 
-func decodeSYSVOLText(data []byte) string {
+func stripUTF16XMLDeclaration(text string) string {
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	if !strings.HasPrefix(trimmed, "<?xml") {
+		return text
+	}
+	end := strings.Index(trimmed, "?>")
+	if end < 0 {
+		return text
+	}
+	return trimmed[end+2:]
+}
+
+func decodeSYSVOLText(data []byte) (string, bool) {
 	switch {
 	case len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE:
-		return decodeUTF16WithOrder(data[2:], binary.LittleEndian)
+		return decodeUTF16WithOrder(data[2:], binary.LittleEndian), true
 	case len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF:
-		return decodeUTF16WithOrder(data[2:], binary.BigEndian)
+		return decodeUTF16WithOrder(data[2:], binary.BigEndian), true
 	case bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}):
-		return string(data[3:])
+		return string(data[3:]), true
 	default:
-		return string(data)
+		return string(data), false
 	}
 }
 
 func decodeUTF16WithOrder(b []byte, order binary.ByteOrder) string {
-	if len(b) < polUTF16UnitSize {
+	n := len(b) / polUTF16UnitSize
+	for n > 0 && order.Uint16(b[(n-1)*polUTF16UnitSize:n*polUTF16UnitSize]) == 0 {
+		n--
+	}
+	if n == 0 {
 		return ""
 	}
-	u16s := make([]uint16, len(b)/polUTF16UnitSize)
-	for i := range u16s {
-		u16s[i] = order.Uint16(b[i*polUTF16UnitSize : i*polUTF16UnitSize+polUTF16UnitSize])
+	var out strings.Builder
+	out.Grow(n)
+	for i := 0; i < n; i++ {
+		w := order.Uint16(b[i*polUTF16UnitSize : (i+1)*polUTF16UnitSize])
+		if utf16.IsSurrogate(rune(w)) && i+1 < n {
+			w2 := order.Uint16(b[(i+1)*polUTF16UnitSize : (i+2)*polUTF16UnitSize])
+			if r := utf16.DecodeRune(rune(w), rune(w2)); r != unicode.ReplacementChar {
+				out.WriteRune(r)
+				i++
+				continue
+			}
+		}
+		out.WriteRune(rune(w))
 	}
-	for len(u16s) > 0 && u16s[len(u16s)-1] == 0 {
-		u16s = u16s[:len(u16s)-1]
-	}
-	return string(utf16.Decode(u16s))
+	return out.String()
 }
 
 func scopeFromRelativePath(relPath string) string {
@@ -304,56 +333,61 @@ func detectXMLKind(lowerBase, text string) xmlKind {
 	}
 }
 
-type xmlHandler struct {
-	extension string
-	apply     func(data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error
-}
-
-func applyXMLList[T any](
+func parseAndAppendXML[T any](
+	data []byte,
+	scope string,
 	parse func([]byte, string) ([]T, error),
-	dest func(*SYSVOLDetails) *[]T,
-) func([]byte, string, *PolicyFile, *SYSVOLDetails) error {
-	return func(data []byte, scope string, _ *PolicyFile, details *SYSVOLDetails) error {
-		items, err := parse(data, scope)
-		if err == nil && details != nil {
-			*dest(details) = append(*dest(details), items...)
-		}
-		return err
+	dest *[]T,
+) error {
+	items, err := parse(data, scope)
+	if err == nil && dest != nil {
+		*dest = append(*dest, items...)
 	}
+	return err
 }
 
-func applyDrivesXML(data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error {
-	dm, err := ParseDrivesXML(data, scope)
-	if err != nil {
-		return err
-	}
-	file.DriveMaps = dm
-	if details != nil {
-		details.DriveMaps = append(details.DriveMaps, dm...)
+func applyKnownXML(kind xmlKind, data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error {
+	switch kind {
+	case xmlKindUnknown:
+		return nil
+	case xmlKindDrives:
+		file.Extension = "Drive Maps (GPP)"
+		dm, err := ParseDrivesXML(data, scope)
+		if err != nil {
+			return err
+		}
+		file.DriveMaps = dm
+		if details != nil {
+			details.DriveMaps = append(details.DriveMaps, dm...)
+		}
+		return nil
+	case xmlKindPrinters:
+		file.Extension = "Printers (GPP)"
+		return parseAndAppendXML(data, scope, ParsePrintersXML, detailsField(details, func(d *SYSVOLDetails) *[]Printer { return &d.Printers }))
+	case xmlKindShortcuts:
+		file.Extension = "Shortcuts (GPP)"
+		return parseAndAppendXML(data, scope, ParseShortcutsXML, detailsField(details, func(d *SYSVOLDetails) *[]Shortcut { return &d.Shortcuts }))
+	case xmlKindRegistry:
+		file.Extension = "Registry Settings (GPP)"
+		return parseAndAppendXML(data, scope, ParseRegistryXML, detailsField(details, func(d *SYSVOLDetails) *[]RegistrySetting { return &d.RegistrySettings }))
+	case xmlKindEnvVars:
+		file.Extension = "Environment Variables (GPP)"
+		return parseAndAppendXML(data, scope, ParseEnvironmentVarsXML, detailsField(details, func(d *SYSVOLDetails) *[]EnvVar { return &d.EnvironmentVars }))
+	case xmlKindTasks:
+		file.Extension = "Scheduled Tasks (GPP)"
+		return parseAndAppendXML(data, scope, ParseScheduledTasksXML, detailsField(details, func(d *SYSVOLDetails) *[]ScheduledTask { return &d.ScheduledTasks }))
+	case xmlKindGroups:
+		file.Extension = "Local Users & Groups (GPP)"
+		return parseAndAppendXML(data, scope, ParseLocalUsersGroupsXML, detailsField(details, func(d *SYSVOLDetails) *[]LocalGroup { return &d.LocalUsersGroups }))
 	}
 	return nil
 }
 
-func xmlHandlerFor(kind xmlKind) xmlHandler {
-	switch kind {
-	case xmlKindUnknown:
-		return xmlHandler{}
-	case xmlKindDrives:
-		return xmlHandler{"Drive Maps (GPP)", applyDrivesXML}
-	case xmlKindPrinters:
-		return xmlHandler{"Printers (GPP)", applyXMLList(ParsePrintersXML, func(d *SYSVOLDetails) *[]Printer { return &d.Printers })}
-	case xmlKindShortcuts:
-		return xmlHandler{"Shortcuts (GPP)", applyXMLList(ParseShortcutsXML, func(d *SYSVOLDetails) *[]Shortcut { return &d.Shortcuts })}
-	case xmlKindRegistry:
-		return xmlHandler{"Registry Settings (GPP)", applyXMLList(ParseRegistryXML, func(d *SYSVOLDetails) *[]RegistrySetting { return &d.RegistrySettings })}
-	case xmlKindEnvVars:
-		return xmlHandler{"Environment Variables (GPP)", applyXMLList(ParseEnvironmentVarsXML, func(d *SYSVOLDetails) *[]EnvVar { return &d.EnvironmentVars })}
-	case xmlKindTasks:
-		return xmlHandler{"Scheduled Tasks (GPP)", applyXMLList(ParseScheduledTasksXML, func(d *SYSVOLDetails) *[]ScheduledTask { return &d.ScheduledTasks })}
-	case xmlKindGroups:
-		return xmlHandler{"Local Users & Groups (GPP)", applyXMLList(ParseLocalUsersGroupsXML, func(d *SYSVOLDetails) *[]LocalGroup { return &d.LocalUsersGroups })}
+func detailsField[T any](details *SYSVOLDetails, sel func(*SYSVOLDetails) *[]T) *[]T {
+	if details == nil {
+		return nil
 	}
-	return xmlHandler{}
+	return sel(details)
 }
 
 func parseXMLSYSVOLFile(baseName, lowerBase, scope string, data []byte, text string, file PolicyFile, details *SYSVOLDetails) (PolicyFile, error) {
@@ -366,11 +400,9 @@ func parseXMLSYSVOLFile(baseName, lowerBase, scope string, data []byte, text str
 		}
 		return file, nil
 	}
-	h := xmlHandlerFor(kind)
 	file.Format = FormatXML
 	file.RawXML = text
-	file.Extension = h.extension
-	err := h.apply(data, scope, &file, details)
+	err := applyKnownXML(kind, data, scope, &file, details)
 	return file, err
 }
 
@@ -387,6 +419,9 @@ type fsFileStore struct {
 }
 
 func (s fsFileStore) ReadDir(ctx context.Context, name string) ([]DirEntry, error) {
+	if ctx == nil || s.fsys == nil {
+		return nil, fmt.Errorf("%w: context and filesystem required", ErrMalformed)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("read dir %s: %w", name, err)
 	}
@@ -402,6 +437,9 @@ func (s fsFileStore) ReadDir(ctx context.Context, name string) ([]DirEntry, erro
 }
 
 func (s fsFileStore) ReadFile(ctx context.Context, name string) ([]byte, error) {
+	if ctx == nil || s.fsys == nil {
+		return nil, fmt.Errorf("%w: context and filesystem required", ErrMalformed)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("read file %s: %w", name, err)
 	}

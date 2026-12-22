@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,11 @@ import (
 	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+)
+
+const (
+	maxAllowedAttempts   = 128
+	maxAllowedOperations = 1024
 )
 
 type operation struct {
@@ -34,6 +40,7 @@ type Client struct {
 	data              *dns.Client
 	budget            *dnswire.Budget
 	active            map[*operation]struct{}
+	activeData        int
 	closed            bool
 	drained           chan struct{}
 	poolGeneration    uint64
@@ -64,8 +71,8 @@ func New(options Options) (*Client, error) {
 		options.DNS.Timeout = dns.DefaultTimeout
 	}
 	// Validate capacities before allocating channel-backed owners.
-	if options.DNS.MaxAttempts < 1 || options.DNS.MaxAttempts > 128 ||
-		options.DNS.MaxOperations < 1 || options.DNS.MaxOperations > 1024 {
+	if options.DNS.MaxAttempts < 1 || options.DNS.MaxAttempts > maxAllowedAttempts ||
+		options.DNS.MaxOperations < 1 || options.DNS.MaxOperations > maxAllowedOperations {
 		return nil, fmt.Errorf("%w: operation/attempt capacity outside supported bounds", ErrInvalidOptions)
 	}
 	budget := dnswire.NewSharedBudget(options.DNS.MaxAttempts)
@@ -90,10 +97,8 @@ func New(options Options) (*Client, error) {
 	}
 	options.Domain = strings.ToLower(strings.TrimSuffix(options.Domain, "."))
 	options.RecursionProbeZone = strings.ToLower(strings.TrimSuffix(options.RecursionProbeZone, "."))
-	options.Bootstrap = append([]netip.AddrPort(nil), options.Bootstrap...)
-	if options.BootstrapMethods != nil {
-		options.BootstrapMethods = append([]BootstrapMethod{}, options.BootstrapMethods...)
-	}
+	options.Bootstrap = slices.Clone(options.Bootstrap)
+	options.BootstrapMethods = slices.Clone(options.BootstrapMethods)
 	return &Client{
 		options: options, topology: owner, budget: budget,
 		active: make(map[*operation]struct{}), drained: make(chan struct{}),
@@ -113,20 +118,15 @@ func (client *Client) begin(ctx context.Context, control bool) (*operation, erro
 	if len(client.active) >= client.options.DNS.MaxOperations {
 		return nil, ErrCapacity
 	}
-	if !control && client.options.DNS.MaxOperations > 1 {
-		data := 0
-		for current := range client.active {
-			if !current.control {
-				data++
-			}
-		}
-		if data >= client.options.DNS.MaxOperations-1 {
-			return nil, ErrCapacity
-		}
+	if !control && client.options.DNS.MaxOperations > 1 && client.activeData >= client.options.DNS.MaxOperations-1 {
+		return nil, ErrCapacity
 	}
 	work, cancel := context.WithTimeout(ctx, client.options.DNS.Timeout)
 	current := &operation{ctx: work, caller: ctx, cancel: cancel, control: control}
 	client.active[current] = struct{}{}
+	if !control {
+		client.activeData++
+	}
 	return current, nil
 }
 
@@ -134,7 +134,12 @@ func (client *Client) finish(current *operation) {
 	current.cancel()
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	delete(client.active, current)
+	if _, existed := client.active[current]; existed {
+		delete(client.active, current)
+		if !current.control {
+			client.activeData--
+		}
+	}
 	if client.closed && len(client.active) == 0 {
 		select {
 		case <-client.drained:
@@ -205,12 +210,16 @@ func (client *Client) lookupPolicy(current *operation, plan topology.Plan) dnswi
 	byAddress := make(map[netip.AddrPort]topology.Server, len(plan.Servers))
 	policy := client.queryPolicy()
 	policy.Generation = plan.Generation
+	policy.Servers = make([]dnswire.ServerIdentity, 0, len(plan.Servers))
 	for _, server := range plan.Servers {
 		byAddress[server.Address] = server
 		policy.Servers = append(policy.Servers, dnswire.ServerIdentity{Address: server.Address, Token: server.Token})
 	}
 	policy.Validate = func(addresses []netip.AddrPort) error {
-		used := topology.Plan{Generation: plan.Generation}
+		used := topology.Plan{
+			Generation: plan.Generation,
+			Servers:    make([]topology.Server, 0, len(addresses)),
+		}
 		for _, address := range addresses {
 			server, exists := byAddress[address]
 			if !exists {
@@ -226,13 +235,17 @@ func (client *Client) lookupPolicy(current *operation, plan topology.Plan) dnswi
 		}
 	}
 	policy.Contributors = func(addresses []netip.AddrPort) {
-		current.used = topology.Plan{Generation: plan.Generation}
+		current.used = topology.Plan{
+			Generation: plan.Generation,
+			Servers:    make([]topology.Server, 0, len(addresses)),
+		}
 		for _, address := range addresses {
 			current.used.Servers = append(current.used.Servers, byAddress[address])
 		}
 	}
 	inventory := client.topology.Inventory()
 	policy.InventoryGeneration = inventory.Generation
+	policy.Inventory = make([]dnswire.ServerIdentity, 0, len(inventory.Servers))
 	for _, server := range inventory.Servers {
 		policy.Inventory = append(policy.Inventory, dnswire.ServerIdentity{Address: server.Address, Token: server.Token})
 	}
@@ -280,6 +293,9 @@ func addIssues(meta *dns.Metadata, plan topology.Plan) {
 
 // Query resolves a DNS question using qualified domain servers.
 func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (dns.Result, error) {
+	if client == nil {
+		return dns.Result{}, ErrClosed
+	}
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_query")
 	var resultErr error
 	defer func() { observed(resultErr) }()
@@ -300,6 +316,9 @@ func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Ty
 
 // LookupHost resolves addresses using the configured host lookup policy and qualified domain servers.
 func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResult, error) {
+	if client == nil {
+		return dns.HostResult{}, ErrClosed
+	}
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_lookup_host")
 	var resultErr error
 	defer func() { observed(resultErr) }()
@@ -320,6 +339,9 @@ func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResu
 
 // LookupSRV resolves service records using qualified domain servers.
 func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult, error) {
+	if client == nil {
+		return dns.SRVResult{}, ErrClosed
+	}
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_lookup_srv")
 	var resultErr error
 	defer func() { observed(resultErr) }()
@@ -340,6 +362,9 @@ func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult
 
 // Refresh requests a topology update and returns the resulting topology view.
 func (client *Client) Refresh(ctx context.Context) (TopologyResult, error) {
+	if client == nil {
+		return TopologyResult{}, ErrClosed
+	}
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_refresh")
 	var resultErr error
 	defer func() { observed(resultErr) }()
@@ -361,6 +386,8 @@ func topologyResult(snapshot topology.Snapshot) TopologyResult {
 		Unverified: snapshot.Unverified, Retired: snapshot.Retired, LastProbes: snapshot.LastProbes, LastAttempts: snapshot.LastAttempts,
 		MembershipComplete: snapshot.MembershipComplete, LastAttempt: snapshot.LastAttempt, LastSuccess: snapshot.LastSuccess,
 		NextRefresh: snapshot.NextRefresh, NextRetry: snapshot.NextRetry, LastError: snapshot.LastError,
+		Servers: make([]Server, 0, len(snapshot.Servers)),
+		Issues:  make([]TopologyIssue, 0, len(snapshot.Issues)),
 	}
 	for _, server := range snapshot.Servers {
 		result.Servers = append(result.Servers, Server{server.Address, server.Token, server.QualifiedAt, server.MembershipAt, server.AddressAt, server.Expires})
@@ -373,6 +400,9 @@ func topologyResult(snapshot topology.Snapshot) TopologyResult {
 
 // Snapshot returns the current client and topology state without initiating network work.
 func (client *Client) Snapshot() Snapshot {
+	if client == nil {
+		return Snapshot{Closed: true}
+	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	top := client.topology.Snapshot()
@@ -380,7 +410,7 @@ func (client *Client) Snapshot() Snapshot {
 	if client.data != nil {
 		result.Data = client.data.Snapshot()
 		result.Data.ActiveAttempts = result.ActiveAttempts
-		var eligible []dns.EndpointState
+		eligible := make([]dns.EndpointState, 0, len(result.Data.Servers))
 		for _, current := range result.Data.Servers {
 			for _, server := range top.Servers {
 				if server.Address == current.Server && client.poolTokens[current.Server] == server.Token {
@@ -396,6 +426,12 @@ func (client *Client) Snapshot() Snapshot {
 
 // Close stops admission and cancels and drains owned work. Retry if cleanup is incomplete.
 func (client *Client) Close(ctx context.Context) error {
+	if client == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	client.mu.Lock()
 	client.closed = true
 	for current := range client.active {

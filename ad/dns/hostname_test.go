@@ -1,9 +1,13 @@
 package dns_test
 
 import (
+	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/otuschhoff/adbind/ad/dns"
 )
@@ -49,5 +53,35 @@ func TestNormalizeHostname(t *testing.T) {
 		if got, err := dns.NormalizeHostname(raw); !errors.Is(err, dns.ErrInvalidOptions) {
 			t.Fatalf("NormalizeHostname(%q) = (%q, %v), want ErrInvalidOptions", raw, got, err)
 		}
+	}
+}
+
+func TestNilClientAndFailureSafe(t *testing.T) {
+	t.Parallel()
+
+	var client *dns.Client
+	if err := client.SetServers([]netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}); !errors.Is(err, dns.ErrClosed) {
+		t.Fatalf("nil SetServers err = %v, want ErrClosed", err)
+	}
+	if snap := client.Snapshot(); !snap.Closed {
+		t.Fatalf("nil Snapshot = %+v, want Closed=true", snap)
+	}
+	if _, err := client.Query(t.Context(), "dc.example.test", dnsmessage.TypeA); !errors.Is(err, dns.ErrClosed) {
+		t.Fatalf("nil Query err = %v, want ErrClosed", err)
+	}
+	if _, err := client.LookupHost(t.Context(), "dc.example.test"); !errors.Is(err, dns.ErrClosed) {
+		t.Fatalf("nil LookupHost err = %v, want ErrClosed", err)
+	}
+	if _, err := client.LookupSRV(t.Context(), "_ldap._tcp.example.test"); !errors.Is(err, dns.ErrClosed) {
+		t.Fatalf("nil LookupSRV err = %v, want ErrClosed", err)
+	}
+	var nilCtx context.Context
+	if err := client.Close(nilCtx); err != nil {
+		t.Fatalf("nil Close err = %v, want nil", err)
+	}
+
+	var failure *dns.Failure
+	if failure.Error() == "" || failure.Unwrap() != nil {
+		t.Fatalf("nil Failure methods unexpected: err=%q unwrap=%v", failure.Error(), failure.Unwrap())
 	}
 }

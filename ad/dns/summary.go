@@ -119,14 +119,10 @@ func summaryPurpose(ctx context.Context) SummaryPurpose {
 }
 
 func (client *Client) summaryHook() func(context.Context, SummaryEvent) {
-	if client.options.SummaryContext != nil {
-		return client.options.SummaryContext
+	if client == nil {
+		return nil
 	}
-	if client.options.Summary != nil {
-		hook := client.options.Summary
-		return func(_ context.Context, event SummaryEvent) { hook(event) }
-	}
-	return nil
+	return client.summaryFunc
 }
 
 func (client *Client) startLookup(ctx context.Context, name string, kind dnsmessage.Type, stage string) (dnsmessage.Question, *operation, error) {
@@ -180,8 +176,12 @@ func emitRejectedSummary(
 }
 
 func summaryResponse(result outcome) SummaryResponse {
+	var rcode dnsmessage.RCode
+	if result.message != nil {
+		rcode = result.message.RCode
+	}
 	return SummaryResponse{
 		Server: result.endpoint.server, Address: result.peer.Address,
-		Transport: result.peer.Transport, RCode: result.message.RCode,
+		Transport: result.peer.Transport, RCode: rcode,
 	}
 }

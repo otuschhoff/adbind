@@ -1,10 +1,13 @@
 package addns_test
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"reflect"
 	"testing"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/otuschhoff/adbind/ad/addns"
 )
@@ -55,8 +58,41 @@ func TestParseBootstrap(t *testing.T) {
 		"::ffff:224.0.0.251",
 		"[::ffff:224.0.0.251]:53",
 	} {
-		if _, err := addns.ParseBootstrap([]string{bad}); !errors.Is(err, addns.ErrInvalidOptions) {
-			t.Fatalf("ParseBootstrap(%q) err = %v, want ErrInvalidOptions", bad, err)
+		if _, parseErr := addns.ParseBootstrap([]string{bad}); !errors.Is(parseErr, addns.ErrInvalidOptions) {
+			t.Fatalf("ParseBootstrap(%q) err = %v, want ErrInvalidOptions", bad, parseErr)
 		}
+	}
+}
+
+func TestNilClientAndResolutionErrorSafe(t *testing.T) {
+	t.Parallel()
+
+	var client *addns.Client
+	if _, err := client.Query(t.Context(), "dc.example.test", dnsmessage.TypeA); !errors.Is(err, addns.ErrClosed) {
+		t.Fatalf("nil Query err = %v, want ErrClosed", err)
+	}
+	if _, err := client.LookupHost(t.Context(), "dc.example.test"); !errors.Is(err, addns.ErrClosed) {
+		t.Fatalf("nil LookupHost err = %v, want ErrClosed", err)
+	}
+	if _, err := client.LookupSRV(t.Context(), "_ldap._tcp.example.test"); !errors.Is(err, addns.ErrClosed) {
+		t.Fatalf("nil LookupSRV err = %v, want ErrClosed", err)
+	}
+	if _, err := client.Refresh(t.Context()); !errors.Is(err, addns.ErrClosed) {
+		t.Fatalf("nil Refresh err = %v, want ErrClosed", err)
+	}
+	if snap := client.Snapshot(); !snap.Closed {
+		t.Fatalf("nil Snapshot = %+v, want Closed=true", snap)
+	}
+	if diag := client.Diagnose(t.Context(), errors.New("boom")); diag.Skip != addns.DiagnosticClosed {
+		t.Fatalf("nil Diagnose skip = %q, want %q", diag.Skip, addns.DiagnosticClosed)
+	}
+	var nilCtx context.Context
+	if err := client.Close(nilCtx); err != nil {
+		t.Fatalf("nil Close err = %v, want nil", err)
+	}
+
+	var resErr *addns.ResolutionError
+	if resErr.Error() == "" || resErr.Unwrap() != nil || resErr.Details().Kind != addns.FailureInvalid {
+		t.Fatalf("nil ResolutionError methods unexpected: err=%q unwrap=%v details=%+v", resErr.Error(), resErr.Unwrap(), resErr.Details())
 	}
 }

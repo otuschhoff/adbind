@@ -86,17 +86,23 @@ type ResolutionError struct {
 }
 
 func (failure *ResolutionError) Error() string {
-	if failure.cause == nil {
+	if failure == nil || failure.cause == nil {
 		return "invalid DNS resolution failure receipt"
 	}
 	return failure.cause.Error()
 }
-func (failure *ResolutionError) Unwrap() error { return failure.cause }
+
+func (failure *ResolutionError) Unwrap() error {
+	if failure == nil {
+		return nil
+	}
+	return failure.cause
+}
 
 // Details returns an owned snapshot; it is not permission to probe an arbitrary
 // server. Diagnose accepts only a receipt minted by the same client.
 func (failure *ResolutionError) Details() ResolutionFailure {
-	if failure.evidence == nil {
+	if failure == nil || failure.evidence == nil {
 		return ResolutionFailure{Kind: FailureInvalid}
 	}
 	result := failure.evidence.details(classifyFailure(failure.cause))
@@ -202,7 +208,11 @@ func (evidence *lookupEvidence) record(event dnswire.FailureEvidence) {
 func (evidence *lookupEvidence) details(kind FailureKind) ResolutionFailure {
 	evidence.mu.Lock()
 	defer evidence.mu.Unlock()
-	result := ResolutionFailure{LookupID: evidence.id, Kind: kind}
+	result := ResolutionFailure{
+		LookupID:  evidence.id,
+		Kind:      kind,
+		Endpoints: make([]FailureEndpoint, 0, len(evidence.failures)),
+	}
 	for _, server := range evidence.plan.Servers {
 		if failure, exists := evidence.failures[server.Address]; exists {
 			result.Endpoints = append(result.Endpoints, failure)
@@ -265,6 +275,10 @@ func validateDiagnostics(options *Options) error {
 	const (
 		defaultDiagnosticTimeout     = 500 * time.Millisecond
 		defaultDiagnosticMinInterval = 5 * time.Second
+		minDiagnosticTimeout         = time.Millisecond
+		maxDiagnosticTimeout         = 2 * time.Second
+		minDiagnosticInterval        = time.Second
+		maxDiagnosticInterval        = time.Hour
 	)
 	if settings.Timeout == 0 {
 		settings.Timeout = defaultDiagnosticTimeout
@@ -272,8 +286,8 @@ func validateDiagnostics(options *Options) error {
 	if settings.MinInterval == 0 {
 		settings.MinInterval = defaultDiagnosticMinInterval
 	}
-	if settings.Timeout < time.Millisecond || settings.Timeout > 2*time.Second ||
-		settings.MinInterval < time.Second || settings.MinInterval > time.Hour {
+	if settings.Timeout < minDiagnosticTimeout || settings.Timeout > maxDiagnosticTimeout ||
+		settings.MinInterval < minDiagnosticInterval || settings.MinInterval > maxDiagnosticInterval {
 		return fmt.Errorf("%w: diagnostic timeout/interval outside supported bounds", ErrInvalidOptions)
 	}
 	return nil
@@ -298,6 +312,10 @@ func validateDiagnostics(options *Options) error {
 func (client *Client) Diagnose(ctx context.Context, lookupErr error) DiagnosticResult {
 	started := time.Now()
 	result := DiagnosticResult{Failure: classifyFailure(lookupErr)}
+	if client == nil {
+		result.Skip = DiagnosticClosed
+		return result
+	}
 	finished := false
 	if hook := client.options.Diagnostics.Observe; hook != nil {
 		defer func() {
@@ -320,8 +338,8 @@ func (client *Client) diagnosticReceipt(ctx context.Context, lookupErr error, re
 	if lookupErr == nil {
 		return nil, DiagnosticNoFailure
 	}
-	var failure *ResolutionError
-	if errors.As(lookupErr, &failure) && failure.evidence != nil {
+	failure, _ := errors.AsType[*ResolutionError](lookupErr)
+	if failure != nil && failure.evidence != nil {
 		result.LookupID = failure.evidence.id
 		result.Failure = failure.Details().Kind
 	}
@@ -459,7 +477,11 @@ func (client *Client) runDiagnostic(ctx context.Context, result *DiagnosticResul
 		client.diagnosticRunning = false
 		client.mu.Unlock()
 	}()
-	work, cancel := context.WithDeadline(current.ctx, minTime(evidence.deadline, time.Now().Add(client.options.Diagnostics.Timeout)))
+	deadline := time.Now().Add(client.options.Diagnostics.Timeout)
+	if evidence.deadline.Before(deadline) {
+		deadline = evidence.deadline
+	}
+	work, cancel := context.WithDeadline(current.ctx, deadline)
 	defer cancel()
 	stopOriginal := context.AfterFunc(evidence.caller, cancel)
 	defer stopOriginal()
@@ -474,13 +496,6 @@ func (client *Client) runDiagnostic(ctx context.Context, result *DiagnosticResul
 		return
 	}
 	*result = client.probeDiagnostic(work, *result, plan)
-}
-
-func minTime(a, b time.Time) time.Time {
-	if a.Before(b) {
-		return a
-	}
-	return b
 }
 
 func (client *Client) buildDiagnosticQuestion() (dnsmessage.Question, FailureKind, error) {

@@ -1,9 +1,11 @@
 package dns
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"slices"
 	"strings"
@@ -57,6 +59,7 @@ type operation struct {
 type Client struct {
 	mu              sync.Mutex
 	options         Options
+	summaryFunc     func(context.Context, SummaryEvent)
 	endpoints       map[netip.AddrPort]*endpoint
 	order           []*endpoint
 	generation      uint64
@@ -158,9 +161,16 @@ func New(options Options) (*Client, error) {
 		return nil, err
 	}
 	options.Servers = nil
+	summaryFunc := options.SummaryContext
+	if summaryFunc == nil && options.Summary != nil {
+		hook := options.Summary
+		summaryFunc = func(_ context.Context, event SummaryEvent) { hook(event) }
+	}
 	client := &Client{
-		options: options, generation: 1, endpoints: make(map[netip.AddrPort]*endpoint),
-		active: make(map[*operation]struct{}), drained: make(chan struct{}),
+		options: options, summaryFunc: summaryFunc, generation: 1,
+		endpoints: make(map[netip.AddrPort]*endpoint, len(servers)),
+		order:     make([]*endpoint, 0, len(servers)),
+		active:    make(map[*operation]struct{}), drained: make(chan struct{}),
 		budget: dnswire.NewBudget(options.MaxAttempts), now: time.Now,
 	}
 	for _, server := range servers {
@@ -173,6 +183,9 @@ func New(options Options) (*Client, error) {
 
 // SetServers replaces the server list, retaining health for unchanged endpoints.
 func (client *Client) SetServers(input []netip.AddrPort) error {
+	if client == nil {
+		return ErrClosed
+	}
 	servers, err := validateServers(input, client.options.MaxServers)
 	if err != nil {
 		return err
@@ -201,11 +214,15 @@ func (client *Client) SetServers(input []netip.AddrPort) error {
 
 // Snapshot reports the current server health and operation counts.
 func (client *Client) Snapshot() Snapshot {
+	if client == nil {
+		return Snapshot{Closed: true}
+	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	result := Snapshot{
 		Generation: client.generation, Closed: client.closed,
 		ActiveOperations: len(client.active), ActiveAttempts: client.budget.Active(),
+		Servers: make([]EndpointState, 0, len(client.order)),
 	}
 	for _, current := range client.order {
 		result.Servers = append(result.Servers, EndpointState{current.server, current.failures, current.next})
@@ -216,6 +233,12 @@ func (client *Client) Snapshot() Snapshot {
 // Close stops admission even with an expired context. A later call may finish
 // draining a nonconforming borrowed transport; drained clients return nil.
 func (client *Client) Close(ctx context.Context) error {
+	if client == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	client.mu.Lock()
 	client.closed = true
 	for current := range client.active {
@@ -250,6 +273,9 @@ func (client *Client) Close(ctx context.Context) error {
 
 // Query sends one DNS question and returns the selected response and its metadata.
 func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (Result, error) {
+	if client == nil {
+		return Result{}, ErrClosed
+	}
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_query")
 	var err error
 	defer func() { observed(err) }()
@@ -309,13 +335,7 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 		current.meta.Generation = policy.Generation
 	}
 	slices.SortStableFunc(current.plan, func(left, right *endpoint) int {
-		if left.failures < right.failures {
-			return -1
-		}
-		if left.failures > right.failures {
-			return 1
-		}
-		return 0
+		return cmp.Compare(left.failures, right.failures)
 	})
 	client.active[current] = struct{}{}
 	return current, nil
@@ -325,7 +345,7 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 // updating the visible endpoints.
 func (client *Client) ownedPlan(policy dnswire.QueryPolicy) ([]*endpoint, error) {
 	client.retainOwnedInventory(policy)
-	var plan []*endpoint
+	plan := make([]*endpoint, 0, len(policy.Servers))
 	for _, wanted := range policy.Servers {
 		fresh := client.owned[wanted]
 		if fresh == nil {
@@ -722,7 +742,7 @@ func hasNegativeAuthority(message *dnsmessage.Message, proofName string) bool {
 	return false
 }
 
-const maxQuestionRetention = time.Duration(1<<63 - 1)
+const maxQuestionRetention = time.Duration(math.MaxInt64)
 
 func (client *Client) query(current *operation, query dnsmessage.Question) (*dnsmessage.Message, error) {
 	work, observed := client.options.Hooks.StartOperation(current.ctx, "dns_question")
@@ -953,9 +973,13 @@ func (client *Client) acceptNegatives(current *operation, kind dnsmessage.Type, 
 	if race.conflicting {
 		return nil, errors.Join(append([]error{ErrInconsistent}, race.failures...)...)
 	}
+	hasSummary := client.summaryHook() != nil
+	if hasSummary {
+		race.summary.Responses = make([]SummaryResponse, 0, len(race.negatives))
+	}
 	for _, result := range race.negatives {
 		race.retention = min(race.retention, dnswire.AnswerTTL(result.message, maxQuestionRetention))
-		if client.summaryHook() != nil {
+		if hasSummary {
 			race.summary.Responses = append(race.summary.Responses, summaryResponse(result))
 		}
 		current.addAnswer(kind, result.endpoint)

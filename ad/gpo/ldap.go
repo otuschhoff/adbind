@@ -15,7 +15,11 @@ import (
 	"github.com/otuschhoff/adbind/ad/schema"
 )
 
-const policiesRDNPrefix = "CN=Policies,CN=System,"
+const (
+	policiesRDNPrefix     = "CN=Policies,CN=System,"
+	singleObjectSizeLimit = 2
+	gpoObjectFilter       = "(objectClass=" + schema.ObjectClassGroupPolicyContainer + ")"
+)
 
 func gpoLDAPAttributes() []string {
 	return []string{
@@ -98,7 +102,7 @@ func List(ctx context.Context, q directory.Querier, domainBase string) ([]GPO, e
 		BaseDN:       baseDN,
 		Scope:        adldap.ScopeSingleLevel,
 		DerefAliases: adldap.NeverDerefAliases,
-		Filter:       "(objectClass=" + schema.ObjectClassGroupPolicyContainer + ")",
+		Filter:       gpoObjectFilter,
 		Attributes:   gpoLDAPAttributes(),
 	})
 	if err != nil {
@@ -156,8 +160,8 @@ func GetByGUID(ctx context.Context, q directory.Querier, domainBase, guid string
 		BaseDN:       targetDN,
 		Scope:        adldap.ScopeBaseObject,
 		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    2,
-		Filter:       "(objectClass=" + schema.ObjectClassGroupPolicyContainer + ")",
+		SizeLimit:    singleObjectSizeLimit,
+		Filter:       gpoObjectFilter,
 		Attributes:   gpoLDAPAttributes(),
 	})
 	if err != nil {
@@ -193,7 +197,7 @@ func GetByName(ctx context.Context, q directory.Querier, domainBase, displayName
 		BaseDN:       baseDN,
 		Scope:        adldap.ScopeSingleLevel,
 		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    2,
+		SizeLimit:    singleObjectSizeLimit,
 		Filter:       filter,
 		Attributes:   gpoLDAPAttributes(),
 	})
@@ -223,7 +227,7 @@ func ReadLinks(ctx context.Context, q directory.Querier, containerDN string) ([]
 		BaseDN:       trimmedDN,
 		Scope:        adldap.ScopeBaseObject,
 		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    2,
+		SizeLimit:    singleObjectSizeLimit,
 		Filter:       "(objectClass=*)",
 		Attributes:   []string{schema.AttrGPLink, schema.AttrGPOptions},
 	})
@@ -292,8 +296,8 @@ func BumpVersion(
 		BaseDN:       trimmedDN,
 		Scope:        adldap.ScopeBaseObject,
 		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    2,
-		Filter:       "(objectClass=" + schema.ObjectClassGroupPolicyContainer + ")",
+		SizeLimit:    singleObjectSizeLimit,
+		Filter:       gpoObjectFilter,
 		Attributes:   []string{schema.AttrVersionNumber},
 	})
 	if err != nil {

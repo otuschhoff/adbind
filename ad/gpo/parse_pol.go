@@ -47,7 +47,7 @@ const (
 // ParseRegistryPOL decodes a binary [MS-GPREG] Registry.pol file into
 // [RegistrySetting] entries for the given scope ([ScopeComputer] or [ScopeUser]).
 func ParseRegistryPOL(data []byte, scope string) []RegistrySetting {
-	if len(data) < polHeaderSize || string(data[:4]) != polHeaderSignature {
+	if len(data) < polHeaderSize || len(data) > MaxSYSVOLFileBytes || string(data[:4]) != polHeaderSignature {
 		return nil
 	}
 	offset := polHeaderSize
@@ -121,13 +121,7 @@ func readPOLUTF16String(b []byte, start int) (string, int) {
 	if end == start {
 		return "", next
 	}
-	n := (end - start) / polUTF16UnitSize
-	u16s := make([]uint16, n)
-	for i := range n {
-		off := start + i*polUTF16UnitSize
-		u16s[i] = binary.LittleEndian.Uint16(b[off : off+polUTF16UnitSize])
-	}
-	return string(utf16.Decode(u16s)), next
+	return decodeUTF16WithOrder(b[start:end], binary.LittleEndian), next
 }
 
 func skipPOLDelimiter(data []byte, offset int, want uint16) int {
@@ -144,23 +138,23 @@ func formatPOLValue(regType uint32, valBytes []byte) (string, string) {
 	case RegExpandSZ:
 		return RegTypeExpandSZ, decodeUTF16LE(valBytes)
 	case RegBinary:
-		return RegTypeBinary, fmt.Sprintf("%x", valBytes)
+		return RegTypeBinary, hex.EncodeToString(valBytes)
 	case RegDWORD:
 		if len(valBytes) >= polUint32Size {
 			return RegTypeDWORD, strconv.FormatUint(uint64(binary.LittleEndian.Uint32(valBytes)), decimalBase)
 		}
-		return RegTypeDWORD, fmt.Sprintf("%x", valBytes)
+		return RegTypeDWORD, hex.EncodeToString(valBytes)
 	case RegMultiSZ:
 		return RegTypeMultiSZ, strings.ReplaceAll(decodeUTF16LE(valBytes), "\x00", "\n")
 	case RegQWORD:
 		if len(valBytes) >= polUint64Size {
 			return RegTypeQWORD, strconv.FormatUint(binary.LittleEndian.Uint64(valBytes), decimalBase)
 		}
-		return RegTypeQWORD, fmt.Sprintf("%x", valBytes)
+		return RegTypeQWORD, hex.EncodeToString(valBytes)
 	default:
 		valStr := decodeUTF16LE(valBytes)
 		if valStr == "" {
-			valStr = fmt.Sprintf("%x", valBytes)
+			valStr = hex.EncodeToString(valBytes)
 		}
 		return fmt.Sprintf("TYPE_%d", regType), valStr
 	}

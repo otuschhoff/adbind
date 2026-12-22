@@ -99,10 +99,18 @@ type Failure struct {
 }
 
 func (failure *Failure) Error() string {
+	if failure == nil {
+		return "DNS failure"
+	}
 	return fmt.Sprintf("DNS %s type=%d server=%s: %v", failure.Stage, failure.Kind, failure.Server, failure.Cause)
 }
 
-func (failure *Failure) Unwrap() error { return failure.Cause }
+func (failure *Failure) Unwrap() error {
+	if failure == nil {
+		return nil
+	}
+	return failure.Cause
+}
 
 // Metadata carries the endpoint generation, accepted answers, and retained issues.
 type Metadata struct {

@@ -2,8 +2,11 @@ package gpo_test
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
 	"testing"
 	"testing/fstest"
+	"unicode/utf16"
 
 	"github.com/otuschhoff/adbind/ad/gpo"
 )
@@ -199,5 +202,41 @@ func TestUTF16BOMAndGPLinkCaseAndMultiSZ(t *testing.T) {
 	}))
 	if parsed := gpo.ParseGPTINI(formatted); parsed.DisplayName != "Safe[Injected]Key=Val" {
 		t.Fatalf("FormatGPTINI sanitized DisplayName = %q", parsed.DisplayName)
+	}
+}
+
+func TestUTF16GPPXMLAndSYSVOLGuards(t *testing.T) {
+	t.Parallel()
+
+	// UTF-16LE GPP XML with BOM and encoding="utf-16" declaration must parse cleanly.
+	xmlText := `<?xml version="1.0" encoding="utf-16"?><Drives><Drive name="Home"><Properties letter="H" path="\\files.example.com\home" action="U"/></Drive></Drives>`
+	units := utf16.Encode([]rune(xmlText))
+	utf16Bytes := make([]byte, 2+len(units)*2)
+	utf16Bytes[0], utf16Bytes[1] = 0xFF, 0xFE
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(utf16Bytes[2+i*2:], u)
+	}
+	var details gpo.SYSVOLDetails
+	pf, err := gpo.ParseFile("User/Preferences/Drives/Drives.xml", utf16Bytes, &details)
+	if err != nil {
+		t.Fatalf("ParseFile(UTF-16LE Drives.xml): %v", err)
+	}
+	if pf.Format != gpo.FormatXML || len(details.DriveMaps) != 1 || details.DriveMaps[0].Letter != "H:" {
+		t.Fatalf("unexpected UTF-16LE Drives.xml result: pf=%+v maps=%+v", pf, details.DriveMaps)
+	}
+
+	// Control characters in domain rejected by PolicyPath.
+	if _, pathErr := gpo.PolicyPath("example.com\x00", "{31B2F340-016D-11D2-945F-00C04FB984F9}"); !errors.Is(pathErr, gpo.ErrInvalidPath) {
+		t.Fatalf("PolicyPath(control char) err = %v, want ErrInvalidPath", pathErr)
+	}
+
+	// FSStore guards nil fs.FS and nil ctx safely.
+	nilStore := gpo.FSStore(nil)
+	if _, readErr := nilStore.ReadDir(t.Context(), "."); !errors.Is(readErr, gpo.ErrMalformed) {
+		t.Fatalf("FSStore(nil).ReadDir err = %v, want ErrMalformed", readErr)
+	}
+	var nilCtx context.Context
+	if _, readErr := gpo.FSStore(fstest.MapFS{}).ReadFile(nilCtx, "a"); !errors.Is(readErr, gpo.ErrMalformed) {
+		t.Fatalf("FSStore.ReadFile(nil ctx) err = %v, want ErrMalformed", readErr)
 	}
 }

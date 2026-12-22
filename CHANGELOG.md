@@ -6,6 +6,36 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.79 - 2026-12-22
+
+Tags: `v0.23.79` (application), `ad/v0.65.22` (AD SDK; PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.79+dev`; release builds inject `v0.23.79`.
+
+- **AD SDK DNS and GPO hardening (`ad/addns`, `ad/dns`, `ad/gpo`)**:
+  - `ad/addns`: Added nil-receiver guards to `(*Client)` and
+    `(*ResolutionError)` methods, defaulted `Close(nil)` to
+    `context.Background()`, replaced the O(N) `active` map scan in `begin` with
+    an O(1) `activeData` counter, preallocated slices in `lookupPolicy`,
+    `topologyResult`, `Snapshot`, and `(*lookupEvidence).details`, switched
+    `diagnosticReceipt` to `errors.AsType[*ResolutionError]`, and added
+    `TestNilClientAndResolutionErrorSafe`.
+  - `ad/dns`: Added nil-receiver guards to `(*Client)` and `(*Failure)` methods,
+    defaulted `Close(nil)` to `context.Background()`, pre-wrapped
+    `options.Summary` once in `New` to avoid per-lookup closure allocations,
+    switched `hostAddresses` to map-based deduplication above 8 records,
+    removed per-call slice allocations in `hostPolicyFailure` and
+    `HostPolicies.Validate`, switched `errors.As` to `errors.AsType[net.Error]`,
+    and added `TestNilClientAndFailureSafe`.
+  - `ad/gpo`: Fixed UTF-16LE/BE GPP XML parsing in `ParseFile` by passing
+    transcoded UTF-8 bytes (stripping any `<?xml ...?>` encoding declaration)
+    to `xml.Unmarshal`, streamed UTF-16 decoding directly into `strings.Builder`
+    with surrogate-pair handling, enforced `MaxSYSVOLFileBytes` across direct
+    `Parse*XML` and `ParseRegistryPOL` callers, replaced closure-allocating XML
+    dispatch with `applyKnownXML`, guarded `FSStore` against nil `fs.FS`/`ctx`,
+    rejected control characters in `PolicyPath`, and added
+    `TestUTF16GPPXMLAndSYSVOLGuards`.
+
 ## 0.23.78 - 2026-12-22
 
 Tags: `v0.23.78` (application), `ad/v0.65.21` (AD SDK; PKI module remains `pki/v0.2.15`).

@@ -74,14 +74,14 @@ func (policies HostPolicies) ForPurpose(purpose SummaryPurpose) (HostPolicy, err
 
 // Validate checks all purposes, including those whose network work is lazy.
 func (policies HostPolicies) Validate() error {
-	for _, policy := range []HostPolicy{
+	for _, policy := range [...]HostPolicy{
 		policies.Application, policies.Discovery, policies.Bootstrap,
 		policies.Qualification, policies.Recursion, policies.Diagnostic,
 	} {
 		if policy.Preference > PreferIPv6 {
 			return fmt.Errorf("%w: unsupported DNS address preference", ErrInvalidOptions)
 		}
-		for _, handling := range []FamilyFailureHandling{policy.OnFailure, policy.OnTimeout, policy.OnMalformed, policy.OnNXDOMAIN} {
+		for _, handling := range [...]FamilyFailureHandling{policy.OnFailure, policy.OnTimeout, policy.OnMalformed, policy.OnNXDOMAIN} {
 			if handling > RejectPartial {
 				return fmt.Errorf("%w: unsupported DNS family failure handling", ErrInvalidOptions)
 			}
@@ -120,8 +120,10 @@ func (policy HostPolicy) rejectsLeaf(err error) bool {
 	if errors.Is(err, ErrMalformed) || errors.Is(err, ErrInconsistent) {
 		return policy.OnMalformed == RejectPartial
 	}
-	var network net.Error
-	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout() {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return policy.OnTimeout == RejectPartial
+	}
+	if network, ok := errors.AsType[net.Error](err); ok && network.Timeout() {
 		return policy.OnTimeout == RejectPartial
 	}
 	return policy.OnFailure == RejectPartial

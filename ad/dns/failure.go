@@ -39,8 +39,7 @@ func failureKind(err error, message *dnsmessage.Message) string {
 		}
 		return "unusable_response"
 	}
-	var network net.Error
-	if errors.As(err, &network) && network.Timeout() {
+	if network, ok := errors.AsType[net.Error](err); ok && network.Timeout() {
 		return "timeout"
 	}
 	return "transport"
