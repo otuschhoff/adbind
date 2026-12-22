@@ -168,19 +168,12 @@ func Decode(raw []byte) (Record, error) {
 // Encode serializes rec into the [MS-DNSP] dnsRecord binary wire format.
 // If rec.Version is 0, [DefaultVersion] (5) is written.
 func Encode(rec Record) ([]byte, error) {
-	payload, err := encodeRDATA(rec)
-	if err != nil {
-		return nil, err
-	}
-	if len(payload) > math.MaxUint16 {
-		return nil, fmt.Errorf("%w: rdata length %d exceeds uint16", ErrMalformed, len(payload))
-	}
 	version := rec.Version
 	if version == 0 {
 		version = DefaultVersion
 	}
-	out := make([]byte, headerSize+len(payload))
-	binary.LittleEndian.PutUint16(out[0:2], uint16(len(payload))) //nolint:gosec // Bounded by math.MaxUint16 above.
+	const defaultRecordCap = 64
+	out := make([]byte, headerSize, defaultRecordCap)
 	binary.LittleEndian.PutUint16(out[2:4], uint16(rec.Type))
 	out[4] = version
 	out[5] = rec.Rank
@@ -189,36 +182,59 @@ func Encode(rec Record) ([]byte, error) {
 	binary.BigEndian.PutUint32(out[12:16], rec.TTLSeconds)
 	binary.LittleEndian.PutUint32(out[16:20], rec.Reserved)
 	binary.LittleEndian.PutUint32(out[20:24], rec.TimeStamp)
-	copy(out[headerSize:], payload)
+
+	out, err := appendRDATA(out, rec)
+	if err != nil {
+		return nil, err
+	}
+	dataLen := len(out) - headerSize
+	if dataLen > math.MaxUint16 {
+		return nil, fmt.Errorf("%w: rdata length %d exceeds uint16", ErrMalformed, dataLen)
+	}
+	binary.LittleEndian.PutUint16(out[0:2], uint16(dataLen))
 	return out, nil
 }
 
 // EncodeCountName encodes a DNS name into the [MS-DNSP] DNS_COUNT_NAME format:
 // [length uint8][labelCount uint8][wire-format labels...][0x00].
 func EncodeCountName(name string) ([]byte, error) {
+	return appendCountName(nil, name)
+}
+
+func appendCountName(dst []byte, name string) ([]byte, error) {
 	trimmed := strings.TrimSuffix(name, ".")
 	if trimmed == "" {
-		return []byte{1, 0, 0}, nil
+		return append(dst, 1, 0, 0), nil
 	}
-	labels := strings.Split(trimmed, ".")
 	wireLen := 1 // terminating zero byte
-	for _, label := range labels {
+	labelCount := 0
+	for rest := trimmed; ; {
+		label, next, more := strings.Cut(rest, ".")
 		if label == "" || len(label) > maxDNSLabelLen {
 			return nil, fmt.Errorf("%w: invalid DNS label %q in %q", ErrMalformed, label, name)
 		}
 		wireLen += 1 + len(label)
+		labelCount++
+		if wireLen > maxDNSWireNameLen || labelCount > math.MaxUint8 {
+			return nil, fmt.Errorf("%w: DNS name %q exceeds wire length limit", ErrMalformed, name)
+		}
+		if !more {
+			break
+		}
+		rest = next
 	}
-	if wireLen > maxDNSWireNameLen || len(labels) > math.MaxUint8 {
-		return nil, fmt.Errorf("%w: DNS name %q exceeds wire length limit", ErrMalformed, name)
+	dst = slices.Grow(dst, countNameHeaderLen+wireLen)
+	dst = append(dst, uint8(wireLen), uint8(labelCount))
+	for rest := trimmed; ; {
+		label, next, more := strings.Cut(rest, ".")
+		dst = append(dst, uint8(len(label))) //nolint:gosec // Bounded by maxDNSLabelLen (63) above.
+		dst = append(dst, label...)
+		if !more {
+			break
+		}
+		rest = next
 	}
-	out := make([]byte, 0, countNameHeaderLen+wireLen)
-	out = append(out, uint8(wireLen), uint8(len(labels))) //nolint:gosec // Bounded by maxDNSWireNameLen and math.MaxUint8 above.
-	for _, label := range labels {
-		out = append(out, uint8(len(label))) //nolint:gosec // Bounded by maxDNSLabelLen (63) above.
-		out = append(out, label...)
-	}
-	out = append(out, 0)
-	return out, nil
+	return append(dst, 0), nil
 }
 
 // DecodeCountName decodes one [MS-DNSP] DNS_COUNT_NAME from raw and returns
@@ -407,104 +423,87 @@ func decodeSOARDATA(rec *Record, payload []byte) error {
 	return nil
 }
 
-func encodeRDATA(rec Record) ([]byte, error) {
+func appendRDATA(dst []byte, rec Record) ([]byte, error) {
 	switch rec.Type {
 	case TypeZero:
-		buf := make([]byte, tombstoneByteLen)
-		binary.LittleEndian.PutUint64(buf, rec.EntombedTime)
-		return buf, nil
+		return binary.LittleEndian.AppendUint64(dst, rec.EntombedTime), nil
 	case TypeA:
 		if !rec.Addr.Is4() {
 			return nil, fmt.Errorf("%w: A record requires an IPv4 address", ErrMalformed)
 		}
 		b := rec.Addr.As4()
-		return b[:], nil
+		return append(dst, b[:]...), nil
 	case TypeAAAA:
 		if !rec.Addr.Is6() || rec.Addr.Is4In6() {
 			return nil, fmt.Errorf("%w: AAAA record requires an IPv6 address", ErrMalformed)
 		}
 		b := rec.Addr.As16()
-		return b[:], nil
+		return append(dst, b[:]...), nil
 	case TypeNS, TypeCNAME, TypePTR:
-		return EncodeCountName(rec.Target)
+		return appendCountName(dst, rec.Target)
 	case TypeMX:
-		return encodeMXRDATA(rec.MX)
+		return appendMXRDATA(dst, rec.MX)
 	case TypeSRV:
-		return encodeSRVRDATA(rec.SRV)
+		return appendSRVRDATA(dst, rec.SRV)
 	case TypeTXT:
-		return encodeTXTRDATA(rec.TXT)
+		return appendTXTRDATA(dst, rec.TXT)
 	case TypeSOA:
-		return encodeSOARDATA(rec.SOA)
+		return appendSOARDATA(dst, rec.SOA)
 	default:
-		return slices.Clone(rec.RawData), nil
+		return append(dst, rec.RawData...), nil
 	}
 }
 
-func encodeMXRDATA(mx *MXData) ([]byte, error) {
+func appendMXRDATA(dst []byte, mx *MXData) ([]byte, error) {
 	if mx == nil {
 		return nil, fmt.Errorf("%w: MX record requires MX data", ErrMalformed)
 	}
-	name, err := EncodeCountName(mx.Exchange)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, mxHeaderLen+len(name))
-	binary.BigEndian.PutUint16(out[0:2], mx.Preference)
-	copy(out[mxHeaderLen:], name)
-	return out, nil
+	dst = binary.BigEndian.AppendUint16(dst, mx.Preference)
+	return appendCountName(dst, mx.Exchange)
 }
 
-func encodeSRVRDATA(srv *SRVData) ([]byte, error) {
+func appendSRVRDATA(dst []byte, srv *SRVData) ([]byte, error) {
 	if srv == nil {
 		return nil, fmt.Errorf("%w: SRV record requires SRV data", ErrMalformed)
 	}
-	name, err := EncodeCountName(srv.Target)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, srvHeaderLen+len(name))
-	binary.BigEndian.PutUint16(out[0:2], srv.Priority)
-	binary.BigEndian.PutUint16(out[2:4], srv.Weight)
-	binary.BigEndian.PutUint16(out[4:6], srv.Port)
-	copy(out[srvHeaderLen:], name)
-	return out, nil
+	dst = binary.BigEndian.AppendUint16(dst, srv.Priority)
+	dst = binary.BigEndian.AppendUint16(dst, srv.Weight)
+	dst = binary.BigEndian.AppendUint16(dst, srv.Port)
+	return appendCountName(dst, srv.Target)
 }
 
-func encodeTXTRDATA(items []string) ([]byte, error) {
+func appendTXTRDATA(dst []byte, items []string) ([]byte, error) {
 	total := 0
 	for _, s := range items {
 		if len(s) > maxTXTStringLen {
 			return nil, fmt.Errorf("%w: TXT string length %d exceeds %d", ErrMalformed, len(s), maxTXTStringLen)
 		}
 		total += 1 + len(s)
+		if total > math.MaxUint16 {
+			return nil, fmt.Errorf("%w: TXT rdata length exceeds uint16", ErrMalformed)
+		}
 	}
-	out := make([]byte, 0, total)
+	dst = slices.Grow(dst, total)
 	for _, s := range items {
-		out = append(out, uint8(len(s))) //nolint:gosec // Bounded by maxTXTStringLen (255) above.
-		out = append(out, s...)
+		dst = append(dst, uint8(len(s))) //nolint:gosec // Bounded by maxTXTStringLen (255) above.
+		dst = append(dst, s...)
 	}
-	return out, nil
+	return dst, nil
 }
 
-func encodeSOARDATA(soa *SOAData) ([]byte, error) {
+func appendSOARDATA(dst []byte, soa *SOAData) ([]byte, error) {
 	if soa == nil {
 		return nil, fmt.Errorf("%w: SOA record requires SOA data", ErrMalformed)
 	}
-	primary, err := EncodeCountName(soa.PrimaryServer)
+	dst = binary.BigEndian.AppendUint32(dst, soa.Serial)
+	dst = binary.BigEndian.AppendUint32(dst, soa.Refresh)
+	dst = binary.BigEndian.AppendUint32(dst, soa.Retry)
+	dst = binary.BigEndian.AppendUint32(dst, soa.Expire)
+	dst = binary.BigEndian.AppendUint32(dst, soa.MinimumTTL)
+	var err error
+	dst, err = appendCountName(dst, soa.PrimaryServer)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := EncodeCountName(soa.ResponsibleParty)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, soaFixedHeaderLen+len(primary)+len(resp))
-	binary.BigEndian.PutUint32(out[0:4], soa.Serial)
-	binary.BigEndian.PutUint32(out[4:8], soa.Refresh)
-	binary.BigEndian.PutUint32(out[8:12], soa.Retry)
-	binary.BigEndian.PutUint32(out[12:16], soa.Expire)
-	binary.BigEndian.PutUint32(out[16:20], soa.MinimumTTL)
-	copy(out[soaFixedHeaderLen:], primary)
-	copy(out[soaFixedHeaderLen+len(primary):], resp)
-	return out, nil
+	return appendCountName(dst, soa.ResponsibleParty)
 }

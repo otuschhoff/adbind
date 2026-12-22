@@ -6,6 +6,27 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.77 - 2026-12-22
+
+Tags: `v0.23.77` (application), `ad/v0.65.20` (AD SDK; PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.77+dev`; release builds inject `v0.23.77`.
+
+- **AD SDK DFS and DNS record hardening (`ad/dfs`, `ad/dnsrecord`)**:
+  - Bounded `dfs.DecodeTargetList` to 1 MiB, streamed UTF-16LE XML decoding
+    directly into `strings.Builder` (with surrogate pair handling) and UTF-16LE
+    encoding directly from marshaled XML bytes, lazily allocated target
+    deduplication maps, rejected control characters in `Target.State` and
+    `Target.PriorityClass`, and deduplicated namespace LDAP filter/version
+    constants.
+  - Refactored `dnsrecord.Encode` and `dnsrecord.EncodeCountName` to append
+    RDATA and wire labels directly into a single output buffer using iterative
+    `strings.Cut`, and added an upfront `math.MaxUint16` check in
+    `appendTXTRDATA` before allocating.
+  - Added regression tests covering oversized DFS target lists, control
+    characters in target attributes, non-BMP UTF-16LE round-trips, and
+    oversized TXT record rejection.
+
 ## 0.23.76 - 2026-12-22
 
 Tags: `v0.23.76` (application), `ad/v0.65.19` (AD SDK; PKI module remains `pki/v0.2.15`).

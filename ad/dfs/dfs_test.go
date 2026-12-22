@@ -54,8 +54,28 @@ func TestTargetListDecodeEncodeRoundTrip(t *testing.T) {
 	}
 
 	// Reject non-UNC target on encode.
-	if _, err := dfs.EncodeTargetList([]dfs.Target{{Path: "/not/unc"}}); !errors.Is(err, dfs.ErrMalformed) {
-		t.Fatalf("expected ErrMalformed for non-UNC target, got %v", err)
+	if _, encErr := dfs.EncodeTargetList([]dfs.Target{{Path: "/not/unc"}}); !errors.Is(encErr, dfs.ErrMalformed) {
+		t.Fatalf("expected ErrMalformed for non-UNC target, got %v", encErr)
+	}
+	// Reject control characters in State or PriorityClass.
+	if _, encErr := dfs.EncodeTargetList([]dfs.Target{{Path: `\\srv\share`, State: "on\x00line"}}); !errors.Is(encErr, dfs.ErrMalformed) {
+		t.Fatalf("expected ErrMalformed for control char in State, got %v", encErr)
+	}
+	if _, encErr := dfs.EncodeTargetList([]dfs.Target{{Path: `\\srv\share`, PriorityClass: "site\x07"}}); !errors.Is(encErr, dfs.ErrMalformed) {
+		t.Fatalf("expected ErrMalformed for control char in PriorityClass, got %v", encErr)
+	}
+	// Reject oversized target list blobs without unbounded allocation.
+	if oversized := dfs.DecodeTargetList(make([]byte, (1<<20)+1)); len(oversized) != 0 {
+		t.Fatalf("expected nil/empty for oversized target list, got %d targets", len(oversized))
+	}
+	// Non-BMP Unicode characters round-trip through UTF-16LE surrogate pairs.
+	nonBMP := []dfs.Target{{Path: `\\srv.example.com\share\📁docs`, State: "online"}}
+	encNonBMP, err := dfs.EncodeTargetList(nonBMP)
+	if err != nil {
+		t.Fatalf("EncodeTargetList(non-BMP): %v", err)
+	}
+	if decNonBMP := dfs.DecodeTargetList(encNonBMP); len(decNonBMP) != 1 || decNonBMP[0].Path != nonBMP[0].Path {
+		t.Fatalf("DecodeTargetList(non-BMP) = %#v, want %#v", decNonBMP, nonBMP)
 	}
 }
 

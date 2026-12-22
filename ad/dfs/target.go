@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
@@ -18,6 +19,8 @@ const (
 	targetListVersion2    = 0x02
 	utf16UnitBytes        = 2
 	uncMinParts           = 2
+	maxTargetListBytes    = 1 << 20
+	bmpMaxRune            = 0xFFFF
 	dfsTargetListXMLNS    = "http://schemas.microsoft.com/dfs/2007/03/dfsTargetList"
 )
 
@@ -25,22 +28,22 @@ const (
 // with an optional 2-byte or 8-byte header, or UTF-8 XML) or a plain UNC
 // remoteServerName value into deduplicated [Target] entries.
 func DecodeTargetList(raw []byte) []Target {
-	if len(raw) == 0 {
+	if len(raw) == 0 || len(raw) > maxTargetListBytes {
 		return nil
 	}
-	var out []Target
-	seen := make(map[string]struct{})
 
 	// Fast path: plain UTF-8 UNC path without copying binary blobs to string.
 	trimmedBytes := bytes.Trim(raw, "\x00 \t\r\n")
 	if bytes.HasPrefix(trimmedBytes, []byte(`\\`)) {
-		appendUniqueTarget(&out, seen, newTarget(string(trimmedBytes), "", "", 0))
-		return out
+		return []Target{newTarget(string(trimmedBytes), "", "", 0)}
 	}
+
+	var out []Target
+	var seen map[string]struct{}
 
 	// Fast path: UTF-8 XML (no NUL bytes from the first '<' onward).
 	if start := bytes.IndexByte(trimmedBytes, '<'); start >= 0 && bytes.IndexByte(trimmedBytes[start:], 0) < 0 {
-		decodeTargetXML(string(trimmedBytes[start:]), &out, seen)
+		decodeTargetXML(string(trimmedBytes[start:]), &out, &seen)
 		if len(out) > 0 {
 			return out
 		}
@@ -49,7 +52,7 @@ func DecodeTargetList(raw []byte) []Target {
 	// UTF-16LE path: locate the first '<' (0x3c, 0x00) at an even offset in a
 	// single pass.
 	if offset, ok := findUTF16LEXMLOffset(raw); ok {
-		decodeTargetXML(decodeUTF16LE(raw[offset:]), &out, seen)
+		decodeTargetXML(decodeUTF16LE(raw[offset:]), &out, &seen)
 	}
 	return out
 }
@@ -64,15 +67,24 @@ func findUTF16LEXMLOffset(raw []byte) (int, bool) {
 }
 
 func decodeUTF16LE(raw []byte) string {
-	words := make([]uint16, 0, len(raw)/utf16UnitBytes)
+	var b strings.Builder
+	b.Grow(len(raw) / utf16UnitBytes)
 	for i := 0; i+1 < len(raw); i += utf16UnitBytes {
 		w := binary.LittleEndian.Uint16(raw[i : i+utf16UnitBytes])
 		if w == 0 {
 			continue
 		}
-		words = append(words, w)
+		if utf16.IsSurrogate(rune(w)) && i+2*utf16UnitBytes <= len(raw) {
+			w2 := binary.LittleEndian.Uint16(raw[i+utf16UnitBytes : i+2*utf16UnitBytes])
+			if r := utf16.DecodeRune(rune(w), rune(w2)); r != unicode.ReplacementChar {
+				b.WriteRune(r)
+				i += utf16UnitBytes
+				continue
+			}
+		}
+		b.WriteRune(rune(w))
 	}
-	return string(utf16.Decode(words))
+	return b.String()
 }
 
 // DecodeTargetPaths decodes an msDFS-TargetListv2 or remoteServerName value
@@ -81,7 +93,7 @@ func DecodeTargetPaths(raw []byte) []string {
 	return targetPaths(DecodeTargetList(raw))
 }
 
-func decodeTargetXML(xmlText string, out *[]Target, seen map[string]struct{}) {
+func decodeTargetXML(xmlText string, out *[]Target, seen *map[string]struct{}) {
 	decoder := xml.NewDecoder(strings.NewReader(xmlText))
 	for {
 		token, err := decoder.Token()
@@ -136,12 +148,15 @@ func newTarget(uncPath, state, prioClass string, prioRank int) Target {
 	}
 }
 
-func appendUniqueTarget(out *[]Target, seen map[string]struct{}, target Target) {
+func appendUniqueTarget(out *[]Target, seen *map[string]struct{}, target Target) {
+	if *seen == nil {
+		*seen = make(map[string]struct{}, 4)
+	}
 	key := strings.ToLower(target.Path)
-	if _, exists := seen[key]; exists {
+	if _, exists := (*seen)[key]; exists {
 		return
 	}
-	seen[key] = struct{}{}
+	(*seen)[key] = struct{}{}
 	*out = append(*out, target)
 }
 
@@ -171,6 +186,9 @@ func EncodeTargetList(targets []Target) ([]byte, error) {
 		if !strings.HasPrefix(p, `\\`) || host == "" || share == "" || strings.ContainsFunc(p, unicode.IsControl) {
 			return nil, fmt.Errorf("%w: DFS target %q must be a valid UNC path (\\\\host\\share)", ErrMalformed, target.Path)
 		}
+		if strings.ContainsFunc(target.State, unicode.IsControl) || strings.ContainsFunc(target.PriorityClass, unicode.IsControl) {
+			return nil, fmt.Errorf("%w: DFS target attributes must not contain control characters", ErrMalformed)
+		}
 		item := dfsTargetXML{
 			State:         target.State,
 			PriorityClass: target.PriorityClass,
@@ -185,11 +203,18 @@ func EncodeTargetList(targets []Target) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal DFS target list XML: %w", err)
 	}
-	words := utf16.Encode([]rune(string(xmlBytes)))
-	out := make([]byte, targetListHeaderBytes+len(words)*utf16UnitBytes)
+	out := make([]byte, targetListHeaderBytes, targetListHeaderBytes+len(xmlBytes)*utf16UnitBytes)
 	out[0] = targetListVersion2
-	for i, w := range words {
-		binary.LittleEndian.PutUint16(out[targetListHeaderBytes+i*utf16UnitBytes:], w)
+	for i := 0; i < len(xmlBytes); {
+		r, size := utf8.DecodeRune(xmlBytes[i:])
+		if r > bmpMaxRune {
+			r1, r2 := utf16.EncodeRune(r)
+			out = binary.LittleEndian.AppendUint16(out, uint16(r1)) //nolint:gosec // utf16.EncodeRune returns a 16-bit surrogate code unit.
+			out = binary.LittleEndian.AppendUint16(out, uint16(r2)) //nolint:gosec // utf16.EncodeRune returns a 16-bit surrogate code unit.
+		} else {
+			out = binary.LittleEndian.AppendUint16(out, uint16(r)) //nolint:gosec // r is validated <= 0xFFFF (BMP) above.
+		}
+		i += size
 	}
 	return out, nil
 }

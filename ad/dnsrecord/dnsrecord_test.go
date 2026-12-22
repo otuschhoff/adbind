@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/otuschhoff/adbind/ad/dnsrecord"
@@ -212,4 +213,17 @@ func FuzzDecode(f *testing.F) {
 			t.Fatalf("re-decode failed: %v", err)
 		}
 	})
+}
+
+func TestEncodeTXTOversizedRejected(t *testing.T) {
+	t.Parallel()
+
+	chunk := strings.Repeat("a", 255)
+	items := make([]string, 260) // 260 * 256 = 66560 > math.MaxUint16
+	for i := range items {
+		items[i] = chunk
+	}
+	if _, err := dnsrecord.Encode(dnsrecord.Record{Type: dnsrecord.TypeTXT, TXT: items}); !errors.Is(err, dnsrecord.ErrMalformed) {
+		t.Fatalf("Encode(oversized TXT) err = %v, want ErrMalformed", err)
+	}
 }

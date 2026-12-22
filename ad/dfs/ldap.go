@@ -15,9 +15,13 @@ import (
 )
 
 const (
-	dfsConfigRDNPrefix = "CN=Dfs-Configuration,CN=System,"
-	decimalBase        = 10
-	uint32BitSize      = 32
+	dfsConfigRDNPrefix       = "CN=Dfs-Configuration,CN=System,"
+	decimalBase              = 10
+	uint32BitSize            = 32
+	dfsVersion1              = 1
+	dfsVersion2              = 2
+	namespaceLookupSizeLimit = 2
+	namespaceObjectFilter    = "(|(objectClass=" + schema.ObjectClassFTDfs + ")(objectClass=" + schema.ObjectClassMSDFSNamespaceV2 + "))"
 )
 
 // ConfigurationBaseDN validates domainBase as a non-root LDAP DN and returns
@@ -76,10 +80,10 @@ func DecodeNamespace(entry *adldap.Entry, domain string) (Namespace, error) {
 	if name == "" {
 		return Namespace{}, fmt.Errorf("%w: DFS namespace %s missing cn", ErrMalformed, entry.DN)
 	}
-	version := 1
+	version := dfsVersion1
 	for _, cls := range entry.Texts(schema.AttrObjectClass) {
 		if strings.EqualFold(cls, schema.ObjectClassMSDFSNamespaceV2) {
-			version = 2
+			version = dfsVersion2
 			break
 		}
 	}
@@ -176,11 +180,11 @@ func parseOptionalTTL(entry *adldap.Entry) (uint32, error) {
 
 func extractTargetsFromEntry(entry *adldap.Entry) []Target {
 	var out []Target
-	seen := make(map[string]struct{})
-	for _, attrName := range []string{schema.AttrMSDFSTargetListV2, schema.AttrRemoteServerName} {
+	var seen map[string]struct{}
+	for _, attrName := range [2]string{schema.AttrMSDFSTargetListV2, schema.AttrRemoteServerName} {
 		for _, raw := range entry.AllBytes(attrName) {
 			for _, t := range DecodeTargetList(raw) {
-				appendUniqueTarget(&out, seen, t)
+				appendUniqueTarget(&out, &seen, t)
 			}
 		}
 	}
@@ -209,12 +213,11 @@ func ListNamespaces(ctx context.Context, q directory.Querier, domainBase, domain
 	if err != nil {
 		return nil, err
 	}
-	filter := "(|(objectClass=" + schema.ObjectClassFTDfs + ")(objectClass=" + schema.ObjectClassMSDFSNamespaceV2 + "))"
 	entries, err := q.Query(ctx, adldap.SearchRequest{
 		BaseDN:       baseDN,
 		Scope:        adldap.ScopeWholeSubtree,
 		DerefAliases: adldap.NeverDerefAliases,
-		Filter:       filter,
+		Filter:       namespaceObjectFilter,
 		Attributes:   namespaceLDAPAttributes(),
 	})
 	if err != nil {
@@ -297,9 +300,8 @@ func GetNamespace(ctx context.Context, q directory.Querier, domainBase, domain, 
 	if err != nil {
 		return Namespace{}, err
 	}
-	filter := fmt.Sprintf("(&(|(objectClass=%s)(objectClass=%s))(%s=%s))",
-		schema.ObjectClassFTDfs,
-		schema.ObjectClassMSDFSNamespaceV2,
+	filter := fmt.Sprintf("(&%s(%s=%s))",
+		namespaceObjectFilter,
 		schema.AttrCN,
 		adldap.EscapeFilter(name),
 	)
@@ -307,7 +309,7 @@ func GetNamespace(ctx context.Context, q directory.Querier, domainBase, domain, 
 		BaseDN:       baseDN,
 		Scope:        adldap.ScopeWholeSubtree,
 		DerefAliases: adldap.NeverDerefAliases,
-		SizeLimit:    2,
+		SizeLimit:    namespaceLookupSizeLimit,
 		Filter:       filter,
 		Attributes:   namespaceLDAPAttributes(),
 	})
@@ -324,7 +326,7 @@ func GetNamespace(ctx context.Context, q directory.Querier, domainBase, domain, 
 	if err != nil {
 		return Namespace{}, err
 	}
-	if ns.Version >= 2 {
+	if ns.Version >= dfsVersion2 {
 		links, linkErr := ListLinks(ctx, q, ns.DN, domain)
 		if linkErr != nil {
 			return Namespace{}, linkErr
