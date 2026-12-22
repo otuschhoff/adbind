@@ -55,14 +55,17 @@ func Wire(appLogger *logging.Logger, cfg *config.Config, current *domain.Domain,
 			candidate.LDAP.Retire()
 		}
 	}
-	candidate.Close = func() error {
+	candidate.Close = func() (err error) {
+		defer func() {
+			err = errors.Join(err, current.Close())
+		}()
 		if backend != nil {
 			backend.CloseAndDrain()
 		}
-		return current.Close()
+		return nil
 	}
 	candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
-		roles := []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP}
+		roles := [3]dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP}
 		health := make([]dcrouter.HealthSnapshot, 0, len(roles))
 		for _, role := range roles {
 			health = append(health, current.ProxyRuntimeHealth(role))

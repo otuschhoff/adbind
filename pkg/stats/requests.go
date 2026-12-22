@@ -3,7 +3,7 @@ package stats
 import (
 	"context"
 	"errors"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,11 +20,19 @@ type RequestSnapshot struct {
 	Latency  [6]uint64 `json:"latency_buckets"`
 }
 
+type atomicServiceCounters struct {
+	count    atomic.Uint64
+	errors   atomic.Uint64
+	timeouts atomic.Uint64
+	canceled atomic.Uint64
+	totalNS  atomic.Uint64
+	latency  [6]atomic.Uint64
+}
+
 // RequestCounters accumulates request measurements for one runtime. Its zero
 // value is ready to use; a nil receiver disables recording.
 type RequestCounters struct {
-	mu       sync.Mutex
-	services [requestServiceCount]RequestSnapshot
+	services [requestServiceCount]atomicServiceCounters
 }
 
 const (
@@ -82,40 +90,50 @@ func (c *RequestCounters) ObserveRequest(service string, duration time.Duration,
 	default:
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	stats := &c.services[index]
-	stats.Count++
+	stats.count.Add(1)
 	if err != nil || failed {
-		stats.Errors++
+		stats.errors.Add(1)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		stats.Timeouts++
+		stats.timeouts.Add(1)
 	}
 	if errors.Is(err, context.Canceled) {
-		stats.Canceled++
+		stats.canceled.Add(1)
 	}
 	if duration > 0 {
-		stats.TotalNS += uint64(duration)
+		stats.totalNS.Add(uint64(duration))
 	}
-	stats.Latency[latencyBucket(duration)]++
+	stats.latency[latencyBucket(duration)].Add(1)
 }
 
 // Snapshot copies the cumulative counters for each supported service,
 // including services that have not recorded any requests.
 func (c *RequestCounters) Snapshot() []RequestSnapshot {
-	var snapshot [requestServiceCount]RequestSnapshot
-	if c != nil {
-		c.mu.Lock()
-		snapshot = c.services
-		c.mu.Unlock()
+	names := [requestServiceCount]string{
+		requestNSS:      "nss",
+		requestDNS:      "dns",
+		requestKerberos: "kerberos",
+		requestAutofs:   "autofs",
+		requestSSH:      "ssh",
+		requestSudo:     "sudo",
+		requestInfoPipe: "infopipe",
 	}
-	snapshot[requestNSS].Service = "nss"
-	snapshot[requestDNS].Service = "dns"
-	snapshot[requestKerberos].Service = "kerberos"
-	snapshot[requestAutofs].Service = "autofs"
-	snapshot[requestSSH].Service = "ssh"
-	snapshot[requestSudo].Service = "sudo"
-	snapshot[requestInfoPipe].Service = "infopipe"
-	return snapshot[:]
+	snapshot := make([]RequestSnapshot, requestServiceCount)
+	for i, name := range names {
+		snapshot[i].Service = name
+		if c == nil {
+			continue
+		}
+		src := &c.services[i]
+		snapshot[i].Count = src.count.Load()
+		snapshot[i].Errors = src.errors.Load()
+		snapshot[i].Timeouts = src.timeouts.Load()
+		snapshot[i].Canceled = src.canceled.Load()
+		snapshot[i].TotalNS = src.totalNS.Load()
+		for b := range snapshot[i].Latency {
+			snapshot[i].Latency[b] = src.latency[b].Load()
+		}
+	}
+	return snapshot
 }

@@ -6,6 +6,41 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.82 - 2026-12-22
+
+Tags: `v0.23.82` (application; AD SDK remains `ad/v0.65.23`, PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.82+dev`; release builds inject `v0.23.82`.
+
+- **Core runtime hardening & CI contract fix (`pkg/dns`, `pkg/server`, `pkg/domain`, `pkg/proxylisteners`, `pkg/persist`, `pkg/ldaptransport`, `pkg/proxygeneration`, `pkg/stats`, `pkg/identityquery`, `pkg/automount`, `pkg/ldapquery`)**:
+  - `pkg/dns`: Restored the `negativeTTL` parameter name on `NewMemoryCache`
+    and `NewMemoryHostCache` so `TestDNSCompatibleExportedSurface` matches the
+    frozen exported DNS surface digest.
+  - `pkg/server`: Recovered handler panics in `handleRequestContext` as
+    `WinbindResultError` responses, prevented `DeferredHandler.SetHandler(nil)`
+    from closing `ready` early, and deduplicated `errHandlerNotReady` /
+    `winbindErrorResponse`.
+  - `pkg/domain`: Isolated LDAP connect attempts in `connectLDAPAttempt` with
+    panic recovery so un-installed clients and router attempts are always
+    cleaned up, and hoisted `endpointSignature(dc)` outside `d.mu.Lock()`.
+  - `pkg/proxylisteners`: Returned `Readiness: "unavailable"` on nil/unstarted
+    `Service.Snapshot()` and logged `next_retry=none` when `NextRetry` is zero.
+  - `pkg/persist`: Checked `isExpired(expiry)` before CBOR marshaling in
+    `SetCBORWithExpiry` and used the stack key buffer in `SetCBOR` /
+    `SetCBORWithExpiry`.
+  - `pkg/ldaptransport` and `pkg/proxygeneration`: Guarded nil and typed-nil
+    `net.Conn` / `*net.TCPAddr` in `CheckRemote`, deferred `current.Close()` in
+    `candidate.Close`, and used a stack array for `ProxyHealth` roles.
+  - `pkg/stats` and `pkg/identityquery`: Replaced stop-the-world
+    `runtime.ReadMemStats` in `Process()` with non-STW `runtime/metrics.Read`,
+    guarded nil `snapshot` in `ObserverHandler`, wrote static JSON probes for
+    `/livez`/`/readyz`, converted `RequestCounters` to lock-free per-service
+    atomics, and rewrote `validGUID` as a zero-allocation 36-byte check.
+  - `pkg/automount` and `pkg/ldapquery`: Guarded zero-value `Worker` methods,
+    added a non-blocking `Close` fast path and panic recovery around
+    `deps.Changes()`, and unwrapped `scopedSearcher` in `QueryExecutor.WithContext`
+    to prevent wrapper nesting.
+
 ## 0.23.81 - 2026-12-22
 
 Tags: `v0.23.81` (application; AD SDK remains `ad/v0.65.23`, PKI module remains `pki/v0.2.15`).

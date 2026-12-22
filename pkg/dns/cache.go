@@ -142,7 +142,8 @@ type MemoryHostCache struct {
 }
 
 // NewMemoryCache creates a new in-memory SRV record cache.
-func NewMemoryCache(appLogger *logging.Logger, _ time.Duration) *MemoryCache {
+func NewMemoryCache(appLogger *logging.Logger, negativeTTL time.Duration) *MemoryCache {
+	_ = negativeTTL
 	return &MemoryCache{
 		logger: appLogger,
 		store:  ttlCache[*net.SRV]{data: make(map[string]*ttlCacheEntry[*net.SRV]), maxEntries: defaultMemoryCacheMaxEntries},
@@ -150,7 +151,8 @@ func NewMemoryCache(appLogger *logging.Logger, _ time.Duration) *MemoryCache {
 }
 
 // NewMemoryHostCache creates a new in-memory A/AAAA record cache.
-func NewMemoryHostCache(appLogger *logging.Logger, _ time.Duration) *MemoryHostCache {
+func NewMemoryHostCache(appLogger *logging.Logger, negativeTTL time.Duration) *MemoryHostCache {
+	_ = negativeTTL
 	return &MemoryHostCache{
 		logger: appLogger,
 		store:  ttlCache[string]{data: make(map[string]*ttlCacheEntry[string]), maxEntries: defaultMemoryCacheMaxEntries},

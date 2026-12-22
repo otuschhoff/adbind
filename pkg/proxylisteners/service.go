@@ -53,7 +53,7 @@ type Service struct {
 // Snapshot returns the listener supervisor's current aggregate health.
 func (s *Service) Snapshot() listeners.Health {
 	if s == nil || s.supervisor == nil {
-		return listeners.Health{}
+		return (*listeners.Supervisor)(nil).Snapshot()
 	}
 	return s.supervisor.Snapshot()
 }
@@ -179,10 +179,14 @@ func logListenerEvent(appLogger *logging.Logger, event listeners.Event) {
 	if event.Kind == eventKindRecover {
 		severity = logging.SevInfo
 	}
+	nextRetry := "none"
+	if !event.NextRetry.IsZero() {
+		nextRetry = event.NextRetry.UTC().Format(time.RFC3339Nano)
+	}
 	_ = appLogger.Emit(logging.Event{
 		ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
 		Endpoint: event.Address.String(), Outcome: event.Kind, ErrorCode: strconv.FormatUint(event.ErrorCode, 10),
-		Message: fmt.Sprintf("transport=%s retries=%d next_retry=%s", event.Transport, event.RetryCount, event.NextRetry.UTC().Format(time.RFC3339Nano)),
+		Message: fmt.Sprintf("transport=%s retries=%d next_retry=%s", event.Transport, event.RetryCount, nextRetry),
 	})
 }
 

@@ -6,14 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"runtime"
+	"runtime/metrics"
 	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
+)
+
+const (
+	diagnosticMaxConnections    = 16
+	diagnosticReadHeaderTimeout = 2 * time.Second
+	diagnosticIOTimeout         = 5 * time.Second
+	diagnosticMaxHeaderBytes    = 8192
 )
 
 // ProcessSnapshot combines Go runtime metrics with OS resource accounting,
@@ -33,9 +42,28 @@ type ProcessSnapshot struct {
 // Process samples Go runtime and OS resource usage. If OS accounting fails,
 // the returned snapshot still contains the Go runtime metrics.
 func Process() (ProcessSnapshot, error) {
-	var memory runtime.MemStats
-	runtime.ReadMemStats(&memory)
-	result := ProcessSnapshot{HeapBytes: memory.HeapAlloc, HeapObjects: memory.HeapObjects, GC: memory.NumGC, Goroutines: runtime.NumGoroutine()}
+	samples := [3]metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/gc/heap/objects:objects"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+	}
+	metrics.Read(samples[:])
+	var heapBytes, heapObjects uint64
+	var gcCycles uint32
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		heapBytes = samples[0].Value.Uint64()
+	}
+	if samples[1].Value.Kind() == metrics.KindUint64 {
+		heapObjects = samples[1].Value.Uint64()
+	}
+	if samples[2].Value.Kind() == metrics.KindUint64 {
+		cycles := samples[2].Value.Uint64()
+		if cycles > math.MaxUint32 {
+			cycles = math.MaxUint32
+		}
+		gcCycles = uint32(cycles)
+	}
+	result := ProcessSnapshot{HeapBytes: heapBytes, HeapObjects: heapObjects, GC: gcCycles, Goroutines: runtime.NumGoroutine()}
 	err := processAccounting(&result)
 	return result, err
 }
@@ -62,6 +90,9 @@ type Observation struct {
 // /metrics returns HTTP 503 if process accounting fails.
 // Pass the runtime's request counters, or nil to report zero request counts.
 func (c *Collector) ObserverHandler(counters *RequestCounters, snapshot func() Observation) http.Handler {
+	if snapshot == nil {
+		snapshot = func() Observation { return Observation{} }
+	}
 	mux := http.NewServeMux()
 	for _, path := range []string{"/livez", "/readyz", "/metrics"} {
 		route := path
@@ -75,21 +106,26 @@ func (c *Collector) ObserverHandler(counters *RequestCounters, snapshot func() O
 			writer.Header().Set("Cache-Control", "no-store")
 			switch route {
 			case "/livez":
-				if !status.Live {
-					writer.WriteHeader(http.StatusServiceUnavailable)
-				}
-				writeObservation(writer, map[string]bool{"live": status.Live})
+				writeProbe(writer, status.Live, "{\"live\":true}\n", "{\"live\":false}\n")
 			case "/readyz":
-				if !status.Ready {
-					writer.WriteHeader(http.StatusServiceUnavailable)
-				}
-				writeObservation(writer, map[string]bool{"ready": status.Ready})
+				writeProbe(writer, status.Ready, "{\"ready\":true}\n", "{\"ready\":false}\n")
 			case "/metrics":
 				c.writeMetrics(writer, status, counters)
 			}
 		})
 	}
 	return mux
+}
+
+func writeProbe(writer http.ResponseWriter, ok bool, okBody, failBody string) {
+	body := okBody
+	if !ok {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+		body = failBody
+	}
+	if _, err := writer.Write([]byte(body)); err != nil {
+		slog.Warn("write diagnostics probe failed")
+	}
 }
 
 func (c *Collector) writeMetrics(writer http.ResponseWriter, status Observation, counters *RequestCounters) {
@@ -134,7 +170,7 @@ func ListenLoopback(address string) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for loopback diagnostics: %w", err)
 	}
-	return &diagnosticListener{Listener: listener, work: netutil.NewWork(netutil.Limits{MaxConnections: 16})}, nil
+	return &diagnosticListener{Listener: listener, work: netutil.NewWork(netutil.Limits{MaxConnections: diagnosticMaxConnections})}, nil
 }
 
 type diagnosticListener struct {
@@ -191,7 +227,14 @@ func (c *Collector) StartObserver(ctx context.Context, address string, counters 
 	if err != nil {
 		return nil, err
 	}
-	service := &http.Server{Handler: c.ObserverHandler(counters, snapshot), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+	service := &http.Server{
+		Handler:           c.ObserverHandler(counters, snapshot),
+		ReadHeaderTimeout: diagnosticReadHeaderTimeout,
+		ReadTimeout:       diagnosticIOTimeout,
+		WriteTimeout:      diagnosticIOTimeout,
+		IdleTimeout:       diagnosticIOTimeout,
+		MaxHeaderBytes:    diagnosticMaxHeaderBytes,
+	}
 	go func() {
 		if err := service.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Warn("serve loopback diagnostics failed", "error", err)

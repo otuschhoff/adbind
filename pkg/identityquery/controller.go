@@ -2,7 +2,6 @@ package identityquery
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -75,24 +74,24 @@ func validDNSLabel(label string) bool {
 	return true
 }
 
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
 func validGUID(value string) bool {
-	parts := strings.Split(value, "-")
-	if len(parts) != 5 {
+	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
 		return false
 	}
-	for i, size := range []int{8, 4, 4, 4, 12} {
-		if len(parts[i]) != size {
+	nonZero := false
+	for i := range 36 {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		b := value[i]
+		if !isHexDigit(b) {
 			return false
 		}
+		nonZero = nonZero || b != '0'
 	}
-	bytes, err := hex.DecodeString(strings.Join(parts, ""))
-	if err != nil {
-		return false
-	}
-	for _, value := range bytes {
-		if value != 0 {
-			return true
-		}
-	}
-	return false
+	return nonZero
 }

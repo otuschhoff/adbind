@@ -39,14 +39,17 @@ func (searcher scopedSearcher) Search(request *ldap.SearchRequest) (*ldap.Search
 }
 
 // WithContext returns a copy scoped to ctx without replacing the underlying
-// searcher. Only a ContextSearcher receives ctx in its search call.
+// searcher or nesting scopedSearcher wrappers. Only a ContextSearcher receives
+// ctx in its search call.
 func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
 	if qe == nil {
 		return &QueryExecutor{ctx: ctx}
 	}
 	scoped := *qe
 	scoped.ctx = ctx
-	if searcher, ok := qe.searcher.(ContextSearcher); ok {
+	if existing, ok := qe.searcher.(scopedSearcher); ok {
+		scoped.searcher = scopedSearcher{ctx, existing.ContextSearcher}
+	} else if searcher, ok := qe.searcher.(ContextSearcher); ok {
 		scoped.searcher = scopedSearcher{ctx, searcher}
 	}
 	return &scoped

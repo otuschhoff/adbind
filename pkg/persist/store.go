@@ -326,7 +326,8 @@ func (s *Store) SetCBOR(key string, value any) error {
 		if b == nil {
 			return ErrUnavailable
 		}
-		return b.Put([]byte(key), encodeValue(time.Time{}, body))
+		var keyBuf [stackKeyBufSize]byte
+		return b.Put(appendKeyBytes(keyBuf[:0], key), encodeValue(time.Time{}, body))
 	})
 }
 
@@ -337,19 +338,20 @@ func (s *Store) SetCBORWithExpiry(key string, value any, expiry time.Time) error
 	if s == nil || s.db == nil {
 		return nil
 	}
+	if isExpired(expiry) {
+		return s.Delete(key)
+	}
 	body, err := marshalCacheRecord(value)
 	if err != nil {
 		return fmt.Errorf("encode expiring cache record: %w", err)
-	}
-	if isExpired(expiry) {
-		return s.Delete(key)
 	}
 	return s.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKVBytes)
 		if b == nil {
 			return ErrUnavailable
 		}
-		return b.Put([]byte(key), encodeValue(expiry, body))
+		var keyBuf [stackKeyBufSize]byte
+		return b.Put(appendKeyBytes(keyBuf[:0], key), encodeValue(expiry, body))
 	})
 }
 

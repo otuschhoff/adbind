@@ -79,7 +79,10 @@ func (t Transport) socketDialer(dialer Dialer, wrap func(net.Conn) net.Conn) sdk
 		Dialer: dialer,
 		Wrap:   wrap,
 		CheckRemote: func(conn net.Conn) error {
-			if remote, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+			if conn == nil {
+				return nil
+			}
+			if remote, ok := conn.RemoteAddr().(*net.TCPAddr); ok && remote != nil {
 				return t.LoopGuard.Control("tcp", remote.String(), nil)
 			}
 			return nil

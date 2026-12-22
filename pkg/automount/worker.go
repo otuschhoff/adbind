@@ -137,9 +137,9 @@ func StartWorker(ctx context.Context, deps WorkerDependencies) (*Worker, error) 
 }
 
 // Snapshot returns a synchronized copy of the current status, computing
-// success age at the time of the call.
+// success age at the time of the call. A nil or unstarted Worker reports stopped.
 func (w *Worker) Snapshot() WorkerStatus {
-	if w == nil {
+	if w == nil || w.done == nil {
 		return WorkerStatus{State: "stopped"}
 	}
 	w.mu.Lock()
@@ -154,7 +154,7 @@ func (w *Worker) Snapshot() WorkerStatus {
 // Retry queues an unscheduled refresh without blocking. Multiple pending
 // requests coalesce and do not count as scheduled removal confirmations.
 func (w *Worker) Retry() {
-	if w == nil {
+	if w == nil || w.retry == nil {
 		return
 	}
 	select {
@@ -164,15 +164,23 @@ func (w *Worker) Retry() {
 }
 
 // Close cancels the worker and waits for the backend close result. If ctx
-// expires, it stops waiting without reversing the cancellation.
+// expires, it stops waiting without reversing the cancellation. A nil or
+// unstarted Worker is a no-op.
 func (w *Worker) Close(ctx context.Context) error {
-	if w == nil {
+	if w == nil || w.done == nil {
 		return nil
 	}
 	if ctx == nil {
 		return errors.New("automount shutdown context is required")
 	}
-	w.cancel()
+	if w.cancel != nil {
+		w.cancel()
+	}
+	select {
+	case <-w.done:
+		return w.closeErr
+	default:
+	}
 	select {
 	case <-w.done:
 		return w.closeErr
@@ -211,7 +219,7 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 	backoff := initialWorkerBackoff
 	scheduled := true
 	for ctx.Err() == nil {
-		changes := w.deps.Changes()
+		changes := readWorkerChangesSafe(w.deps.Changes)
 		started := time.Now()
 		w.mu.Lock()
 		w.status.Attempts++
@@ -233,6 +241,19 @@ func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
 		}
 		timer.Stop()
 	}
+}
+
+//nolint:nonamedreturns // Recover a panic from the changes callback.
+func readWorkerChangesSafe(fn func() <-chan struct{}) (ch <-chan struct{}) {
+	if fn == nil {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			ch = nil
+		}
+	}()
+	return fn()
 }
 
 func closeWorkerBackend(backend WorkerBackend) (err error) {

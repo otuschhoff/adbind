@@ -92,25 +92,44 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	if !admitted {
 		return
 	}
+	d.connectLDAPAttempt(ctx, cfg, dc, fqdn, generation, previous, attempt)
+}
 
-	client, err := d.openLDAPConnection(ctx, cfg, dc, fqdn)
+func (d *Domain) connectLDAPAttempt(ctx context.Context, cfg Config, dc AdDC, fqdn string, generation uint64, previous *ldapclient.ADClient, attempt dcrouter.Attempt) {
+	var client *ldapclient.ADClient
+	attemptFinished := false
+	installed := false
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			d.errorf("[DOMAIN] LDAP connect panicked domain=%s dc=%s: %v", d.dnsDomain, fqdn, recovered)
+		}
+		if client != nil && !installed {
+			client.Close()
+		}
+		if !attemptFinished {
+			d.router.FinishAttempt(attempt, context.Canceled)
+		}
+	}()
+
+	var err error
+	client, err = d.openLDAPConnection(ctx, cfg, dc, fqdn)
 	if err == nil && client.LDAPConn() != nil {
 		_, err = client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{attrHighestCommittedUSN}, nil))
 	}
 	feedback := d.ldapConnectionFeedback(ctx, fqdn, generation, previous, err)
 	if err != nil {
+		attemptFinished = true
 		d.router.FinishAttempt(attempt, feedback)
-		if client != nil {
-			client.Close()
-		}
 		d.debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
 		return
 	}
 	if !d.installLDAPConnection(ctx, fqdn, dc, generation, previous, client) {
-		client.Close()
+		attemptFinished = true
 		d.router.FinishAttempt(attempt, context.Canceled)
 		return
 	}
+	installed = true
+	attemptFinished = true
 	d.router.FinishAttempt(attempt, nil)
 	d.ldapConnectionReady(client, fqdn)
 }
@@ -130,6 +149,7 @@ func (d *Domain) ldapConnectionFeedback(ctx context.Context, fqdn string, genera
 }
 
 func (d *Domain) reserveLDAPConnection(ctx context.Context, fqdn string, dc AdDC) (*ldapclient.ADClient, chan struct{}, uint64) {
+	sig := endpointSignature(dc)
 	d.mu.Lock()
 	select {
 	case <-d.stopCh:
@@ -142,7 +162,7 @@ func (d *Domain) reserveLDAPConnection(ctx context.Context, fqdn string, dc AdDC
 		d.mu.Unlock()
 		return nil, nil, 0
 	}
-	if previous != nil && d.ldapEndpoints[fqdn] == endpointSignature(dc) {
+	if previous != nil && d.ldapEndpoints[fqdn] == sig {
 		d.mu.Unlock()
 		return nil, nil, 0
 	}
@@ -166,7 +186,7 @@ func (d *Domain) reserveLDAPConnection(ctx context.Context, fqdn string, dc AdDC
 	pending := make(chan struct{})
 	d.ldapConnecting[fqdn] = pending
 	d.wg.Add(1)
-	d.ldapPendingEndpoints[fqdn] = endpointSignature(dc)
+	d.ldapPendingEndpoints[fqdn] = sig
 	generation := d.ldapGeneration[fqdn]
 	d.mu.Unlock()
 	return previous, pending, generation
