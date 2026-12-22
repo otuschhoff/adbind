@@ -310,7 +310,12 @@ func (r *Responder) respondWithRecords(ctx context.Context, method string, selec
 }
 
 func encodeRecordsReply(records []json.RawMessage) ([]byte, error) {
-	var reply []byte
+	const frameOverhead = 36
+	estimated := 0
+	for _, record := range records {
+		estimated += len(record) + frameOverhead
+	}
+	reply := make([]byte, 0, min(estimated, protocol.UserDBMaxResponse))
 	for i, record := range records {
 		frame, err := json.Marshal(struct {
 			Parameters json.RawMessage `json:"parameters"`
@@ -329,8 +334,8 @@ func encodeRecordsReply(records []json.RawMessage) ([]byte, error) {
 }
 
 func errorReply(err error) ([]byte, error) {
-	wire := &wireError{}
-	if !errors.As(err, &wire) {
+	wire, ok := errors.AsType[*wireError](err)
+	if !ok {
 		name := "ServiceNotAvailable"
 		switch identityquery.CodeOf(err) {
 		case identityquery.NotFound:
@@ -359,7 +364,7 @@ func errorReply(err error) ([]byte, error) {
 
 // Serve owns and processes a framed stream of userdb Varlink requests.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if r == nil || ctx == nil || conn == nil {
+	if r == nil || r.borrow == nil || ctx == nil || conn == nil {
 		return errors.New("userdb requires responder, lifecycle and connection")
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)

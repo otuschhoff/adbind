@@ -117,15 +117,23 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 		return nil, err
 	}
 	lifecycle, cancel := context.WithCancel(ctx)
+	ownsWork := opts.Work == nil
 	s := &Service{ctx: lifecycle, cancel: cancel, borrow: opts.Borrow, requestCounters: opts.RequestCounters, policy: opts.Policy, work: opts.Work, local: netutil.NewWork(limits), limits: limits, rejected: make(chan rejectedCall, limits.MaxWorkers), done: make(chan struct{})}
-	if s.work == nil {
+	if ownsWork {
 		s.work = netutil.NewWork(limits)
+	}
+	cleanupOnFailure := func() {
+		cancel()
+		s.local.Stop()
+		if ownsWork {
+			s.work.Stop()
+		}
 	}
 	start, cancelStart := context.WithTimeout(lifecycle, limits.IOTimeout)
 	defer cancelStart()
 	wire, err := (&net.Dialer{}).DialContext(start, "unix", opts.Socket)
 	if err != nil {
-		cancel()
+		cleanupOnFailure()
 		return nil, fmt.Errorf("connect InfoPipe bus: %w", err)
 	}
 	s.wire = wire
@@ -133,11 +141,11 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 	context.AfterFunc(lifecycle, func() { _ = s.closeWire() })
 	wireBound := &boundedConn{Conn: wire, timeout: limits.IOTimeout, failed: s.cancel}
 	if setDeadlineErr := wire.SetDeadline(time.Now().Add(limits.IOTimeout)); setDeadlineErr != nil {
-		cancel()
+		cleanupOnFailure()
 		return nil, errors.Join(fmt.Errorf("set InfoPipe startup deadline: %w", setDeadlineErr), wire.Close())
 	}
 	if err := s.initializeBus(start, wireBound); err != nil {
-		cancel()
+		cleanupOnFailure()
 		err = errors.Join(err, s.closeWire())
 		if s.conn != nil {
 			err = errors.Join(err, networkCloseError(s.conn.Close()))
@@ -202,7 +210,7 @@ func (s *Service) Snapshot() Status {
 // Close stops admission and closes the bus connection once, then waits for
 // shutdown and in-flight calls within ctx and the configured shutdown timeout.
 func (s *Service) Close(ctx context.Context) error {
-	if s == nil {
+	if s == nil || s.done == nil {
 		return nil
 	}
 	if ctx == nil {
@@ -212,7 +220,9 @@ func (s *Service) Close(ctx context.Context) error {
 	defer cancel()
 	s.closeOnce.Do(func() {
 		s.local.Stop()
-		s.cancel()
+		if s.cancel != nil {
+			s.cancel()
+		}
 		var connErr error
 		if s.conn != nil {
 			connErr = networkCloseError(s.conn.Close())

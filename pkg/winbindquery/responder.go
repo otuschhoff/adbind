@@ -104,7 +104,7 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 // Serve handles a public Winbind connection, requiring interface negotiation
 // before dispatching other commands.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
-	if r == nil || ctx == nil || conn == nil {
+	if r == nil || r.borrow == nil || ctx == nil || conn == nil {
 		return errors.New("native winbind requires a responder, lifecycle and connection")
 	}
 	negotiated := false

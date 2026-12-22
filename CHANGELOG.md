@@ -6,6 +6,30 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.84 - 2026-12-22
+
+Tags: `v0.23.84` (application), `ad/v0.65.24` (AD SDK; PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.84+dev`; release builds inject `v0.23.84`.
+
+- **Query responder hardening & CI race/lifecycle fixes (`ad/internal/credential`, `internal/nsssession`, `pkg/ldapcache`, `pkg/sssdquery`, `pkg/winbindquery`, `pkg/userdbquery`, `pkg/sssdautofs`, `pkg/sssdssh`, `pkg/sssdsudo`, `pkg/sssdifp`)**:
+  - `ad/internal/credential`: Restored last-waiter join (`<-creation.done`) in
+    `Cache.leaveCreation` so `ad/kerberos` lifecycle shutdown always joins
+    shared authentication workers before returning.
+  - `pkg/ldapcache`: Moved `c.records == nil` guards under `c.mu` in `Stats`,
+    `Get`, `Put`, and `Reuse`, and switched `Clear` to `clear(c.records)` to
+    eliminate the `Stats` vs `Clear` data race seen in `pkg/ldapproxy` CI.
+  - `internal/nsssession`: Deferred `cancel()`, `request.Clear()`, metrics
+    observation, and panic recovery in `Protocol.respond`, and normalized
+    zero `Limits` via `limits.WithDefaults()` in `Serve`.
+  - `pkg/sssdquery`, `pkg/winbindquery`, `pkg/userdbquery`, `pkg/sssdautofs`,
+    `pkg/sssdssh`, `pkg/sssdsudo`, `pkg/sssdifp`: Guarded `r.borrow == nil` in
+    all `Serve` methods, recovered downstream panics (with per-request cleanup
+    and metrics observation in `sssdssh`), preallocated `encodeRecordsReply` and
+    switched `errorReply` to `errors.AsType[*wireError]` in `userdbquery`,
+    cleaned up `s.local`/owned `s.work` on `sssdifp.Start` failure, and guarded
+    zero-value `sssdifp.Service.Close`.
+
 ## 0.23.83 - 2026-12-22
 
 Tags: `v0.23.83` (application; AD SDK remains `ad/v0.65.23`, PKI module remains `pki/v0.2.15`).

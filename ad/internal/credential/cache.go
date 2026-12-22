@@ -451,12 +451,16 @@ func (c *Cache) leaveCreation(creation *clientCreation) {
 	c.mu.Lock()
 	creation.waiters--
 	entry := creation.entry
-	if !creation.complete && creation.waiters == 0 {
+	last := !creation.complete && creation.waiters == 0
+	if last {
 		creation.cancel()
 	}
 	c.mu.Unlock()
 	if entry != nil {
 		c.release(entry)
+	}
+	if last {
+		<-creation.done
 	}
 }
 

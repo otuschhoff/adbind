@@ -277,14 +277,19 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) 
 
 // Serve handles framed SSH key requests until the connection or context ends.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if r == nil || ctx == nil || conn == nil {
+	if r == nil || r.borrow == nil || ctx == nil || conn == nil {
 		return errors.New("SSSD SSH requires responder, lifecycle and connection")
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
 		return fmt.Errorf("monitor SSH responder connection: %w", err)
 	}
-	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			serveErr = fmt.Errorf("SSSD SSH responder panicked: %v", recovered)
+		}
+		serveErr = errors.Join(serveErr, monitor())
+	}()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
 	return r.serveRequests(ctx, conn)
@@ -296,27 +301,47 @@ func (r *Responder) serveRequests(ctx context.Context, conn net.Conn) error {
 		if err != nil || request == nil {
 			return err
 		}
-		start := time.Now()
-		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
-		reply, queryErr := r.respond(requestCtx, request)
+		reply, queryErr := r.respondObserved(ctx, request)
+		if reply != nil {
+			done, writeErr := r.writeReply(ctx, conn, reply)
+			if writeErr != nil || done {
+				return writeErr
+			}
+		}
+		if observedRequestError(queryErr) != nil {
+			return queryErr
+		}
+	}
+}
+
+func (r *Responder) writeReply(ctx context.Context, conn net.Conn, reply []byte) (bool, error) {
+	if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+		return true, fmt.Errorf("set SSH reply write deadline: %w", err)
+	}
+	if err := writeAll(conn, reply); err != nil {
+		if ctx.Err() == nil {
+			return true, fmt.Errorf("SSSD SSH response: %w", err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+//nolint:nonamedreturns // Recover responder panics so cleanup and request metrics always run.
+func (r *Responder) respondObserved(ctx context.Context, request *protocol.SSSDRequest) (reply []byte, queryErr error) {
+	start := time.Now()
+	requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			reply = nil
+			queryErr = fmt.Errorf("SSSD SSH responder panicked: %v", recovered)
+		}
 		cancel()
 		request.Clear()
 		observed := observedRequestError(queryErr)
 		r.requestCounters.ObserveRequest("ssh", time.Since(start), observed, observed != nil)
-		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
-			return fmt.Errorf("set SSH reply write deadline: %w", err)
-		}
-		if err := writeAll(conn, reply); err != nil {
-			if ctx.Err() == nil {
-				return fmt.Errorf("SSSD SSH response: %w", err)
-			}
-			break
-		}
-		if observed != nil {
-			return queryErr
-		}
-	}
-	return nil
+	}()
+	return r.respond(requestCtx, request)
 }
 
 func writeAll(w io.Writer, data []byte) error {

@@ -364,14 +364,19 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 
 // Serve handles framed autofs requests until the connection or context ends.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if r == nil || ctx == nil || conn == nil {
+	if r == nil || r.borrow == nil || ctx == nil || conn == nil {
 		return errors.New("SSSD autofs requires responder, lifecycle and connection")
 	}
 	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
 		return fmt.Errorf("monitor autofs connection: %w", err)
 	}
-	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			serveErr = fmt.Errorf("SSSD autofs responder panicked: %v", recovered)
+		}
+		serveErr = errors.Join(serveErr, monitor())
+	}()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
 	return r.serveRequests(ctx, conn)

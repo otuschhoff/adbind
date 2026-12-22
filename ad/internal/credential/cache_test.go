@@ -254,35 +254,54 @@ func TestGetOrCreateNilCreatorAndCapacityReclaim(t *testing.T) {
 	}
 }
 
-func TestCanceledWaiterDoesNotBlockOnUnresponsiveCreator(t *testing.T) {
+func TestCanceledNonLastWaiterDoesNotBlockOnSharedCreator(t *testing.T) {
 	cache, ok := NewMemoryClientCache().(*Cache)
 	if !ok {
 		t.Fatal("expected concrete *Cache")
 	}
 	entered := make(chan struct{})
 	unblock := make(chan struct{})
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
+	factory := func(context.Context) (*client.Client, error) {
+		close(entered)
+		<-unblock
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	}
+	firstDone := make(chan error, 1)
 	go func() {
-		_, _, err := cache.Acquire(ctx, "stuck", func(context.Context) (*client.Client, error) {
-			close(entered)
-			<-unblock
-			return nil, context.Canceled
-		})
-		done <- err
+		lease, _, err := cache.Acquire(t.Context(), "shared", factory)
+		lease.Release()
+		firstDone <- err
 	}()
 	<-entered
+	ctx, cancel := context.WithCancel(t.Context())
+	secondDone := make(chan error, 1)
+	go func() {
+		_, _, err := cache.Acquire(ctx, "shared", factory)
+		secondDone <- err
+	}()
+	deadline := time.Now().Add(time.Second)
+	for cache.PendingWaiters() < 2 {
+		if time.Now().After(deadline) {
+			close(unblock)
+			t.Fatal("second waiter did not coalesce")
+		}
+		runtime.Gosched()
+	}
 	cancel()
 	select {
-	case err := <-done:
+	case err := <-secondDone:
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Acquire error = %v, want context.Canceled", err)
+			close(unblock)
+			t.Fatalf("second Acquire error = %v, want context.Canceled", err)
 		}
 	case <-time.After(time.Second):
 		close(unblock)
-		t.Fatal("Acquire blocked on unresponsive creator after caller cancellation")
+		t.Fatal("canceled non-last waiter blocked on shared creator")
 	}
 	close(unblock)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first Acquire error = %v", err)
+	}
 	if err := cache.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}

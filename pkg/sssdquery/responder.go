@@ -105,10 +105,14 @@ func (r *Responder) ConnectionReservation() int64 {
 	if r.netgroups {
 		reservation += netutil.FramedQueryNetgroupWorkingBytes
 	}
-	for _, enabled := range []bool{r.services, r.hosts, r.networks} {
-		if enabled {
-			reservation += netutil.FramedQueryDatabaseWorkingBytes
-		}
+	if r.services {
+		reservation += netutil.FramedQueryDatabaseWorkingBytes
+	}
+	if r.hosts {
+		reservation += netutil.FramedQueryDatabaseWorkingBytes
+	}
+	if r.networks {
+		reservation += netutil.FramedQueryDatabaseWorkingBytes
 	}
 	if r.subIDs {
 		reservation += netutil.FramedQuerySubIDWorkingBytes
@@ -140,7 +144,7 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 
 // Serve handles an SSSD NSS connection without requiring version negotiation.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
-	if r == nil || ctx == nil || conn == nil {
+	if r == nil || r.borrow == nil || ctx == nil || conn == nil {
 		return errors.New("SSSD NSS requires a responder, lifecycle and connection")
 	}
 	return nsssession.Serve(ctx, conn, r.limits, nsssession.Protocol[*protocol.SSSDRequest]{ //nolint:wrapcheck // Keep the existing transport error surface.

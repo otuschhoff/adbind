@@ -34,8 +34,9 @@ type Protocol[T interface{ Clear() }] struct {
 	RequestCounters *stats.RequestCounters
 }
 
-// Serve runs sequential exchanges on a borrowed connection. The caller still
-// owns the normal close; lifecycle cancellation interrupts the connection.
+// Serve runs sequential exchanges on a borrowed connection, applying package
+// defaults to any non-positive limits. The caller still owns the normal close;
+// lifecycle cancellation interrupts the connection.
 func Serve[T interface{ Clear() }](
 	ctx context.Context,
 	conn net.Conn,
@@ -45,6 +46,7 @@ func Serve[T interface{ Clear() }](
 	if ctx == nil || conn == nil || protocol.Read == nil || protocol.Respond == nil {
 		return errors.New("NSS session requires context, connection, reader and responder")
 	}
+	limits = limits.WithDefaults()
 	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
 	if err != nil {
 		return err //nolint:wrapcheck // Preserve the disconnect monitor's diagnostic.
@@ -88,19 +90,26 @@ func serveLoop[T interface{ Clear() }](
 	}
 }
 
+//nolint:nonamedreturns // Recover responder panics so cleanup and request metrics still run.
 func (p Protocol[T]) respond(
 	ctx context.Context,
 	timeout time.Duration,
 	request T,
 	enumeration *identityquery.EnumerationSession,
-) ([]byte, Exit, error) {
+) (reply []byte, exit Exit, err error) {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	reply, exit, err := p.Respond(ctx, request, enumeration)
-	request.Clear()
-	cancel()
-	p.observe(start, err)
-	return reply, exit, err
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			reply = nil
+			exit = Stop
+			err = fmt.Errorf("%s responder panicked: %v", p.Name, recovered)
+		}
+		request.Clear()
+		cancel()
+		p.observe(start, err)
+	}()
+	return p.Respond(ctx, request, enumeration)
 }
 
 func writeReply(conn net.Conn, timeout time.Duration, name string, reply []byte) error {

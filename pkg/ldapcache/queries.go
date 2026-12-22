@@ -113,7 +113,7 @@ func (c *QueryCache) Clear() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.records = make(map[[32]byte]*queryRecord)
+	clear(c.records)
 	c.newest, c.oldest = nil, nil
 	c.bytes, c.count = 0, 0
 	c.revision++
@@ -178,11 +178,14 @@ func (c *QueryCache) prune() {
 
 // Stats prunes expired snapshots before reporting current usage and counters.
 func (c *QueryCache) Stats() QueryCacheStats {
-	if c == nil || c.records == nil {
+	if c == nil {
 		return QueryCacheStats{}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.records == nil {
+		return QueryCacheStats{}
+	}
 	c.prune()
 	return QueryCacheStats{c.count, c.bytes, c.evictions, c.expired, c.rejected, c.revision}
 }
@@ -369,7 +372,7 @@ func CanonicalSDKDNKey(dn *adldap.DN) string {
 // contradict cached data in the same scope can advance the revision even
 // when the new snapshot is not stored.
 func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.Duration, revision uint64) (bool, uint64, error) {
-	if c == nil || c.records == nil {
+	if c == nil {
 		return false, revision, errors.New("query cache is nil")
 	}
 	size, err := snapshotBytes(snapshot)
@@ -384,6 +387,9 @@ func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.D
 	count := len(snapshot.Result.Entries) + 1
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.records == nil {
+		return false, revision, errors.New("query cache is nil")
+	}
 	c.prune()
 	if revision != c.revision {
 		return false, revision, nil
@@ -494,11 +500,14 @@ func snapshotsConflict(record *queryRecord, snapshot QuerySnapshot, missingKey s
 // Get returns an independent copy of the unexpired snapshot at key, tagged
 // with the current cache revision, and marks it as recently used.
 func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
-	if c == nil || c.records == nil {
+	if c == nil {
 		return QuerySnapshot{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.records == nil {
+		return QuerySnapshot{}, false
+	}
 	c.prune()
 	record := c.records[key]
 	if record == nil {
@@ -517,7 +526,7 @@ func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
 func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []string,
 	match func(*ldap.Entry) (bool, bool), typesOnly bool, negativeTTL time.Duration,
 ) (QuerySnapshot, bool) {
-	if c == nil || c.records == nil || match == nil {
+	if c == nil || match == nil {
 		return QuerySnapshot{}, false
 	}
 	targetDN, err := ldap.ParseDN(dn)
@@ -527,6 +536,9 @@ func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []s
 	targetKey := CanonicalDNKey(targetDN)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.records == nil {
+		return QuerySnapshot{}, false
+	}
 	c.prune()
 	required := append(slices.Clone(projection), predicates...)
 	for record := c.newest; record != nil; record = record.older {
