@@ -38,12 +38,12 @@ func New(config Config) (*Client, error) {
 
 // LookupName resolves a NetBIOS name through the configured WINS server.
 func (client *Client) LookupName(ctx context.Context, name string) ([]netip.Addr, error) {
+	if client == nil {
+		return nil, ErrInvalid
+	}
 	query, err := question(name, typeNB)
 	if err != nil {
 		return nil, err
-	}
-	if client == nil {
-		return nil, ErrInvalid
 	}
 	data, err := client.lookup(ctx, client.config.Server, query)
 	if err != nil {
@@ -75,8 +75,7 @@ func networkFailure(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("WINS transport canceled: %w", ctxErr)
 	}
-	var timeout net.Error
-	if errors.As(err, &timeout) && timeout.Timeout() {
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
 		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 			return context.DeadlineExceeded
 		}

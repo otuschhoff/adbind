@@ -72,7 +72,8 @@ func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 }
 
 func request(id uint16, query dnsmessage.Question) ([]byte, error) {
-	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id, RecursionDesired: query.Type == typeNB})
+	const initialRequestCap = 64
+	builder := dnsmessage.NewBuilder(make([]byte, 0, initialRequestCap), dnsmessage.Header{ID: id, RecursionDesired: query.Type == typeNB})
 	if err := builder.StartQuestions(); err != nil {
 		return nil, fmt.Errorf("start WINS question section: %w", err)
 	}

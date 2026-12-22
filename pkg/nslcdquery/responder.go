@@ -77,10 +77,14 @@ func (r *Responder) ConnectionReservation() int64 {
 	if r.options.Netgroups {
 		reservation += netutil.FramedQueryNetgroupWorkingBytes
 	}
-	for _, enabled := range []bool{r.options.Services, r.options.Hosts, r.options.Networks} {
-		if enabled {
-			reservation += netutil.FramedQueryDatabaseWorkingBytes
-		}
+	if r.options.Services {
+		reservation += netutil.FramedQueryDatabaseWorkingBytes
+	}
+	if r.options.Hosts {
+		reservation += netutil.FramedQueryDatabaseWorkingBytes
+	}
+	if r.options.Networks {
+		reservation += netutil.FramedQueryDatabaseWorkingBytes
 	}
 	return reservation
 }
@@ -114,8 +118,9 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 		return nil, fmt.Errorf("select nslcd capability profile: %w", err)
 	}
 	r := Responder{options: options}
-	var result []string
-	for _, command := range profile.Commands() {
+	commands := profile.Commands()
+	result := make([]string, 0, len(commands))
+	for _, command := range commands {
 		if r.enabled(command) {
 			result = append(result, command)
 		}
@@ -124,9 +129,10 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 }
 
 // Serve owns one complete request and response. Original clients retain this
-// stream for enumeration; they do not send another request on it.
+// stream for enumeration; they do not send another request on it. Panics in
+// downstream providers are recovered and returned as errors.
 func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
-	if r == nil || ctx == nil || conn == nil {
+	if r == nil || r.borrow == nil || ctx == nil || conn == nil {
 		return errors.New("nslcd requires a responder, lifecycle and connection")
 	}
 	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
@@ -156,6 +162,9 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	stopRequest := netutil.CloseOnCancel(requestCtx, conn)
 	defer stopRequest()
 	defer func() {
+		if recovered := recover(); recovered != nil {
+			serveErr = fmt.Errorf("nslcd responder panicked: %v", recovered)
+		}
 		observed := serveErr
 		if identityquery.CodeOf(observed) == identityquery.NotFound {
 			observed = nil
@@ -187,8 +196,7 @@ func (r *Responder) writeReply(requestCtx context.Context, conn net.Conn, reply 
 	if canceled := requestCtx.Err(); canceled != nil {
 		return fmt.Errorf("write nslcd reply canceled: %w", canceled)
 	}
-	var timeout net.Error
-	if errors.As(writeErr, &timeout) && timeout.Timeout() {
+	if timeout, ok := errors.AsType[net.Error](writeErr); ok && timeout.Timeout() {
 		if requestDeadline, ok := requestCtx.Deadline(); ok && !time.Now().Before(requestDeadline) {
 			return context.DeadlineExceeded
 		}
@@ -293,10 +301,10 @@ func checkBorrowResult(ctx context.Context, called bool, err error) error {
 }
 
 func encodeReply(action uint32, body []byte) ([]byte, error) {
-	var e encoder
-	if len(body) <= maxBodySize {
-		e.body = make([]byte, 0, protocol.NSLCDHeaderSize+len(body)+nslcdWordBytes)
+	if len(body) > maxBodySize {
+		return nil, queryError(identityquery.TooLarge, "nslcd response exceeds stream budget")
 	}
+	e := encoder{body: make([]byte, 0, protocol.NSLCDHeaderSize+len(body)+nslcdWordBytes)}
 	e.word(protocol.NSLCDVersion)
 	e.word(action)
 	e.append(body)
@@ -346,23 +354,32 @@ func (e *encoder) appendString(data string) {
 }
 
 func (e *encoder) word(value uint32) {
-	var data [nslcdWordBytes]byte
-	binary.BigEndian.PutUint32(data[:], value)
-	e.append(data[:])
+	if e.err != nil {
+		return
+	}
+	if nslcdWordBytes > protocol.NSLCDMaxResponse-len(e.body) {
+		e.err = queryError(identityquery.TooLarge, "nslcd response exceeds stream budget")
+		return
+	}
+	e.body = binary.BigEndian.AppendUint32(e.body, value)
 }
 
 func (e *encoder) count(count int) {
+	if e.err != nil {
+		return
+	}
 	n := int64(count)
 	if n < 0 || n > math.MaxUint32 {
-		if e.err == nil {
-			e.err = queryError(identityquery.TooLarge, "nslcd count exceeds unsigned wire field")
-		}
+		e.err = queryError(identityquery.TooLarge, "nslcd count exceeds unsigned wire field")
 		return
 	}
 	e.word(uint32(n))
 }
 
 func (e *encoder) text(value string) {
+	if e.err != nil {
+		return
+	}
 	if !protocol.NSLCDValidText(value) {
 		e.err = queryError(identityquery.InvalidMapping, "invalid nslcd projection text")
 		return
@@ -372,6 +389,9 @@ func (e *encoder) text(value string) {
 }
 
 func (e *encoder) texts(values []string) {
+	if e.err != nil {
+		return
+	}
 	if len(values) > maxBodySize/nslcdWordBytes {
 		e.err = queryError(identityquery.TooLarge, "nslcd string list exceeds stream budget")
 		return

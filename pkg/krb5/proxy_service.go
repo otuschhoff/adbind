@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,12 +30,24 @@ const (
 	maxRealmLength       = 253
 	maxKDCCandidates     = 64
 	maxKRBUDPPacketBytes = 65535
+	udpPoolBufSize       = 4096
+
+	transportTCP = "tcp"
+	transportUDP = "udp"
 )
 
-//nolint:gochecknoglobals // Shared reader pool avoids per-connection bufio.Reader allocations.
-var krbTCPReaderPool = sync.Pool{
-	New: func() any { return bufio.NewReader(nil) },
-}
+//nolint:gochecknoglobals // Shared reader and UDP buffer pools avoid per-request allocations.
+var (
+	krbTCPReaderPool = sync.Pool{
+		New: func() any { return bufio.NewReader(nil) },
+	}
+	krbUDPReqPool = sync.Pool{
+		New: func() any {
+			buf := make([]byte, udpPoolBufSize)
+			return &buf
+		},
+	}
+)
 
 // ProxyService exposes a local Kerberos proxy that forwards KDC requests to
 // KRB-enabled domain controllers for the request's target realm.
@@ -80,7 +91,7 @@ func StartProxyEndpoint(ctx context.Context, appLogger *logging.Logger, endpoint
 	}
 	lc := net.ListenConfig{}
 	switch endpoint.Transport {
-	case "udp":
+	case transportUDP:
 		packet, err := lc.ListenPacket(ctx, endpoint.Network(), endpoint.Address.String())
 		if err != nil {
 			return fail(fmt.Errorf("listen for Kerberos proxy datagrams: %w", err))
@@ -169,30 +180,38 @@ func (o *Owner) SnapshotForwarder(routes map[string][]string) (func(context.Cont
 		if len(candidates) == 0 {
 			return nil, realm, kind, errors.New("realm has no validated KDC route")
 		}
-		if transport != "tcp" && transport != "udp" {
+		if transport != transportTCP && transport != transportUDP {
 			return nil, realm, kind, errors.New("invalid Kerberos transport")
 		}
 		return o.topology.raceForward(ctx, payload, candidates, realm, kind, transport)
 	}, nil
 }
 
+// snapshotKDCRoutes validates and copies realm-to-KDC routes. Each candidate
+// must be an explicit IP:port endpoint (non-zero port, non-unspecified,
+// non-multicast, and not looping back to the local Kerberos port).
 func snapshotKDCRoutes(routes map[string][]string) (map[string][]string, error) {
 	if len(routes) > maxSnapshotRealms {
 		return nil, errors.New("too many Kerberos realms")
 	}
 	snapshot := make(map[string][]string, len(routes))
 	for realm, candidates := range routes {
-		if realm == "" || len(realm) > maxRealmLength || len(candidates) > maxKDCCandidates {
+		normalized := strings.ToUpper(strings.TrimSpace(realm))
+		if normalized == "" || len(normalized) > maxRealmLength || len(candidates) > maxKDCCandidates {
 			return nil, errors.New("invalid bounded Kerberos routing snapshot")
 		}
+		if _, exists := snapshot[normalized]; exists {
+			return nil, errors.New("duplicate normalized Kerberos realm in routing snapshot")
+		}
 		for _, candidate := range candidates {
-			host, port, err := net.SplitHostPort(candidate)
-			ip := net.ParseIP(host)
-			if err != nil || ip == nil || ip.IsUnspecified() || (ip.IsLoopback() && port == strconv.Itoa(serviceport.Kerberos)) {
+			addrPort, err := netip.ParseAddrPort(candidate)
+			addr := addrPort.Addr()
+			if err != nil || addrPort.Port() == 0 || addr.IsUnspecified() || addr.IsMulticast() ||
+				(addr.IsLoopback() && int(addrPort.Port()) == serviceport.Kerberos) {
 				return nil, errors.New("kerberos snapshot requires non-recursive explicit KDC endpoints")
 			}
 		}
-		snapshot[strings.ToUpper(strings.TrimSpace(realm))] = slices.Clone(candidates)
+		snapshot[normalized] = slices.Clone(candidates)
 	}
 	return snapshot, nil
 }
@@ -300,20 +319,37 @@ func (s *ProxyService) serveUDP() {
 			s.warnf("[KRB5-PROXY] UDP read error: %v", err)
 			continue
 		}
-		if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
+		if n == 0 || (s.endpoint != nil && !s.endpoint.Allows(remoteAddr)) {
 			continue
 		}
 
 		if !s.work.Acquire(krbProxyRequestBytes) {
 			continue
 		}
-		request := bytes.Clone(buf[:n])
-		go s.handleUDPRequest(request, remoteAddr)
+		request, pooled := cloneUDPRequest(buf[:n])
+		go s.handleUDPRequest(request, pooled, remoteAddr)
 	}
 }
 
-func (s *ProxyService) handleUDPRequest(payload []byte, clientAddr *net.UDPAddr) {
+func cloneUDPRequest(src []byte) ([]byte, *[]byte) {
+	if len(src) <= udpPoolBufSize {
+		if bp, ok := krbUDPReqPool.Get().(*[]byte); ok && bp != nil && cap(*bp) >= len(src) {
+			dst := (*bp)[:len(src)]
+			copy(dst, src)
+			return dst, bp
+		}
+	}
+	return bytes.Clone(src), nil
+}
+
+func (s *ProxyService) handleUDPRequest(payload []byte, pooled *[]byte, clientAddr *net.UDPAddr) {
 	defer s.work.Release(krbProxyRequestBytes)
+	if pooled != nil {
+		defer func() {
+			clear(*pooled)
+			krbUDPReqPool.Put(pooled)
+		}()
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			s.errorf("[KRB5-PROXY] recovered panic in UDP request handler: %v", recovered)
@@ -321,9 +357,12 @@ func (s *ProxyService) handleUDPRequest(payload []byte, clientAddr *net.UDPAddr)
 	}()
 	ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
 	defer cancel()
-	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, "udp")
+	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, transportUDP)
 	if fwdErr != nil {
 		s.debugf("[KRB5-PROXY] UDP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
+		return
+	}
+	if len(response) == 0 || len(response) > maxKRBUDPPacketBytes {
 		return
 	}
 	if _, err := s.udpConn.WriteToUDP(response, clientAddr); err != nil && !isClosedNetErr(err) {
@@ -395,21 +434,18 @@ func (s *ProxyService) handleTCPConnection(conn net.Conn) {
 		if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
 			return
 		}
-		if !s.serveOneTCPRequest(conn, reader) {
+		if !s.handleTCPRequest(conn, reader) {
 			return
 		}
 	}
 }
 
-func (s *ProxyService) serveOneTCPRequest(conn net.Conn, reader *bufio.Reader) bool {
+func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) bool {
 	if !s.work.Acquire(krbProxyRequestBytes) {
 		return false
 	}
 	defer s.work.Release(krbProxyRequestBytes)
-	return s.handleTCPRequest(conn, reader)
-}
 
-func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) bool {
 	payload, err := readTCPFrame(reader)
 	if err != nil {
 		if !errors.Is(err, io.EOF) && !isClosedNetErr(err) {
@@ -420,7 +456,7 @@ func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) boo
 
 	ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
 	defer cancel()
-	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, "tcp")
+	response, realm, reqType, fwdErr := s.forwardRequest(ctx, payload, transportTCP)
 	if fwdErr != nil {
 		s.debugf("[KRB5-PROXY] TCP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
 		return false
@@ -453,6 +489,9 @@ func (s *ProxyService) forwardRequest(ctx context.Context, payload []byte, trans
 }
 
 func (t topology) forwardRequest(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
+	if transport != transportTCP && transport != transportUDP {
+		return nil, "", "", errors.New("invalid Kerberos transport")
+	}
 	realm, reqType, err := extractRealmFromKRBRequest(payload)
 	if err != nil {
 		return nil, "", "", err
@@ -465,11 +504,7 @@ func (t topology) forwardRequest(ctx context.Context, payload []byte, transport 
 	if len(candidates) == 0 {
 		return nil, realm, reqType, fmt.Errorf("no KRB-enabled DCs discovered for realm %s", realm)
 	}
-
-	if transport == "tcp" {
-		return t.raceForward(ctx, payload, candidates, realm, reqType, "tcp")
-	}
-	return t.raceForward(ctx, payload, candidates, realm, reqType, "udp")
+	return t.raceForward(ctx, payload, candidates, realm, reqType, transport)
 }
 
 func extractRealmFromKRBRequest(payload []byte) (string, string, error) {

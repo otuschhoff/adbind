@@ -317,7 +317,7 @@ func (s *ResolverService) serveUDP() {
 			s.warnf("[DNS-SVC] UDP read error: %v", err)
 			continue
 		}
-		if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
+		if n == 0 || (s.endpoint != nil && !s.endpoint.Allows(remoteAddr)) {
 			continue
 		}
 

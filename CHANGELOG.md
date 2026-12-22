@@ -6,6 +6,31 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.83 - 2026-12-22
+
+Tags: `v0.23.83` (application; AD SDK remains `ad/v0.65.23`, PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.83+dev`; release builds inject `v0.23.83`.
+
+- **Proxy and query responder hardening (`pkg/krb5`, `pkg/dns`, `pkg/nslcdquery`, `pkg/wins`)**:
+  - `pkg/krb5`: Validated snapshot KDC routes with `netip.ParseAddrPort`
+    (rejecting non-numeric/zero ports, unspecified/multicast addresses, and
+    duplicate normalized realms), validated transport in `topology.forwardRequest`,
+    guarded UDP response length bounds, skipped 0-byte UDP datagrams, pooled
+    small UDP request buffers (zeroed on return), and folded `serveOneTCPRequest`
+    into `handleTCPRequest`.
+  - `pkg/dns`: Skipped 0-byte UDP datagrams before worker admission in
+    `ResolverService.serveUDP`.
+  - `pkg/nslcdquery`: Guarded `r.borrow == nil` in `Serve`, recovered downstream
+    provider panics so `RequestCounters` records failures, fixed `encoder.text` /
+    `encoder.texts` / `encoder.count` / `encoder.word` so earlier errors are not
+    overwritten, fast-failed oversized bodies in `encodeReply`, switched
+    `writeReply` to `errors.AsType[net.Error]`, and removed minor slice
+    allocations in `ConnectionReservation` and `OptionsCapabilities`.
+  - `pkg/wins`: Checked `client == nil` before encoding in `LookupName`,
+    switched `networkFailure` to `errors.AsType[net.Error]`, and preallocated
+    the 64-byte DNS message builder buffer in `request`.
+
 ## 0.23.82 - 2026-12-22
 
 Tags: `v0.23.82` (application; AD SDK remains `ad/v0.65.23`, PKI module remains `pki/v0.2.15`).
