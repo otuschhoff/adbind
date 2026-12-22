@@ -293,11 +293,11 @@ func readComputerKVNO(conn computerDirectory, computerDN string) (uint32, error)
 	if kvnoStr == "" {
 		return 0, errors.New("msDS-KeyVersionNumber is missing; refuse assumed KVNO")
 	}
-	kvno, err := strconv.Atoi(kvnoStr)
+	kvno, err := strconv.ParseUint(kvnoStr, 10, 32)
 	if err != nil {
 		return 0, fmt.Errorf("parse msDS-KeyVersionNumber %q: %w", kvnoStr, err)
 	}
-	if kvno <= 0 || uint64(kvno) > uint64(^uint32(0)) {
+	if kvno == 0 {
 		return 0, errors.New("msDS-KeyVersionNumber must be a positive 32-bit value")
 	}
 	return uint32(kvno), nil

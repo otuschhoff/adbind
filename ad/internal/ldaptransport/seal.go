@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -277,9 +278,9 @@ func (c *sealedConn) Write(p []byte) (int, error) {
 			_ = c.Close()
 			return written, &ProtectionError{Err: errors.Join(err, errors.New("sealed LDAP record encryption failed"))}
 		}
-		record := make([]byte, saslLengthPrefixSize+length)
-		binary.BigEndian.PutUint32(record, uint32(length))
-		copy(record[saslLengthPrefixSize:], token)
+		var header [saslLengthPrefixSize]byte
+		binary.BigEndian.PutUint32(header[:], uint32(length))
+		record := slices.Concat(header[:], token)
 		if n, err := c.Conn.Write(record); err != nil || n != len(record) {
 			_ = c.Close()
 			if err == nil {

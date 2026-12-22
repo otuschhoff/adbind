@@ -494,7 +494,7 @@ func acquirePasswordSource(
 		if err := ctx.Err(); err != nil {
 			return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
 		}
-		principal, secret, ownedSecret, err := obtainPasswordAttempt(ctx, attempt, maxAttempts, opts)
+		principal, secret, ownedSecret, err := obtainInteractiveAttempt(ctx, attempt, maxAttempts, opts)
 		if err != nil {
 			return nil, fmt.Errorf("password prompt: %w", err)
 		}
@@ -524,7 +524,7 @@ func resolveMaxPasswordAttempts(opts SessionOptions) int {
 	return 1
 }
 
-func obtainPasswordAttempt(
+func obtainInteractiveAttempt(
 	ctx context.Context,
 	attempt, maxAttempts int,
 	opts SessionOptions,

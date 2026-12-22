@@ -90,8 +90,6 @@ var (
 // protocol sequence, the network address, and the endpoint and
 // endpoint options.
 type StringBinding struct {
-	// The username and password for the binding.
-	Username, Password string
 	// The object UUID.
 	ObjectUUID *uuid.UUID
 	// The protocol sequence.
@@ -263,15 +261,14 @@ func ParseBindingURL(s string) (*Binding, error) {
 
 	var url Binding
 
-	url.StringBinding.Username = u.User.Username()
-	url.StringBinding.Password, _ = u.User.Password()
+	if u.User != nil {
+		return nil, fmt.Errorf("parse string binding url: embedded credentials are not supported")
+	}
 
 	for extra := range u.Query() {
 		switch extra {
-		case "username":
-			url.StringBinding.Username = u.Query().Get(extra)
-		case "password":
-			url.StringBinding.Password = u.Query().Get(extra)
+		case "username", "password":
+			return nil, fmt.Errorf("parse string binding url: embedded credentials are not supported")
 		default:
 			if v := u.Query().Get(extra); v != "" {
 				url.StringBinding.Extra = append(url.StringBinding.Extra, extra+"="+v)
@@ -360,29 +357,17 @@ func ParseStringBinding(s string) (*StringBinding, error) {
 
 	before, s, ok := CutRight(s, "@")
 	if ok {
-		if strings.Contains(before, "%") { // XXX: special case to pass username%password
-			url.Username, url.Password, _ = strings.Cut(before, "%")
-		} else {
-			if url.ObjectUUID, err = uuid.Parse(before); err != nil {
-				return nil, fmt.Errorf("parse string binding: %v", err)
-			}
+		if strings.Contains(before, "%") {
+			return nil, fmt.Errorf("parse string binding: embedded credentials are not supported")
+		}
+		if url.ObjectUUID, err = uuid.Parse(before); err != nil {
+			return nil, fmt.Errorf("parse string binding: %v", err)
 		}
 	} else {
 		s = before
 	}
 
 	if before, s, ok = strings.Cut(s, ":"); !ok {
-
-		if url.Username != "" || url.Password != "" {
-			// it's a username%password@host.
-			return &StringBinding{
-				Username:         url.Username,
-				Password:         url.Password,
-				NetworkAddress:   before,
-				ProtocolSequence: ProtocolSequenceIPTCP,
-			}, nil
-		}
-
 		return nil, fmt.Errorf("parse string binding: malformed binding url: protocol sequence is missing")
 	}
 
@@ -396,8 +381,6 @@ func ParseStringBinding(s string) (*StringBinding, error) {
 		// it's plain host:port. (assume tcp).
 
 		return &StringBinding{
-			Username:         url.Username,
-			Password:         url.Password,
 			NetworkAddress:   before,
 			ProtocolSequence: ProtocolSequenceIPTCP,
 			Endpoint:         s,

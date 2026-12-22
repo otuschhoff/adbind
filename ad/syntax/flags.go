@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"math/bits"
 	"strconv"
 	"strings"
 )
@@ -15,10 +16,10 @@ type FlagDef struct {
 // DecodeFlags returns the names of all bits from table that are set in mask,
 // preserving table order.
 func DecodeFlags(mask uint32, table []FlagDef) []string {
-	if mask == 0 {
+	if mask == 0 || len(table) == 0 {
 		return nil
 	}
-	var names []string
+	names := make([]string, 0, min(bits.OnesCount32(mask), len(table)))
 	for _, entry := range table {
 		if mask&entry.Bit != 0 {
 			names = append(names, entry.Name)
@@ -60,7 +61,7 @@ type UserAccountControl uint32
 // ParseUserAccountControl parses a decimal userAccountControl LDAP attribute
 // value into a [UserAccountControl] bitmask.
 func ParseUserAccountControl(raw string) (UserAccountControl, error) {
-	v, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 32)
+	v, err := strconv.ParseUint(strings.TrimSpace(raw), decimalBase, uint32BitSize)
 	if err != nil {
 		return 0, fmt.Errorf("parse userAccountControl %q: %w", raw, ErrMalformed)
 	}
@@ -131,12 +132,8 @@ const (
 	GroupTypeSecurityEnabled uint32 = 0x80000000
 )
 
-// DecodeGroupType returns the names of all set groupType flags.
-func DecodeGroupType(mask uint32) []string {
-	if mask == 0 {
-		return nil
-	}
-	table := [...]FlagDef{
+func groupTypeFlags() [7]FlagDef {
+	return [7]FlagDef{
 		{GroupTypeBuiltinLocal, "BUILTIN_LOCAL_GROUP"},
 		{GroupTypeAccountGlobal, "ACCOUNT_GROUP"},
 		{GroupTypeResourceLocal, "RESOURCE_GROUP"},
@@ -145,6 +142,14 @@ func DecodeGroupType(mask uint32) []string {
 		{GroupTypeAppQuery, "APP_QUERY_GROUP"},
 		{GroupTypeSecurityEnabled, "SECURITY_ENABLED"},
 	}
+}
+
+// DecodeGroupType returns the names of all set groupType flags.
+func DecodeGroupType(mask uint32) []string {
+	if mask == 0 {
+		return nil
+	}
+	table := groupTypeFlags()
 	return DecodeFlags(mask, table[:])
 }
 
@@ -221,12 +226,8 @@ const (
 	SystemFlagDisallowDelete    uint32 = 0x80000000
 )
 
-// DecodeSystemFlags returns the names of all set systemFlags bits.
-func DecodeSystemFlags(mask uint32) []string {
-	if mask == 0 {
-		return nil
-	}
-	table := [...]FlagDef{
+func systemFlagsTable() [8]FlagDef {
+	return [8]FlagDef{
 		{SystemFlagCRNTDSNC, "CR_NTDS_NC"},
 		{SystemFlagCRNTDSDomain, "CR_NTDS_DOMAIN"},
 		{SystemFlagAttrIsConstructed, "ATTR_IS_CONSTRUCTED"},
@@ -236,6 +237,14 @@ func DecodeSystemFlags(mask uint32) []string {
 		{SystemFlagConfigAllowRename, "CONFIG_ALLOW_RENAME"},
 		{SystemFlagDisallowDelete, "DISALLOW_DELETE"},
 	}
+}
+
+// DecodeSystemFlags returns the names of all set systemFlags bits.
+func DecodeSystemFlags(mask uint32) []string {
+	if mask == 0 {
+		return nil
+	}
+	table := systemFlagsTable()
 	return DecodeFlags(mask, table[:])
 }
 

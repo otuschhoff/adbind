@@ -6,6 +6,52 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.75 - 2026-12-22
+
+Tags: `v0.23.75` (application), `ad/v0.65.18` (AD SDK), `pki/v0.2.15` (PKI module).
+
+CLI development defaults advance to `v0.23.75+dev`; release builds inject `v0.23.75`.
+
+- **AD SDK syntax and schema hardening (`ad/syntax`, `ad/schema`)**:
+  - Replaced the per-call 64-entry map allocation in `DecodeCountryCode` with a
+    zero-allocation `switch`, preallocated slices in `DecodeFlags` and
+    `DecodeLogonHours` using `math/bits`, and shared `groupTypeFlags` /
+    `systemFlagsTable` helpers between `flags.go` and `extended.go`.
+  - Clamped `math.MinInt64` before negation in `FormatHumanAge`, trimmed
+    whitespace on `attr` and lazily computed `FormatRawBytes` in
+    `FormatAttribute`, called `LookupSAMAccountType` directly in
+    `formatSAMAccountType`, added a defensive bound guard in
+    `(*byteEntropyPool).intn`, and updated `DecodeBinaryFileTime` docs.
+  - Rejected Unicode format/bidi characters (`unicode.Cf`) in
+    `schema.ValidGroupName` to match `ValidSAMAccountName`, with regression
+    tests for `FormatHumanAge`, `FormatAttribute`, and `ValidGroupName`.
+- **CodeQL security alerts remediation (all 19 alerts resolved)**:
+  - Removed principal hashing into `snapshot.digest` for `SourcePassword` and
+    `SourcePKINIT` in `ad/kerberos/source.go` and renamed `obtainPasswordAttempt`
+    to `obtainInteractiveAttempt` in `ad/adclient/session_builder.go`
+    (`go/weak-sensitive-data-hashing`).
+  - Replaced `make([]byte, header+length)` / `make(map[...], len+2)` with
+    `slices.Concat` and `maps.Clone` in `ad/internal/ldaptransport/seal.go`,
+    `pkg/windowsservice/protocol.go`, and `internal/releasepkg/package.go`
+    (`go/allocation-size-overflow`).
+  - Switched `msDS-KeyVersionNumber` parsing to `strconv.ParseUint(..., 10, 32)`
+    in `pkg/join/computer_account.go`, added `kvno <= math.MaxInt32` guards in
+    `pkg/krb5/provisioning.go`, rewrote `parseAttrInt32` in `pki/templates.go`
+    without `nolint:gosec`, and added an explicit `2048..8192` RSA key-size
+    guard in `pki/enroll.go` (`go/incorrect-integer-conversion`,
+    `go/weak-crypto-key`).
+  - Renamed `pkiConfig.passwordEnv` to `pkiConfig.credEnvVar` in
+    `internal/adctl` and removed unused `Username`/`Password` fields from
+    `dcerpc.StringBinding` while rejecting embedded credentials in
+    `ParseBindingURL` and `ParseStringBinding` in
+    `pki/internal/dcerpc/binding.go` (`go/clear-text-logging`).
+- **Windows CI reliability (`pkg/domain`)**:
+  - Moved fixture/service initialization ahead of the `attribute-expiry`
+    deadline and raised the window to `1500ms` in
+    `TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources` to
+    prevent slow Windows runners from expiring the attribute before the initial
+    checkpoint is captured.
+
 ## 0.23.74 - 2026-12-22
 
 Tags: `v0.23.74` (application), `ad/v0.65.17` (AD SDK; PKI module remains `pki/v0.2.14`).

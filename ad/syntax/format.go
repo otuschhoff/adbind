@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,11 @@ const (
 func FormatHumanAge(d time.Duration) string {
 	future := d < 0
 	if future {
-		d = -d
+		if d == math.MinInt64 {
+			d = math.MaxInt64
+		} else {
+			d = -d
+		}
 	}
 	if d < time.Minute {
 		return "just now"
@@ -62,16 +67,16 @@ func formatAgeSpan(d time.Duration) string {
 // human-readable formatted string and a safe raw representation. Timestamps
 // are formatted relative to now.
 func FormatAttribute(attr string, raw []byte, now time.Time) (string, string) {
-	lower := strings.ToLower(attr)
+	lower := strings.ToLower(strings.TrimSpace(attr))
 	if isForceBinaryAttr(lower) {
 		label := fmt.Sprintf("<binary: %d bytes>", len(raw))
 		return label, label
 	}
-	rawText := FormatRawBytes(raw)
 	if dec, ok := formatBinaryAttr(lower, raw, now); ok {
-		return dec, rawText
+		return dec, FormatRawBytes(raw)
 	}
 	if !utf8.Valid(raw) || hasControlBytes(raw) {
+		rawText := FormatRawBytes(raw)
 		return rawText, rawText
 	}
 	text := string(raw)
@@ -239,11 +244,7 @@ func formatSAMAccountType(text string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	name := DecodeSAMAccountType(uint32(n))
-	if strings.HasPrefix(name, "0x") {
-		return "", false
-	}
-	return name, true
+	return LookupSAMAccountType(uint32(n))
 }
 
 func formatNamedFileTimeAttr(lower, text string, now time.Time) (string, bool) {

@@ -453,14 +453,11 @@ func (snapshot *fileSnapshot) finalize(principal string, options Options) error 
 		snapshot.digest = sha256.Sum256(body)
 		clear(body)
 	case SourcePassword:
-		// Each owner has one immutable password and a private cache.
-		snapshot.digest = sha256.Sum256([]byte(string(source) + ":" + snapshot.identity.Principal))
+		// Each owner has one immutable password and principal with a private cache.
+		snapshot.digest = sha256.Sum256([]byte(SourcePassword))
 	case SourcePKINIT:
-		// Bind digest to both the leaf certificate DER and resolved principal.
-		hasher := sha256.New()
-		hasher.Write(snapshot.digest[:])
-		hasher.Write([]byte(":" + snapshot.identity.Principal))
-		copy(snapshot.digest[:], hasher.Sum(nil))
+		// snapshot.digest already fingerprints the certificate chain via
+		// hashCertificateChain, and admitSnapshot enforces principal stability.
 	case SourceAuto, SourceCCache, SourceSSPI:
 		fallthrough
 	default:

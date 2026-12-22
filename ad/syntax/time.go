@@ -30,7 +30,6 @@ const (
 	maxFileTimeRemTicks       int64 = math.MaxInt64 % ticksPerSecond
 	minDisplayUnixSec         int64 = -62135596800 // 0001-01-01T00:00:00Z
 	maxDisplayUnixSec         int64 = 253402300799 // 9999-12-31T23:59:59Z
-	maxFileTimeString               = "9223372036854775807"
 	decimalBase                     = 10
 	int64BitSize                    = 64
 
@@ -184,12 +183,7 @@ func nextExpiryDurationPart(s string) (time.Duration, string, bool) {
 }
 
 func expiryUnitDuration(unit string) (time.Duration, bool) {
-	const (
-		hoursPerDay  = 24
-		daysPerWeek  = 7
-		daysPerMonth = 30
-		daysPerYear  = 365
-	)
+	const daysPerWeek = 7
 	switch unit {
 	case "s":
 		return time.Second, true
@@ -259,7 +253,7 @@ func FormatExpiryDate(raw string, now time.Time) (string, bool, bool) {
 		return raw, false, false
 	}
 	if isNever {
-		return "never", false, true
+		return formattedNever, false, true
 	}
 	if unix := t.Unix(); unix < minDisplayUnixSec || unix > maxDisplayUnixSec {
 		return raw, false, false

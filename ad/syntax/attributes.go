@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
@@ -33,11 +34,7 @@ func DecodeLogonHours(raw []byte) (string, error) {
 	}
 	setBits := 0
 	for _, b := range raw {
-		for bit := range bitsPerByte {
-			if b&(1<<bit) != 0 {
-				setBits++
-			}
-		}
+		setBits += bits.OnesCount8(b)
 	}
 	switch setBits {
 	case 0:
@@ -47,7 +44,7 @@ func DecodeLogonHours(raw []byte) (string, error) {
 	}
 
 	dayNames := [logonHoursDays]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
-	var parts []string
+	parts := make([]string, 0, logonHoursDays)
 	for day := range logonHoursDays {
 		if summary := formatLogonDay(raw, day); summary != "" {
 			parts = append(parts, dayNames[day]+" "+summary)
@@ -82,7 +79,7 @@ func formatLogonDay(raw []byte, day int) string {
 // to little-endian Windows FILETIME order otherwise.
 func DecodeBinaryFileTime(raw []byte) (time.Time, bool, error) {
 	if len(raw) != binaryFileTimeBytes {
-		return time.Time{}, false, fmt.Errorf("%w: binary FILETIME must be %d bytes, got %d", ErrMalformed, binaryFileTimeBytes, len(raw))
+		return time.Time{}, false, fmt.Errorf("%w: binary FI970, 2 must be %d bytes, got %d", ErrMalformed, binaryFileTimeBytes, len(raw))
 	}
 	be := binary.BigEndian.Uint64(raw)
 	le := binary.LittleEndian.Uint64(raw)

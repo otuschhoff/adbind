@@ -49,18 +49,6 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 					t.Fatal(err)
 				}
 			}
-			var expiry time.Time
-			if scenario == "attribute-expiry" {
-				record, found, err := state.LoadObjectRecordByDN(entry.DN)
-				if err != nil || !found {
-					t.Fatal("missing source", err)
-				}
-				expiry = time.Now().Add(500 * time.Millisecond)
-				record.AttributeExpiry["uidnumber"] = expiry
-				if err := d.identityStore().SetCBORWithExpiry("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", &record, record.ExpiresAt); err != nil {
-					t.Fatal(err)
-				}
-			}
 			_, fixture := querytest.New(t)
 			fixture.Users = fixture.Users[:1]
 			service, err := identityquery.New([]identityquery.Scope{{
@@ -75,6 +63,18 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 				t.Fatal(err)
 			}
 			t.Cleanup(service.Retire)
+			var expiry time.Time
+			if scenario == "attribute-expiry" {
+				record, found, loadErr := state.LoadObjectRecordByDN(entry.DN)
+				if loadErr != nil || !found {
+					t.Fatal("missing source", loadErr)
+				}
+				expiry = time.Now().Add(1500 * time.Millisecond)
+				record.AttributeExpiry["uidnumber"] = expiry
+				if setErr := d.identityStore().SetCBORWithExpiry("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", &record, record.ExpiresAt); setErr != nil {
+					t.Fatal(setErr)
+				}
+			}
 			lease, err := service.Enumerate(t.Context(), identityquery.EnumerationEncoder{User: func(context.Context, *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
 				return identityquery.EnumerationRecord{Data: []byte("alice")}, nil
 			}})

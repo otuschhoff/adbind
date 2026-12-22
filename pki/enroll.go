@@ -223,6 +223,9 @@ func GenerateKeyAndCSR(spec CSRSpec, warnW io.Writer) ([]byte, []byte, error) {
 
 func generateSigner(keyType string, bits int) (crypto.Signer, error) {
 	if keyType == KeyTypeRSA {
+		if bits < minRSABits || bits > maxRSABits {
+			return nil, fmt.Errorf("RSA key size %d out of supported range [%d, %d]", bits, minRSABits, maxRSABits)
+		}
 		k, err := rsa.GenerateKey(rand.Reader, bits)
 		if err != nil {
 			return nil, fmt.Errorf("generate RSA key: %w", err)

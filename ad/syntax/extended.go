@@ -11,7 +11,6 @@ import (
 
 const (
 	shortBinaryHexLimit = 32
-	int32BitSize        = 32
 )
 
 // GroupCategoryLabel returns "SECURITY" when GroupTypeSecurityEnabled is set
@@ -90,15 +89,7 @@ func FormatFlagsWithRemainder(mask uint32, table []FlagDef) string {
 // SECURITY_ENABLED vs DISTRIBUTION labeling, scope flags, and any unknown bit
 // remainder in hex.
 func FormatGroupType(mask uint32) string {
-	table := [...]FlagDef{
-		{GroupTypeBuiltinLocal, "BUILTIN_LOCAL_GROUP"},
-		{GroupTypeAccountGlobal, "ACCOUNT_GROUP"},
-		{GroupTypeResourceLocal, "RESOURCE_GROUP"},
-		{GroupTypeUniversal, "UNIVERSAL_GROUP"},
-		{GroupTypeAppBasic, "APP_BASIC_GROUP"},
-		{GroupTypeAppQuery, "APP_QUERY_GROUP"},
-		{GroupTypeSecurityEnabled, "SECURITY_ENABLED"},
-	}
+	table := groupTypeFlags()
 	names := DecodeFlags(mask, table[:])
 	if mask&GroupTypeSecurityEnabled == 0 {
 		names = append(names, "DISTRIBUTION")
@@ -116,91 +107,142 @@ func FormatGroupType(mask uint32) string {
 // FormatSystemFlags formats an Active Directory systemFlags bitmask with known
 // flag names and a hex remainder ("0x...") for any unknown bits.
 func FormatSystemFlags(mask uint32) string {
-	table := [...]FlagDef{
-		{SystemFlagCRNTDSNC, "CR_NTDS_NC"},
-		{SystemFlagCRNTDSDomain, "CR_NTDS_DOMAIN"},
-		{SystemFlagAttrIsConstructed, "ATTR_IS_CONSTRUCTED"},
-		{SystemFlagDomainDisallowMov, "DOMAIN_DISALLOW_MOVE"},
-		{SystemFlagDomainDisallowRen, "DOMAIN_DISALLOW_RENAME"},
-		{SystemFlagConfigAllowMove, "CONFIG_ALLOW_MOVE"},
-		{SystemFlagConfigAllowRename, "CONFIG_ALLOW_RENAME"},
-		{SystemFlagDisallowDelete, "DISALLOW_DELETE"},
-	}
+	table := systemFlagsTable()
 	return FormatFlagsWithRemainder(mask, table[:])
 }
 
 // DecodeCountryCode maps an ISO 3166-1 numeric countryCode value (as stored on
 // AD user/contact objects) to its English country/territory name.
 func DecodeCountryCode(code uint32) (string, bool) {
-	name, ok := iso3166CountryNames()[code]
-	return name, ok
-}
-
-func iso3166CountryNames() map[uint32]string {
-	return map[uint32]string{
-		0:   "Unspecified",
-		4:   "Afghanistan",
-		8:   "Albania",
-		12:  "Algeria",
-		32:  "Argentina",
-		36:  "Australia",
-		40:  "Austria",
-		56:  "Belgium",
-		76:  "Brazil",
-		100: "Bulgaria",
-		124: "Canada",
-		152: "Chile",
-		156: "China",
-		170: "Colombia",
-		191: "Croatia",
-		196: "Cyprus",
-		203: "Czechia",
-		208: "Denmark",
-		233: "Estonia",
-		246: "Finland",
-		250: "France",
-		276: "Germany",
-		300: "Greece",
-		344: "Hong Kong",
-		348: "Hungary",
-		352: "Iceland",
-		356: "India",
-		360: "Indonesia",
-		372: "Ireland",
-		376: "Israel",
-		380: "Italy",
-		392: "Japan",
-		410: "South Korea",
-		428: "Latvia",
-		440: "Lithuania",
-		442: "Luxembourg",
-		458: "Malaysia",
-		470: "Malta",
-		484: "Mexico",
-		528: "Netherlands",
-		554: "New Zealand",
-		578: "Norway",
-		608: "Philippines",
-		616: "Poland",
-		620: "Portugal",
-		642: "Romania",
-		643: "Russia",
-		682: "Saudi Arabia",
-		702: "Singapore",
-		703: "Slovakia",
-		705: "Slovenia",
-		710: "South Africa",
-		724: "Spain",
-		752: "Sweden",
-		756: "Switzerland",
-		158: "Taiwan",
-		764: "Thailand",
-		792: "Turkey",
-		804: "Ukraine",
-		784: "United Arab Emirates",
-		826: "United Kingdom",
-		840: "United States",
-		704: "Vietnam",
+	switch code {
+	case 0:
+		return "Unspecified", true
+	case 4:
+		return "Afghanistan", true
+	case 8:
+		return "Albania", true
+	case 12:
+		return "Algeria", true
+	case 32:
+		return "Argentina", true
+	case 36:
+		return "Australia", true
+	case 40:
+		return "Austria", true
+	case 56:
+		return "Belgium", true
+	case 76:
+		return "Brazil", true
+	case 100:
+		return "Bulgaria", true
+	case 124:
+		return "Canada", true
+	case 152:
+		return "Chile", true
+	case 156:
+		return "China", true
+	case 158:
+		return "Taiwan", true
+	case 170:
+		return "Colombia", true
+	case 191:
+		return "Croatia", true
+	case 196:
+		return "Cyprus", true
+	case 203:
+		return "Czechia", true
+	case 208:
+		return "Denmark", true
+	case 233:
+		return "Estonia", true
+	case 246:
+		return "Finland", true
+	case 250:
+		return "France", true
+	case 276:
+		return "Germany", true
+	case 300:
+		return "Greece", true
+	case 344:
+		return "Hong Kong", true
+	case 348:
+		return "Hungary", true
+	case 352:
+		return "Iceland", true
+	case 356:
+		return "India", true
+	case 360:
+		return "Indonesia", true
+	case 372:
+		return "Ireland", true
+	case 376:
+		return "Israel", true
+	case 380:
+		return "Italy", true
+	case 392:
+		return "Japan", true
+	case 410:
+		return "South Korea", true
+	case 428:
+		return "Latvia", true
+	case 440:
+		return "Lithuania", true
+	case 442:
+		return "Luxembourg", true
+	case 458:
+		return "Malaysia", true
+	case 470:
+		return "Malta", true
+	case 484:
+		return "Mexico", true
+	case 528:
+		return "Netherlands", true
+	case 554:
+		return "New Zealand", true
+	case 578:
+		return "Norway", true
+	case 608:
+		return "Philippines", true
+	case 616:
+		return "Poland", true
+	case 620:
+		return "Portugal", true
+	case 642:
+		return "Romania", true
+	case 643:
+		return "Russia", true
+	case 682:
+		return "Saudi Arabia", true
+	case 702:
+		return "Singapore", true
+	case 703:
+		return "Slovakia", true
+	case 704:
+		return "Vietnam", true
+	case 705:
+		return "Slovenia", true
+	case 710:
+		return "South Africa", true
+	case 724:
+		return "Spain", true
+	case 752:
+		return "Sweden", true
+	case 756:
+		return "Switzerland", true
+	case 764:
+		return "Thailand", true
+	case 784:
+		return "United Arab Emirates", true
+	case 792:
+		return "Turkey", true
+	case 804:
+		return "Ukraine", true
+	case 826:
+		return "United Kingdom", true
+	case 840:
+		return "United States", true
+	default:
+		return "", false
 	}
 }
 
@@ -328,7 +370,7 @@ func formatCountryCodeAttr(raw []byte) (string, bool) {
 }
 
 func formatRecipientDisplayTypeAttr(raw []byte) (string, bool) {
-	v, err := strconv.ParseInt(strings.TrimSpace(string(raw)), decimalBase, int32BitSize)
+	v, err := strconv.ParseInt(strings.TrimSpace(string(raw)), decimalBase, uint32BitSize)
 	if err != nil {
 		return "", false
 	}

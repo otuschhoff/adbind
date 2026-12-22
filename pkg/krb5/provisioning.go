@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -199,7 +200,7 @@ func scanAES256Hints(info types.ETypeInfo2, found bool) (bool, error) {
 }
 
 func validateProvisioningInputs(ctx context.Context, account, realm, dc string, kvno uint32, password []byte) error {
-	if ctx == nil || ctx.Err() != nil || kvno == 0 || len(password) < 32 {
+	if ctx == nil || ctx.Err() != nil || kvno == 0 || kvno > math.MaxInt32 || len(password) < 32 {
 		return errors.New("provisioning requires exact machine account, realm, DC and confirmed KVNO")
 	}
 	if account == "" || !strings.HasSuffix(account, "$") || strings.ContainsAny(account, `/@\`+"\x00\r\n") {
@@ -214,6 +215,7 @@ func validateProvisioningInputs(ctx context.Context, account, realm, dc string, 
 
 func validProvisioningASReply(reply messages.ASRep, hint *messages.KRBError, account, realm string, kvno uint32) bool {
 	return hint != nil &&
+		kvno <= math.MaxInt32 &&
 		reply.EncPart.EType == 18 &&
 		reply.EncPart.KVNO == int(kvno) &&
 		reply.CRealm == realm &&
@@ -261,6 +263,9 @@ func DeriveProvisioningKeytab(ctx context.Context, appLogger *logging.Logger, ac
 	etype, err := crypto.GetEtype(18)
 	if err != nil {
 		return nil, errors.New("AES256 derivation is unavailable")
+	}
+	if kvno > math.MaxInt32 {
+		return nil, errors.New("confirmed KVNO exceeds 32-bit signed range")
 	}
 	key, _, err := c.Key(etype, int(kvno), transport.hint)
 	if err != nil || key.KeyType != 18 || len(key.KeyValue) != 32 {

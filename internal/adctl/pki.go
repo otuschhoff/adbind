@@ -31,20 +31,20 @@ const (
 type pkiPasswordPromptFunc func(context.Context, krbprompt.PasswordRequest) (string, []byte, error)
 
 type pkiConfig struct {
-	host        string
-	ca          string
-	domain      string
-	spn         string
-	krb5Conf    string
-	ccache      string
-	keytabPath  string
-	principal   string
-	passwordEnv string
-	noPrompt    bool
-	auth        string
-	level       string
-	timeout     time.Duration
-	debug       bool
+	host       string
+	ca         string
+	domain     string
+	spn        string
+	krb5Conf   string
+	ccache     string
+	keytabPath string
+	principal  string
+	credEnvVar string
+	noPrompt   bool
+	auth       string
+	level      string
+	timeout    time.Duration
+	debug      bool
 
 	promptFn          pkiPasswordPromptFunc
 	promptedClient    *krbclient.Client
@@ -101,7 +101,7 @@ func newPKICmd(_ *logging.Logger) *cobra.Command {
 	pf.StringVar(&cfg.ccache, "ccache", "", "Kerberos ccache path/name (default: $KRB5CCNAME or /tmp/krb5cc_<uid>)")
 	pf.StringVar(&cfg.keytabPath, "keytab", "", "Path to Kerberos keytab file (auto-guesses principal if --principal is omitted)")
 	pf.StringVar(&cfg.principal, "principal", "", "Kerberos principal user@REALM (optional for --keytab or interactive prompt; required for --password-env)")
-	pf.StringVar(&cfg.passwordEnv, "password-env", "", "Environment variable holding password for --principal")
+	pf.StringVar(&cfg.credEnvVar, "password-env", "", "Environment variable holding password for --principal")
 	pf.BoolVar(&cfg.noPrompt, "no-prompt", false, "Disable interactive password prompt when no keytab or ccache is available")
 	pf.StringVar(&cfg.auth, "auth", "krb5", "RPC authentication provider: krb5 or spnego")
 	pf.StringVar(&cfg.level, "level", "privacy", "RPC authentication level: privacy, integrity, or connect")

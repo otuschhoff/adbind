@@ -273,11 +273,18 @@ func appendTemplateEKUs(ekus []string, values [][]byte) []string {
 }
 
 func parseAttrInt32(b []byte) int32 {
-	v, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil || v < math.MinInt32 || v > math.MaxUint32 {
-		return 0
+	s := strings.TrimSpace(string(b))
+	if v, err := strconv.ParseInt(s, 10, 32); err == nil {
+		return int32(v)
 	}
-	return int32(v) //nolint:gosec // AD flag/version attributes are 32-bit integers sometimes stored as unsigned decimal.
+	// AD flag/version attributes are 32-bit integers sometimes stored as unsigned decimal.
+	if u, err := strconv.ParseUint(s, 10, 32); err == nil {
+		if u <= math.MaxInt32 {
+			return int32(u)
+		}
+		return int32(int64(u) - (1 << 32))
+	}
+	return 0
 }
 
 // FormatTemplateType returns a human-readable template type from MS-CRTD general flags.

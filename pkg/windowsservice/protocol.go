@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -106,9 +107,9 @@ func writeFrame(writer io.Writer, value any) error {
 	if size == 0 || size > MaxControlBytes {
 		return errors.New("control response exceeds bounded frame")
 	}
-	data := make([]byte, controlFrameHeaderBytes+size)
-	binary.BigEndian.PutUint32(data[:controlFrameHeaderBytes], uint32(size))
-	copy(data[controlFrameHeaderBytes:], body)
+	var header [controlFrameHeaderBytes]byte
+	binary.BigEndian.PutUint32(header[:], uint32(size))
+	data := slices.Concat(header[:], body)
 	n, err := writer.Write(data)
 	if err != nil {
 		return fmt.Errorf("write control frame: %w", err)

@@ -44,7 +44,7 @@ func TestValidSAMAccountNameAndGroupName(t *testing.T) {
 			t.Errorf("ValidSAMAccountName(%q) = true, want false", bad)
 		}
 	}
-	for _, bad := range []string{"", " res_ops", "bad*group", "bad[1]", "bad:name"} {
+	for _, bad := range []string{"", " res_ops", "bad*group", "bad[1]", "bad:name", "bad\u202egroup", "bad\u200bgroup"} {
 		if schema.ValidGroupName(bad) {
 			t.Errorf("ValidGroupName(%q) = true, want false", bad)
 		}

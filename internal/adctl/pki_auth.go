@@ -53,7 +53,7 @@ func (c *pkiConfig) newKerberosClient(ctx context.Context) (*krbclient.Client, e
 	switch {
 	case c.keytabPath != "":
 		cl, err = c.loginKeytab(krbCfg)
-	case c.passwordEnv != "":
+	case c.credEnvVar != "":
 		cl, err = c.loginPasswordEnv(krbCfg)
 	default:
 		cl, err = c.loginCCacheOrPrompt(ctx, krbCfg)
@@ -138,9 +138,9 @@ func (c *pkiConfig) resolvePasswordEnvCredentials() (string, string, string, err
 	if err != nil {
 		return "", "", "", fmt.Errorf("--password-env requires --principal: %w", err)
 	}
-	pw, ok := os.LookupEnv(c.passwordEnv)
+	pw, ok := os.LookupEnv(c.credEnvVar)
 	if !ok {
-		return "", "", "", fmt.Errorf("environment variable %q is not set", c.passwordEnv)
+		return "", "", "", fmt.Errorf("environment variable %q is not set", c.credEnvVar)
 	}
 	return user, realm, pw, nil
 }
@@ -394,7 +394,7 @@ func (c *pkiConfig) buildADKerberosOptions(ctx context.Context, realmHint string
 			Principal: user + "@" + ktRealm,
 			Realm:     realm,
 		}, realm, nil
-	case c.passwordEnv != "":
+	case c.credEnvVar != "":
 		user, pRealm, pw, err := c.resolvePasswordEnvCredentials()
 		if err != nil {
 			return adkrb.Options{}, "", err

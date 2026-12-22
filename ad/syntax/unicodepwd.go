@@ -78,6 +78,9 @@ type byteEntropyPool struct {
 
 // intn returns an unbiased uniform random integer in [0, bound) for 0 < bound <= 256.
 func (p *byteEntropyPool) intn(bound int) (int, error) {
+	if bound <= 0 || bound > byteModulus {
+		return 0, fmt.Errorf("%w: invalid entropy bound %d", ErrMalformed, bound)
+	}
 	limit := byteModulus - (byteModulus % bound)
 	for {
 		if p.pos >= p.end {

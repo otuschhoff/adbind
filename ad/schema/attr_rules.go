@@ -73,13 +73,13 @@ func ValidSAMAccountName(name string) bool {
 
 // ValidGroupName reports whether name is a valid Active Directory group
 // cn/sAMAccountName (1..64 runes, valid UTF-8, no surrounding whitespace, and
-// free of control runes or AD-disallowed characters /\[]":;|=+*?<>).
+// free of control/format runes or AD-disallowed characters /\[]":;|=+*?<>).
 func ValidGroupName(name string) bool {
 	if name == "" || !utf8.ValidString(name) || strings.TrimSpace(name) != name || utf8.RuneCountInString(name) > maxGroupNameRunes {
 		return false
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) || strings.ContainsRune(`/\[]":;|=+*?<>`, r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || strings.ContainsRune(`/\[]":;|=+*?<>`, r) {
 			return false
 		}
 	}

@@ -1,6 +1,7 @@
 package syntax_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,9 @@ func TestFormatHumanAge(t *testing.T) {
 	if got := syntax.FormatHumanAge(-48 * time.Hour); got != "in 2d" {
 		t.Fatalf("-48h = %q", got)
 	}
+	if got := syntax.FormatHumanAge(time.Duration(math.MinInt64)); !strings.HasPrefix(got, "in ") {
+		t.Fatalf("MinInt64 = %q, want future span", got)
+	}
 }
 
 func TestFormatAttribute(t *testing.T) {
@@ -37,6 +41,9 @@ func TestFormatAttribute(t *testing.T) {
 	}
 	if f, _ := syntax.FormatAttribute("userAccountControl", []byte("514"), now); !strings.Contains(f, "ACCOUNTDISABLE") {
 		t.Fatalf("UAC 514 = %q", f)
+	}
+	if f, _ := syntax.FormatAttribute(" userAccountControl ", []byte("514"), now); !strings.Contains(f, "ACCOUNTDISABLE") {
+		t.Fatalf("trimmed UAC 514 = %q", f)
 	}
 	sid, _ := secdesc.ParseSID("S-1-5-21-1-2-3-1001")
 	wire, _ := secdesc.EncodeSID(sid)

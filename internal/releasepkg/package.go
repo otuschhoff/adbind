@@ -543,8 +543,7 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	if err != nil {
 		return nil, fmt.Errorf("encode release manifest: %w", err)
 	}
-	payload := make(map[string][]byte, len(files)+2)
-	maps.Copy(payload, files)
+	payload := maps.Clone(files)
 	payload["manifest.json"] = append(manifestBody, '\n')
 	appendChecksum(&sums, "manifest.json", digestHex(payload["manifest.json"]))
 	payload["SHA256SUMS"] = []byte(sums.String())
