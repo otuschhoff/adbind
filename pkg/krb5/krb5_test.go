@@ -136,7 +136,7 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 		t.Fatalf("unbounded active clients: %v", acquireErr)
 	}
 	clock.Add(int64(time.Minute))
-	cache.prune()
+	cache.Prune()
 	if first.Client.Credentials().UserName() != "user" {
 		t.Fatal("borrowed expired client destroyed")
 	}
@@ -929,4 +929,225 @@ func TestKeytabRotationRetiresFlightsAndRejectsOldReaders(t *testing.T) {
 		t.Fatal("rotation prevented recovery", err)
 	}
 	lease.Release()
+}
+
+func TestMemoryClientCacheNilAndZeroLeaseSafety(t *testing.T) {
+	var nilCache *MemoryClientCache
+	nilCache.Prune()
+	nilCache.Clear()
+	nilCache.SetDebug(true)
+	if nilCache.Epoch() != 0 || nilCache.PendingWaiters() != 0 || nilCache.WorkerDone() != nil {
+		t.Fatal("unexpected nil cache state")
+	}
+	if _, _, err := nilCache.Acquire(t.Context(), "k", func(context.Context) (*client.Client, error) { return nil, nil }); err == nil {
+		t.Fatal("expected error for nil cache Acquire")
+	}
+	if _, err := nilCache.BorrowExisting(nil); err == nil {
+		t.Fatal("expected error for nil cache BorrowExisting")
+	}
+	if err := nilCache.Close(t.Context()); err == nil {
+		t.Fatal("expected error for nil cache Close")
+	}
+
+	var nilLease *ClientLease
+	nilLease.Release()
+	if nilLease.Identity() != "" || !nilLease.Released() {
+		t.Fatal("unexpected nil lease state")
+	}
+	if _, err := nilLease.Retain(); err == nil {
+		t.Fatal("expected error for nil lease Retain")
+	}
+	if err := nilLease.ReserveSPN("ldap/dc.example.test", 1); err == nil {
+		t.Fatal("expected error for nil lease ReserveSPN")
+	}
+
+	zero := &ClientLease{}
+	zero.Release()
+	if zero.Identity() != "" {
+		t.Fatalf("unexpected zero lease identity: %q", zero.Identity())
+	}
+	if _, err := zero.Retain(); err == nil {
+		t.Fatal("expected error for zero lease Retain")
+	}
+	if err := zero.ReserveSPN("", 1); err == nil {
+		t.Fatal("expected error for empty SPN")
+	}
+}
+
+func TestMemoryClientCacheGetOrCreateReclaimsCapacity(t *testing.T) {
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	cache, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{
+		MaxClients: 1,
+		TTL:        time.Second,
+		Now:        func() time.Time { return time.Unix(0, clock.Load()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := cache.Close(context.Background()); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	factory := func() (*client.Client, error) {
+		return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	}
+	if _, _, err := cache.GetOrCreate("k1", factory); err != nil {
+		t.Fatalf("first GetOrCreate failed: %v", err)
+	}
+	cache.Clear()
+	if _, _, err := cache.GetOrCreate("k2", factory); err != nil {
+		t.Fatalf("GetOrCreate after Clear failed: %v", err)
+	}
+	clock.Add(int64(2 * time.Second))
+	if _, _, err := cache.GetOrCreate("k3", factory); err != nil {
+		t.Fatalf("GetOrCreate after expiry failed: %v", err)
+	}
+}
+
+func TestMemoryClientCacheCanceledWaiterDoesNotBlock(t *testing.T) {
+	cache := NewMemoryClientCache()
+	entered := make(chan struct{})
+	unblock := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := cache.Acquire(ctx, "stuck", func(context.Context) (*client.Client, error) {
+			close(entered)
+			<-unblock
+			return nil, context.Canceled
+		})
+		done <- err
+	}()
+	<-entered
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Acquire error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		close(unblock)
+		t.Fatal("Acquire blocked on unresponsive creator after caller cancellation")
+	}
+	close(unblock)
+	if err := cache.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryClientCacheZeroValueAndIdempotentClose(t *testing.T) {
+	zero := &MemoryClientCache{}
+	zero.Prune()
+	zero.Clear()
+	zero.SetDebug(true)
+	if zero.Epoch() != 0 || zero.PendingWaiters() != 0 || zero.WorkerDone() != nil {
+		t.Fatal("unexpected zero cache state")
+	}
+	if _, _, err := zero.Acquire(t.Context(), "k", func(context.Context) (*client.Client, error) { return nil, nil }); !errors.Is(err, errNilCache) {
+		t.Fatalf("zero Acquire = %v, want errNilCache", err)
+	}
+	if _, _, err := zero.GetOrCreate("k", func() (*client.Client, error) { return nil, nil }); !errors.Is(err, errNilCache) {
+		t.Fatalf("zero GetOrCreate = %v, want errNilCache", err)
+	}
+	if _, err := zero.BorrowExisting(nil); !errors.Is(err, errNilCache) {
+		t.Fatalf("zero BorrowExisting = %v, want errNilCache", err)
+	}
+	if err := zero.Close(t.Context()); !errors.Is(err, errNilCache) {
+		t.Fatalf("zero Close = %v, want errNilCache", err)
+	}
+
+	cache := NewMemoryClientCache()
+	if err := cache.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	epochAfterClose := cache.Epoch()
+	if err := cache.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if cache.Epoch() != epochAfterClose {
+		t.Fatalf("repeat Close mutated Epoch: got %d, want %d", cache.Epoch(), epochAfterClose)
+	}
+	cache.Clear()
+	if cache.Epoch() != epochAfterClose {
+		t.Fatalf("Clear after Close mutated Epoch: got %d, want %d", cache.Epoch(), epochAfterClose)
+	}
+}
+
+func TestMemoryClientCacheLongerWaiterRetriesAfterShortInitiatorTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewMemoryClientCache()
+		defer func() {
+			if err := cache.Close(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}()
+		var attempts atomic.Int32
+		factory := func(ctx context.Context) (*client.Client, error) {
+			attempts.Add(1)
+			timer := time.NewTimer(500 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-timer.C:
+				return client.NewWithKeytab("user", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+			}
+		}
+		shortCtx, cancelShort := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancelShort()
+		longCtx, cancelLong := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancelLong()
+
+		shortErrCh := make(chan error, 1)
+		longErrCh := make(chan error, 1)
+		go func() {
+			lease, _, err := cache.Acquire(shortCtx, "k", factory)
+			lease.Release()
+			shortErrCh <- err
+		}()
+		synctest.Wait()
+		go func() {
+			lease, _, err := cache.Acquire(longCtx, "k", factory)
+			lease.Release()
+			longErrCh <- err
+		}()
+		synctest.Wait()
+		if cache.PendingWaiters() != 2 {
+			t.Fatalf("PendingWaiters = %d, want 2", cache.PendingWaiters())
+		}
+		if err := <-shortErrCh; !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("short waiter err = %v, want context.DeadlineExceeded", err)
+		}
+		if err := <-longErrCh; err != nil {
+			t.Fatalf("long waiter err = %v, want nil", err)
+		}
+		if got := attempts.Load(); got != 2 {
+			t.Fatalf("factory attempts = %d, want 2", got)
+		}
+	})
+}
+
+func TestMemoryClientCacheNoDeadlineTimeoutDoesNotSpin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewMemoryClientCache()
+		defer func() {
+			if err := cache.Close(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}()
+		var attempts atomic.Int32
+		_, _, err := cache.Acquire(t.Context(), "slow", func(ctx context.Context) (*client.Client, error) {
+			attempts.Add(1)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Acquire err = %v, want context.DeadlineExceeded", err)
+		}
+		if got := attempts.Load(); got != 1 {
+			t.Fatalf("factory attempts = %d, want 1", got)
+		}
+	})
 }

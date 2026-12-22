@@ -6,6 +6,38 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.80 - 2026-12-22
+
+Tags: `v0.23.80` (application), `ad/v0.65.23` (AD SDK; PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.80+dev`; release builds inject `v0.23.80`.
+
+- **GPO parsing, SYSVOL admission, and Kerberos credential cache hardening (`ad/gpo`, `ad/gpo/smb`, `ad/internal/flight`, `ad/internal/credential`, `pkg/krb5`)**:
+  - `ad/gpo`: Bounded GPP XML parsing to 4 MiB, 16,384 elements, and 65,536
+    attributes with a lexical attribute preflight before `encoding/xml`
+    allocates start-tag slices; added `ParseRegistryPOLStrict` (used by
+    `ParseFile`) to reject malformed/truncated records and preserve semicolons
+    and `]` inside NUL-terminated names while keeping legacy `ParseRegistryPOL`
+    compatibility; capped SYSVOL walks at 8,192 entries, propagated context
+    cancellation/deadline errors, and added `BoundedDirectoryReader` support.
+  - `ad/gpo/smb` and `ad/internal/flight`: Bounded client-wide SMB SYSVOL
+    concurrency with separate session and work semaphores, request coalescing
+    via `flight.Group`, and a 64-flight cap returning `ErrSYSVOLCapacity`.
+  - `ad/internal/credential`: Converted clock panics to errors, prevented mutex
+    deadlocks on worker panic, surfaced `workerErr` across acquisitions,
+    `Use`, `Retain`, `MarshalInitialTGT`, and `Close`, fixed the
+    `MarshalInitialTGT` race with credential erasure, stopped `leaveCreation`
+    from blocking canceled callers, fixed legacy `GetOrCreate` capacity leaks,
+    guarded all `Lease` methods against nil/zero values, and reduced hot-path
+    allocations and lock contention.
+  - `pkg/krb5`: Hardened `MemoryClientCache` and `ClientLease` with nil and
+    zero-value receiver guards, panic-safe client destruction and creation
+    recovery without mutex self-deadlock, O(1) `BorrowExisting` lookup via
+    `byClient`, lazy per-key expiry checks, zero-allocation struct `flightKey`,
+    coalesced waiter retry on short initiator timeouts without spinning on
+    default timeouts, thread-safe `ReserveSPN`, idempotent `Close` and
+    post-close `Clear`, and legacy `GetOrCreate` capacity reclamation.
+
 ## 0.23.79 - 2026-12-22
 
 Tags: `v0.23.79` (application), `ad/v0.65.22` (AD SDK; PKI module remains `pki/v0.2.15`).

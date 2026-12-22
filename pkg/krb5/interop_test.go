@@ -303,7 +303,7 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	if !ok || cache == nil {
 		t.Fatalf("expected managed client cache, got %T", service.cache)
 	}
-	cache.prune()
+	cache.Prune()
 	fresh, hit, err := service.AcquireClient(ctx, cfg, hosts[0], true)
 	if err != nil || hit || fresh.Client == first {
 		t.Fatal("TTL retirement/reacquisition failed", err)
