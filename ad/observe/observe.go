@@ -140,14 +140,16 @@ func eventLevel(result Outcome) slog.Level {
 // Completed reports a finished operation using a constant operation name.
 // Callers must never use request data as the operation name.
 func (hooks Hooks) Completed(ctx context.Context, operation string, started time.Time, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	event := Event{
 		Operation: operation,
 		Outcome:   outcome(err),
 		Reason:    Reason(err),
 		Duration:  time.Since(started),
 	}
-	if hooks.Logger != nil {
-		level := eventLevel(event.Outcome)
+	if level := eventLevel(event.Outcome); hooks.Logger != nil && hooks.Logger.Enabled(ctx, level) {
 		if event.Reason != "" {
 			hooks.Logger.Log(ctx, level, "AD SDK operation completed",
 				"operation", event.Operation, "outcome", string(event.Outcome),
@@ -168,12 +170,15 @@ func (hooks Hooks) Completed(ctx context.Context, operation string, started time
 // generic operation log), invokes SecurityContext, and forwards a redacted
 // Event to Observe for backward compatibility.
 func (hooks Hooks) SecurityContextCompleted(ctx context.Context, event SecurityContextEvent, started time.Time, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	event.Outcome = outcome(err)
 	event.Duration = time.Since(started)
 	if event.Reason == "" {
 		event.Reason = Reason(err)
 	}
-	if hooks.Logger != nil {
+	if level := eventLevel(event.Outcome); hooks.Logger != nil && hooks.Logger.Enabled(ctx, level) {
 		const maxSecurityContextLogArgs = 16
 		args := make([]any, 0, maxSecurityContextLogArgs)
 		args = append(args,
@@ -192,7 +197,7 @@ func (hooks Hooks) SecurityContextCompleted(ctx context.Context, event SecurityC
 			args = append(args, "reason", event.Reason)
 		}
 		args = append(args, "duration", event.Duration)
-		hooks.Logger.Log(ctx, eventLevel(event.Outcome), "AD SDK security context completed", args...)
+		hooks.Logger.Log(ctx, level, "AD SDK security context completed", args...)
 	}
 	if hooks.SecurityContext != nil {
 		hooks.SecurityContext(ctx, event)
@@ -218,8 +223,10 @@ func (hooks Hooks) Exchanged(ctx context.Context, event ExchangeEvent, started t
 }
 
 func (hooks Hooks) exchange(ctx context.Context, event ExchangeEvent) {
-	if hooks.Logger != nil {
-		level := eventLevel(event.Outcome)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if level := eventLevel(event.Outcome); hooks.Logger != nil && hooks.Logger.Enabled(ctx, level) {
 		if event.Reason != "" {
 			hooks.Logger.Log(ctx, level, "AD SDK exchange completed",
 				"protocol", event.Protocol, "request", event.Request, "server", event.Server,

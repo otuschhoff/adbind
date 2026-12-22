@@ -24,9 +24,13 @@ func platformDomain() (string, error) {
 }
 
 func getComputerNameEx(format uint32) (string, error) {
+	var stackBuf [initialComputerNameBufLen]uint16
+	buf := stackBuf[:]
 	size := uint32(initialComputerNameBufLen)
 	for range maxComputerNameAttempts {
-		buf := make([]uint16, size)
+		if int(size) > len(buf) {
+			buf = make([]uint16, size)
+		}
 		n := size
 		err := windows.GetComputerNameEx(format, &buf[0], &n)
 		if err == nil {

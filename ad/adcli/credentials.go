@@ -79,7 +79,7 @@ func validateSourceFlags(src string, hasKeytab, hasPKINIT, hasCCache, allowFallb
 			return errors.New("credential source \"sspi\" cannot be combined with Keytab, PKINIT, or CCache flags")
 		}
 	case sourceAuto:
-		if boolCount(hasKeytab, hasPKINIT, hasCCache) > 1 && !allowFallback {
+		if countTrue3(hasKeytab, hasPKINIT, hasCCache) > 1 && !allowFallback {
 			return errors.New("multiple credential backends configured; set Source explicitly or enable AllowFallback")
 		}
 	}
@@ -247,12 +247,16 @@ func qualifyPrincipal(raw, upperRealm string) (string, error) {
 	return normalized, nil
 }
 
-func boolCount(values ...bool) int {
+func countTrue3(a, b, c bool) int {
 	n := 0
-	for _, v := range values {
-		if v {
-			n++
-		}
+	if a {
+		n++
+	}
+	if b {
+		n++
+	}
+	if c {
+		n++
 	}
 	return n
 }

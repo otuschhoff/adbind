@@ -81,12 +81,18 @@ func ScopeFromContext(ctx context.Context) Scope {
 // WithScope transfers only correlation, never cancellation or other request
 // values. It is useful for owner-managed shared producers with private budgets.
 func WithScope(ctx context.Context, scope Scope) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, scopeKey{}, scope)
 }
 
+func noopAttemptFinish(string, bool, error) {}
+func noopOperationFinish(error)             {}
+
 func (hooks Hooks) start(ctx context.Context, event TraceEvent) (context.Context, func(string, bool, error)) {
 	if hooks.Trace == nil || ctx == nil {
-		return ctx, func(string, bool, error) {}
+		return ctx, noopAttemptFinish
 	}
 	event.Scope = Scope{ID: ScopeID(scopeID.Add(1)), ParentID: ScopeFromContext(ctx).ID}
 	event.Phase = TraceStarted
@@ -121,6 +127,9 @@ func traceOutcome(ctx context.Context, err error) Outcome {
 // StartOperation scopes timing and nested work; finish must be called once.
 // It adds no workers, deadlines, cancellation, routing or network work.
 func (hooks Hooks) StartOperation(ctx context.Context, operation string) (context.Context, func(error)) {
+	if hooks.Trace == nil || ctx == nil {
+		return ctx, noopOperationFinish
+	}
 	work, finish := hooks.start(ctx, TraceEvent{Kind: OperationTrace, Operation: operation})
 	return work, func(err error) { finish("", false, err) }
 }
@@ -128,6 +137,9 @@ func (hooks Hooks) StartOperation(ctx context.Context, operation string) (contex
 // StartOSOperation measures an SDK call into an OS-managed service. Its duration
 // is observable, but internal endpoints, retries and wire timings are not.
 func (hooks Hooks) StartOSOperation(ctx context.Context, operation string) (context.Context, func(error)) {
+	if hooks.Trace == nil || ctx == nil {
+		return ctx, noopOperationFinish
+	}
 	work, finish := hooks.start(ctx, TraceEvent{Kind: OSOperationTrace, Operation: operation})
 	return work, func(err error) { finish("", false, err) }
 }

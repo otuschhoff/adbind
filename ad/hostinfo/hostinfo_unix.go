@@ -22,5 +22,14 @@ func platformDomain() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open %s: %w", resolvConfPath, err)
 	}
+	info, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("stat %s: %w", resolvConfPath, statErr)
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return "", fmt.Errorf("%s must be a regular file", resolvConfPath)
+	}
 	return parseResolvConf(f)
 }

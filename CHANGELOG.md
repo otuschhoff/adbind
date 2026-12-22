@@ -6,6 +6,30 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.73 - 2026-12-22
+
+Tags: `v0.23.73` (application), `ad/v0.65.16` (AD SDK; PKI module remains `pki/v0.2.14`).
+
+CLI development defaults advance to `v0.23.73+dev`; release builds inject `v0.23.73`.
+
+- **AD SDK hardening (`ad/adcli`, `ad/hostinfo`, `ad/observe`)**:
+  - Added nil-receiver guards to `(*DNSFailureSummary).Error`/`Unwrap`,
+    `(*reasonedError).Error`/`Unwrap`/`ObserveReason`, and nil-context guards
+    to `observe.WithScope`, `Completed`, `SecurityContextCompleted`, and
+    `exchange`, and switched `SummarizeDNSFailure` and `classifyTransportError`
+    to `errors.AsType`.
+  - Added regular-file validation before reading `/etc/resolv.conf` in
+    `hostinfo.platformDomain` on Unix, and used a stack UTF-16 buffer for the
+    common `GetComputerNameExW` case on Windows.
+  - Guarded `observe.Hooks` `slog.Logger.Log` calls with `Logger.Enabled` to
+    avoid hot-path argument boxing when debug logging is disabled, returned
+    shared noop finish callbacks when tracing is off, and replaced variadic
+    `boolCount` with non-allocating `countTrue3`.
+- **CI lint fix (`internal/adbench`)**:
+  - Rewrote `changeJSONField` in `internal/adbench/analyze_test.go` iteratively
+    using `range path` and `slices.Backward` to eliminate `gosec G602` false
+    positives without `nolint` directives.
+
 ## 0.23.72 - 2026-12-21
 
 Tag: `v0.23.72` (application; AD SDK remains `ad/v0.65.15`, PKI module remains `pki/v0.2.14`).

@@ -22,9 +22,26 @@ type reasonedError struct {
 	reason string
 }
 
-func (e *reasonedError) Error() string         { return e.err.Error() }
-func (e *reasonedError) Unwrap() error         { return e.err }
-func (e *reasonedError) ObserveReason() string { return e.reason }
+func (e *reasonedError) Error() string {
+	if e == nil || e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e *reasonedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
+func (e *reasonedError) ObserveReason() string {
+	if e == nil {
+		return ""
+	}
+	return e.reason
+}
 
 // WithReason attaches a redacted, low-cardinality failure reason to err while
 // preserving errors.Is and errors.As matching against the underlying error.
@@ -45,7 +62,7 @@ func Reason(err error) string {
 		return ""
 	}
 	var reasoned Reasoner
-	if errors.As(err, &reasoned) {
+	if errors.As(err, &reasoned) && reasoned != nil {
 		if reason := reasoned.ObserveReason(); reason != "" {
 			return reason
 		}
@@ -85,8 +102,7 @@ func classifyTLSError(err error) string {
 }
 
 func classifyTransportError(err error) string {
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
 		return "timeout"
 	}
 	switch {

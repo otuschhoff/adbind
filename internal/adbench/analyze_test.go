@@ -69,30 +69,43 @@ func evidenceStream(t *testing.T, samples []evidenceSample) []byte {
 
 func changeJSONField(t *testing.T, body []byte, path []string, value any, remove bool) []byte {
 	t.Helper()
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(body, &object); err != nil {
-		t.Fatal(err)
+	if len(path) == 0 {
+		t.Fatal("empty JSON path")
+		return nil
 	}
-	switch {
-	case len(path) == 1:
-		if remove {
-			delete(object, path[0])
-		} else {
-			object[path[0]] = encodeEvidence(t, value)
+	type jsonLevel struct {
+		object map[string]json.RawMessage
+		key    string
+	}
+	parents := make([]jsonLevel, 0, len(path)-1)
+	current := body
+	var encoded []byte
+	for i, key := range path {
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(current, &object); err != nil {
+			t.Fatal(err)
 		}
-		return encodeEvidence(t, object)
-	case len(path) >= 2:
-		key := path[0]
+		if i == len(path)-1 {
+			if remove {
+				delete(object, key)
+			} else {
+				object[key] = encodeEvidence(t, value)
+			}
+			encoded = encodeEvidence(t, object)
+			break
+		}
 		child, ok := object[key]
 		if !ok {
 			t.Fatalf("missing JSON path component %q", key)
 		}
-		object[key] = changeJSONField(t, child, path[1:], value, remove)
-		return encodeEvidence(t, object)
-	default:
-		t.Fatal("empty JSON path")
-		return nil
+		parents = append(parents, jsonLevel{object: object, key: key})
+		current = child
 	}
+	for _, parent := range slices.Backward(parents) {
+		parent.object[parent.key] = encoded
+		encoded = encodeEvidence(t, parent.object)
+	}
+	return encoded
 }
 
 func TestEvidenceValidBoundariesAndPrivacy(t *testing.T) {

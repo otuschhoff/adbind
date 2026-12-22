@@ -26,6 +26,9 @@ type DNSFailureSummary struct {
 
 // Error formats a concise, user-facing summary of the DNS failure.
 func (s *DNSFailureSummary) Error() string {
+	if s == nil {
+		return "DNS lookup failed"
+	}
 	var target string
 	switch {
 	case s.Domain != "" && s.Realm != "":
@@ -42,6 +45,9 @@ func (s *DNSFailureSummary) Error() string {
 // Unwrap returns the original error chain so errors.Is and errors.As preserve
 // both sentinel errors and [*dns.Failure].
 func (s *DNSFailureSummary) Unwrap() error {
+	if s == nil {
+		return nil
+	}
 	return s.wrapped
 }
 
@@ -52,8 +58,8 @@ func SummarizeDNSFailure(err error, domain, realm string) error {
 	if err == nil {
 		return nil
 	}
-	var failure *dns.Failure
-	if !errors.As(err, &failure) || failure == nil || !failure.Server.IsValid() {
+	failure, ok := errors.AsType[*dns.Failure](err)
+	if !ok || failure == nil || !failure.Server.IsValid() {
 		return err
 	}
 	return &DNSFailureSummary{
