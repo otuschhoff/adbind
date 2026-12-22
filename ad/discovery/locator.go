@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"slices"
@@ -56,7 +57,7 @@ type Locator struct {
 func New(options Options) (*Locator, error) {
 	domain := normalizeName(options.Domain)
 	site := strings.ToLower(strings.TrimSpace(options.Site))
-	if !validName(domain) || (site != "" && !validLabel(site)) {
+	if !dnsname.Valid(domain) || (site != "" && !dnsname.Label(site)) {
 		return nil, fmt.Errorf("%w: domain or site is not a DNS name", ErrInvalidOptions)
 	}
 	limit := options.MaxControllers
@@ -89,6 +90,12 @@ func New(options Options) (*Locator, error) {
 
 // Locate discovers controllers for one role and returns an owned snapshot.
 func (locator *Locator) Locate(ctx context.Context, request Request) (Result, error) {
+	if locator == nil {
+		return Result{}, ErrClosed
+	}
+	if ctx == nil {
+		return Result{}, fmt.Errorf("%w: context is required", ErrInvalidOptions)
+	}
 	ctx, observed := locator.hooks.StartOperation(ctx, "discovery.locate")
 	var err error
 	defer func() { observed(err) }()
@@ -100,6 +107,12 @@ func (locator *Locator) Locate(ctx context.Context, request Request) (Result, er
 
 // Close stops owned discovery work without closing a borrowed resolver.
 func (locator *Locator) Close(ctx context.Context) error {
+	if locator == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	locator.mu.Lock()
 	locator.closed = true
 	clear(locator.fresh)
@@ -114,6 +127,9 @@ func (locator *Locator) Close(ctx context.Context) error {
 
 // BeginAttempt admits an attempt against a currently owned endpoint.
 func (locator *Locator) BeginAttempt(endpoint Endpoint) (Attempt, error) {
+	if locator == nil {
+		return Attempt{}, ErrClosed
+	}
 	locator.mu.RLock()
 	defer locator.mu.RUnlock()
 	if locator.closed {
@@ -131,7 +147,7 @@ func (locator *Locator) BeginAttempt(endpoint Endpoint) (Attempt, error) {
 
 // FinishAttempt records the outcome of an admitted attempt exactly once.
 func (locator *Locator) FinishAttempt(attempt Attempt, err error) error {
-	if attempt.owner != locator || attempt.finished == nil || !attempt.finished.CompareAndSwap(false, true) {
+	if locator == nil || attempt.owner != locator || attempt.finished == nil || !attempt.finished.CompareAndSwap(false, true) {
 		return ErrInvalidAttempt
 	}
 	locator.mu.RLock()
@@ -200,20 +216,12 @@ func normalizeName(value string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
 }
 
-func validLabel(value string) bool {
-	return dnsname.Label(value)
-}
-
-func validName(value string) bool {
-	return dnsname.Valid(value)
-}
-
 func dnsServers(input []string) ([]string, error) {
 	if len(input) > MaxDNSServers {
 		return nil, fmt.Errorf("%w: at most %d DNS servers per tier", ErrCapacity, MaxDNSServers)
 	}
 	result := make([]string, 0, len(input))
-	seen := make(map[string]bool)
+	seen := make(map[string]struct{}, len(input))
 	for _, server := range input {
 		endpoint := dnsclient.Endpoint(server, dnswire.DefaultPort)
 		host, port, err := net.SplitHostPort(endpoint)
@@ -222,7 +230,7 @@ func dnsServers(input []string) ([]string, error) {
 		}
 		number, err := strconv.Atoi(port)
 		ip, ipErr := netip.ParseAddr(host)
-		if err != nil || number < 1 || number > 65535 || (ipErr != nil && !validName(normalizeName(host))) {
+		if err != nil || number < 1 || number > math.MaxUint16 || (ipErr != nil && !dnsname.Valid(normalizeName(host))) {
 			return nil, fmt.Errorf("%w: malformed DNS server %q", ErrInvalidOptions, server)
 		}
 		if ipErr == nil {
@@ -231,8 +239,8 @@ func dnsServers(input []string) ([]string, error) {
 			host = normalizeName(host)
 		}
 		endpoint = net.JoinHostPort(host, strconv.Itoa(number))
-		if !seen[endpoint] {
-			seen[endpoint] = true
+		if _, dup := seen[endpoint]; !dup {
+			seen[endpoint] = struct{}{}
 			result = append(result, endpoint)
 		}
 	}
@@ -265,6 +273,19 @@ func discoveryContextErr(ctx context.Context) error {
 	return ctx.Err() //nolint:wrapcheck // Preserve the exact cancellation and deadline sentinels.
 }
 
+func locateFlightKey(role Role, refresh bool) string {
+	if role == RoleKerberos {
+		if refresh {
+			return "kerberos|refresh"
+		}
+		return "kerberos"
+	}
+	if refresh {
+		return "ldap|refresh"
+	}
+	return "ldap"
+}
+
 func (locator *Locator) locateRequest(ctx context.Context, request Request) (Result, error) {
 	role, err := requestRole(request)
 	if err != nil {
@@ -285,7 +306,7 @@ func (locator *Locator) locateRequest(ctx context.Context, request Request) (Res
 	if !request.Refresh && locator.reusable(role) {
 		return locator.Snapshot(role)
 	}
-	key := strconv.Itoa(int(role)) + "|" + strconv.FormatBool(request.Refresh)
+	key := locateFlightKey(role, request.Refresh)
 	_, err, _ = locator.calls.Do(ctx, key, func(work context.Context) (any, error) {
 		return nil, locator.produce(work, role, request.Refresh, dnscache.Invalidated(ctx))
 	})
@@ -419,7 +440,7 @@ func (locator *Locator) probeSite(ctx context.Context, endpoint Endpoint) (strin
 	var site string
 	if err == nil {
 		site = strings.ToLower(strings.TrimSpace(hint.ClientSite))
-		if site != "" && !validLabel(site) {
+		if site != "" && !dnsname.Label(site) {
 			site, err = "", errors.New("netlogon hint contains an invalid DNS site label")
 		}
 	}
@@ -467,6 +488,6 @@ func (locator *Locator) addSite(ctx context.Context, role Role, site string, ref
 }
 
 func cloneEndpoint(endpoint Endpoint) Endpoint {
-	endpoint.Addresses = append([]netip.Addr(nil), endpoint.Addresses...)
+	endpoint.Addresses = slices.Clone(endpoint.Addresses)
 	return endpoint
 }

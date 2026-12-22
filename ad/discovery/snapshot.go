@@ -4,15 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"slices"
-	"strconv"
 
 	"github.com/otuschhoff/adbind/ad/internal/dnscache"
+	"github.com/otuschhoff/adbind/ad/internal/dnsname"
 	"github.com/otuschhoff/adbind/ad/internal/route"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
+
+type srvExactKey struct {
+	address  string
+	priority uint16
+	weight   uint16
+}
 
 func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]Endpoint, error) {
 	if len(records) > locator.limit {
@@ -20,7 +27,7 @@ func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]En
 	}
 	result := make([]Endpoint, 0, len(records))
 	indices := make(map[string]int, len(records))
-	seen := make(map[string]bool, len(records))
+	seen := make(map[srvExactKey]struct{}, len(records))
 	unavailable := false
 	for _, record := range records {
 		if record == nil {
@@ -35,11 +42,11 @@ func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]En
 			return nil, err
 		}
 		key := endpoint.Address()
-		exact := key + "|" + strconv.Itoa(int(record.Priority)) + "|" + strconv.Itoa(int(record.Weight))
-		if seen[exact] {
+		exact := srvExactKey{address: key, priority: record.Priority, weight: record.Weight}
+		if _, dup := seen[exact]; dup {
 			continue
 		}
-		seen[exact] = true
+		seen[exact] = struct{}{}
 		index, exists := indices[key]
 		if !exists {
 			indices[key] = len(result)
@@ -55,7 +62,7 @@ func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]En
 
 func endpointFromSRV(record *net.SRV, role Role, local bool) (Endpoint, error) {
 	host := normalizeName(record.Target)
-	if _, ipErr := netip.ParseAddr(host); !validName(host) || ipErr == nil || record.Port == 0 {
+	if _, ipErr := netip.ParseAddr(host); !dnsname.Valid(host) || ipErr == nil || record.Port == 0 {
 		return Endpoint{}, fmt.Errorf("invalid discovery SRV target %q or port %d", record.Target, record.Port)
 	}
 	return Endpoint{FQDN: host, Port: record.Port, Role: role, Priority: record.Priority, Weight: record.Weight, LocalSite: local}, nil
@@ -76,9 +83,8 @@ func combineRecord(previous *Endpoint, endpoint Endpoint) error {
 	case endpoint.Priority < previous.Priority:
 		*previous = endpoint
 	case endpoint.Priority == previous.Priority:
-		const maxSRVWeight = 65535
 		weight := uint32(previous.Weight) + uint32(endpoint.Weight)
-		if weight > maxSRVWeight {
+		if weight > math.MaxUint16 {
 			return fmt.Errorf("%w: aggregated SRV weight exceeds uint16", ErrCapacity)
 		}
 		previous.Weight = uint16(weight)
@@ -143,15 +149,16 @@ func addResolvedAddresses(endpoint *Endpoint, addresses []string) error {
 	if len(addresses) > MaxAddresses {
 		return fmt.Errorf("%w: addresses for %s exceed %d", ErrCapacity, endpoint.FQDN, MaxAddresses)
 	}
-	seen := make(map[netip.Addr]bool)
+	seen := make(map[netip.Addr]struct{}, len(addresses))
+	endpoint.Addresses = make([]netip.Addr, 0, len(addresses))
 	for _, text := range addresses {
 		address, err := netip.ParseAddr(text)
 		if err != nil {
 			return fmt.Errorf("invalid address for %s: %w", endpoint.FQDN, err)
 		}
 		address = address.Unmap()
-		if !seen[address] {
-			seen[address] = true
+		if _, dup := seen[address]; !dup {
+			seen[address] = struct{}{}
 			endpoint.Addresses = append(endpoint.Addresses, address)
 		}
 	}
@@ -209,14 +216,23 @@ func (locator *Locator) publish(ctx context.Context, role Role, endpoints []Endp
 // health, site, SRV priority and weighted selection. It remains usable after
 // Close for final diagnostics; returned health then reports stopped.
 func (locator *Locator) Snapshot(role Role) (Result, error) {
+	if locator == nil {
+		return Result{}, ErrClosed
+	}
 	role, err := requestRole(Request{Role: role})
 	if err != nil {
 		return Result{}, err
 	}
 	locator.mu.RLock()
 	defer locator.mu.RUnlock()
-	result := Result{Domain: locator.domain, Site: locator.site, Generation: locator.generation, ProtectionRevision: locator.routes.ProtectionRevision(), Issues: append([]Issue(nil), locator.issues[role]...)}
-	for _, dc := range locator.routes.GetAllDCsWithRole(route.DCRole(role)) {
+	dcs := locator.routes.GetAllDCsWithRole(route.DCRole(role))
+	result := Result{
+		Domain: locator.domain, Site: locator.site, Generation: locator.generation,
+		ProtectionRevision: locator.routes.ProtectionRevision(),
+		Candidates:         make([]Endpoint, 0, len(dcs)),
+		Issues:             append([]Issue(nil), locator.issues[role]...),
+	}
+	for _, dc := range dcs {
 		endpoint := cloneEndpoint(locator.endpoints[role][dc.FQDN])
 		health := locator.routes.Health(endpoint.Address(), route.DCRole(role))
 		endpoint.Health = EndpointHealth{Status: HealthStatus(health.Status), Reason: string(health.Reason), Generation: health.Generation, Revision: health.Revision, At: health.At, NextProbe: health.NextProbe}

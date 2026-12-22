@@ -6,6 +6,28 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.78 - 2026-12-22
+
+Tags: `v0.23.78` (application), `ad/v0.65.21` (AD SDK; PKI module remains `pki/v0.2.15`).
+
+CLI development defaults advance to `v0.23.78+dev`; release builds inject `v0.23.78`.
+
+- **AD SDK discovery hardening (`ad/discovery`)**:
+  - Guarded `ctx == nil` and `lookup == nil` in `ResolveHosts` before spawning
+    workers, and short-circuited empty batches, already-cancelled contexts, and
+    single-host lookups inline without worker-pool overhead.
+  - Added nil-receiver guards to `(*Locator).Locate`, `Close`, `BeginAttempt`,
+    `FinishAttempt`, `Snapshot`, and `Inventory`, plus nil-context guards to
+    `Locate` and `Close`.
+  - Replaced string-concatenated SRV dedup keys with comparable `srvExactKey`
+    structs, replaced per-call singleflight key formatting with constant
+    `locateFlightKey`, preallocated inventory/snapshot/address slices and maps,
+    switched `cloneEndpoint` to `slices.Clone`, removed pass-through wrappers
+    `validLabel`/`validName`, and replaced magic `65535` literals with
+    `math.MaxUint16`.
+  - Added regression tests covering single-host fast path, nil context/lookup
+    in `ResolveHosts`, and nil `*Locator` method safety.
+
 ## 0.23.77 - 2026-12-22
 
 Tags: `v0.23.77` (application), `ad/v0.65.20` (AD SDK; PKI module remains `pki/v0.2.15`).

@@ -76,6 +76,7 @@ func (locator *Locator) advertised(ctx context.Context, role Role, endpoints []E
 	event := InventoryEvent{
 		Domain: locator.domain, Site: locator.site,
 		Scope: observe.ScopeFromContext(ctx), Current: locator.serviceInventoryLocked(role),
+		Advertised: make([]Endpoint, 0, len(endpoints)),
 	}
 	for _, endpoint := range endpoints {
 		candidate := cloneEndpoint(endpoint)
@@ -87,12 +88,13 @@ func (locator *Locator) advertised(ctx context.Context, role Role, endpoints []E
 }
 
 func (locator *Locator) serviceInventoryLocked(role Role) ServiceInventory {
-	_, discovered := locator.endpoints[role]
+	owned, discovered := locator.endpoints[role]
 	result := ServiceInventory{
 		Role: role, Discovered: discovered,
 		Generation: locator.published[role], ProtectionRevision: locator.routes.ProtectionRevision(),
+		Candidates: make([]Endpoint, 0, len(owned)),
 	}
-	for _, current := range locator.endpoints[role] {
+	for _, current := range owned {
 		endpoint := cloneEndpoint(current)
 		health := locator.routes.Health(endpoint.Address(), route.DCRole(role))
 		endpoint.Health = EndpointHealth{
@@ -113,6 +115,9 @@ func (locator *Locator) serviceInventoryLocked(role Role) ServiceInventory {
 // Inventory performs no I/O, admission, routing selection or lazy discovery.
 // It returns a consistent snapshot of both roles, including after Close.
 func (locator *Locator) Inventory() Inventory {
+	if locator == nil {
+		return Inventory{Closed: true}
+	}
 	locator.mu.RLock()
 	defer locator.mu.RUnlock()
 	return Inventory{
