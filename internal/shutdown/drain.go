@@ -31,18 +31,17 @@ func (d *Drain) Done() <-chan struct{} {
 // Wait runs stop synchronously and cleanup asynchronously on the first call,
 // even if ctx is already canceled. Each call waits independently. It returns
 // true with the cleanup result, or false with the wait error.
-// If both are ready, either may be returned.
+// If both are ready, either may be returned. Panics in stop or cleanup are
+// recovered and recorded as errors without deadlocking waiters.
 func (d *Drain) Wait(ctx context.Context, stop func(), cleanup func() error) (bool, error) {
-	if d == nil {
+	if d == nil || d.done == nil {
 		return false, errors.New("shutdown drain is nil")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	d.once.Do(func() {
-		if stop != nil {
-			stop()
-		}
+		stopErr := runStopSafe(stop)
 		go func() {
 			defer close(d.done)
 			defer func() {
@@ -50,8 +49,9 @@ func (d *Drain) Wait(ctx context.Context, stop func(), cleanup func() error) (bo
 					d.err = errors.Join(d.err, fmt.Errorf("shutdown cleanup panicked: %v", recovered))
 				}
 			}()
+			d.err = stopErr
 			if cleanup != nil {
-				d.err = cleanup()
+				d.err = errors.Join(d.err, cleanup())
 			}
 		}()
 	})
@@ -61,4 +61,17 @@ func (d *Drain) Wait(ctx context.Context, stop func(), cleanup func() error) (bo
 	case <-ctx.Done():
 		return false, ctx.Err() //nolint:wrapcheck // The adapter adds its existing wait error message.
 	}
+}
+
+func runStopSafe(stop func()) (err error) {
+	if stop == nil {
+		return nil
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("shutdown stop panicked: %v", recovered)
+		}
+	}()
+	stop()
+	return nil
 }

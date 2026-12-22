@@ -37,6 +37,9 @@ func ExtractRealm(payload []byte) (string, string, error) {
 
 // ReadFrame preserves short-read and EOF identity for the listener.
 func ReadFrame(reader io.Reader) ([]byte, error) {
+	if reader == nil {
+		return nil, errors.New("kerberos frame reader is nil")
+	}
 	var header [4]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve frame reader errors.
@@ -54,11 +57,20 @@ func ReadFrame(reader io.Reader) ([]byte, error) {
 
 // WriteFrame writes a bounded frame in one write.
 func WriteFrame(writer io.Writer, payload []byte) error {
+	if writer == nil {
+		return errors.New("kerberos frame writer is nil")
+	}
 	size := len(payload)
-	if size == 0 || size > MaxFrame {
+	if size == 0 {
 		return errors.New("empty kerberos payload")
 	}
+	if size > MaxFrame {
+		return errors.New("kerberos tcp frame exceeds maximum length")
+	}
 	if tcp, ok := writer.(*net.TCPConn); ok {
+		if tcp == nil {
+			return errors.New("kerberos frame writer is nil")
+		}
 		var header [4]byte
 		binary.BigEndian.PutUint32(header[:], uint32(size))
 		bufs := net.Buffers{header[:], payload}

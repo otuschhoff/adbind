@@ -183,6 +183,12 @@ func (options Options) attempt(ctx context.Context, payload []byte, candidate, r
 			return nil, fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
 		}
 	}
+	completed := false
+	defer func() {
+		if !completed && complete != nil {
+			complete(context.Canceled)
+		}
+	}()
 	data, err := options.forward(ctx, payload, candidate, transport)
 	feedback := err
 	var protocolError messages.KRBError
@@ -197,6 +203,7 @@ func (options Options) attempt(ctx context.Context, payload []byte, candidate, r
 		feedback = context.Canceled
 	}
 	if complete != nil {
+		completed = true
 		complete(feedback)
 	}
 	return data, err

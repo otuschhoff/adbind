@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	minCycleTimeout    = 30 * time.Second
-	cycleTimeoutFactor = 4
+	minCycleTimeout     = 30 * time.Second
+	cycleTimeoutFactor  = 4
+	sessionCloseTimeout = 5 * time.Second
 )
 
 type validatorSession interface {
@@ -86,9 +87,18 @@ func (d *Daemon) LastProgress() time.Time {
 	return time.Unix(0, d.lastProgress.Load())
 }
 
+func closeValidatorSession(ctx context.Context, sess validatorSession) {
+	if sess == nil {
+		return
+	}
+	closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCloseTimeout)
+	defer closeCancel()
+	sess.Close(closeCtx)
+}
+
 // RunOnce opens a session, processes one pending-queue batch, and closes cleanly.
 func (d *Daemon) RunOnce(ctx context.Context) (pki.ValidationStats, error) {
-	if d == nil {
+	if d == nil || d.open == nil {
 		return pki.ValidationStats{}, errors.New("validator daemon is not initialized")
 	}
 	if ctx == nil {
@@ -101,7 +111,7 @@ func (d *Daemon) RunOnce(ctx context.Context) (pki.ValidationStats, error) {
 	if err != nil {
 		return pki.ValidationStats{}, err
 	}
-	defer sess.Close(ctx)
+	defer closeValidatorSession(ctx, sess)
 
 	stats, err := sess.ProcessOnce(cycleCtx)
 	if err != nil {
@@ -124,7 +134,7 @@ type stepState struct {
 // incoming events. Transient RPC or LDAP failures trigger a session reset and
 // retry after poll.error_backoff.
 func (d *Daemon) Run(ctx context.Context) error {
-	if d == nil {
+	if d == nil || d.open == nil {
 		return errors.New("validator daemon is not initialized")
 	}
 	if ctx == nil {
@@ -136,18 +146,16 @@ func (d *Daemon) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		defer stopWatch()
+		if stopWatch != nil {
+			defer stopWatch()
+		}
 		if pushActive && d.cfg.Poll.FallbackInterval > 0 {
 			idleInterval = d.cfg.Poll.FallbackInterval
 		}
 	}
 
 	var state stepState
-	defer func() {
-		if state.sess != nil {
-			state.sess.Close(ctx)
-		}
-	}()
+	defer func() { closeValidatorSession(ctx, state.sess) }()
 
 	d.lastProgress.Store(time.Now().UnixNano())
 	for ctx.Err() == nil {

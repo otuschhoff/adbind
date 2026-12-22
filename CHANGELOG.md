@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.86 - 2026-12-22
+
+Tags: `v0.23.86` (application; AD SDK remains `ad/v0.65.25`, PKI module remains `pki/v0.2.16`).
+
+CLI development defaults advance to `v0.23.86+dev`; release builds inject `v0.23.86`.
+
+- **Internal runtime hardening (`internal/kdcforward`, `internal/shutdown`, `internal/adpkivalidator`)**:
+  - `internal/kdcforward`: Deferred a completion guard in `Options.attempt` so
+    admitted router attempt slots never leak if `forward` or `Classify` panics;
+    added nil/typed-nil guards in `ReadFrame` and `WriteFrame` and separated
+    empty-payload vs oversized-frame errors in `WriteFrame`.
+  - `internal/shutdown`: Guarded zero-value `Drain` (`d.done == nil`) in `Wait`
+    and recovered `stop()` panics via `runStopSafe` so `d.done` always closes
+    without deadlocking waiters.
+  - `internal/adpkivalidator`: Guarded `d.open == nil` in `Daemon.RunOnce` and
+    `Daemon.Run`, guarded `stopWatch != nil`, and closed sessions with a bounded
+    `context.WithoutCancel(ctx)` timeout via `closeValidatorSession` so graceful
+    teardown runs even after lifecycle cancellation.
+
 ## 0.23.85 - 2026-12-22
 
 Tags: `v0.23.85` (application), `ad/v0.65.25` (AD SDK), `pki/v0.2.16` (PKI module).
