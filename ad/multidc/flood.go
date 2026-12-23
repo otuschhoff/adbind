@@ -64,6 +64,9 @@ func Flood(
 	target FloodTarget,
 	opts FloodOptions,
 ) ([]FloodReplicaResult, error) {
+	if ctx == nil || target == nil {
+		return nil, errors.New("multidc: flood requires context and target")
+	}
 	opts = normalizeFloodOptions(opts)
 	results := initFloodResults(replicas)
 	pins, prepErrs := prepareFloodPins(ctx, results, target, opts)

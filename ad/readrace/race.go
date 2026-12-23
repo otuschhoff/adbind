@@ -160,9 +160,11 @@ func (r *runner[T]) drain() {
 }
 
 func (r *runner[T]) discardValue(value T) {
-	if r.discard != nil {
-		r.discard(value)
+	if r.discard == nil {
+		return
 	}
+	defer func() { _ = recover() }()
+	r.discard(value)
 }
 
 func (r *runner[T]) collect(ctx context.Context, tick <-chan time.Time, immediate bool, retryable func(error) bool) (Result[T], error) {
@@ -178,15 +180,9 @@ func (r *runner[T]) collect(ctx context.Context, tick <-chan time.Time, immediat
 			tick = nil
 			r.launch(ctx)
 		case result := <-r.results:
-			r.active--
-			if result.err == nil && contextError(ctx) == nil {
-				return Result[T]{Value: result.value, Attempts: r.launched}, nil
+			if out, done, err := r.handleOutcome(ctx, result, immediate, retryable, &failures); done {
+				return out, err
 			}
-			failures = append(failures, result.err)
-			if !immediate && retryable(result.err) {
-				r.launch(ctx)
-			}
-			r.discardValue(result.value)
 		}
 	}
 	if err := contextError(ctx); err != nil {
@@ -196,4 +192,21 @@ func (r *runner[T]) collect(ctx context.Context, tick <-chan time.Time, immediat
 		failures = append(failures, ErrNoCandidates)
 	}
 	return Result[T]{Attempts: r.launched}, errors.Join(failures...)
+}
+
+func (r *runner[T]) handleOutcome(ctx context.Context, result outcome[T], immediate bool, retryable func(error) bool, failures *[]error) (Result[T], bool, error) {
+	r.active--
+	if result.err == nil {
+		if err := contextError(ctx); err != nil {
+			r.discardValue(result.value)
+			return Result[T]{Attempts: r.launched}, true, err
+		}
+		return Result[T]{Value: result.value, Attempts: r.launched}, true, nil
+	}
+	*failures = append(*failures, result.err)
+	if !immediate && retryable(result.err) {
+		r.launch(ctx)
+	}
+	r.discardValue(result.value)
+	return Result[T]{}, false, nil
 }

@@ -6,6 +6,34 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.88 - 2026-12-23
+
+Tags: `v0.23.88` (application), `ad/v0.65.27` (AD SDK; PKI module remains `pki/v0.2.16`).
+
+CLI development defaults advance to `v0.23.88+dev`; release builds inject `v0.23.88`.
+
+- **AD SDK internal & race/flood hardening (`ad/internal/{conn,dnscache,dnsclient,kdc,ldapread,ldaptransport,route}`, `ad/readrace`, `ad/multidc`)**:
+  - `ad/internal/kdc`: Recovered panics and deferred admitted attempt
+    completion in `candidateRace.attempt` (without completing denied attempts),
+    pooled 64 KiB UDP receive buffers via `udpRecvPool` (zeroed on return and
+    cloned to right-sized slices), added nil guards to `ReadFrame`,
+    `WriteFrame`, `forwardPeer`, `Race`, and `ProxyRoundTrip`, fast-failed
+    empty candidate slices, and separated empty-payload vs oversized-frame
+    errors in `WriteFrame`.
+  - `ad/internal/dnsclient` and `ad/internal/dnscache`: Evicted corrupted or
+    invalid entries in `Cache.GetWithExpiry`, single-sampled `cache.now()` for
+    consistent timestamps, guarded nil `Cache`/`message`/`valid`/receiver/ctx
+    inputs across `dnsclient.Cache`, `dnscache.Receipt`, `Dependencies`, and
+    `Transaction`.
+  - `ad/internal/conn`, `ad/internal/route`, `ad/internal/ldaptransport`, and
+    `ad/internal/ldapread`: Added nil guards to `CloseOnCancel`, `Router`
+    methods, `dialBounded`, and `Paging`, and single-sampled `r.nowLocked()` in
+    `Router.BeginAttempt`.
+  - `ad/readrace` and `ad/multidc`: Prevented `collect` from passing `nil` to
+    `retryable` when a winning result arrives simultaneously with context
+    expiry, recovered panics per `discardValue` call so remaining losers still
+    drain, and guarded `ctx == nil || target == nil` in `multidc.Flood`.
+
 ## 0.23.87 - 2026-12-23
 
 Tags: `v0.23.87` (application), `ad/v0.65.26` (AD SDK; PKI module remains `pki/v0.2.16`).

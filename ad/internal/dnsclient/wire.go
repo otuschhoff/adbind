@@ -77,6 +77,9 @@ func Key(name string, kind dnsmessage.Type) string {
 
 // Invalidate removes all cached types for name and fences older producers.
 func (cache *Cache) Invalidate(name string) {
+	if cache == nil {
+		return
+	}
 	prefix := strings.ToLower(ensureTrailingDot(strings.TrimSpace(name))) + ":"
 	cache.mu.Lock()
 	cache.epoch++
@@ -91,6 +94,9 @@ func (cache *Cache) Invalidate(name string) {
 
 // Snapshot reports the current entry count and retained bytes.
 func (cache *Cache) Snapshot() (int, int) {
+	if cache == nil {
+		return 0, 0
+	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	return len(cache.entries), cache.bytes
@@ -98,6 +104,9 @@ func (cache *Cache) Snapshot() (int, int) {
 
 // Clear removes all entries and fences older producers.
 func (cache *Cache) Clear() {
+	if cache == nil {
+		return
+	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	cache.epoch++
@@ -113,29 +122,35 @@ func (cache *Cache) Get(key string, negativeLimits ...time.Duration) (*dnsmessag
 
 // GetWithExpiry returns an owned wire snapshot and its exact retention deadline.
 func (cache *Cache) GetWithExpiry(key string, negativeLimits ...time.Duration) (*dnsmessage.Message, time.Time, bool) {
+	if cache == nil {
+		return nil, time.Time{}, false
+	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	now := cache.now()
 	entry, found := cache.entries[key]
-	if !found || len(entry.Packet)+len(key) > cache.maxBytes || !cache.now().Before(entry.ExpiresAt) {
+	if !found || len(entry.Packet)+len(key) > cache.maxBytes || !now.Before(entry.ExpiresAt) {
 		cache.removeEntry(key)
 		return nil, time.Time{}, false
 	}
 	var message dnsmessage.Message
 	if err := message.Unpack(entry.Packet); err != nil {
+		cache.removeEntry(key)
 		return nil, time.Time{}, false
 	}
 	negativeLimit := math.MaxUint32 * time.Second
 	if len(negativeLimits) > 0 {
 		negativeLimit = negativeLimits[0]
 	}
-	if !cache.validResponse(&message, key, entry, negativeLimit) {
+	if !validCachedResponse(&message, key, entry, now, negativeLimit) {
+		cache.removeEntry(key)
 		return nil, time.Time{}, false
 	}
-	ageResourceTTLs(&message, cache.now().Sub(entry.StoredAt))
+	ageResourceTTLs(&message, now.Sub(entry.StoredAt))
 	return &message, entry.ExpiresAt, true
 }
 
-func (cache *Cache) validResponse(message *dnsmessage.Message, key string, entry Entry, negativeLimit time.Duration) bool {
+func validCachedResponse(message *dnsmessage.Message, key string, entry Entry, now time.Time, negativeLimit time.Duration) bool {
 	if !message.Response || message.Truncated || message.OpCode != 0 || len(message.Questions) != 1 {
 		return false
 	}
@@ -143,7 +158,7 @@ func (cache *Cache) validResponse(message *dnsmessage.Message, key string, entry
 	if question.Class != dnsmessage.ClassINET || Key(question.Name.String(), question.Type) != key {
 		return false
 	}
-	if entry.StoredAt.After(cache.now()) || !entry.ExpiresAt.After(entry.StoredAt) ||
+	if entry.StoredAt.After(now) || !entry.ExpiresAt.After(entry.StoredAt) ||
 		entry.ExpiresAt.After(entry.StoredAt.Add(TTL(message, negativeLimit))) {
 		return false
 	}
@@ -187,7 +202,7 @@ func boundedTTLSeconds(ttl time.Duration) uint32 {
 
 // Put retains a packed snapshot for ttl if the optional generation is still current.
 func (cache *Cache) Put(key string, message *dnsmessage.Message, ttl time.Duration, generation ...uint64) {
-	if ttl <= 0 {
+	if cache == nil || message == nil || ttl <= 0 {
 		return
 	}
 	packet, err := message.Pack()

@@ -64,6 +64,9 @@ func NewRouter() *Router { return &Router{entries: make(map[string]*dcEntry)} }
 
 // Close stops admitting health attempts.
 func (r *Router) Close(context.Context) error {
+	if r == nil {
+		return nil
+	}
 	r.mu.Lock()
 	r.healthStopped = true
 	r.mu.Unlock()
@@ -72,11 +75,17 @@ func (r *Router) Close(context.Context) error {
 
 // HasRole reports whether any requested role is present.
 func (dc *DC) HasRole(role DCRole) bool {
+	if dc == nil {
+		return false
+	}
 	return (dc.Roles & role) != 0
 }
 
 // GetAllDCsWithRole returns ranked candidates, or all candidates for role zero.
 func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if role == 0 {

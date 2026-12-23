@@ -77,6 +77,9 @@ func (r *Router) nowLocked() time.Time {
 // BeginAttempt admits an endpoint operation unless the router is stopped or a
 // required probe is already in flight or still in backoff.
 func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
+	if r == nil {
+		return Attempt{}, false
+	}
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -87,19 +90,20 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 	if r.health == nil {
 		r.health = make(map[healthKey]*endpointHealth)
 	}
+	now := r.nowLocked()
 	key := healthKey{host, role}
 	state := r.health[key]
 	if state == nil {
 		r.healthGeneration++
-		state = &endpointHealth{HealthSnapshot: HealthSnapshot{Host: host, Role: role, Status: HealthUnknown, Generation: r.healthGeneration, At: r.nowLocked()}}
+		state = &endpointHealth{HealthSnapshot: HealthSnapshot{Host: host, Role: role, Status: HealthUnknown, Generation: r.healthGeneration, At: now}}
 		r.health[key] = state
 	}
 	stale := false
 	if entry := r.entries[host]; entry != nil {
-		stale = r.nowLocked().Sub(state.At) > healthStaleAfter || (state.Status == HealthUnknown && (entry.seenAt.IsZero() || r.nowLocked().Sub(entry.seenAt) > healthStaleAfter))
+		stale = now.Sub(state.At) > healthStaleAfter || (state.Status == HealthUnknown && (entry.seenAt.IsZero() || now.Sub(entry.seenAt) > healthStaleAfter))
 	}
 	probe := state.failures > 0 || stale
-	if probe && (state.probing || r.nowLocked().Before(state.NextProbe)) {
+	if probe && (state.probing || now.Before(state.NextProbe)) {
 		return Attempt{}, false
 	}
 	if probe {
@@ -112,6 +116,9 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 // FinishAttempt records an admitted operation's outcome and notifies health
 // observers of any published update.
 func (r *Router) FinishAttempt(attempt Attempt, err error) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	r.pruneHealthLocked()
 	state := r.health[healthKey{attempt.Host, attempt.Role}]

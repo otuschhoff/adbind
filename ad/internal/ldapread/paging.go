@@ -30,6 +30,9 @@ type PagingOptions struct {
 
 // Paging collects a complete search without exposing partial results on failure.
 func Paging(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error), searchRequest *ldap.SearchRequest, options PagingOptions) ([]*ldap.Entry, error) {
+	if ctx == nil || search == nil {
+		return nil, errors.New("LDAP paging requires context and search function")
+	}
 	if searchRequest == nil {
 		return nil, ErrMalformed
 	}

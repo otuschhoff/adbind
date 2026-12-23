@@ -54,10 +54,12 @@ func (receipt Receipt) Valid() bool {
 	}
 	cache := receipt.cache
 	cache.mu.Lock()
+	now := cache.now()
 	valid := !cache.closed && cache.revision == receipt.revision && cache.generation == receipt.generation &&
-		cache.now().Before(receipt.expires)
+		now.Before(receipt.expires)
+	check := cache.valid
 	cache.mu.Unlock()
-	return valid && cache.valid(receipt.generation, cache.now())
+	return valid && (check == nil || check(receipt.generation, now))
 }
 
 // Dependencies tracks the DNS receipts required to reuse a discovery result.
@@ -69,6 +71,9 @@ type Dependencies struct {
 
 // Add retains the earliest expiry per cache and marks incomplete or conflicting evidence invalid.
 func (deps *Dependencies) Add(receipt Receipt) {
+	if deps == nil {
+		return
+	}
 	deps.mu.Lock()
 	defer deps.mu.Unlock()
 	if receipt.cache == nil || receipt.expires.IsZero() {
@@ -91,6 +96,9 @@ func (deps *Dependencies) Add(receipt Receipt) {
 
 // Valid requires at least one receipt and current evidence from every dependency.
 func (deps *Dependencies) Valid() bool {
+	if deps == nil {
+		return false
+	}
 	deps.mu.Lock()
 	receipts, invalid := append([]Receipt(nil), deps.receipts...), deps.invalid
 	deps.mu.Unlock()
@@ -107,6 +115,9 @@ func (deps *Dependencies) Valid() bool {
 
 // CopyTo carries completed producer dependencies into each waiter's collector.
 func (deps *Dependencies) CopyTo(ctx context.Context) {
+	if deps == nil || ctx == nil {
+		return
+	}
 	target, _ := ctx.Value(dependenciesKey{}).(*Dependencies)
 	if target == nil {
 		return
@@ -135,6 +146,9 @@ func WithInvalidation(ctx context.Context) context.Context {
 
 // Invalidated reports whether the refresh owner already discarded discovery dependencies.
 func Invalidated(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
 	done, _ := ctx.Value(invalidatedKey{}).(bool)
 	return done
 }
@@ -162,6 +176,9 @@ func WithTransaction(ctx context.Context) (context.Context, *Transaction) {
 
 // Finish publishes staged writes only when validation completed, then discards the staging data.
 func (pending *Transaction) Finish(complete bool) {
+	if pending == nil {
+		return
+	}
 	if complete {
 		for _, entry := range pending.entries {
 			entry.cache.Put(entry.query, entry.message, entry.token, entry.started, entry.limit)
@@ -173,7 +190,10 @@ func (pending *Transaction) Finish(complete bool) {
 
 // Store stages a validated answer when a transaction is present, or writes it immediately otherwise.
 func Store(ctx context.Context, cache *Cache, query dnsmessage.Question, message *dnsmessage.Message, token Receipt, started time.Time, limit time.Duration) Receipt {
-	pending, _ := ctx.Value(pendingKey{}).(*Transaction)
+	var pending *Transaction
+	if ctx != nil {
+		pending, _ = ctx.Value(pendingKey{}).(*Transaction)
+	}
 	if pending == nil {
 		return cache.Put(query, message, token, started, limit)
 	}

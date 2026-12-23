@@ -127,6 +127,9 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 			}
 		}()
 	}
+	if ctx == nil {
+		return nil, nil, errors.New("LDAP dial requires context")
+	}
 	endpoint, err := Endpoint(server)
 	if err != nil {
 		return nil, nil, err
