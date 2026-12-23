@@ -3,6 +3,7 @@
 package dnswire
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -12,6 +13,7 @@ import (
 	"math"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -30,6 +32,14 @@ var (
 	ErrMalformed = errors.New("malformed DNS response")
 )
 
+//nolint:gochecknoglobals // Shared 64 KiB UDP receive buffer pool avoids 64 KiB heap allocations per DNS query.
+var udpRecvPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, math.MaxUint16)
+		return &buf
+	},
+}
+
 // Dial opens an operation-owned DNS transport connection.
 type Dial func(context.Context, string, string) (net.Conn, error)
 
@@ -47,7 +57,10 @@ type Budget struct {
 }
 
 // NewBudget creates an attempt budget with no reserved control capacity.
-func NewBudget(limit int) *Budget { return &Budget{slots: make(chan struct{}, limit)} }
+func NewBudget(limit int) *Budget {
+	limit = max(limit, 0)
+	return &Budget{slots: make(chan struct{}, limit)}
+}
 
 // NewSharedBudget reserves one attempt for bounded control work when capacity
 // permits it. A one-slot owner necessarily serializes both classes.
@@ -60,13 +73,29 @@ func NewSharedBudget(limit int) *Budget {
 }
 
 // Active returns the number of admitted attempts.
-func (budget *Budget) Active() int { return len(budget.slots) }
+func (budget *Budget) Active() int {
+	if budget == nil {
+		return 0
+	}
+	return len(budget.slots)
+}
 
 // Capacity returns the total number of attempt slots.
-func (budget *Budget) Capacity() int { return cap(budget.slots) }
+func (budget *Budget) Capacity() int {
+	if budget == nil {
+		return 0
+	}
+	return cap(budget.slots)
+}
 
 // Acquire admits one attempt and returns its release function.
 func (budget *Budget) Acquire(ctx context.Context) (func(), error) {
+	if budget == nil || cap(budget.slots) == 0 {
+		return nil, ErrCapacity
+	}
+	if ctx == nil {
+		return nil, errors.New("dns budget acquire requires context")
+	}
 	admission, ok := ctx.Value(controlKey{}).(control)
 	reserved := budget.data != nil && (!ok || admission.budget != budget || !admission.reserved)
 	if reserved {
@@ -98,6 +127,9 @@ func (budget *Budget) Acquire(ctx context.Context) (func(), error) {
 // ContextError reports cancellation or an elapsed deadline, even if the
 // context's deadline timer has not fired yet.
 func ContextError(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("dns operation requires context")
+	}
 	if err := operationContextError(ctx); err != nil {
 		return err
 	}
@@ -108,6 +140,9 @@ func ContextError(ctx context.Context) error {
 }
 
 func operationContextError(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("dns operation requires context")
+	}
 	err := ctx.Err()
 	switch {
 	case err == nil:
@@ -160,6 +195,9 @@ const (
 
 // ExchangeWithPeer also returns the peer metadata of the last attempted transport.
 func ExchangeWithPeer(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (*dnsmessage.Message, connutil.Peer, error) {
+	if ctx == nil {
+		return nil, connutil.Peer{}, errors.New("dns exchange requires context")
+	}
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: defaultDialTimeout}).DialContext
 	}
@@ -319,15 +357,33 @@ func exchangeUDP(conn net.Conn, packet []byte, maxBytes int, legacy bool) ([]byt
 	if err := writePacket(conn, packet, legacy); err != nil {
 		return nil, err
 	}
-	body := make([]byte, min(math.MaxUint16-1, maxBytes)+1)
-	length, err := conn.Read(body)
+	readLimit := min(math.MaxUint16-1, maxBytes) + 1
+	bufPtr, ok := udpRecvPool.Get().(*[]byte)
+	if !ok || bufPtr == nil || len(*bufPtr) < math.MaxUint16 {
+		fresh := make([]byte, math.MaxUint16)
+		bufPtr = &fresh
+	}
+	fullBuf := *bufPtr
+	body := fullBuf[:readLimit]
+	length := 0
+	defer func() {
+		if length > 0 {
+			clear(fullBuf[:min(length, len(fullBuf))])
+		}
+		udpRecvPool.Put(bufPtr)
+	}()
+	var err error
+	length, err = conn.Read(body)
 	if length > maxBytes {
 		return nil, ErrCapacity
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read dns udp response: %w", err)
 	}
-	return body[:length], nil
+	if length < 0 {
+		return nil, fmt.Errorf("read dns udp response: %w", io.ErrUnexpectedEOF)
+	}
+	return bytes.Clone(body[:length]), nil
 }
 
 func (x *wireExchange) checkBounds(response []byte) error {

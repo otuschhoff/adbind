@@ -32,6 +32,9 @@ type CacheStats struct {
 
 // CacheSnapshot returns a point-in-time copy of query-cache metrics.
 func (b *Backend) CacheSnapshot() CacheStats {
+	if b == nil {
+		return CacheStats{}
+	}
 	stats := CacheStats{
 		Hits: b.cacheHits.Load(), ObjectHits: b.objectHits.Load(), Misses: b.cacheMisses.Load(),
 		Shared: b.cacheShared.Load(), Bypasses: b.cacheBypasses.Load(), Fills: b.cacheFills.Load(),
@@ -46,6 +49,9 @@ func (b *Backend) CacheSnapshot() CacheStats {
 
 // InvalidateCache clears query and credential cache state for the backend.
 func (b *Backend) InvalidateCache() {
+	if b == nil {
+		return
+	}
 	b.InvalidateCredentials()
 	if b.cache != nil {
 		b.cache.Clear()
@@ -116,8 +122,10 @@ func cacheAuthority(user *authorization, generation string) (string, string, err
 
 func exactCacheKey(scope [32]byte, q Query) [32]byte {
 	query := queryKey(q)
-	body := append(scope[:], query[:]...)
-	return sha256.Sum256(body)
+	var body [64]byte
+	copy(body[:32], scope[:])
+	copy(body[32:], query[:])
+	return sha256.Sum256(body[:])
 }
 
 func objectPredicate(q Query) ([]string, func(*ldap.Entry) (bool, bool)) {
@@ -215,9 +223,10 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 	}
 	revision := b.cache.Revision()
 	b.cacheMisses.Add(1)
-	var version [8]byte
-	binary.BigEndian.PutUint64(version[:], revision)
-	flightKey := string(key[:]) + string(version[:])
+	var fk [40]byte
+	copy(fk[:32], key[:])
+	binary.BigEndian.PutUint64(fk[32:], revision)
+	flightKey := string(fk[:])
 	miss := cacheMiss{scope: scope, key: key, generation: generation, revision: revision, directoryRevision: directoryRevision}
 	value, err, shared := b.cacheFlights.Do(ctx, flightKey, func(worker context.Context) (any, error) {
 		return b.fillCacheMiss(worker, q, user, options, miss)

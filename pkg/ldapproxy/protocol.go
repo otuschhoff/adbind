@@ -23,6 +23,7 @@ const (
 	berLongLengthBit     = 128
 	berMaxLengthWidth    = 4
 	berOctetBits         = 8
+	berAppTagSearchEntry = 4
 	berTagBoolean        = 0x01
 	berTagInteger        = 0x02
 	berTagOctetString    = 0x04
@@ -141,7 +142,11 @@ func integer(data []byte) (int32, error) {
 }
 
 func readFrame(reader io.Reader) ([]byte, error) {
-	header := make([]byte, berMinHeaderBytes, berMaxHeaderBytes)
+	if reader == nil {
+		return nil, errors.New("LDAP frame reader is nil")
+	}
+	var headerBuf [berMaxHeaderBytes]byte
+	header := headerBuf[:berMinHeaderBytes]
 	if _, err := io.ReadFull(reader, header); err != nil {
 		return nil, fmt.Errorf("read LDAP frame header: %w", err)
 	}
@@ -154,7 +159,7 @@ func readFrame(reader io.Reader) ([]byte, error) {
 		if width == 0 || width > berMaxLengthWidth {
 			return nil, errors.New("invalid LDAP frame length")
 		}
-		header = append(header, make([]byte, width)...)
+		header = headerBuf[:berMinHeaderBytes+width]
 		if _, err := io.ReadFull(reader, header[berMinHeaderBytes:]); err != nil {
 			return nil, fmt.Errorf("read LDAP frame length: %w", err)
 		}

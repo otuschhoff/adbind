@@ -33,23 +33,28 @@ func (c *ADClient) ProxyReadContext(ctx context.Context, request *ldap.SearchReq
 	return c.machineReadContext(ctx, request, ldaptransport.ProxyFrameLimit, "proxy.search", "ADClient.ProxyReadContext")
 }
 
+const maxMachineReadBytes = 32 << 20
+
 // MachineReadContext retains per-frame protocol bounds while allowing complete
 // pages for the independently bounded automount snapshot reader.
 func (c *ADClient) MachineReadContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return c.BoundedMachineReadContext(ctx, request, 32<<20)
+	return c.BoundedMachineReadContext(ctx, request, maxMachineReadBytes)
 }
 
 // BoundedMachineReadContext searches on the existing protected machine
 // connection, with a result budget from 1 byte through 32 MiB. The operation
 // requires ProxyReadReady and does not write persistent object hints.
 func (c *ADClient) BoundedMachineReadContext(ctx context.Context, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
-	if maxBytes < 1 || maxBytes > 32<<20 {
-		return nil, errors.New("machine read byte bound must be between 1 and 33554432")
+	if maxBytes < 1 || maxBytes > maxMachineReadBytes {
+		return nil, fmt.Errorf("machine read byte bound must be between 1 and %d", maxMachineReadBytes)
 	}
 	return c.machineReadContext(ctx, request, maxBytes, "machine.search", "ADClient.MachineReadContext")
 }
 
 func (c *ADClient) machineReadContext(ctx context.Context, request *ldap.SearchRequest, maxBytes int, queryType, method string) (*ldap.SearchResult, error) {
+	if ctx == nil {
+		return nil, errors.New("bounded LDAP search requires context")
+	}
 	if !c.ProxyReadReady() {
 		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: errors.New("protected bounded machine session is unavailable")}
 	}

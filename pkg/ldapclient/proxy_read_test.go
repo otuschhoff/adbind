@@ -254,3 +254,18 @@ func requireBoundedReadStatus(t *testing.T, got *ldap.SearchResult, err error, c
 		t.Fatalf("read = %v, %v; want no result and LDAP status %d", got, err, code)
 	}
 }
+
+func TestBoundedReadAndProxySessionNilGuards(t *testing.T) {
+	t.Parallel()
+
+	var nilCtx context.Context
+	var client ADClient
+	if _, err := client.ProxyReadContext(nilCtx, boundedReadRequest("nil")); err == nil {
+		t.Fatal("expected error on nil context ProxyReadContext")
+	}
+	if _, err := client.BoundedMachineReadContext(nilCtx, boundedReadRequest("nil"), 1024); err == nil {
+		t.Fatal("expected error on nil context BoundedMachineReadContext")
+	}
+	var zeroSession ProxyUserSession
+	zeroSession.Close()
+}

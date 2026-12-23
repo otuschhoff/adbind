@@ -3,9 +3,12 @@ package dnswire
 import (
 	"context"
 	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestRaceBoundsAndWinnerDrain(t *testing.T) {
@@ -158,5 +161,67 @@ func TestRaceDeadlineSupersedesLateSuccessAfterDrain(t *testing.T) {
 	})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("late success lost deadline", err)
+	}
+}
+
+type negReadDNSConn struct {
+	net.Conn
+}
+
+func (*negReadDNSConn) SetDeadline(time.Time) error { return nil }
+func (*negReadDNSConn) RemoteAddr() net.Addr        { return &net.UDPAddr{} }
+func (*negReadDNSConn) Write(p []byte) (int, error) { return len(p), nil }
+func (*negReadDNSConn) Read([]byte) (int, error)    { return -1, nil }
+func (*negReadDNSConn) Close() error                { return nil }
+
+func TestRacePanicIsolationAndDNSWireNilGuards(t *testing.T) {
+	t.Parallel()
+
+	var accepted atomic.Int32
+	err := Race(t.Context(), []int{0, 1}, 2, nil, func(_ context.Context, target int) int {
+		if target == 0 {
+			panic("synthetic dns attempt panic")
+		}
+		return target
+	}, func(target int) bool {
+		accepted.Add(1)
+		return target == 1
+	})
+	if err != nil || accepted.Load() != 1 {
+		t.Fatalf("healthy winner lost after sibling panic: err=%v accepted=%d", err, accepted.Load())
+	}
+
+	if err := Race(t.Context(), []int{0}, 1, nil, func(context.Context, int) int {
+		panic("all targets panicked")
+	}, func(int) bool { return true }); err == nil {
+		t.Fatal("expected error when all race attempts panic")
+	}
+
+	if err := Race[int, int](t.Context(), []int{1}, 1, nil, nil, nil); !errors.Is(err, ErrInvalidOptions) {
+		t.Fatalf("expected ErrInvalidOptions on nil callbacks, got %v", err)
+	}
+
+	var nilCtx context.Context
+	var nilBudget *Budget
+	if nilBudget.Active() != 0 || nilBudget.Capacity() != 0 {
+		t.Fatal("nil budget reported capacity")
+	}
+	if _, err := NewBudget(-1).Acquire(t.Context()); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("negative budget acquire = %v, want ErrCapacity", err)
+	}
+	if _, ok := Policy(nilCtx); ok {
+		t.Fatal("nil context returned QueryPolicy")
+	}
+	q, qErr := Question("dc01.example.test", dnsmessage.TypeA)
+	if qErr != nil {
+		t.Fatal(qErr)
+	}
+	if _, err := Exchange(nilCtx, "127.0.0.1:53", q, nil, Limits{}); err == nil {
+		t.Fatal("expected error on nil context Exchange")
+	}
+	if _, err := Exchange(t.Context(), "127.0.0.1:53", q, func(context.Context, string, string) (net.Conn, error) {
+		return &negReadDNSConn{}, nil
+	}, Limits{MessageBytes: 512}); err == nil {
+		t.Fatal("expected error on negative UDP Read count")
 	}
 }

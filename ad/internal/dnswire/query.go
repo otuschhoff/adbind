@@ -101,11 +101,17 @@ type QueryPolicy struct {
 
 // WithQueryPolicy attaches an operation's query plan to ctx.
 func WithQueryPolicy(ctx context.Context, policy QueryPolicy) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, queryKey{}, policy)
 }
 
 // Policy retrieves the query plan, if one was attached to ctx.
 func Policy(ctx context.Context) (QueryPolicy, bool) {
+	if ctx == nil {
+		return QueryPolicy{}, false
+	}
 	policy, ok := ctx.Value(queryKey{}).(QueryPolicy)
 	return policy, ok
 }
@@ -118,13 +124,28 @@ func (policy QueryPolicy) Check(addresses []netip.AddrPort) error {
 	return policy.Validate(addresses)
 }
 
-// Recursive reports whether the response flags satisfy the operation's data policy.
-func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmessage.Question) bool {
-	if policy.CheckQuestion(question) != nil {
+func matchesDomainFold(rawName, domain string) bool {
+	name := strings.TrimSuffix(rawName, ".")
+	if strings.EqualFold(name, domain) {
+		return true
+	}
+	if len(name) <= len(domain) || domain == "" {
 		return false
 	}
-	name := strings.TrimSuffix(strings.ToLower(question.Name.String()), ".")
-	if policy.Optimistic || name == policy.Domain || strings.HasSuffix(name, "."+policy.Domain) {
+	prefixLen := len(name) - len(domain)
+	return name[prefixLen-1] == '.' && strings.EqualFold(name[prefixLen:], domain)
+}
+
+// Recursive reports whether the response flags satisfy the operation's data policy.
+func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmessage.Question) bool {
+	if message == nil {
+		return false
+	}
+	inDomain := matchesDomainFold(question.Name.String(), policy.Domain)
+	if policy.NamespaceOnly && !inDomain {
+		return false
+	}
+	if policy.Optimistic || inDomain {
 		return message.Authoritative || message.RecursionAvailable
 	}
 	// A qualified recursive server can also host another authoritative zone.
@@ -135,8 +156,7 @@ func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmes
 // CheckQuestion confines namespace-only data work before network dispatch.
 // Bootstrap control lookups deliberately have no data QueryPolicy.
 func (policy QueryPolicy) CheckQuestion(question dnsmessage.Question) error {
-	name := strings.TrimSuffix(strings.ToLower(question.Name.String()), ".")
-	if policy.NamespaceOnly && name != policy.Domain && !strings.HasSuffix(name, "."+policy.Domain) {
+	if policy.NamespaceOnly && !matchesDomainFold(question.Name.String(), policy.Domain) {
 		return ErrNamespaceScope
 	}
 	return nil

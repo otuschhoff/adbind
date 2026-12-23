@@ -2,6 +2,7 @@ package dnswire
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -19,9 +20,16 @@ func Race[Target, Result any](parent context.Context, targets []Target, concurre
 	if concurrent < 1 {
 		return ErrCapacity
 	}
+	if len(targets) == 0 {
+		return nil
+	}
+	if attempt == nil || accept == nil {
+		return fmt.Errorf("%w: missing DNS race callback", ErrInvalidOptions)
+	}
 	ctx, cancel := context.WithCancel(parent)
-	jobs := make(chan Target, concurrent)
-	results := make(chan Result, len(targets))
+	workerCount := min(len(targets), concurrent)
+	jobs := make(chan Target, workerCount)
+	results := make(chan raceOutcome[Result], workerCount)
 	var workers sync.WaitGroup
 	defer func() {
 		cancel()
@@ -31,28 +39,57 @@ func Race[Target, Result any](parent context.Context, targets []Target, concurre
 			err = cause
 		}
 	}()
-	for range min(len(targets), concurrent) {
+	for range workerCount {
 		workers.Go(func() { runRaceWorker(ctx, jobs, results, attempt) })
 	}
 	return scheduleRace(ctx, targets, concurrent, ready, jobs, results, accept)
 }
 
-func runRaceWorker[Target, Result any](ctx context.Context, jobs <-chan Target, results chan<- Result,
+type raceOutcome[Result any] struct {
+	value    Result
+	panicked any
+}
+
+//nolint:nonamedreturns // Recover attempt callback panics without crashing or deadlocking the race scheduler.
+func safeRaceAttempt[Target, Result any](ctx context.Context, target Target, attempt func(context.Context, Target) Result) (out raceOutcome[Result]) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			out = raceOutcome[Result]{panicked: recovered}
+		}
+	}()
+	return raceOutcome[Result]{value: attempt(ctx, target)}
+}
+
+func runRaceWorker[Target, Result any](ctx context.Context, jobs <-chan Target, results chan<- raceOutcome[Result],
 	attempt func(context.Context, Target) Result,
 ) {
 	for target := range jobs {
 		if ContextError(ctx) != nil {
 			return
 		}
-		results <- attempt(ctx, target)
+		out := safeRaceAttempt(ctx, target, attempt)
+		select {
+		case results <- out:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
+func handleRaceOutcome[Result any](out raceOutcome[Result], accept func(Result) bool, panicErr *error) bool {
+	if out.panicked != nil {
+		*panicErr = fmt.Errorf("dns race attempt panicked: %v", out.panicked)
+		return false
+	}
+	return accept(out.value)
+}
+
 func scheduleRace[Target, Result any](ctx context.Context, targets []Target, concurrent int,
-	ready func(Target) time.Time, jobs chan<- Target, results <-chan Result, accept func(Result) bool,
+	ready func(Target) time.Time, jobs chan<- Target, results <-chan raceOutcome[Result], accept func(Result) bool,
 ) error {
-	pending := append([]Target(nil), targets...)
+	pending := append(make([]Target, 0, len(targets)), targets...)
 	active, completed := 0, 0
+	var panicErr error
 	for completed < len(targets) {
 		if err := ContextError(ctx); err != nil {
 			return err
@@ -78,11 +115,11 @@ func scheduleRace[Target, Result any](ctx context.Context, targets []Target, con
 		}
 		active--
 		completed++
-		if accept(result.value) {
+		if handleRaceOutcome(result.outcome, accept, &panicErr) {
 			return nil
 		}
 	}
-	return nil
+	return panicErr
 }
 
 // nextReadyTarget returns the first ready index or, if none is ready, the next deadline.
@@ -105,11 +142,11 @@ func nextReadyTarget[Target any](pending []Target, ready func(Target) time.Time)
 }
 
 type raceResult[Result any] struct {
-	value    Result
+	outcome  raceOutcome[Result]
 	received bool
 }
 
-func waitRaceResult[Result any](ctx context.Context, results <-chan Result, earliest time.Time) raceResult[Result] {
+func waitRaceResult[Result any](ctx context.Context, results <-chan raceOutcome[Result], earliest time.Time) raceResult[Result] {
 	var timer *time.Timer
 	var due <-chan time.Time
 	if !earliest.IsZero() {
@@ -118,8 +155,8 @@ func waitRaceResult[Result any](ctx context.Context, results <-chan Result, earl
 		defer timer.Stop()
 	}
 	select {
-	case result := <-results:
-		return raceResult[Result]{value: result, received: true}
+	case outcome := <-results:
+		return raceResult[Result]{outcome: outcome, received: true}
 	case <-ctx.Done():
 	case <-due:
 	}

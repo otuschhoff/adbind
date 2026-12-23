@@ -325,4 +325,22 @@ func TestWorkerPanicRecoversAndDrainsCleanly(t *testing.T) {
 	if closeErr := group.Close(t.Context()); closeErr != nil {
 		t.Fatalf("Close after panicked worker failed: %v", closeErr)
 	}
+
+	var nilGroup *Group
+	var nilCtx context.Context
+	if l, w := nilGroup.Snapshot(); l != 0 || w != 0 {
+		t.Fatalf("nilGroup.Snapshot() = (%d, %d), want (0, 0)", l, w)
+	}
+	if _, err, _ := nilGroup.Do(t.Context(), "k", func(context.Context) (any, error) { return nil, nil }); !errors.Is(err, ErrClosed) {
+		t.Fatalf("nilGroup.Do = %v, want ErrClosed", err)
+	}
+	if _, err, _ := (&Group{}).Do(nilCtx, "k", func(context.Context) (any, error) { return nil, nil }); err == nil {
+		t.Fatal("expected error on nil context Do")
+	}
+	if _, err, _ := (&Group{}).Do(t.Context(), "k", nil); err == nil {
+		t.Fatal("expected error on nil callback Do")
+	}
+	if err := nilGroup.Close(nilCtx); err != nil {
+		t.Fatalf("nilGroup.Close(nilCtx) = %v, want nil", err)
+	}
 }

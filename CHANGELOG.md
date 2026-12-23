@@ -6,6 +6,39 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.90 - 2026-12-23
+
+Tags: `v0.23.90` (application), `ad/v0.65.29` (AD SDK; PKI module remains `pki/v0.2.17`).
+
+CLI development defaults advance to `v0.23.90+dev`; release builds inject `v0.23.90`.
+
+- **LDAP proxy, LDAP client, DNS wire & shared-work hardening (`pkg/ldapproxy`, `pkg/ldapclient`, `ad/internal/dnswire`, `ad/internal/flight`)**:
+  - `pkg/ldapproxy`: Recovered panics in bind candidate goroutines
+    (`safeAttemptBind`), `readSession.Close()` (`closeReadSessionSafe`),
+    `time.AfterFunc` page expiration (`expirePage`), and direct
+    `Server.ServeConnection` calls; ordered `defer clear(password)` ahead of
+    `release()` and `close(done)` in `finishBindRace`; guarded nil `raw`/`work`
+    and nil `*Backend` receivers; eliminated BER header slice allocations in
+    `readFrame` and transient cache/flight key allocations in `exactCacheKey`
+    and `cachedRead`; and replaced magic LDAP result/BER tag literals with
+    named constants.
+  - `ad/internal/dnswire`: Pooled 64 KiB UDP receive buffers via `udpRecvPool`
+    (zeroed on return and cloned to right-sized slices) and guarded negative
+    `Read` counts in `exchangeUDP`; recovered attempt panics in `Race` via
+    `safeRaceAttempt`, fast-returned on empty targets, bounded `jobs`/`results`
+    channels to `min(len(targets), concurrent)`, and validated non-nil
+    callbacks; guarded negative `limit` and nil `Budget`/`TTLHints`/`ctx`
+    across `Budget`, `ContextError`, `ExchangeWithPeer`, `QueryPolicy`, and
+    control helpers; and replaced allocating domain-suffix checks with
+    zero-allocation `matchesDomainFold`.
+  - `ad/internal/flight`: Evicted completed work from `group.pending[key]`
+    atomically with closing `current.done` so post-completion arrivals never
+    latch onto finished or timed-out calls, and guarded nil `Group`, `ctx`, and
+    callback inputs across `Snapshot`, `Do`, and `Close`.
+  - `pkg/ldapclient`: Guarded `s.connection != nil` in
+    `ProxyUserSession.Close`, guarded `ctx == nil` in
+    `ADClient.machineReadContext`, and promoted `maxMachineReadBytes`.
+
 ## 0.23.89 - 2026-12-23
 
 Tags: `v0.23.89` (application), `ad/v0.65.28` (AD SDK), `pki/v0.2.17` (PKI module).

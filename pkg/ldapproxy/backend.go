@@ -49,7 +49,7 @@ type authorization struct {
 func (a *authorization) close() {
 	a.once.Do(func() {
 		for _, session := range a.sessions {
-			session.Close()
+			closeReadSessionSafe(nil, session)
 		}
 		if a.release != nil {
 			a.release()
@@ -89,6 +89,9 @@ type ReadStats struct {
 
 // Snapshot returns a point-in-time copy of backend read counters.
 func (b *Backend) Snapshot() ReadStats {
+	if b == nil {
+		return ReadStats{}
+	}
 	return ReadStats{b.reads.Load(), b.attempts.Load(), b.hedges.Load(), b.ineligible.Load(), b.failures.Load()}
 }
 

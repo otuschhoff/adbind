@@ -86,5 +86,10 @@ func (c *connection) expirePage(token [32]byte, pin *pagePin) {
 	delete(c.pages, token)
 	c.mu.Unlock()
 	defer c.work.Release(pageCredit)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			c.logger.Errorf("[LDAP-SVC] recovered panic expiring pinned LDAP page: %v", recovered)
+		}
+	}()
 	pin.result.close()
 }

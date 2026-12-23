@@ -387,7 +387,7 @@ func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, 
 	replies := make(chan bindReply, len(selected))
 	for _, candidate := range selected {
 		go func() {
-			replies <- a.attemptBind(worker, identity, dn, password, candidate, hooks)
+			replies <- a.safeAttemptBind(worker, identity, dn, password, candidate, hooks)
 		}()
 	}
 	race := bindRace{votes: authVotes{selected: len(selected)}, outageOnly: len(selected) != 0}
@@ -403,9 +403,9 @@ func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, 
 	go a.finishBindRace(replies, race, password, release, done)
 	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		if winner != nil {
-			winner.Close()
+			closeReadSessionSafe(a.logger, winner)
 		}
-		code = 52
+		code = ldapResultUnavail
 	}
 	switch code {
 	case 0:
@@ -417,6 +417,29 @@ func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, 
 		a.stats.unavailable.Add(1)
 	}
 	return bindDecision{code: code, cleanup: done, outageOnly: race.outageOnly}
+}
+
+//nolint:nonamedreturns // Guarantee a reply is sent even if a bind candidate callback panics.
+func (a *authenticator) safeAttemptBind(ctx context.Context, identity, dn string, password []byte, candidate bindCandidate, hooks *credentialHooks) (reply bindReply) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			a.logger.Errorf("[LDAP-AUTH] recovered panic in bind candidate %s: %v", candidate.dc, recovered)
+			reply = bindReply{err: fmt.Errorf("bind candidate %s panicked: %v", candidate.dc, recovered), at: time.Now()}
+		}
+	}()
+	return a.attemptBind(ctx, identity, dn, password, candidate, hooks)
+}
+
+func closeReadSessionSafe(appLogger *logging.Logger, session readSession) {
+	if session == nil {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			appLogger.Errorf("[LDAP-AUTH] recovered panic closing LDAP read session: %v", recovered)
+		}
+	}()
+	session.Close()
 }
 
 func (a *authenticator) selectBindCandidates(candidates []bindCandidate) []bindCandidate {
@@ -452,7 +475,7 @@ func (a *authenticator) attemptBind(ctx context.Context, identity, dn string, pa
 		err = errors.New("invalid authenticated winning session")
 	}
 	if hooks != nil && err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
-		hooks.store.observe(identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
+		hooks.store.observe(identity, password, !credentialRejection(err) || credentialReason(err) >= credReasonPolicyRestriction)
 	}
 	return bindReply{session, err, time.Now()}
 }
@@ -519,23 +542,22 @@ func (a *authenticator) acceptBindReply(ctx context.Context, race *bindRace, rep
 }
 
 func (a *authenticator) finishBindRace(replies <-chan bindReply, race bindRace, password []byte, release func(), done chan<- struct{}) {
+	// LIFO defer order wipes password and releases admission before signaling done.
 	defer close(done)
 	defer release()
+	defer clear(password)
 	timer := time.AfterFunc(time.Second, func() {
 		a.stats.cleanupFailures.Add(1)
 		a.logger.Warnf("[LDAP-AUTH] loser cleanup exceeded one second; admission remains reserved")
 	})
 	defer timer.Stop()
 	for _, session := range race.discarded {
-		session.Close()
+		closeReadSessionSafe(a.logger, session)
 	}
 	for range race.votes.selected - race.votes.completed {
 		reply := <-replies
-		if reply.session != nil {
-			reply.session.Close()
-		}
+		closeReadSessionSafe(a.logger, reply.session)
 	}
-	clear(password)
 }
 
 func (hooks *credentialHooks) cacheWinningBind(ctx context.Context, identity, dn string, password []byte) *credentialAuthority {

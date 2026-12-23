@@ -75,10 +75,12 @@ func (s *ProxyUserSession) Close() {
 	}
 	s.once.Do(func() {
 		s.closed.Store(true)
-		if err := s.connection.Close(); err != nil && s.logger != nil {
-			// The session is already retired; preserve the idempotent API while
-			// keeping close failures visible to the bounded logger.
-			s.logger.Warnf("Failed to close proxy user LDAP session")
+		if s.connection != nil {
+			if err := s.connection.Close(); err != nil && s.logger != nil {
+				// The session is already retired; preserve the idempotent API while
+				// keeping close failures visible to the bounded logger.
+				s.logger.Warnf("Failed to close proxy user LDAP session")
+			}
 		}
 	})
 }

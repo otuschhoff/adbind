@@ -116,7 +116,7 @@ func (c *connection) finishPasswordBind(ctx context.Context, id int32, op *opera
 	if decision.user != nil && !b.credentialStillValid(decision.user) {
 		decision.user.close()
 		decision.user = nil
-		decision.code = 52
+		decision.code = ldapResultUnavail
 	}
 	if !c.writeLocked(result(id, berTagBindResponse, decision.code, bindDiagnostic(decision.code), "")) {
 		if decision.user != nil {

@@ -191,12 +191,30 @@ func (s *Server) Retire() {
 // ServeConnection handles one admitted LDAP connection under bounded work.
 func (s *Server) ServeConnection(raw net.Conn, work *netutil.Work) {
 	if s == nil {
+		if raw != nil {
+			_ = raw.Close()
+		}
 		return
 	}
 	s.serveAuthorized(raw, work, nil)
 }
 
 func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authorization) {
+	if raw == nil || work == nil {
+		if user != nil {
+			user.close()
+		}
+		if raw != nil {
+			_ = raw.Close()
+		}
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			s.logger.Errorf("[LDAP-SVC] recovered panic serving LDAP connection: %v", recovered)
+			_ = raw.Close()
+		}
+	}()
 	s.connectionsMu.Lock()
 	if s.retired {
 		s.connectionsMu.Unlock()
@@ -576,7 +594,7 @@ func (c *connection) forwardSearch(ctx context.Context, q Query, user *authoriza
 		outcome.total = pin.total
 	}
 	if c.server.backend == nil {
-		outcome.code, outcome.diagnostic = 52, "directory search forwarding is not implemented (W07)"
+		outcome.code, outcome.diagnostic = ldapResultUnavail, "directory search forwarding is not implemented (W07)"
 		return outcome
 	}
 	var owner *readLease
@@ -591,13 +609,13 @@ func (c *connection) forwardSearch(ctx context.Context, q Query, user *authoriza
 		outcome.requireLive = errors.Is(err, errCredentialRebind)
 		outcome.code, outcome.diagnostic = proxyError(err)
 		if outcome.requireLive {
-			outcome.code, outcome.diagnostic = 52, errCredentialRebind.Error()
+			outcome.code, outcome.diagnostic = ldapResultUnavail, errCredentialRebind.Error()
 		}
 		return outcome
 	}
 	outcome.total += len(read.result.Entries)
 	if outcome.total > int(q.Size) {
-		outcome.code, outcome.diagnostic = 4, "paged result exceeds total requested size limit"
+		outcome.code, outcome.diagnostic = ldapResultSizeLimit, "paged result exceeds total requested size limit"
 	}
 	return outcome
 }
@@ -632,7 +650,7 @@ func (c *connection) completeSearch(ctx context.Context, id int32, op *operation
 		c.forceLive = true
 	}
 	if ctx.Err() != nil {
-		code, diagnostic = 3, "directory request deadline exceeded"
+		code, diagnostic = ldapResultTimeEx, "directory request deadline exceeded"
 	}
 	if code != 0 || read == nil {
 		c.writeLocked(result(id, berTagSearchDone, code, diagnostic, ""))
@@ -673,7 +691,7 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 		return c.write(result(id, berTagSearchDone, ldapResultCritExt, "rootDSE does not support paging", ""))
 	}
 	filter, rest, err := take(q.Filter)
-	if err != nil || len(rest) != 0 || filter.tag != 0x87 || !strings.EqualFold(string(filter.data), "objectClass") {
+	if err != nil || len(rest) != 0 || filter.tag != berTagFilterPresent || !strings.EqualFold(string(filter.data), "objectClass") {
 		return c.write(result(id, berTagSearchDone, ldapResultUnwilling, "rootDSE supports the objectClass presence filter only", ""))
 	}
 	attrs := map[string][]string{"objectclass": {"top"}, "supportedldapversion": {"3"}}
@@ -690,7 +708,7 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 	if len(names) == 0 || slices.Contains(names, "*") || slices.Contains(names, "+") {
 		names = []string{"objectClass", "supportedLDAPVersion", "supportedExtension", "supportedControl", "namingContexts"}
 	}
-	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchResultEntry")
+	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, berAppTagSearchEntry, nil, "SearchResultEntry")
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "objectName"))
 	op.AppendChild(rootDSEAttributes(names, attrs, q.TypesOnly))
 	packet := append(envelope(id, op).Bytes(), result(id, berTagSearchDone, ldapResultSuccess, "", "")...)

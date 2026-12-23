@@ -72,6 +72,9 @@ func (group *Group) initialize() {
 
 // Snapshot returns the counts of pending lookups and their waiters, respectively.
 func (group *Group) Snapshot() (int, int) {
+	if group == nil {
+		return 0, 0
+	}
 	group.mu.Lock()
 	defer group.mu.Unlock()
 	var waiters int
@@ -81,12 +84,47 @@ func (group *Group) Snapshot() (int, int) {
 	return len(group.pending), waiters
 }
 
+func (group *Group) acquireCall(ctx context.Context, key string, timeout time.Duration, fn func(context.Context) (any, error)) (*call, error) {
+	group.mu.Lock()
+	defer group.mu.Unlock()
+	group.initialize()
+	if group.closed {
+		return nil, ErrClosed
+	}
+	current := group.pending[key]
+	if current == nil {
+		if group.limit > 0 && len(group.active) >= group.limit {
+			return nil, ErrCapacity
+		}
+		workerCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		workerCtx = operationbudget.Copy(workerCtx, ctx)
+		workerCtx = observe.WithScope(workerCtx, observe.ScopeFromContext(ctx))
+		current = &call{done: make(chan struct{}), cancel: cancel}
+		group.pending[key] = current
+		group.active[current] = struct{}{}
+		go group.run(workerCtx, key, current, fn)
+	} else {
+		current.shared = true
+	}
+	current.waiters++
+	return current, nil
+}
+
 // Do preserves last-waiter cancellation and waits for that worker to finish.
 // fn must honor cancellation; Close can report a drain timeout but cannot
 // forcibly terminate an uncooperative function. The bool records sharing.
 //
 //nolint:revive // Preserve the established singleflight-style result order.
 func (group *Group) Do(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) {
+	if group == nil {
+		return nil, ErrClosed, false
+	}
+	if ctx == nil {
+		return nil, errors.New("shared work requires context"), false
+	}
+	if fn == nil {
+		return nil, errors.New("shared work requires callback"), false
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err, false //nolint:wrapcheck // Preserve the caller's exact context error.
 	}
@@ -97,33 +135,12 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 	if operationbudget.Timeout(ctx, 0) > 0 {
 		key += "\x00" + strconv.FormatInt(int64(timeout), 10)
 	}
-	group.mu.Lock()
-	group.initialize()
-	if group.closed {
-		group.mu.Unlock()
-		return nil, ErrClosed, false
+	current, err := group.acquireCall(ctx, key, timeout, fn)
+	if err != nil {
+		return nil, err, false
 	}
-	current := group.pending[key]
-	if current == nil {
-		if group.limit > 0 && len(group.active) >= group.limit {
-			group.mu.Unlock()
-			return nil, ErrCapacity, false
-		}
-		workerCtx, cancel := context.WithTimeout(context.Background(), timeout)
-		workerCtx = operationbudget.Copy(workerCtx, ctx)
-		workerCtx = observe.WithScope(workerCtx, observe.ScopeFromContext(ctx))
-		current = &call{done: make(chan struct{}), cancel: cancel}
-		group.pending[key] = current
-		group.active[current] = struct{}{}
-		go group.run(workerCtx, current, fn)
-	} else {
-		current.shared = true
-	}
-	current.waiters++
-	group.mu.Unlock()
 
 	var result any
-	var err error
 	select {
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -135,7 +152,9 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 	shared := current.shared
 	last := current.waiters == 0
 	if last {
-		delete(group.pending, key)
+		if group.pending[key] == current {
+			delete(group.pending, key)
+		}
 		current.cancel()
 	}
 	group.mu.Unlock()
@@ -145,11 +164,16 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 	return result, err, shared
 }
 
-func (group *Group) run(ctx context.Context, current *call, fn func(context.Context) (any, error)) {
+func (group *Group) run(ctx context.Context, key string, current *call, fn func(context.Context) (any, error)) {
 	started := time.Now()
 	defer func() {
 		current.cancel()
 		group.mu.Lock()
+		// Evict completed work from pending atomically with closing done so
+		// post-completion callers never join a finished or timed-out call.
+		if group.pending[key] == current {
+			delete(group.pending, key)
+		}
 		delete(group.active, current)
 		// A returned waiter must already be drainable with an expired context.
 		close(current.done)
@@ -172,6 +196,12 @@ func (group *Group) run(ctx context.Context, current *call, fn func(context.Cont
 // A canceled cleanup context still stops admission; a later Close may finish
 // the drain. Fully drained owners return nil even with an expired context.
 func (group *Group) Close(ctx context.Context) error {
+	if group == nil {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	group.mu.Lock()
 	group.initialize()
 	if !group.closed {

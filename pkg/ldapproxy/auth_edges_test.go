@@ -36,3 +36,49 @@ func TestAuthPolicyRejectionsUseSafeReasonsNotDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+type panicCloseSession struct {
+	readSession
+}
+
+func (*panicCloseSession) DC() string       { return "dc-loser" }
+func (*panicCloseSession) Identity() string { return "alice" }
+func (*panicCloseSession) IsMachine() bool  { return false }
+func (*panicCloseSession) Current() bool    { return true }
+func (*panicCloseSession) Close()           { panic("synthetic session close panic") }
+
+func TestAuthBindCandidatePanicDoesNotDeadlockAndWipesSecret(t *testing.T) {
+	t.Parallel()
+
+	a := authFixture(t, "race")
+	panicking := bindCandidate{
+		dc: "dc-panic",
+		bind: func(context.Context, string, string, []byte) (readSession, error) {
+			panic("synthetic bind candidate panic")
+		},
+	}
+	closePanicking := bindCandidate{
+		dc: "dc-loser",
+		bind: func(context.Context, string, string, []byte) (readSession, error) {
+			return &panicCloseSession{}, errors.New("synthetic bind failure")
+		},
+	}
+	secret := []byte("super-secret-password")
+	released := false
+	decision := a.race(t.Context(), secret, []bindCandidate{panicking, closePanicking}, func() { released = true })
+	finishBind(t, decision)
+	if decision.code != ldapResultUnavail || !released {
+		t.Fatalf("panicking bind race: code=%d released=%t", decision.code, released)
+	}
+	for i, b := range secret {
+		if b != 0 {
+			t.Fatalf("secret byte %d was not wiped after panic", i)
+		}
+	}
+
+	var nilBackend *Backend
+	_ = nilBackend.Snapshot()
+	_ = nilBackend.CacheSnapshot()
+	nilBackend.InvalidateCache()
+	(&Server{}).ServeConnection(nil, nil)
+}
