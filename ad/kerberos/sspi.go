@@ -68,8 +68,10 @@ func (ref *nativeReference) release(err error) {
 		}
 		ref.released = true
 		delete(owner.nativeFailed, ref)
-		close(owner.changed)
-		owner.changed = make(chan struct{})
+		if owner.closed {
+			close(owner.changed)
+			owner.changed = make(chan struct{})
+		}
 		owner.mu.Unlock()
 		owner.options.Hooks.Completed(context.Background(), "sspi_release", time.Now(), err)
 	})

@@ -103,7 +103,7 @@ func compile(opts Options, now time.Time) (filter, error) {
 		return f, priorityErr
 	}
 	if len(opts.Grep) > maxGrepPatternBytes {
-		return f, errors.New("regular expression exceeds 4096 bytes")
+		return f, fmt.Errorf("regular expression exceeds %d bytes", maxGrepPatternBytes)
 	}
 	if opts.Grep != "" {
 		f.re, err = regexp.Compile(opts.Grep)

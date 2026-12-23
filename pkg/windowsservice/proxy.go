@@ -12,6 +12,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 )
 
+const maxProxyEngineDomains = 64
+
 // ProxyEngine transfers ownership of prepared proxy, logging and domain owners
 // to the shared lifecycle. Preparation/bootstrap remains the factory's job.
 type ProxyEngine struct {
@@ -28,15 +30,18 @@ type ProxyEngine struct {
 
 // NewProxyEngine takes ownership of prepared proxy resources for service operation.
 func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, generation func() uint64, domains ...*domain.Domain) (*ProxyEngine, error) {
-	if service == nil || logger == nil || generation == nil || len(domains) == 0 || len(domains) > 64 {
+	if service == nil || logger == nil || generation == nil || len(domains) == 0 || len(domains) > maxProxyEngineDomains {
 		return nil, errors.New("proxy engine requires prepared listeners, logging, generation and protected domains")
 	}
-	seen := make(map[*domain.Domain]bool)
+	seen := make(map[*domain.Domain]struct{}, len(domains))
 	for _, item := range domains {
-		if item == nil || seen[item] {
+		if item == nil {
 			return nil, errors.New("proxy engine domains must be non-nil and unique")
 		}
-		seen[item] = true
+		if _, dup := seen[item]; dup {
+			return nil, errors.New("proxy engine domains must be non-nil and unique")
+		}
+		seen[item] = struct{}{}
 	}
 	engine := &ProxyEngine{
 		service: service, logger: logger, generation: generation,
@@ -48,7 +53,7 @@ func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, gen
 
 // Snapshot captures current listener, domain, logging, and generation health.
 func (e *ProxyEngine) Snapshot() Report {
-	if e == nil {
+	if e == nil || e.generation == nil {
 		return Report{}
 	}
 	roles := [...]dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP}
@@ -82,8 +87,9 @@ func (e *ProxyEngine) DiagnosticLogger() *logging.Logger {
 }
 
 // Close drains the engine's owned resources, subject to the supplied context.
+// Panics during resource close are recovered as errors without deadlocking waiters.
 func (e *ProxyEngine) Close(ctx context.Context) error {
-	if e == nil {
+	if e == nil || e.closed == nil {
 		return nil
 	}
 	if ctx == nil {
@@ -91,6 +97,12 @@ func (e *ProxyEngine) Close(ctx context.Context) error {
 	}
 	e.once.Do(func() {
 		go func() {
+			defer close(e.closed)
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					e.closeErr = errors.Join(e.closeErr, fmt.Errorf("proxy engine close panicked: %v", recovered))
+				}
+			}()
 			e.closeErr = e.service.Close()
 			for _, item := range e.domains {
 				e.closeErr = errors.Join(e.closeErr, item.Close())
@@ -99,9 +111,13 @@ func (e *ProxyEngine) Close(ctx context.Context) error {
 				e.closeErr = errors.Join(e.closeErr, e.afterClose())
 			}
 			e.closeErr = errors.Join(e.closeErr, e.logger.CloseContext(ctx))
-			close(e.closed)
 		}()
 	})
+	select {
+	case <-e.closed:
+		return e.closeErr
+	default:
+	}
 	select {
 	case <-e.closed:
 		return e.closeErr

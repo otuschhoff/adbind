@@ -303,13 +303,17 @@ func (racer *RaceClient) admitRead() error {
 func (racer *RaceClient) releaseReadSlot() {
 	racer.mu.Lock()
 	racer.active--
-	close(racer.changed)
-	racer.changed = make(chan struct{})
+	if racer.closed {
+		close(racer.changed)
+		racer.changed = make(chan struct{})
+	}
 	racer.mu.Unlock()
 	racer.parent.mu.Lock()
 	racer.parent.active--
-	close(racer.parent.changed)
-	racer.parent.changed = make(chan struct{})
+	if racer.parent.closed {
+		close(racer.parent.changed)
+		racer.parent.changed = make(chan struct{})
+	}
 	racer.parent.mu.Unlock()
 }
 

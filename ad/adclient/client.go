@@ -465,8 +465,10 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 		cancel()
 		client.mu.Lock()
 		client.active--
-		close(client.changed)
-		client.changed = make(chan struct{})
+		if client.closed {
+			close(client.changed)
+			client.changed = make(chan struct{})
+		}
 		client.mu.Unlock()
 	}
 	select {

@@ -361,8 +361,10 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 		cancel()
 		owner.mu.Lock()
 		owner.active--
-		close(owner.changed)
-		owner.changed = make(chan struct{})
+		if owner.closed {
+			close(owner.changed)
+			owner.changed = make(chan struct{})
+		}
 		owner.mu.Unlock()
 	}, nil
 }

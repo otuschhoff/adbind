@@ -135,8 +135,10 @@ func (cache *cachedResolver) release() {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	cache.active--
-	close(cache.changed)
-	cache.changed = make(chan struct{})
+	if cache.closed {
+		close(cache.changed)
+		cache.changed = make(chan struct{})
+	}
 }
 
 func (resolver *Resolver) produceCached(work context.Context, name string, srv bool) (cachedResult, error) {

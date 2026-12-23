@@ -48,7 +48,7 @@ func (m *Mapper) byID(id uint32, class, attribute string) (*ldap.Entry, error) {
 	if err := ldapattr.ValidatePOSIXID(id, attribute); err != nil {
 		return nil, fmt.Errorf("validate mapping lookup id: %w", err)
 	}
-	entry, err := m.search(fmt.Sprintf("(&(objectClass=%s)(%s=%d))", class, attribute, id), attribute)
+	entry, err := m.search(fmt.Sprintf("(&(objectClass=%s)(%s=%d))", ldap.EscapeFilter(class), ldap.EscapeFilter(attribute), id), attribute)
 	if err != nil {
 		return nil, err
 	}
@@ -62,18 +62,26 @@ func (m *Mapper) byID(id uint32, class, attribute string) (*ldap.Entry, error) {
 	return entry, nil
 }
 
-// ValidateID verifies that an entry's Unix ID resolves uniquely back to its DN.
-func (m *Mapper) ValidateID(entry *ldap.Entry, class, attribute string) error {
+func (m *Mapper) validateReverseID(entry *ldap.Entry, class, attribute string) (uint32, error) {
 	id, err := ldapattr.POSIXID(entry, attribute)
 	if err != nil {
-		return fmt.Errorf("read id to verify reverse mapping: %w", err)
+		return 0, fmt.Errorf("read id to verify reverse mapping: %w", err)
 	}
 	reverse, err := m.byID(id, class, attribute)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := ldapattr.SameIdentity(entry, reverse, attribute); err != nil {
-		return fmt.Errorf("verify reverse lookup identity: %w", err)
+		return 0, fmt.Errorf("verify reverse lookup identity: %w", err)
+	}
+	return id, nil
+}
+
+// ValidateID verifies that an entry's Unix ID resolves uniquely back to its DN
+// and, if the entry carries a SID, that the SID resolves back to the same entry.
+func (m *Mapper) ValidateID(entry *ldap.Entry, class, attribute string) error {
+	if _, err := m.validateReverseID(entry, class, attribute); err != nil {
+		return err
 	}
 	return m.ValidateSID(entry, class, attribute)
 }
@@ -91,7 +99,7 @@ func (m *Mapper) ValidateSID(entry *ldap.Entry, class, attribute string) error {
 	if err != nil {
 		return fmt.Errorf("read id paired with sid: %w", err)
 	}
-	forward, err := m.search(fmt.Sprintf("(&(objectClass=%s)(objectSid=%s))", class, ldap.EscapeFilter(sid)), attribute)
+	forward, err := m.search(fmt.Sprintf("(&(objectClass=%s)(objectSid=%s))", ldap.EscapeFilter(class), ldap.EscapeFilter(sid)), attribute)
 	if err != nil {
 		return err
 	}
@@ -120,7 +128,7 @@ func (m *Mapper) fromSID(sid, class, attribute string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("normalize sid for mapping lookup: %w", err)
 	}
-	entry, err := m.search(fmt.Sprintf("(&(objectClass=%s)(objectSid=%s))", class, ldap.EscapeFilter(canonical)), attribute)
+	entry, err := m.search(fmt.Sprintf("(&(objectClass=%s)(objectSid=%s))", ldap.EscapeFilter(class), ldap.EscapeFilter(canonical)), attribute)
 	if err != nil {
 		return 0, err
 	}
@@ -131,14 +139,9 @@ func (m *Mapper) fromSID(sid, class, attribute string) (uint32, error) {
 	if actual != canonical {
 		return 0, &ldapattr.MappingError{Attribute: schema.AttrObjectSID, Kind: ldapattr.ErrInvalidMapping}
 	}
-	if err = m.ValidateID(entry, class, attribute); err != nil {
-		return 0, err
-	}
-	id, err := ldapattr.POSIXID(entry, attribute)
-	if err != nil {
-		return 0, fmt.Errorf("read posix id for verified sid: %w", err)
-	}
-	return id, nil
+	// The forward SID lookup already proved uniqueness for canonical; only the
+	// reverse POSIX ID lookup is needed to verify bijection.
+	return m.validateReverseID(entry, class, attribute)
 }
 
 // SIDToUID resolves and verifies a user SID to its POSIX UID.

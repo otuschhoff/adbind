@@ -41,6 +41,11 @@ const (
 	maxServiceTimeout     = 30 * time.Second
 	maxReaderSIDs         = 16
 	instanceIDBytes       = 16
+
+	phaseStarting = "starting"
+	phaseRunning  = "running"
+	phaseStopping = "stopping"
+	phaseStopped  = "stopped"
 )
 
 func normalize(opts Options) (Options, error) {
@@ -122,7 +127,7 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r := &runtimeOwner{opts: opts, phase: "starting", instance: hex.EncodeToString(id[:]), cancel: cancel}
+	r := &runtimeOwner{opts: opts, phase: phaseStarting, instance: hex.EncodeToString(id[:]), cancel: cancel}
 	ctx = context.WithValue(ctx, instanceContextKey{}, r.instance)
 	publish := func(phase string) {
 		r.mu.Lock()
@@ -132,7 +137,7 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 			changed(phase)
 		}
 	}
-	publish("starting")
+	publish(phaseStarting)
 	resources, err := open(r)
 	if err != nil {
 		return err
@@ -181,11 +186,16 @@ func startEngine(ctx context.Context, factory Factory) <-chan preparedEngine {
 
 // Keep platform ownership until the late factory relinquishes its resources.
 func (r *runtimeOwner) drainLateStart(ctx context.Context, started <-chan preparedEngine, release func() error) {
+	defer func() {
+		if recover() != nil {
+			r.diagnostic("late_start_drain_panicked")
+		}
+	}()
 	late := <-started
 	if late.engine != nil {
 		drain, stop := context.WithTimeout(context.WithoutCancel(ctx), r.opts.ShutdownTimeout)
 		defer stop()
-		if err := late.engine.Close(drain); err != nil {
+		if err := closeEngineSafe(drain, late.engine); err != nil {
 			r.diagnostic("late_start_drain_failed")
 			return
 		}
@@ -193,6 +203,15 @@ func (r *runtimeOwner) drainLateStart(ctx context.Context, started <-chan prepar
 	if err := release(); err != nil {
 		r.diagnostic("late_start_release_failed")
 	}
+}
+
+func closeEngineSafe(ctx context.Context, engine Engine) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("service engine close panicked: %v", recovered)
+		}
+	}()
+	return engine.Close(ctx) //nolint:wrapcheck // Preserve engine close error for caller diagnostics.
 }
 
 func (r *runtimeOwner) serveEngine(ctx context.Context, engine Engine, err error, publish func(string), release func() error) error {
@@ -203,7 +222,7 @@ func (r *runtimeOwner) serveEngine(ctx context.Context, engine Engine, err error
 		err = ctx.Err()
 	}
 	if err == nil {
-		publish("running")
+		publish(phaseRunning)
 		select {
 		case <-ctx.Done():
 		case terminal, ok := <-engine.Done():
@@ -217,28 +236,44 @@ func (r *runtimeOwner) serveEngine(ctx context.Context, engine Engine, err error
 			}
 		}
 	}
-	publish("stopping")
+	publish(phaseStopping)
 	r.cancel()
 	r.mu.Lock()
 	err = errors.Join(err, r.failure)
 	r.mu.Unlock()
+	return errors.Join(err, r.shutdownEngine(engine, publish, release))
+}
+
+func (r *runtimeOwner) shutdownEngine(engine Engine, publish func(string), release func() error) error {
 	drain, stop := context.WithTimeout(context.Background(), r.opts.ShutdownTimeout)
 	defer stop()
 	closed := make(chan error, 1)
 	go func() {
-		closeErr := engine.Close(drain)
+		var closeErr error
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				closeErr = errors.Join(closeErr, fmt.Errorf("service shutdown panicked: %v", recovered))
+				r.diagnostic("engine_drain_failed")
+			}
+			closed <- closeErr
+		}()
+		closeErr = closeEngineSafe(drain, engine)
 		if closeErr == nil {
 			closeErr = release()
-			publish("stopped")
+			publish(phaseStopped)
 		} else {
 			r.diagnostic("engine_drain_failed")
 		}
-		closed <- closeErr
 	}()
 	select {
 	case closeErr := <-closed:
-		return errors.Join(err, closeErr)
+		return closeErr
+	default:
+	}
+	select {
+	case closeErr := <-closed:
+		return closeErr
 	case <-drain.Done():
-		return errors.Join(err, drain.Err())
+		return drain.Err() //nolint:wrapcheck // Preserve context deadline error for service shutdown callers.
 	}
 }

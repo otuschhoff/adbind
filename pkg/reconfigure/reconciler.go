@@ -169,6 +169,9 @@ func (manager *Manager) Ready() bool {
 }
 
 func (manager *Manager) notifyLocked() {
+	if !manager.closed {
+		return
+	}
 	close(manager.changed)
 	manager.changed = make(chan struct{})
 }

@@ -6,6 +6,29 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.87 - 2026-12-23
+
+Tags: `v0.23.87` (application), `ad/v0.65.26` (AD SDK; PKI module remains `pki/v0.2.16`).
+
+CLI development defaults advance to `v0.23.87+dev`; release builds inject `v0.23.87`.
+
+- **Hot-path channel allocation removal & runtime hardening (`ad/adclient`, `ad/discovery/addns`, `ad/kerberos`, `ad/ldap`, `pkg/reconfigure`, `pkg/sidmapper`, `pkg/servicelog`, `pkg/windowsservice`)**:
+  - `ad/adclient`, `ad/discovery/addns`, `ad/kerberos`, `ad/ldap`,
+    `pkg/reconfigure`: Guarded `changed` channel rotation by `closed` so
+    steady-state LDAP, discovery, Kerberos, and reconfigure operations incur
+    zero per-operation `chan struct{}` heap allocations while preserving
+    `Close()` drain wakeups.
+  - `pkg/sidmapper`: Escaped `class` and `attribute` with `ldap.EscapeFilter`
+    in `byID`, `ValidateSID`, and `fromSID`, and eliminated the duplicate
+    third LDAP search in `fromSID` via shared `validateReverseID`.
+  - `pkg/windowsservice`: Recovered panics in `drainLateStart`,
+    `shutdownEngine` (via `closeEngineSafe`), and `ProxyEngine.Close`; added
+    non-blocking close fast paths and zero-value guards on `ProxyEngine.Close`
+    and `ProxyEngine.Snapshot`; extracted phase constants and
+    `maxProxyEngineDomains`.
+  - `pkg/servicelog`: Formatted `maxGrepPatternBytes` in `compile` instead of
+    hardcoding `4096`.
+
 ## 0.23.86 - 2026-12-22
 
 Tags: `v0.23.86` (application; AD SDK remains `ad/v0.65.25`, PKI module remains `pki/v0.2.16`).
