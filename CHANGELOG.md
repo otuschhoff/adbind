@@ -6,6 +6,42 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.89 - 2026-12-23
+
+Tags: `v0.23.89` (application), `ad/v0.65.28` (AD SDK), `pki/v0.2.17` (PKI module).
+
+CLI development defaults advance to `v0.23.89+dev`; release builds inject `v0.23.89`.
+
+- **Kerberos wire transport, Netlogon CLDAP, DC router & PKI hardening (`ad/internal/kdc`, `ad/discovery/netlogon`, `internal/kdcforward`, `internal/dcroute`, `pkg/dcrouter`, `pki`)**:
+  - `ad/internal/kdc` and `internal/kdcforward`: Added `*net.TCPConn` vectored
+    writes (`net.Buffers`) in `WriteFrame`; guarded nil dialed connections,
+    negative/out-of-bounds UDP reads, 0-byte UDP datagrams, unsupported
+    transport names, and oversized UDP/TCP payloads; skipped doomed UDP
+    attempts in `auto` mode when `len(payload) > 65535`; checked outer DER/BER
+    `[APPLICATION n]` tags (`0x6a`/`0x6c`/`0x7e`) before `gokrb5` unmarshaling
+    and heap-allocated `*messages.KRBError` at most once per exchange; added
+    channel-/goroutine-free single-candidate fast paths, bounded race channels,
+    and verified KKDCP `TargetDomain` against the inner Kerberos request realm.
+  - `internal/dcroute` and `pkg/dcrouter`: Added `o.mu.RLock()` read-hit fast
+    path in `Owner.GetDomainRouter`, zero-allocation longest-suffix domain
+    resolution in `Owner.routerForDNSQuery`, and read-locked `netip.Addr` host
+    resolution in `Router.HostForRoleAddr` on the per-DNS-packet hot path;
+    isolated panics in synchronous `onDcRemove`, `OnTopology`, and `OnHealth`
+    callbacks via `Router.safeCall`; added nil/zero-value `Router` guards;
+    bounded concurrent DNS capability probes via lifecycle-managed
+    `Router.RunAsync` workers; and deduplicated `RoleName`.
+  - `ad/discovery/netlogon`: Guarded nil context, nil dialed `net.Conn`, and
+    invalid `Read` lengths; pooled 4 KiB UDP receive buffers (`cldapRecvPool`)
+    with zero-on-return cleanup; precomputed `cldapSearchRequestDER` with
+    minimal two's-complement BER integer encoding; replaced 9 per-reply
+    `map[int]bool` allocations with stack-allocated `offsetSet` bitsets; and
+    passed explicit endpoint IPs directly in `NewProbe`.
+  - `pki`: Switched `CSRASession.listColumnsCached` to `singleflight.DoChan`
+    with a detached session-bounded context, panic recovery, per-waiter context
+    cancellation, and `slices.Clone` isolation; added nil `submit` validation
+    and panic-safe `defer` wiping of `keyPEM` in `EnrollWithFallback`; and
+    reused a shared `discardLogger`.
+
 ## 0.23.88 - 2026-12-23
 
 Tags: `v0.23.88` (application), `ad/v0.65.27` (AD SDK; PKI module remains `pki/v0.2.16`).

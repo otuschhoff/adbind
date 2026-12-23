@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
@@ -20,9 +21,18 @@ import (
 
 const (
 	cldapTimeout      = 5 * time.Second
+	cldapPort         = "389"
 	maxCLDAPDatagram  = 4096
 	maxCLDAPMessageID = 1<<31 - 1
 )
+
+//nolint:gochecknoglobals // Shared 4 KiB CLDAP UDP receive buffer pool avoids per-ping heap churn.
+var cldapRecvPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, maxCLDAPDatagram+1)
+		return &buf
+	},
+}
 
 // Response describes the MS-ADTS NETLOGON_SAM_LOGON_RESPONSE_EX profile.
 // ComputerName is the DC's DNS name; DomainName is the NetBIOS domain name.
@@ -98,6 +108,9 @@ func cldapPing(parent context.Context, dcAddr, clientAddr string,
 	lookup func(context.Context, string) ([]string, error),
 	dial func(context.Context, string, netip.Addr) (net.Conn, error),
 ) (*Response, error) {
+	if parent == nil {
+		return nil, errors.New("CLDAP ping requires context")
+	}
 	ctx, cancel := context.WithTimeout(parent, cldapTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -118,9 +131,12 @@ func cldapPing(parent context.Context, dcAddr, clientAddr string,
 	if err != nil {
 		return nil, err
 	}
-	conn, err := dial(ctx, net.JoinHostPort(remote.String(), "389"), local)
+	conn, err := dial(ctx, net.JoinHostPort(remote.String(), cldapPort), local)
 	if err != nil {
 		return nil, cldapError(ctx, "dial", err)
+	}
+	if conn == nil {
+		return nil, errors.New("CLDAP dialer returned nil connection")
 	}
 	defer func() { _ = conn.Close() }()
 	stop := transportconn.CloseOnCancel(ctx, conn)
@@ -201,20 +217,31 @@ func sendCLDAP(ctx context.Context, conn net.Conn, id int64) error {
 	return nil
 }
 
+func borrowCLDAPBuffer() (*[]byte, []byte) {
+	bufPtr, ok := cldapRecvPool.Get().(*[]byte)
+	if !ok || bufPtr == nil || len(*bufPtr) < maxCLDAPDatagram+1 {
+		fresh := make([]byte, maxCLDAPDatagram+1)
+		bufPtr = &fresh
+	}
+	return bufPtr, *bufPtr
+}
+
 func receiveCLDAP(ctx context.Context, conn net.Conn, id int64) (*Response, error) {
 	response := cldapResponse{id: id}
-	buffer := make([]byte, maxCLDAPDatagram+1)
+	bufPtr, buffer := borrowCLDAPBuffer()
+	maxRead := 0
+	defer func() {
+		if maxRead > 0 {
+			clear(buffer[:min(maxRead, len(buffer))])
+		}
+		cldapRecvPool.Put(bufPtr)
+	}()
 	// AD returns an entry and SearchResultDone, together or in two datagrams.
 	// Never retry or accept a partial search as success.
 	for range 2 {
-		n, err := conn.Read(buffer)
-		if errors.Is(err, datagramTooLarge) {
-			return nil, cldapError(ctx, "receive", fmt.Errorf("%w: oversized datagram: %w", ErrCLDAPProtocol, err))
-		}
+		n, err := readCLDAPDatagram(ctx, conn, buffer, &response)
+		maxRead = max(maxRead, n)
 		if err != nil {
-			return nil, cldapError(ctx, "receive", err)
-		}
-		if err := response.consume(buffer[:n]); err != nil {
 			return nil, err
 		}
 		if response.complete {
@@ -225,6 +252,20 @@ func receiveCLDAP(ctx context.Context, conn net.Conn, id int64) (*Response, erro
 		}
 	}
 	return nil, fmt.Errorf("%w: missing search completion", ErrCLDAPProtocol)
+}
+
+func readCLDAPDatagram(ctx context.Context, conn net.Conn, buffer []byte, response *cldapResponse) (int, error) {
+	n, err := conn.Read(buffer)
+	if errors.Is(err, datagramTooLarge) {
+		return n, cldapError(ctx, "receive", fmt.Errorf("%w: oversized datagram: %w", ErrCLDAPProtocol, err))
+	}
+	if err != nil {
+		return n, cldapError(ctx, "receive", err)
+	}
+	if n <= 0 || n > len(buffer) {
+		return n, fmt.Errorf("%w: datagram size outside 1..%d", ErrCLDAPProtocol, maxCLDAPDatagram)
+	}
+	return n, response.consume(buffer[:n])
 }
 
 func cldapError(ctx context.Context, stage string, err error) error {

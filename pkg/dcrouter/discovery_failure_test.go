@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/otuschhoff/adbind/internal/dcroute"
 	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
@@ -118,7 +119,7 @@ func TestKDCDiscoveryEmptyAndUnavailableResolver(t *testing.T) {
 
 func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 	for _, role := range []DCRole{DCRoleLDAP, DCRoleKRB} {
-		t.Run(roleName(role), func(t *testing.T) {
+		t.Run(dcroute.RoleName(role), func(t *testing.T) {
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -137,7 +138,7 @@ func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 				t.Fatalf("expected a valid TCP listener address, got %v", addr)
 				return
 			}
-			domain := "phase4-" + roleName(role) + "-" + strconv.Itoa(port) + ".invalid"
+			domain := "phase4-" + dcroute.RoleName(role) + "-" + strconv.Itoa(port) + ".invalid"
 			record := &net.SRV{Target: "127.0.0.1.", Port: uint16(port)}
 			resolver := &failedDiscoveryResolver{records: []*net.SRV{nil, record, record, nil}}
 			routing := NewOwner(nil)

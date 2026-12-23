@@ -551,3 +551,186 @@ func TestProxyRoundTripErrorsCloseBody(t *testing.T) {
 		})
 	}
 }
+
+type stubReadConn struct {
+	net.Conn
+	readN   int
+	readErr error
+}
+
+func (c stubReadConn) SetDeadline(time.Time) error { return nil }
+func (c stubReadConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c stubReadConn) Read([]byte) (int, error)    { return c.readN, c.readErr }
+func (c stubReadConn) Close() error                { return nil }
+func (c stubReadConn) RemoteAddr() net.Addr        { return nil }
+
+func TestExchangeDefensiveGuardsAndTCPVectoredWrite(t *testing.T) {
+	t.Run("nil dial conn", func(t *testing.T) {
+		_, err := Forward(t.Context(), []byte{1}, "kdc:88", "udp", Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, nil },
+		})
+		if err == nil {
+			t.Fatal("expected error when dialer returns nil conn")
+		}
+	})
+	t.Run("negative read count does not panic", func(t *testing.T) {
+		data, err := Forward(t.Context(), []byte{1}, "kdc:88", "udp", Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return stubReadConn{readN: -1, readErr: errors.New("synthetic read error")}, nil
+			},
+		})
+		if err == nil || data != nil {
+			t.Fatalf("got (%v, %v), want (nil, error)", data, err)
+		}
+	})
+	t.Run("empty udp datagram rejected", func(t *testing.T) {
+		data, err := Forward(t.Context(), []byte{1}, "kdc:88", "udp", Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return stubReadConn{readN: 0, readErr: nil}, nil
+			},
+		})
+		if err == nil || data != nil {
+			t.Fatalf("got (%v, %v), want (nil, error)", data, err)
+		}
+	})
+	t.Run("unsupported transport and oversized udp rejected before dial", func(t *testing.T) {
+		dialed := false
+		opts := Options{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			dialed = true
+			return nil, errors.New("unexpected dial")
+		}}
+		if _, err := Forward(t.Context(), []byte{1}, "kdc:88", "invalid", opts); err == nil || dialed {
+			t.Fatalf("unsupported transport: err=%v dialed=%t", err, dialed)
+		}
+		if _, err := Forward(t.Context(), make([]byte, maxUDPPacketBytes+1), "kdc:88", "udp", opts); err == nil || dialed {
+			t.Fatalf("oversized udp payload: err=%v dialed=%t", err, dialed)
+		}
+	})
+	t.Run("auto skips udp for payloads larger than datagram limit", func(t *testing.T) {
+		largePayload := bytes.Repeat([]byte{0x42}, maxUDPPacketBytes+1)
+		var networks []string
+		var server sync.WaitGroup
+		got, _, _, err := Race(t.Context(), largePayload, []string{"kdc:88"}, "EXAMPLE.COM", "AS-REQ", "auto", Options{
+			DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
+				networks = append(networks, network)
+				left, right := net.Pipe()
+				server.Go(func() {
+					defer closeTest(t, right)
+					if frame, readErr := ReadFrame(right); readErr == nil && len(frame) == len(largePayload) {
+						_ = WriteFrame(right, []byte("ok"))
+					}
+				})
+				return left, nil
+			},
+		})
+		server.Wait()
+		if err != nil || string(got) != "ok" || !slices.Equal(networks, []string{"tcp"}) {
+			t.Fatalf("auto large payload: got=%q err=%v networks=%v", got, err, networks)
+		}
+	})
+	t.Run("tcp socket vectored write round trip", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeTest(t, ln)
+		var server sync.WaitGroup
+		server.Go(func() {
+			peer, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			defer closeTest(t, peer)
+			if frame, readErr := ReadFrame(peer); readErr == nil {
+				_ = WriteFrame(peer, frame)
+			}
+		})
+		payload := bytes.Repeat([]byte{0x5a}, 8192)
+		got, err := Forward(t.Context(), payload, ln.Addr().String(), "tcp", Options{})
+		server.Wait()
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("tcp round trip: len=%d err=%v", len(got), err)
+		}
+	})
+	t.Run("proxy target domain mismatch rejected", func(t *testing.T) {
+		msg, err := types.NewKDCProxyMessage(asRequest(t), "OTHER.EXAMPLE", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := msg.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://operation.invalid/KdcProxy", bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := ProxyRoundTrip(t.Context(), req, func(context.Context, string) ([]string, error) {
+			t.Error("mismatched TargetDomain reached provider")
+			return nil, errors.New("unexpected")
+		}, Options{})
+		if resp != nil {
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				t.Error(closeErr)
+			}
+		}
+		if err == nil {
+			t.Fatal("expected error for mismatched TargetDomain")
+		}
+	})
+	t.Run("extract realm tag guards and tail candidate queue", func(t *testing.T) {
+		for _, bad := range [][]byte{
+			nil,
+			{asnAppTagKRBError, 0x00},
+			{asnAppTagASReq, 0x00},
+			{asnAppTagTGSReq, 0x00},
+			protocolReply(t, errorcode.KDC_ERR_PREAUTH_REQUIRED),
+		} {
+			if _, _, err := ExtractRealm(bad); err == nil {
+				t.Fatalf("ExtractRealm(%x) unexpectedly succeeded", bad)
+			}
+		}
+		candidates := []string{"c0", "c1", "c2", "c3", "c4", "c5", "c6", "winner"}
+		var server sync.WaitGroup
+		got, _, _, err := Race(t.Context(), []byte{1}, candidates, "EXAMPLE.COM", "AS-REQ", "tcp", Options{
+			DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+				if addr != "winner" {
+					return nil, errors.New("unreachable")
+				}
+				left, right := net.Pipe()
+				server.Go(func() {
+					defer closeTest(t, right)
+					if _, readErr := ReadFrame(right); readErr == nil {
+						_ = WriteFrame(right, []byte("tail-ok"))
+					}
+				})
+				return left, nil
+			},
+		})
+		server.Wait()
+		if err != nil || string(got) != "tail-ok" {
+			t.Fatalf("tail candidate race: got=%q err=%v", got, err)
+		}
+	})
+	t.Run("single candidate cancellation wraps context error", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var server sync.WaitGroup
+		_, _, _, err := Race(ctx, []byte{1}, []string{"kdc:88"}, "EXAMPLE.COM", "AS-REQ", "tcp", Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				left, right := net.Pipe()
+				server.Go(func() {
+					defer closeTest(t, right)
+					if _, readErr := ReadFrame(right); readErr == nil {
+						cancel()
+						_, _ = right.Read(make([]byte, 1))
+					}
+				})
+				return left, nil
+			},
+		})
+		server.Wait()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("single candidate cancel error = %v, want context.Canceled", err)
+		}
+	})
+}

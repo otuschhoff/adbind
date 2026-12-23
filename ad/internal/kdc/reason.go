@@ -82,14 +82,10 @@ var krbErrorReasons = map[int32]string{
 
 // ReplyReason extracts a redacted KRB5 error code name when data is a KRB-ERROR reply.
 func ReplyReason(data []byte) string {
-	if len(data) == 0 {
-		return ""
+	if reply := parseKRBError(data); reply != nil {
+		return ErrorReason(reply.ErrorCode)
 	}
-	var reply messages.KRBError
-	if reply.Unmarshal(data) != nil {
-		return ""
-	}
-	return ErrorReason(reply.ErrorCode)
+	return ""
 }
 
 // ObserveError annotates err with a redacted KRB5 error code when err wraps a messages.KRBError.
@@ -99,6 +95,11 @@ func ObserveError(err error) error {
 	}
 	if krbErr, ok := errors.AsType[messages.KRBError](err); ok {
 		if reason := ErrorReason(krbErr.ErrorCode); reason != "" {
+			return observe.WithReason(err, reason) //nolint:wrapcheck // Preserve the underlying KRB5 error with a redacted observation reason.
+		}
+	}
+	if krbPtr, ok := errors.AsType[*messages.KRBError](err); ok && krbPtr != nil {
+		if reason := ErrorReason(krbPtr.ErrorCode); reason != "" {
 			return observe.WithReason(err, reason) //nolint:wrapcheck // Preserve the underlying KRB5 error with a redacted observation reason.
 		}
 	}

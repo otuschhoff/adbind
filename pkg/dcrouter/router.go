@@ -112,22 +112,3 @@ func newRouter(appLogger *logging.Logger, domain string, enabled bool, owner *Ow
 	}
 	return dcroute.NewRouter(opts)
 }
-
-func roleName(role DCRole) string {
-	switch role {
-	case DCRoleLDAP:
-		return "LDAP"
-	case DCRoleKRB:
-		return "KRB"
-	case DCRoleDNS:
-		return "DNS"
-	case DCRoleNTP:
-		return "NTP"
-	case DCRoleReadOnly:
-		return "ReadOnly"
-	case DCRoleFSMO:
-		return "FSMO"
-	default:
-		return "Unknown"
-	}
-}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/otuschhoff/gokrb5/v9/types"
 )
@@ -17,12 +18,40 @@ const (
 	kerberosContentType     = "application/kerberos"
 )
 
+func decodeProxyRequest(body io.Reader) ([]byte, string, error) {
+	encoded, err := io.ReadAll(io.LimitReader(body, maxProxyMessageBytes+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("read KDC proxy request body: %w", err)
+	}
+	if len(encoded) > maxProxyMessageBytes {
+		return nil, "", errors.New("oversized KDC proxy message")
+	}
+	var message types.KDCProxyMessage
+	if decodeErr := message.Unmarshal(encoded); decodeErr != nil {
+		return nil, "", fmt.Errorf("decode KDC proxy message: %w", decodeErr)
+	}
+	payload, err := message.KerberosMessage()
+	if err != nil {
+		return nil, "", fmt.Errorf("extract KDC proxy payload: %w", err)
+	}
+	realm, _, err := ExtractRealm(payload)
+	if err != nil {
+		return nil, "", err
+	}
+	if target := strings.TrimSuffix(strings.TrimSpace(message.TargetDomain), "."); target != "" && !strings.EqualFold(target, realm) {
+		return nil, "", errors.New("KDC proxy target domain does not match Kerberos request realm")
+	}
+	return payload, realm, nil
+}
+
 // ProxyRoundTrip reads and closes one bounded Kerberos proxy request.
 func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(context.Context, string) ([]string, error), options Options) (*http.Response, error) {
+	if request != nil && request.Body != nil {
+		defer func() { _ = request.Body.Close() }() // The request reader is owned here.
+	}
 	if request == nil || request.Body == nil {
 		return nil, errors.New("KDC proxy round trip requires HTTP request body")
 	}
-	defer func() { _ = request.Body.Close() }() // The request reader is owned here.
 	if ctx == nil {
 		return nil, errors.New("KDC proxy round trip requires context")
 	}
@@ -32,22 +61,7 @@ func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(co
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start KDC proxy round trip: %w", err)
 	}
-	encoded, err := io.ReadAll(io.LimitReader(request.Body, maxProxyMessageBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read KDC proxy request body: %w", err)
-	}
-	if len(encoded) > maxProxyMessageBytes {
-		return nil, errors.New("oversized KDC proxy message")
-	}
-	var message types.KDCProxyMessage
-	if decodeErr := message.Unmarshal(encoded); decodeErr != nil {
-		return nil, fmt.Errorf("decode KDC proxy message: %w", decodeErr)
-	}
-	payload, err := message.KerberosMessage()
-	if err != nil {
-		return nil, fmt.Errorf("extract KDC proxy payload: %w", err)
-	}
-	realm, _, err := ExtractRealm(payload)
+	payload, realm, err := decodeProxyRequest(request.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +69,7 @@ func ProxyRoundTrip(ctx context.Context, request *http.Request, provider func(co
 	if err != nil {
 		return nil, err
 	}
-	response, err := Race(ctx, payload, candidates, realm, "auto", options)
+	response, err := Race(ctx, payload, candidates, realm, transportAuto, options)
 	if err != nil {
 		return nil, err
 	}

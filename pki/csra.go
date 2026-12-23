@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -441,10 +442,17 @@ func encodeCSRAFilter(byName map[string]CSRADatabaseColumn, f CSRAFilter) (*csra
 	}, nil
 }
 
+// listColumnsCached coalesces concurrent CA schema discovery across callers
+// using DoChan + a detached session-bounded context so one early-canceling
+// caller cannot poison coalesced callers while each waiter still honors its
+// own ctx cancellation/deadline. Returned slices are cloned against caller mutation.
 func (s *CSRASession) listColumnsCached(ctx context.Context) ([]CSRADatabaseColumn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("enumerate CA columns: %w", err)
+	}
 	s.colsMu.Lock()
 	if len(s.cachedCols) > 0 {
-		cols := s.cachedCols
+		cols := slices.Clone(s.cachedCols)
 		s.colsMu.Unlock()
 		return cols, nil
 	}
@@ -454,17 +462,40 @@ func (s *CSRASession) listColumnsCached(ctx context.Context) ([]CSRADatabaseColu
 		cols []CSRADatabaseColumn
 		err  error
 	}
-	val, _, _ := s.colsSF.Do("columns", func() (any, error) {
-		cols, err := s.ListColumns(ctx)
-		if err == nil && len(cols) > 0 {
-			s.colsMu.Lock()
-			s.cachedCols = cols
-			s.colsMu.Unlock()
-		}
-		return colsResult{cols: cols, err: err}, nil
+	flightTimeout := DefaultTimeout
+	if s.act != nil {
+		flightTimeout = effectiveTimeout(s.act.timeout)
+	}
+	ch := s.colsSF.DoChan("columns", func() (any, error) {
+		var out colsResult
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					out = colsResult{err: fmt.Errorf("CSRA column discovery panicked: %v", recovered)}
+				}
+			}()
+			flightCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flightTimeout)
+			defer cancel()
+			cols, err := s.ListColumns(flightCtx)
+			if err == nil && len(cols) > 0 {
+				s.colsMu.Lock()
+				s.cachedCols = slices.Clone(cols)
+				s.colsMu.Unlock()
+			}
+			out = colsResult{cols: cols, err: err}
+		}()
+		return out, nil
 	})
-	res, _ := val.(colsResult)
-	return res.cols, res.err
+	select {
+	case <-ctx.Done():
+		return nil, fmt.Errorf("enumerate CA columns: %w", ctx.Err())
+	case shared := <-ch:
+		res, _ := shared.Val.(colsResult)
+		if res.err != nil {
+			return nil, res.err
+		}
+		return slices.Clone(res.cols), nil
+	}
 }
 
 func decodeCSRARowBlob(blob *csra.CertTransportBlob, numCols int, maxRows uint32) ([]CSRADatabaseRow, bool, error) {

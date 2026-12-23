@@ -45,6 +45,9 @@ func (r *Router) GetLocalSiteDcWithRole(role DCRole) (DC, bool) {
 
 // GetAllLocalSiteDcs returns all local-site DCs.
 func (r *Router) GetAllLocalSiteDcs() []DC {
+	if r == nil {
+		return []DC{}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.collect(func(entry *dcEntry) bool { return entry.localSite })
@@ -60,6 +63,9 @@ func (r *Router) GetNonLocalSiteDc() (DC, bool) {
 
 // GetAllNonLocalSiteDcs returns all non-local-site DCs.
 func (r *Router) GetAllNonLocalSiteDcs() []DC {
+	if r == nil {
+		return []DC{}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.collect(func(entry *dcEntry) bool { return !entry.localSite })
@@ -74,12 +80,21 @@ func (r *Router) GetDC() (DC, bool) {
 // If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
 // Prefers a local-site DC if it has the role, otherwise returns any available DC with the role.
 func (r *Router) GetDCWithRole(role DCRole) (DC, bool) {
+	if r == nil {
+		return DC{}, false
+	}
 	debugEnabled := r.debugLoggingEnabled()
 	dcs := r.GetAllDCsWithRole(role)
 	if len(dcs) > 0 {
 		dc := dcs[0]
 		if debugEnabled {
-			r.logf("debug", "%s GetDCWithRole(%s): selected fallback (non-local-site) %s (%v)", r.logPrefix(), formatRoleSet(role), dc.FQDN, dc.IPs)
+			siteLabel := "fallback (non-local-site)"
+			r.mu.RLock()
+			if entry := r.entries[strings.ToLower(dc.FQDN)]; entry != nil && entry.localSite {
+				siteLabel = "local-site"
+			}
+			r.mu.RUnlock()
+			r.logf("debug", "%s GetDCWithRole(%s): selected %s %s (%v)", r.logPrefix(), formatRoleSet(role), siteLabel, dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
@@ -97,6 +112,9 @@ func (r *Router) GetAllDCs() []DC {
 // GetAllDCsWithRole returns all DCs with a specific capability.
 // If role is 0, no filtering is applied. Otherwise, only DCs with the role are returned.
 func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
+	if r == nil {
+		return []DC{}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if role == 0 {
@@ -112,6 +130,41 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 		return true
 	})
 	return r.rankAndOrderLocked(result, role)
+}
+
+// HostForRoleAddr resolves the normalized controller FQDN owning addr and role
+// under a read lock without cloning topology slices, formatting IP strings, or
+// running weighted SRV shuffling on per-packet hot paths.
+func (r *Router) HostForRoleAddr(addr netip.Addr, role DCRole) (string, bool) {
+	if r == nil || !addr.IsValid() {
+		return "", false
+	}
+	addr = addr.Unmap()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, host := range r.order {
+		if entry := r.entries[host]; entryMatchesAddrRole(entry, addr, role) {
+			return host, true
+		}
+	}
+	for host, entry := range r.entries {
+		if entryMatchesAddrRole(entry, addr, role) {
+			return host, true
+		}
+	}
+	return "", false
+}
+
+func entryMatchesAddrRole(entry *dcEntry, addr netip.Addr, role DCRole) bool {
+	if entry == nil || (role != 0 && !entry.dc.HasRole(role)) {
+		return false
+	}
+	for _, ip := range entry.dc.IPs {
+		if ip.Unmap() == addr {
+			return true
+		}
+	}
+	return false
 }
 
 type rankedCandidate struct {

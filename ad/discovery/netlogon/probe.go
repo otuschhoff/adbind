@@ -2,7 +2,6 @@ package netlogon
 
 import (
 	"context"
-	"net"
 
 	"github.com/otuschhoff/adbind/ad/discovery"
 )
@@ -16,24 +15,17 @@ import (
 // callers must validate it against their domain rather than infer an FQDN suffix.
 func NewProbe(options Options) discovery.Probe {
 	return func(ctx context.Context, endpoint discovery.Endpoint) (discovery.SiteHint, error) {
-		pingOptions := options
+		target := endpoint.FQDN
 		if len(endpoint.Addresses) != 0 {
-			addresses := make([]string, len(endpoint.Addresses))
-			for index, address := range endpoint.Addresses {
-				addresses[index] = address.String()
-			}
-			lookup := pingOptions.LookupHost
-			if lookup == nil {
-				lookup = net.DefaultResolver.LookupHost
-			}
-			pingOptions.LookupHost = func(ctx context.Context, host string) ([]string, error) {
-				if host == endpoint.FQDN {
-					return append([]string(nil), addresses...), nil
+			target = endpoint.Addresses[0].String()
+			for _, address := range endpoint.Addresses {
+				if unmapped := address.Unmap(); validCLDAPIP(unmapped) {
+					target = unmapped.String()
+					break
 				}
-				return lookup(ctx, host)
 			}
 		}
-		response, err := PingContext(ctx, endpoint.FQDN, pingOptions)
+		response, err := PingContext(ctx, target, options)
 		if err != nil {
 			return discovery.SiteHint{}, err
 		}

@@ -32,6 +32,18 @@ func TestCLDAPRequestWireProfile(t *testing.T) {
 	if actual := buildNetlogonRequest(1); !bytes.Equal(actual, expected) {
 		t.Fatalf("request differs from independent LDAP/EX profile: got %x want %x", actual, expected)
 	}
+	search, err := ber.DecodePacketErr(cldapSearchRequestDER[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 127, 128, 255, 256, 32767, 32768, 0x7fffff, 0x800000, maxCLDAPMessageID} {
+		msg := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+		msg.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, ""))
+		msg.AppendChild(search)
+		if got, want := buildNetlogonRequest(id), msg.Bytes(); !bytes.Equal(got, want) {
+			t.Fatalf("buildNetlogonRequest(%d) = %x, want %x", id, got, want)
+		}
+	}
 }
 
 func TestCLDAPAllEXTruncations(t *testing.T) {

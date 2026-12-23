@@ -130,4 +130,28 @@ func TestPingContextDefaultsAndErrors(t *testing.T) {
 	if response != nil || !errors.Is(err, sentinel) {
 		t.Fatalf("public API lost transport cause: %+v %v", response, err)
 	}
+	var nilCtx context.Context
+	if response, err := netlogon.PingContext(nilCtx, "127.0.0.1", netlogon.Options{}); response != nil || err == nil {
+		t.Fatalf("nil context accepted: %+v %v", response, err)
+	}
+	if response, err := netlogon.PingContext(context.Background(), "127.0.0.1", netlogon.Options{
+		DialContext: func(context.Context, string, netip.Addr) (net.Conn, error) { return nil, nil },
+	}); response != nil || err == nil {
+		t.Fatalf("nil dialed net.Conn accepted: %+v %v", response, err)
+	}
+	if response, err := netlogon.PingContext(context.Background(), "127.0.0.1", netlogon.Options{
+		DialContext: func(context.Context, string, netip.Addr) (net.Conn, error) { return &badReadConn{n: -1}, nil },
+	}); response != nil || !errors.Is(err, netlogon.ErrCLDAPProtocol) {
+		t.Fatalf("negative Read accepted: %+v %v", response, err)
+	}
 }
+
+type badReadConn struct {
+	net.Conn
+	n int
+}
+
+func (c *badReadConn) SetDeadline(time.Time) error { return nil }
+func (c *badReadConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c *badReadConn) Read([]byte) (int, error)    { return c.n, nil }
+func (c *badReadConn) Close() error                { return nil }

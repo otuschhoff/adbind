@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/serviceport"
@@ -15,9 +17,10 @@ import (
 )
 
 const (
-	dnsProbeDialTimeout   = 2 * time.Second
-	dnsProbeLookupTimeout = 3 * time.Second
-	dnsRoleCheckKeyPrefix = "rolecheck|dns|"
+	dnsProbeDialTimeout    = 2 * time.Second
+	dnsProbeLookupTimeout  = 3 * time.Second
+	maxConcurrentDNSProbes = 8
+	dnsRoleCheckKeyPrefix  = "rolecheck|dns|"
 )
 
 type hostResolver interface {
@@ -50,27 +53,50 @@ func dnsProbeBaseline(r *Router) map[string]bool {
 	return known
 }
 
-func probeNewDNSControllers(appLogger *logging.Logger, r *Router, records []*net.SRV, known map[string]bool, resolver hostResolver, guard *netutil.LoopGuard) {
-	if r == nil || resolver == nil {
-		return
-	}
+func collectNewDNSControllers(r *Router, records []*net.SRV, known map[string]bool) []DC {
 	targets := make(map[string]bool, len(records))
 	for _, record := range records {
 		if record != nil {
 			targets[strings.ToLower(strings.TrimSuffix(record.Target, "."))] = true
 		}
 	}
+	var toProbe []DC
 	for _, entry := range r.State().DCs {
 		dc := entry.DC
 		host := strings.ToLower(dc.FQDN)
 		if targets[host] && !known[host] && len(dc.IPs) != 0 {
-			// A detached waiter lets the router track and drain the keyed work.
-			go probeDNSCapability(appLogger, r, dc, resolver, guard)
+			toProbe = append(toProbe, dc)
 		}
+	}
+	return toProbe
+}
+
+func probeNewDNSControllers(appLogger *logging.Logger, r *Router, records []*net.SRV, known map[string]bool, resolver hostResolver, guard *netutil.LoopGuard) {
+	if r == nil || resolver == nil {
+		return
+	}
+	toProbe := collectNewDNSControllers(r, records, known)
+	if len(toProbe) == 0 {
+		return
+	}
+	// Bound concurrent DNS capability probes and run them inside the router's
+	// lifecycle-managed worker group so Router.Close cancels and drains them.
+	var next atomic.Int64
+	total := int64(len(toProbe))
+	for range min(len(toProbe), maxConcurrentDNSProbes) {
+		r.RunAsync(func(ctx context.Context) {
+			for ctx.Err() == nil {
+				idx := next.Add(1) - 1
+				if idx < 0 || idx >= total {
+					return
+				}
+				probeDNSCapability(ctx, appLogger, r, toProbe[idx], resolver, guard)
+			}
+		})
 	}
 }
 
-func probeDNSCapability(appLogger *logging.Logger, r *Router, dc DC, resolver hostResolver, guard *netutil.LoopGuard) {
+func probeDNSCapability(ctx context.Context, appLogger *logging.Logger, r *Router, dc DC, resolver hostResolver, guard *netutil.LoopGuard) {
 	defer func() {
 		if recovered := recover(); recovered != nil && appLogger != nil {
 			appLogger.Warnf("%s DNS capability probe panicked for %s: %v", r.LogPrefix(), dc.FQDN, recovered)
@@ -79,7 +105,7 @@ func probeDNSCapability(appLogger *logging.Logger, r *Router, dc DC, resolver ho
 	host := dc.FQDN
 	debugEnabled := r.DebugEnabled()
 	key := dnsRoleCheckKeyPrefix + strings.ToLower(host)
-	_, _, shared := r.RoleCheck(context.Background(), key, func(work context.Context) (any, error) {
+	_, _, shared := r.RoleCheck(ctx, key, func(work context.Context) (any, error) {
 		if dnsCapabilityMatches(work, appLogger, r, &dc, debugEnabled, resolver, guard) && work.Err() == nil {
 			r.MarkRole(host, DCRoleDNS)
 			if appLogger != nil {
@@ -103,12 +129,16 @@ func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Rou
 		appLogger.Debugf("%s Starting DNS capability test for %s (IPs: %v)", r.LogPrefix(), dc.FQDN, dc.IPs)
 	}
 
-	dcIP := dc.IPs[0]
+	dcIPPort := net.JoinHostPort(dc.IPs[0].String(), strconv.Itoa(serviceport.DNS))
+	var control func(string, string, syscall.RawConn) error
+	if guard != nil {
+		control = guard.Control
+	}
 	directResolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			d := net.Dialer{Timeout: dnsProbeDialTimeout, Control: guard.Control}
-			return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), strconv.Itoa(serviceport.DNS)))
+			d := net.Dialer{Timeout: dnsProbeDialTimeout, Control: control}
+			return d.DialContext(ctx, network, dcIPPort)
 		},
 	}
 	directCtx, directCancel := context.WithTimeout(ctx, dnsProbeLookupTimeout)
@@ -116,7 +146,7 @@ func dnsCapabilityMatches(ctx context.Context, appLogger *logging.Logger, r *Rou
 	directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
 	if err != nil {
 		if logDebug {
-			appLogger.Debugf("%s DNS capability test failed for %s (direct query to %s): %v", r.LogPrefix(), dc.FQDN, dcIP.String(), err)
+			appLogger.Debugf("%s DNS capability test failed for %s (direct query to %s): %v", r.LogPrefix(), dc.FQDN, dc.IPs[0].String(), err)
 		}
 		return false
 	}

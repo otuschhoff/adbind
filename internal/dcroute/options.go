@@ -23,13 +23,22 @@ type Options struct {
 }
 
 func (r *Router) logf(level, format string, args ...any) {
-	if r.options.Log != nil {
+	if r != nil && r.options.Log != nil {
 		r.options.Log(level, format, args...)
 	}
 }
 
+func (r *Router) safeCall(label string, fn func()) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			r.logf("error", "%s Recovered panic in %s callback: %v", r.logPrefix(), label, recovered)
+		}
+	}()
+	fn()
+}
+
 func (r *Router) persist() {
-	if r.options.Persist != nil {
+	if r != nil && r.options.Persist != nil {
 		r.options.Persist()
 	}
 }
@@ -132,29 +141,42 @@ func (r *Router) Close(ctx context.Context) error {
 	}
 }
 
+// RunAsync schedules fn inside the router's lifecycle-managed worker group,
+// recovering panics and joining in-flight tasks during Close.
+func (r *Router) RunAsync(fn func(context.Context)) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.async(fn)
+}
+
 // RoleCheck shares a keyed probe and reports whether the caller reused work.
 func (r *Router) RoleCheck(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) { //nolint:revive // Preserve the existing result order for callers.
+	if r == nil || fn == nil {
+		return nil, errors.New("router role check requires a router and callback"), false
+	}
 	return r.roleFlights.Do(ctx, key, fn) //nolint:wrapcheck // Forward the original probe or waiter failure.
 }
 
 // CheckRole marks the role only after a successful TCP probe.
 func (r *Router) CheckRole(ctx context.Context, host string, port uint16, role DCRole, dial func(context.Context, string, uint16) bool) {
-	if host == "" || dial == nil {
+	if r == nil || host == "" || dial == nil {
 		return
 	}
-	value, err, shared := r.RoleCheck(ctx, fmt.Sprintf("rolecheck|tcp|%s|%s|%d", strings.ToLower(host), roleName(role), port),
+	roleLabel := RoleName(role)
+	value, err, shared := r.RoleCheck(ctx, fmt.Sprintf("rolecheck|tcp|%s|%s|%d", strings.ToLower(host), roleLabel, port),
 		func(work context.Context) (any, error) { return dial(work, host, port), nil })
 	if err != nil {
-		r.logf("debug", "%s %s role check for %s:%d failed: %v", r.logPrefix(), roleName(role), host, port, err)
+		r.logf("debug", "%s %s role check for %s:%d failed: %v", r.logPrefix(), roleLabel, host, port, err)
 		return
 	}
 	if r.DebugEnabled() && shared {
-		r.logf("debug", "%s Reused in-flight %s role check for %s:%d", r.logPrefix(), roleName(role), host, port)
+		r.logf("debug", "%s Reused in-flight %s role check for %s:%d", r.logPrefix(), roleLabel, host, port)
 	}
 	if reachable, _ := value.(bool); reachable {
 		r.markDCRole(host, role)
 	} else {
-		r.logf("debug", "%s Skipping %s role mark for %s:%d (TCP handshake failed)", r.logPrefix(), roleName(role), host, port)
+		r.logf("debug", "%s Skipping %s role mark for %s:%d (TCP handshake failed)", r.logPrefix(), roleLabel, host, port)
 	}
 }
 
@@ -163,6 +185,9 @@ func (r *Router) DebugEnabled() bool { return r.debugLoggingEnabled() }
 
 // InitializeDebug sets the debug flag without persistence.
 func (r *Router) InitializeDebug(enabled bool) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	r.debug = enabled
 	r.mu.Unlock()
@@ -176,6 +201,9 @@ func (r *Router) MarkRole(host string, role DCRole) { r.markDCRole(host, role) }
 
 // SetPreference records SRV priority and weight for the endpoint and role.
 func (r *Router) SetPreference(host string, role DCRole, priority, weight uint16) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry := r._ensureEntry(host)
@@ -187,6 +215,9 @@ func (r *Router) SetPreference(host string, role DCRole, priority, weight uint16
 
 // UpdateSiteSRVWithResolver applies the site SRV records with the supplied host resolver.
 func (r *Router) UpdateSiteSRVWithResolver(site string, records []*net.SRV, resolve func(string) ([]string, error)) {
+	if r == nil {
+		return
+	}
 	r.updateSiteSRV(site, records, resolve)
 }
 
@@ -244,6 +275,9 @@ type State struct {
 
 // State returns a copy of the router's persistable topology.
 func (r *Router) State() State {
+	if r == nil {
+		return State{}
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	state := State{
@@ -260,6 +294,9 @@ func (r *Router) State() State {
 
 // Restore is an application adapter boundary, not an automatic disk read.
 func (r *Router) Restore(state State) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.localSiteName, r.order = state.Site, append([]string(nil), state.Order...)

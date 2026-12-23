@@ -303,3 +303,51 @@ func TestRouterConcurrentDebugAndRouting(t *testing.T) {
 		t.Fatal("routing changed the disabled debug setting")
 	}
 }
+
+func TestRouterZeroValueNilReceiverAndCallbackPanicIsolation(t *testing.T) {
+	t.Parallel()
+
+	var nilRouter *Router
+	nilRouter.SeedProtectedLDAP(DC{FQDN: "dc.invalid"})
+	nilRouter.MarkRole("dc.invalid", DCRoleDNS)
+	if _, ok := nilRouter.BeginAttempt("dc.invalid", DCRoleDNS); ok {
+		t.Fatal("nil router admitted attempt")
+	}
+	if _, ok := nilRouter.HostForRoleAddr(netip.MustParseAddr("192.0.2.1"), DCRoleDNS); ok {
+		t.Fatal("nil router resolved host")
+	}
+
+	var zero Router
+	addr := netip.MustParseAddr("192.0.2.10")
+	zero.SeedProtectedLDAP(DC{FQDN: "dc01.example.invalid", IPs: []netip.Addr{addr}})
+	zero.MarkRole("dc01.example.invalid", DCRoleDNS)
+	if host, ok := zero.HostForRoleAddr(addr, DCRoleDNS); !ok || host != "dc01.example.invalid" {
+		t.Fatalf("zero router HostForRoleAddr = (%q, %t), want (dc01.example.invalid, true)", host, ok)
+	}
+
+	persisted := 0
+	r := NewRouter(Options{Persist: func() { persisted++ }})
+	r.SeedProtectedLDAP(DC{FQDN: "old.invalid", IPs: []netip.Addr{addr}})
+	r.SetOnDcRemove(func(string, *DC) { panic("boom remove") })
+	topoSeen := 0
+	r.OnTopology(func(TopologySnapshot) { panic("boom topology") })
+	r.OnTopology(func(TopologySnapshot) { topoSeen++ })
+	healthSeen := 0
+	r.OnHealth(func(HealthSnapshot) { panic("boom health") })
+	r.OnHealth(func(HealthSnapshot) { healthSeen++ })
+
+	r.UpdateDomainSRV([]*net.SRV{{Target: "keep.invalid."}}, func(string) ([]string, error) {
+		return []string{"192.0.2.20"}, nil
+	})
+	if topoSeen == 0 || persisted == 0 {
+		t.Fatalf("panicking callbacks aborted notification or persistence: topoSeen=%d persisted=%d", topoSeen, persisted)
+	}
+	attempt, ok := r.BeginAttempt("keep.invalid", DCRoleLDAP)
+	if !ok {
+		t.Fatal("expected attempt to be admitted")
+	}
+	r.FinishAttempt(attempt, nil)
+	if healthSeen != 1 {
+		t.Fatalf("panicking OnHealth aborted sibling observer: healthSeen=%d", healthSeen)
+	}
+}

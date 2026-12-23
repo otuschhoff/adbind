@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/otuschhoff/gokrb5/v9/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v9/iana/msgtype"
 	"github.com/otuschhoff/gokrb5/v9/messages"
 	"github.com/otuschhoff/gokrb5/v9/types"
 )
@@ -163,4 +167,123 @@ func TestRaceClassifiesProtocolReply(t *testing.T) {
 			}
 		})
 	}
+}
+
+type faultyForwardConn struct {
+	net.Conn
+	readN   int
+	readErr error
+}
+
+func (c *faultyForwardConn) Read([]byte) (int, error)         { return c.readN, c.readErr }
+func (c *faultyForwardConn) Write(p []byte) (int, error)      { return len(p), nil }
+func (c *faultyForwardConn) Close() error                     { return nil }
+func (c *faultyForwardConn) SetDeadline(time.Time) error      { return nil }
+func (c *faultyForwardConn) RemoteAddr() net.Addr             { return &net.UDPAddr{} }
+func (c *faultyForwardConn) LocalAddr() net.Addr              { return &net.UDPAddr{} }
+func (c *faultyForwardConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *faultyForwardConn) SetWriteDeadline(time.Time) error { return nil }
+
+func syntheticASRequest(t *testing.T, realm string) []byte {
+	t.Helper()
+	req := messages.ASReq{KDCReqFields: messages.KDCReqFields{
+		PVNO:    5,
+		MsgType: msgtype.KRB_AS_REQ,
+		ReqBody: messages.KDCReqBody{
+			Realm: realm,
+			Till:  time.Now().UTC().Add(time.Hour),
+			Nonce: 1,
+			EType: []int32{18},
+		},
+	}}
+	encoded, err := req.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func TestForwardDefensiveGuardsAndProxyValidation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil conn negative read empty udp and transport bounds", func(t *testing.T) {
+		if _, err := Race(t.Context(), []byte{1}, []string{"kdc:88"}, "EXAMPLE.TEST", "udp", Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, nil },
+		}); err == nil {
+			t.Fatal("expected error when dialer returns nil net.Conn")
+		}
+		if _, err := Race(t.Context(), []byte{1}, []string{"kdc:88"}, "EXAMPLE.TEST", "udp", Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return &faultyForwardConn{readN: -1, readErr: io.ErrUnexpectedEOF}, nil
+			},
+		}); err == nil {
+			t.Fatal("expected error on negative UDP read")
+		}
+		if _, err := Race(t.Context(), []byte{1}, []string{"kdc:88"}, "EXAMPLE.TEST", "udp", Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				return &faultyForwardConn{readN: 0, readErr: nil}, nil
+			},
+		}); err == nil {
+			t.Fatal("expected error on 0-byte UDP datagram")
+		}
+		dialed := false
+		opts := Options{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			dialed = true
+			return nil, errors.New("unexpected dial")
+		}}
+		if _, err := Race(t.Context(), []byte{1}, []string{"kdc:88"}, "EXAMPLE.TEST", "bogus", opts); err == nil || dialed {
+			t.Fatalf("unsupported transport: err=%v dialed=%t", err, dialed)
+		}
+		if _, err := Race(t.Context(), make([]byte, maxUDPPacketBytes+1), []string{"kdc:88"}, "EXAMPLE.TEST", "udp", opts); err == nil || dialed {
+			t.Fatalf("oversized udp payload: err=%v dialed=%t", err, dialed)
+		}
+	})
+
+	t.Run("auto skips udp for large payload", func(t *testing.T) {
+		large := bytes.Repeat([]byte{0x42}, maxUDPPacketBytes+1)
+		var networks []string
+		var peers sync.WaitGroup
+		got, err := Race(t.Context(), large, []string{"kdc:88"}, "EXAMPLE.TEST", "auto", Options{
+			DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
+				networks = append(networks, network)
+				left, right := net.Pipe()
+				peers.Go(func() {
+					defer func() { _ = right.Close() }()
+					if frame, readErr := ReadFrame(right); readErr == nil && len(frame) == len(large) {
+						_ = WriteFrame(right, []byte("tcp-ok"))
+					}
+				})
+				return left, nil
+			},
+		})
+		peers.Wait()
+		if err != nil || string(got) != "tcp-ok" || !slices.Equal(networks, []string{"tcp"}) {
+			t.Fatalf("auto large payload: got=%q err=%v networks=%v", got, err, networks)
+		}
+	})
+
+	t.Run("proxy target domain mismatch and body close on early error", func(t *testing.T) {
+		msg, err := types.NewKDCProxyMessage(syntheticASRequest(t, "EXAMPLE.TEST"), "OTHER.EXAMPLE", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := msg.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://kdc.invalid/KdcProxy", bytes.NewReader(encoded))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := ProxyRoundTrip(t.Context(), req, func(context.Context, string) ([]string, error) {
+			t.Error("mismatched TargetDomain reached provider")
+			return nil, errors.New("unexpected")
+		}, Options{})
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err == nil {
+			t.Fatal("expected error on TargetDomain mismatch")
+		}
+	})
 }

@@ -3,6 +3,7 @@ package dcrouter
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -23,15 +24,7 @@ func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), b
 	if p.owner == nil {
 		return func(error) {}, false
 	}
-	domain := p.primaryDomain
-	matchedLength := 0
-	query = domainname.Normalize(query)
-	for _, candidate := range p.owner.GetKnownDomains() {
-		if (query == candidate || strings.HasSuffix(query, "."+candidate)) && len(candidate) > matchedLength {
-			domain, matchedLength = candidate, len(candidate)
-		}
-	}
-	router := p.owner.GetDomainRouter(domain)
+	router := p.owner.routerForDNSQuery(domainname.Normalize(query), p.primaryDomain)
 	if router == nil {
 		return func(error) {}, false
 	}
@@ -40,15 +33,54 @@ func (p RouterDNSProvider) BeginDNSAttempt(query, server string) (func(error), b
 	if parsed, _, err := net.SplitHostPort(server); err == nil {
 		address = parsed
 	}
-	for _, dc := range router.GetAllDCsWithRole(DCRoleDNS) {
-		for _, ip := range dc.IPs {
-			if ip.String() == address {
-				host = strings.ToLower(dc.FQDN)
-			}
+	if addr, err := netip.ParseAddr(address); err == nil {
+		if resolvedHost, ok := router.HostForRoleAddr(addr, DCRoleDNS); ok {
+			host = resolvedHost
 		}
 	}
 	attempt, ok := router.BeginAttempt(host, DCRoleDNS)
 	return func(err error) { router.FinishAttempt(attempt, err) }, ok
+}
+
+func hasDomainSuffix(query, domain string) bool {
+	if query == domain {
+		return true
+	}
+	if len(query) <= len(domain) {
+		return false
+	}
+	prefixLen := len(query) - len(domain)
+	return query[prefixLen-1] == '.' && query[prefixLen:] == domain
+}
+
+// routerForDNSQuery resolves the longest-suffix matching domain router under a
+// single read lock without allocating/sorting domain lists or "."+domain strings.
+func (o *Owner) routerForDNSQuery(query, fallbackDomain string) *Router {
+	if o == nil {
+		return nil
+	}
+	domain := fallbackDomain
+	matchedLength := 0
+	o.mu.RLock()
+	for candidate := range o.routers {
+		if len(candidate) > matchedLength && hasDomainSuffix(query, candidate) {
+			domain, matchedLength = candidate, len(candidate)
+		}
+	}
+	key := domainname.Normalize(domain)
+	if key != "" {
+		router := o.routers[key]
+		o.mu.RUnlock()
+		return router
+	}
+	enableDebug := o.debugEnabled
+	o.mu.RUnlock()
+
+	router := NewRouter(o.logger)
+	if enableDebug {
+		router.SetDebug(true)
+	}
+	return router
 }
 
 // Owner holds the live DC routes, site preferences and persistence binding for
@@ -188,6 +220,13 @@ func (o *Owner) GetDomainRouter(dnsDomain string) *Router {
 		}
 		return router
 	}
+	o.mu.RLock()
+	if router, ok := o.routers[key]; ok {
+		o.mu.RUnlock()
+		return router
+	}
+	o.mu.RUnlock()
+
 	o.mu.Lock()
 	if router, ok := o.routers[key]; ok {
 		o.mu.Unlock()

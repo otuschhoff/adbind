@@ -30,7 +30,8 @@ const (
 	DCRoleFSMO                        // Flexible Single Master Operation holder
 )
 
-func roleName(role DCRole) string {
+// RoleName returns a human-readable label for a single DCRole flag.
+func RoleName(role DCRole) string {
 	switch role {
 	case DCRoleLDAP:
 		return "LDAP"
@@ -58,7 +59,7 @@ func formatRoleSet(roles DCRole) string {
 	orderedRoles := [...]DCRole{DCRoleLDAP, DCRoleKRB, DCRoleDNS, DCRoleNTP, DCRoleReadOnly, DCRoleFSMO}
 	for _, role := range orderedRoles {
 		if (roles & role) != 0 {
-			namedRoles = append(namedRoles, roleName(role))
+			namedRoles = append(namedRoles, RoleName(role))
 		}
 	}
 
@@ -160,7 +161,7 @@ type Router struct {
 }
 
 func (r *Router) logPrefix() string {
-	if r.options.LogPrefix != nil {
+	if r != nil && r.options.LogPrefix != nil {
 		return r.options.LogPrefix(r.domain)
 	}
 	return "[DCROUTER]"
@@ -182,6 +183,9 @@ func NewRouter(options ...Options) *Router {
 
 // Fork copies the router's topology into a new router without its callbacks or health history.
 func (r *Router) Fork() *Router {
+	if r == nil {
+		return NewRouter()
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	fork := NewRouter(r.options)
@@ -204,6 +208,9 @@ func (r *Router) Fork() *Router {
 // SeedProtectedLDAP pins metadata already verified by the generation's
 // protected LDAP probe. Unlike discovery it performs no network probing.
 func (r *Router) SeedProtectedLDAP(dc DC) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	entry := r._ensureEntry(strings.ToLower(strings.TrimSuffix(dc.FQDN, ".")))
 	entry.dc.IPs = append([]netip.Addr(nil), dc.IPs...)
@@ -214,6 +221,9 @@ func (r *Router) SeedProtectedLDAP(dc DC) {
 
 // RoutingIdentity returns a snapshot of routing metadata, independent of health history.
 func (r *Router) RoutingIdentity() any {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	type preference struct {
@@ -247,6 +257,9 @@ func (r *Router) RoutingIdentity() any {
 
 // SetDebug enables or disables debug logging for this router.
 func (r *Router) SetDebug(enabled bool) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	r.debug = enabled
 	r.mu.Unlock()
@@ -256,6 +269,9 @@ func (r *Router) SetDebug(enabled bool) {
 }
 
 func (r *Router) debugLoggingEnabled() bool {
+	if r == nil {
+		return false
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.debug
@@ -265,6 +281,9 @@ func (r *Router) debugLoggingEnabled() bool {
 
 // SetOnDcAdd replaces the callback for newly discovered DCs.
 func (r *Router) SetOnDcAdd(cb OnDcAdd) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcAdd = cb
@@ -272,6 +291,9 @@ func (r *Router) SetOnDcAdd(cb OnDcAdd) {
 
 // SetOnDcRemove replaces the callback for removed DCs.
 func (r *Router) SetOnDcRemove(cb OnDcRemove) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRemove = cb
@@ -279,6 +301,9 @@ func (r *Router) SetOnDcRemove(cb OnDcRemove) {
 
 // SetOnDcRoleAddLDAP replaces the primary LDAP role-add callback, leaving subscribers intact.
 func (r *Router) SetOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleAddLDAP = cb
@@ -287,7 +312,7 @@ func (r *Router) SetOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) {
 // AddOnDcRoleAddLDAP registers an additional LDAP-role-added listener without replacing the primary callback.
 // Returns an unsubscribe function to remove the listener.
 func (r *Router) AddOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) func() {
-	if cb == nil {
+	if r == nil || cb == nil {
 		return func() {}
 	}
 
@@ -310,7 +335,7 @@ func (r *Router) AddOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) func() {
 // AddOnDcRoleAddKRB registers an additional KRB-role-added listener without replacing the primary callback.
 // Returns an unsubscribe function to remove the listener.
 func (r *Router) AddOnDcRoleAddKRB(cb OnDcRoleAddKRB) func() {
-	if cb == nil {
+	if r == nil || cb == nil {
 		return func() {}
 	}
 
@@ -332,6 +357,9 @@ func (r *Router) AddOnDcRoleAddKRB(cb OnDcRoleAddKRB) func() {
 
 // SetOnDcRoleRemoveLDAP replaces the callback for LDAP role removal.
 func (r *Router) SetOnDcRoleRemoveLDAP(cb OnDcRoleRemoveLDAP) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleRemoveLDAP = cb
@@ -339,6 +367,9 @@ func (r *Router) SetOnDcRoleRemoveLDAP(cb OnDcRoleRemoveLDAP) {
 
 // SetOnDcRoleAddKRB replaces the primary Kerberos role-add callback, leaving subscribers intact.
 func (r *Router) SetOnDcRoleAddKRB(cb OnDcRoleAddKRB) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleAddKRB = cb
@@ -346,6 +377,9 @@ func (r *Router) SetOnDcRoleAddKRB(cb OnDcRoleAddKRB) {
 
 // SetOnDcRoleRemoveKRB replaces the callback for Kerberos role removal.
 func (r *Router) SetOnDcRoleRemoveKRB(cb OnDcRoleRemoveKRB) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleRemoveKRB = cb
@@ -353,6 +387,9 @@ func (r *Router) SetOnDcRoleRemoveKRB(cb OnDcRoleRemoveKRB) {
 
 // SetOnDcRoleAddDNS replaces the callback for DNS role addition.
 func (r *Router) SetOnDcRoleAddDNS(cb OnDcRoleAddDNS) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleAddDNS = cb
@@ -360,6 +397,9 @@ func (r *Router) SetOnDcRoleAddDNS(cb OnDcRoleAddDNS) {
 
 // SetOnDcRoleRemoveDNS replaces the callback for DNS role removal.
 func (r *Router) SetOnDcRoleRemoveDNS(cb OnDcRoleRemoveDNS) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleRemoveDNS = cb
@@ -367,6 +407,9 @@ func (r *Router) SetOnDcRoleRemoveDNS(cb OnDcRoleRemoveDNS) {
 
 // markDCRole adds a role to a DC in the router.
 func (r *Router) markDCRole(host string, role DCRole) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	entry := r._ensureEntry(host)
 	isNewDC := len(entry.dc.IPs) == 0 && !entry.localSite
@@ -470,6 +513,9 @@ func (dc *DC) HasRole(role DCRole) bool {
 
 // SetLocalSite records the local site name.
 func (r *Router) SetLocalSite(site string) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	oldSite := r.localSiteName
@@ -481,6 +527,9 @@ func (r *Router) SetLocalSite(site string) {
 
 // UpdateDomainSRV updates the router with SRV results for all DCs.
 func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]string, error)) {
+	if r == nil {
+		return
+	}
 	ordered := orderSRV(addrs)
 	hosts := orderedSRVHosts(ordered)
 	if len(hosts) == 0 {
@@ -514,7 +563,7 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	if onRemove != nil {
 		for _, dc := range removed {
 			snapshot := dc
-			onRemove(snapshot.FQDN, &snapshot)
+			r.safeCall("onDcRemove", func() { onRemove(snapshot.FQDN, &snapshot) })
 		}
 	}
 	r.publishTopology()
@@ -574,10 +623,16 @@ func (r *Router) updateDomainPreferencesLocked(ordered []*net.SRV) {
 
 // UpdateSiteSRV updates the router with SRV results for the local site.
 func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
+	if r == nil {
+		return
+	}
 	r.updateSiteSRV(site, addrs, r.resolve)
 }
 
 func (r *Router) updateSiteSRV(site string, addrs []*net.SRV, resolve func(string) ([]string, error)) {
+	if r == nil {
+		return
+	}
 	hosts := siteSRVHosts(addrs)
 	r.updateResolvedSite(site, hosts, resolveHostsParallel(hosts, resolve))
 }
@@ -601,6 +656,9 @@ func orderedSRVHosts(ordered []*net.SRV) []string {
 // UpdateResolvedSiteSRV applies site records without resolving any targets.
 // Addresses are keyed by lowercase host names without a trailing dot.
 func (r *Router) UpdateResolvedSiteSRV(site string, records []*net.SRV, addresses map[string][]string) {
+	if r == nil {
+		return
+	}
 	r.updateResolvedSite(site, siteSRVHosts(records), addresses)
 }
 
@@ -651,6 +709,9 @@ func parseIPs(ips []string) []netip.Addr {
 
 // _ensureEntry gets or creates a DC entry. Must be called with lock held.
 func (r *Router) _ensureEntry(host string) *dcEntry {
+	if r.entries == nil {
+		r.entries = make(map[string]*dcEntry)
+	}
 	key := strings.ToLower(host)
 	if entry, ok := r.entries[key]; ok {
 		return entry
@@ -731,7 +792,7 @@ func (r *Router) upsertHost(host string, ips []string, localSite bool, eventType
 
 // OnTopology registers a callback invoked with the current and subsequent topology snapshots.
 func (r *Router) OnTopology(callback func(TopologySnapshot)) func() {
-	if callback == nil {
+	if r == nil || callback == nil {
 		return func() {}
 	}
 	r.mu.Lock()
@@ -759,6 +820,6 @@ func (r *Router) publishTopology() {
 		for index := range update.DCs {
 			update.DCs[index].IPs = append([]netip.Addr(nil), update.DCs[index].IPs...)
 		}
-		callback(update)
+		r.safeCall("OnTopology", func() { callback(update) })
 	}
 }

@@ -102,11 +102,14 @@ func ParseAuthLevel(raw string) (AuthLevel, error) {
 	}
 }
 
+//nolint:gochecknoglobals // Shared discard logger avoids per-session allocations when Options.Logger is nil.
+var discardLogger = slog.New(slog.DiscardHandler)
+
 func (o Options) effectiveLogger() *slog.Logger {
 	if o.Logger != nil {
 		return o.Logger
 	}
-	return slog.New(slog.DiscardHandler)
+	return discardLogger
 }
 
 func effectiveTimeout(d time.Duration) time.Duration {
@@ -171,6 +174,7 @@ func (o Options) rpcSecurityOptions(defaultService, host string) ([]dcerpc.Optio
 
 type dcomActivation struct {
 	host       string
+	timeout    time.Duration
 	epmConn    dcerpc.Conn
 	dcomConn   dcerpc.Conn
 	comVersion *dcom.COMVersion
@@ -217,6 +221,7 @@ func openDCOM(ctx context.Context, opts Options, clsid *dtyp.GUID, iids []*dcom.
 
 	act := &dcomActivation{
 		host:    host,
+		timeout: timeout,
 		epmConn: epmConn,
 		secOpts: secOpts,
 		logger:  opts.effectiveLogger(),

@@ -394,3 +394,51 @@ func TestEncodeCSRAFilterBounds(t *testing.T) {
 		t.Fatal("expected oversized CSRA string filter to fail")
 	}
 }
+
+func TestEnrollWithFallbackNilSubmitAndPanicWipesKey(t *testing.T) {
+	t.Parallel()
+
+	spec := CSRSpec{CN: "host.example.com", DNSNames: []string{"host.example.com"}}
+	if _, _, err := EnrollWithFallback(spec, nil, nil); err == nil {
+		t.Fatal("expected error when submit callback is nil")
+	}
+
+	panicked := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_, _, _ = EnrollWithFallback(spec, nil, func([]byte) (EnrollResult, error) {
+			panic("synthetic submit panic")
+		})
+	}()
+	if !panicked {
+		t.Fatal("expected submit panic to propagate after wiping key")
+	}
+}
+
+func TestCSRAListColumnsCachedClonesSliceAndHonorsCanceledContext(t *testing.T) {
+	t.Parallel()
+
+	s := &CSRASession{
+		cachedCols: []CSRADatabaseColumn{{Index: 1, Name: "RequestID"}},
+	}
+	got, err := s.listColumnsCached(t.Context())
+	if err != nil || len(got) != 1 {
+		t.Fatalf("listColumnsCached = (%v, %v), want 1 column", got, err)
+	}
+	got[0].Name = "Mutated"
+	again, err := s.listColumnsCached(t.Context())
+	if err != nil || again[0].Name != "RequestID" {
+		t.Fatalf("caller mutation leaked into cachedCols: %+v", again)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	empty := &CSRASession{}
+	if _, err := empty.listColumnsCached(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled listColumnsCached = %v, want context.Canceled", err)
+	}
+}

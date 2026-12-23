@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -255,7 +256,22 @@ func EnrollWithFallback(
 	warnW io.Writer,
 	submit func(csrDER []byte) (EnrollResult, error),
 ) ([]byte, EnrollResult, error) {
-	keyPEM, csrDER, err := GenerateKeyAndCSR(spec, warnW)
+	if submit == nil {
+		return nil, EnrollResult{}, errors.New("enrollment submit callback is required")
+	}
+	var keyPEM []byte
+	keepKey := false
+	// Wipe any generated private key bytes whenever EnrollWithFallback exits
+	// via error or panic without returning ownership of keyPEM to the caller.
+	defer func() {
+		if !keepKey && len(keyPEM) > 0 {
+			clear(keyPEM)
+		}
+	}()
+
+	var csrDER []byte
+	var err error
+	keyPEM, csrDER, err = GenerateKeyAndCSR(spec, warnW)
 	if err != nil {
 		return nil, EnrollResult{}, err
 	}
@@ -265,24 +281,16 @@ func EnrollWithFallback(
 	kt := strings.ToLower(strings.TrimSpace(spec.KeyType))
 	if accepted || (kt != "" && kt != KeyTypeAuto) {
 		if err != nil {
-			clear(keyPEM)
 			return nil, out, err
 		}
+		keepKey = true
 		return keyPEM, out, nil
 	}
 
 	// Wipe the discarded ECDSA private key before generating the RSA fallback.
 	clear(keyPEM)
-
-	reason := ""
-	if err != nil {
-		reason = err.Error()
-	} else {
-		reason = fmt.Sprintf("disposition=%s (%s)", DispositionName(out.Disposition), out.DispositionMessage)
-	}
-	if warnW != nil {
-		_, _ = fmt.Fprintf(warnW, "INFO: ECDSA P-%d was not accepted by CA (%s); falling back to RSA-%d\n", DefaultECDSABits, reason, DefaultRSABits)
-	}
+	keyPEM = nil
+	logECDSAFallback(warnW, out, err)
 
 	rsaSpec := spec
 	rsaSpec.KeyType = KeyTypeRSA
@@ -293,10 +301,21 @@ func EnrollWithFallback(
 	}
 	out, err = submit(csrDER)
 	if err != nil {
-		clear(keyPEM)
 		return nil, out, err
 	}
+	keepKey = true
 	return keyPEM, out, nil
+}
+
+func logECDSAFallback(warnW io.Writer, out EnrollResult, err error) {
+	if warnW == nil {
+		return
+	}
+	reason := fmt.Sprintf("disposition=%s (%s)", DispositionName(out.Disposition), out.DispositionMessage)
+	if err != nil {
+		reason = err.Error()
+	}
+	_, _ = fmt.Fprintf(warnW, "INFO: ECDSA P-%d was not accepted by CA (%s); falling back to RSA-%d\n", DefaultECDSABits, reason, DefaultRSABits)
 }
 
 // LoadCSRBytes reads a PEM- or DER-encoded PKCS#10 CSR file (bounded to 256 KiB)

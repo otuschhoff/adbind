@@ -75,3 +75,25 @@ func checkOwnerRoutes(t *testing.T, owner *Owner, host, ip, site string) {
 		t.Fatalf("site = %q, want %q", got, site)
 	}
 }
+
+func TestBeginDNSAttemptLongestSuffixAndHostResolution(t *testing.T) {
+	t.Parallel()
+
+	owner := NewOwner(nil)
+	seedOwnerRoutes(owner, "dc-parent.example.test", "192.0.2.10")
+	childRouter := owner.GetDomainRouter("child.example.test")
+	childRouter.UpdateDomainSRV([]*net.SRV{{Target: "dc-child.child.example.test.", Port: 53}}, func(string) ([]string, error) {
+		return []string{"192.0.2.20"}, nil
+	})
+	childRouter.MarkRole("dc-child.child.example.test", DCRoleDNS)
+
+	provider := owner.DNSProvider(ownerTestDomain)
+	finish, ok := provider.BeginDNSAttempt("host.child.example.test.", "192.0.2.20:53")
+	if !ok {
+		t.Fatal("BeginDNSAttempt denied healthy child-domain DNS server")
+	}
+	finish(nil)
+	if snap := childRouter.Health("dc-child.child.example.test", DCRoleDNS); snap.Status != HealthHealthy {
+		t.Fatalf("expected child DNS host health to become healthy, got %+v", snap)
+	}
+}

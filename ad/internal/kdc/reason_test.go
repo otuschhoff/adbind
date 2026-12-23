@@ -31,6 +31,13 @@ func TestKRBErrorReasonMapping(t *testing.T) {
 		if got := observe.Reason(err); got != tc.want {
 			t.Errorf("observe.Reason(ObserveError(%d)) = %q, want %q", tc.code, got, tc.want)
 		}
+		ptrErr := ObserveError(&messages.KRBError{ErrorCode: tc.code, EText: "sensitive-user@example.test"})
+		if got := observe.Reason(ptrErr); got != tc.want {
+			t.Errorf("observe.Reason(ObserveError(*%d)) = %q, want %q", tc.code, got, tc.want)
+		}
+	}
+	if got := ReplyReason([]byte{asnAppTagASReq, 0x02, 0x05, 0x00}); got != "" {
+		t.Errorf("ReplyReason(non-KRBError) = %q, want empty", got)
 	}
 }
 

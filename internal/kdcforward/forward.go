@@ -1,12 +1,12 @@
 package kdcforward
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +26,10 @@ const (
 
 	maxConcurrentAttempts = 4
 	maxUDPPacketBytes     = 65535
+
+	transportTCP  = "tcp"
+	transportUDP  = "udp"
+	transportAuto = "auto"
 )
 
 //nolint:gochecknoglobals // Concurrent-safe 64 KiB UDP receive buffer pool shared across KDC exchanges.
@@ -57,24 +61,47 @@ func Race(ctx context.Context, payload []byte, candidates []string, realm, trans
 		return nil, errors.New("KDC race requires context")
 	}
 	if len(candidates) == 0 {
-		return nil, errors.New("no KDC response")
+		return nil, errNoKDCResponse
 	}
+	lowerRealm := strings.ToLower(realm)
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
+	if len(candidates) == 1 {
+		defer cancel()
+		return raceSingle(ctx, payload, candidates[0], lowerRealm, transport, options)
+	}
 	var workers sync.WaitGroup
+	// LIFO defer order is required: cancel losing workers before joining them.
 	defer workers.Wait()
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("wait for KDC reply: %w", err)
 	}
-	results := make(chan outcome, len(candidates))
-	return coordinateRace(ctx, payload, candidates, realm, transport, options, &workers, results)
+	results := make(chan outcome, min(len(candidates), maxConcurrentAttempts))
+	return coordinateRace(ctx, payload, candidates, lowerRealm, transport, options, &workers, results)
+}
+
+func raceSingle(ctx context.Context, payload []byte, candidate, lowerRealm, transport string, options Options) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wait for KDC reply: %w", err)
+	}
+	res := options.safeAttempt(ctx, payload, candidate, lowerRealm, transport)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wait for KDC reply: %w", err)
+	}
+	if res.err == nil && len(res.data) > 0 {
+		return res.data, nil
+	}
+	if res.err != nil {
+		return nil, res.err
+	}
+	return nil, errNoKDCResponse
 }
 
 type raceState struct {
 	ctx        context.Context
 	payload    []byte
 	candidates []string
-	realm      string
+	lowerRealm string
 	transport  string
 	options    Options
 	workers    *sync.WaitGroup
@@ -92,14 +119,18 @@ func (r *raceState) launch() bool {
 	r.nextIdx++
 	r.inFlight++
 	r.workers.Go(func() {
-		r.results <- r.options.safeAttempt(r.ctx, r.payload, candidate, r.realm, r.transport)
+		res := r.options.safeAttempt(r.ctx, r.payload, candidate, r.lowerRealm, r.transport)
+		select {
+		case r.results <- res:
+		case <-r.ctx.Done():
+		}
 	})
 	return true
 }
 
 func (r *raceState) handleResult(res outcome) ([]byte, bool) {
 	r.inFlight--
-	if res.err == nil && len(res.data) > 0 {
+	if r.ctx.Err() == nil && res.err == nil && len(res.data) > 0 {
 		return res.data, true
 	}
 	if res.err != nil {
@@ -113,7 +144,7 @@ func coordinateRace(
 	ctx context.Context,
 	payload []byte,
 	candidates []string,
-	realm, transport string,
+	lowerRealm, transport string,
 	options Options,
 	workers *sync.WaitGroup,
 	results chan outcome,
@@ -122,7 +153,7 @@ func coordinateRace(
 		ctx:        ctx,
 		payload:    payload,
 		candidates: candidates,
-		realm:      realm,
+		lowerRealm: lowerRealm,
 		transport:  transport,
 		options:    options,
 		workers:    workers,
@@ -154,13 +185,16 @@ func coordinateRace(
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wait for KDC reply: %w", err)
+	}
 	if len(state.failures) == 0 {
-		return nil, errors.New("no KDC response")
+		return nil, errNoKDCResponse
 	}
 	return nil, errors.Join(state.failures...)
 }
 
-func (options Options) safeAttempt(ctx context.Context, payload []byte, candidate, realm, transport string) outcome {
+func (options Options) safeAttempt(ctx context.Context, payload []byte, candidate, lowerRealm, transport string) outcome {
 	var out outcome
 	func() {
 		defer func() {
@@ -168,17 +202,31 @@ func (options Options) safeAttempt(ctx context.Context, payload []byte, candidat
 				out = outcome{err: fmt.Errorf("kdc forward attempt panicked: %v", recovered)}
 			}
 		}()
-		data, err := options.attempt(ctx, payload, candidate, realm, transport)
+		data, err := options.attempt(ctx, payload, candidate, lowerRealm, transport)
 		out = outcome{data: data, err: err}
 	}()
 	return out
 }
 
-func (options Options) attempt(ctx context.Context, payload []byte, candidate, realm, transport string) ([]byte, error) {
+// parseKRBError heap-allocates a decoded KRBError only when the outer DER/BER
+// [APPLICATION 30] tag matches, avoiding ~248-byte struct value copies and
+// reflection allocations on normal AS-REP/TGS-REP replies.
+func parseKRBError(data []byte) *messages.KRBError {
+	if len(data) == 0 || data[0] != asnAppTagKRBError {
+		return nil
+	}
+	reply := new(messages.KRBError)
+	if reply.Unmarshal(data) == nil {
+		return reply
+	}
+	return nil
+}
+
+func (options Options) attempt(ctx context.Context, payload []byte, candidate, lowerRealm, transport string) ([]byte, error) {
 	var complete func(error)
 	if options.BeginAttempt != nil {
 		var admitted bool
-		complete, admitted = options.BeginAttempt(strings.ToLower(realm), candidate)
+		complete, admitted = options.BeginAttempt(lowerRealm, candidate)
 		if !admitted {
 			return nil, fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
 		}
@@ -189,10 +237,12 @@ func (options Options) attempt(ctx context.Context, payload []byte, candidate, r
 			complete(context.Canceled)
 		}
 	}()
-	data, err := options.forward(ctx, payload, candidate, transport)
+	data, krbErr, err := options.forward(ctx, payload, candidate, transport)
 	feedback := err
-	var protocolError messages.KRBError
-	if err == nil && options.Classify != nil && protocolError.Unmarshal(data) == nil {
+	// Box KRBError by value into error because gokrb5 defines Error() on the value
+	// receiver and callers match errors.AsType[messages.KRBError].
+	if err == nil && krbErr != nil && options.Classify != nil {
+		protocolError := *krbErr
 		var retry bool
 		feedback, retry = options.Classify(protocolError)
 		if retry {
@@ -209,20 +259,51 @@ func (options Options) attempt(ctx context.Context, payload []byte, candidate, r
 	return data, err
 }
 
-func (options Options) forward(ctx context.Context, payload []byte, candidate, transport string) ([]byte, error) {
-	if transport != "auto" {
-		return options.exchange(ctx, payload, candidate, transport)
+func (options Options) exchangeDecoded(ctx context.Context, payload []byte, candidate, transport string) ([]byte, *messages.KRBError, error) {
+	data, err := options.exchange(ctx, payload, candidate, transport)
+	if err != nil {
+		return data, nil, err
 	}
-	data, err := options.exchange(ctx, payload, candidate, "udp")
-	var reply messages.KRBError
-	tooBig := err == nil && reply.Unmarshal(data) == nil && reply.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
+	return data, parseKRBError(data), nil
+}
+
+func (options Options) forward(ctx context.Context, payload []byte, candidate, transport string) ([]byte, *messages.KRBError, error) {
+	if transport != transportAuto {
+		return options.exchangeDecoded(ctx, payload, candidate, transport)
+	}
+	// Payloads larger than a UDP datagram cannot fit over UDP; send directly over TCP.
+	if len(payload) > maxUDPPacketBytes {
+		return options.exchangeDecoded(ctx, payload, candidate, transportTCP)
+	}
+	data, krbErr, err := options.exchangeDecoded(ctx, payload, candidate, transportUDP)
+	tooBig := krbErr != nil && krbErr.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
 	if (err != nil || tooBig) && ctx.Err() == nil {
-		return options.exchange(ctx, payload, candidate, "tcp")
+		return options.exchangeDecoded(ctx, payload, candidate, transportTCP)
 	}
-	return data, err
+	return data, krbErr, err
+}
+
+func validateTransportBounds(transport string, payload []byte) error {
+	switch transport {
+	case transportTCP:
+		if len(payload) > MaxFrame {
+			return errTCPFrameTooLarge
+		}
+		return nil
+	case transportUDP:
+		if len(payload) > maxUDPPacketBytes {
+			return errors.New("kerberos udp payload exceeds maximum datagram size")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported KDC transport %q", transport)
+	}
 }
 
 func (options Options) exchange(ctx context.Context, payload []byte, candidate, transport string) ([]byte, error) {
+	if err := validateTransportBounds(transport, payload); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -236,6 +317,9 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 	if err != nil {
 		return nil, err
 	}
+	if conn == nil {
+		return nil, errors.New("KDC dialer returned nil connection")
+	}
 	defer func() { _ = conn.Close() }() // Cancellation may already have closed it.
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
@@ -244,11 +328,18 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 			return nil, fmt.Errorf("set KDC socket deadline: %w", deadlineErr)
 		}
 	}
-	if transport == "tcp" {
+	if transport == transportTCP {
 		if writeErr := WriteFrame(conn, payload); writeErr != nil {
 			return nil, writeErr
 		}
 		return ReadFrame(conn)
+	}
+	return exchangeUDP(conn, payload)
+}
+
+func exchangeUDP(conn net.Conn, payload []byte) ([]byte, error) {
+	if len(payload) == 0 {
+		return nil, errEmptyPayload
 	}
 	n, err := conn.Write(payload)
 	if err != nil {
@@ -257,21 +348,25 @@ func (options Options) exchange(ctx context.Context, payload []byte, candidate, 
 	if n != len(payload) {
 		return nil, io.ErrShortWrite
 	}
-	bufPtr, _ := udpBufferPool.Get().(*[]byte)
-	if bufPtr == nil || len(*bufPtr) < maxUDPPacketBytes {
+	bufPtr, ok := udpBufferPool.Get().(*[]byte)
+	if !ok || bufPtr == nil || len(*bufPtr) < maxUDPPacketBytes {
 		fresh := make([]byte, maxUDPPacketBytes)
 		bufPtr = &fresh
 	}
 	buffer := *bufPtr
 	readN := 0
 	defer func() {
-		clear(buffer[:readN])
+		if readN > 0 {
+			clear(buffer[:min(readN, len(buffer))])
+		}
 		udpBufferPool.Put(bufPtr)
 	}()
 	readN, err = conn.Read(buffer)
-	reply := slices.Clone(buffer[:readN])
 	if err != nil {
-		return reply, fmt.Errorf("read KDC UDP response: %w", err)
+		return nil, fmt.Errorf("read KDC UDP response: %w", err)
 	}
-	return reply, nil
+	if readN <= 0 || readN > len(buffer) {
+		return nil, errors.New("invalid KDC UDP response length")
+	}
+	return bytes.Clone(buffer[:readN]), nil
 }

@@ -77,6 +77,9 @@ func (r *Router) nowLocked() time.Time {
 // BeginAttempt admits an endpoint operation unless the router is stopped or a
 // required probe is already in flight or still in backoff.
 func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
+	if r == nil {
+		return Attempt{}, false
+	}
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -112,6 +115,9 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 // FinishAttempt records an admitted operation's outcome and notifies health
 // observers of any published update.
 func (r *Router) FinishAttempt(attempt Attempt, err error) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	r.pruneHealthLocked()
 	state := r.health[healthKey{attempt.Host, attempt.Role}]
@@ -154,7 +160,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 	}
 	r.mu.Unlock()
 	for _, callback := range callbacks {
-		callback(snap)
+		r.safeCall("OnHealth", func() { callback(snap) })
 	}
 }
 
@@ -206,6 +212,9 @@ func (r *Router) applyHealthBackoffLocked(state *endpointHealth, kind FailureKin
 // ProtectionRevision counts admitted protection failures, including late
 // outcomes that no longer update endpoint health.
 func (r *Router) ProtectionRevision() uint64 {
+	if r == nil {
+		return 0
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.protectionRevision
@@ -213,6 +222,9 @@ func (r *Router) ProtectionRevision() uint64 {
 
 // Health returns an endpoint's health for the role, or unknown if unobserved.
 func (r *Router) Health(host string, role DCRole) HealthSnapshot {
+	if r == nil {
+		return HealthSnapshot{Host: host, Role: role, Status: HealthUnknown}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneHealthLocked()
@@ -224,6 +236,9 @@ func (r *Router) Health(host string, role DCRole) HealthSnapshot {
 
 // ServiceHealth aggregates all observed endpoints for the role.
 func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
+	if r == nil {
+		return HealthSnapshot{Role: role, Status: HealthUnknown}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneHealthLocked()
@@ -239,6 +254,9 @@ func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
 // RouteHealth excludes bootstrap/retired endpoints from current route health
 // and coalesces hostname/IP observations using the most recent applied outcome.
 func (r *Router) RouteHealth(role DCRole) HealthSnapshot {
+	if r == nil {
+		return HealthSnapshot{Role: role, Status: HealthUnknown}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneHealthLocked()
@@ -299,7 +317,7 @@ func (r *Router) aggregateHealthLocked(role DCRole, states []*endpointHealth) He
 
 // OnHealth registers an observer and returns a function to unsubscribe it.
 func (r *Router) OnHealth(callback func(HealthSnapshot)) func() {
-	if callback == nil {
+	if r == nil || callback == nil {
 		return func() {}
 	}
 	r.mu.Lock()
@@ -380,6 +398,9 @@ func (r *Router) pruneHealthLocked() {
 
 // HealthCapacity reports current ownership and process-lifetime pruning counts.
 func (r *Router) HealthCapacity() (records, unrouted int, retired, expired uint64) { //nolint:nonamedreturns // Preserve the named results in the exported declaration.
+	if r == nil {
+		return 0, 0, 0, 0
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pruneHealthLocked()
