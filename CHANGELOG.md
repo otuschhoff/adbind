@@ -6,6 +6,48 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.92 - 2026-12-24
+
+Tags: `v0.23.92` (application), `ad/v0.65.31` (AD SDK; PKI module remains `pki/v0.2.17`).
+
+CLI development defaults advance to `v0.23.92+dev`; release builds inject `v0.23.92`.
+
+- **GPO & SMB2/3 SYSVOL hardening, session pooling, multi-DC failover & CI gate sync (`ad/gpo/smb`, `ad/gpo`, `ad/kerberos`, `internal/qualitygate`, `pkg/domain`)**:
+  - `ad/gpo/smb`: Enforced `smb300Dialect` (`0x0300`) when `RequireEncryption`
+    is enabled to reject silent SMB 2.x plaintext downgrades; passed explicit
+    `\\<host>\<share>` UNC paths to `Mount` for Windows
+    `SmbServerNameHardeningLevel` compatibility; added a `15s` default SMB
+    handshake budget, `conn.SetDeadline` bounds during teardown, post-mount
+    socket deadline reset, and immediate socket close when in-flight drain
+    times out; drained active operations across `Store.Close` without escaping
+    bound method closures (`beginShareOp`/`endShareOp`); validated `Host`,
+    `Share`, `SPN`, and SMB paths (rejecting control characters, non-IPv6
+    `:port` suffixes, and NTFS/SMB wildcards `*?<>"|` with a zero-allocation
+    canonical backslash fast path); rejected directories and floored
+    `bytes.Buffer.Grow` at `bytes.MinRead` in `Store.ReadFile`; bounded
+    non-progress `"."`/`".."` batches in `Store.ReadDirLimit`; attempted
+    `WriteFile` before `MkdirAll` on `fs.ErrNotExist` to save 2 SMB2 `Stat`
+    round-trips on existing directories; added reference-counted idle-expiring
+    SYSVOL session pooling, `Client.Close()`, multi-DC candidate failover with
+    stale `resolvedHost` eviction + RootDSE refresh, heap pointer handoffs for
+    376 B `SYSVOLDetails` and in-place 568 B `Policy` writes, and cached-path
+    `ctx.Err()` / unconfigured-topology guards.
+  - `ad/gpo`: Guarded nil `FileInfo` and directories, added `fs.ValidPath`
+    normalization, and preallocated `bytes.Buffer` in `fsFileStore.ReadFile`;
+    switched GPP XML structural pre-scanning from `Token()` to `RawToken()`;
+    eliminated full-string `strings.ToLower` allocations in `ParseGPLink` and
+    `scopeFromRelativePath`; removed `detailsField` and its 6 selector
+    closures; promoted read-only `gpoLDAPAttributes` and pre-flight `ctx.Err()`
+    checks across `ldap.go`; and validated `gpoDN` up front in
+    `UnlinkFromContainer`.
+  - `ad/kerberos`: Guarded nil and zero-value `Credentials` / `SPNEGOContext`
+    receivers and uninitialized `*krbclient.Client` inputs across `Acquire`,
+    `Close`, `begin`, and `NewSPNEGOContextFromClient`.
+  - `internal/qualitygate` & `pkg/domain`: Synced the approved `.golangci.yml`
+    blocking-policy fixture (`53` analyzers, `gocognit: 20`) and stripped
+    monotonic clock readings in `TestCompleteEnumeration/attribute-expiry` to
+    prevent Windows wall-clock comparison flakes.
+
 ## 0.23.91 - 2026-12-24
 
 Tags: `v0.23.91` (application), `ad/v0.65.30` (AD SDK; PKI module remains `pki/v0.2.17`).

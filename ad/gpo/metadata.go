@@ -12,14 +12,13 @@ import (
 )
 
 const (
-	guidPlainLen          = 36
-	guidBracedLen         = 38
-	versionBitHalf        = 16
-	versionLowMask        = 0xFFFF
-	decimalBase           = 10
-	uint32BitSize         = 32
-	gpLinkLDAPPrefix      = "[LDAP://"
-	gpLinkLDAPPrefixLower = "[ldap://"
+	guidPlainLen     = 36
+	guidBracedLen    = 38
+	versionBitHalf   = 16
+	versionLowMask   = 0xFFFF
+	decimalBase      = 10
+	uint32BitSize    = 32
+	gpLinkLDAPPrefix = "[LDAP://"
 )
 
 // NormalizeGUID validates raw as a UUID (with or without enclosing braces) and
@@ -167,13 +166,12 @@ func ParseGPLink(raw string) []Link {
 	}
 	var links []Link
 	order := 0
-	lower := strings.ToLower(raw)
 	for offset := 0; offset < len(raw); {
-		relStart := strings.Index(lower[offset:], gpLinkLDAPPrefixLower)
+		relStart := indexGPLinkPrefix(raw[offset:])
 		if relStart < 0 {
 			break
 		}
-		bodyStart := offset + relStart + len(gpLinkLDAPPrefixLower)
+		bodyStart := offset + relStart + len(gpLinkLDAPPrefix)
 		relEnd := strings.IndexByte(raw[bodyStart:], ']')
 		if relEnd < 0 {
 			break
@@ -202,6 +200,15 @@ func ParseGPLink(raw string) []Link {
 		})
 	}
 	return links
+}
+
+func indexGPLinkPrefix(s string) int {
+	for i := 0; i+len(gpLinkLDAPPrefix) <= len(s); i++ {
+		if s[i] == '[' && strings.EqualFold(s[i:i+len(gpLinkLDAPPrefix)], gpLinkLDAPPrefix) {
+			return i
+		}
+	}
+	return -1
 }
 
 // FormatGPLink serializes ordered [Link] entries back into Active Directory's

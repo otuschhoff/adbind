@@ -34,6 +34,12 @@ linters:
     - sqlclosecheck
     - copyloopvar
     - durationcheck
+    - asasalint
+    - fatcontext
+    - makezero
+    - nosprintfhostport
+    - reassign
+    - wastedassign
     - nilaway
     - gocognit
     - nestif
@@ -45,11 +51,21 @@ linters:
     - ireturn
     - revive
     - gocritic
+    - intrange
+    - mirror
+    - perfsprint
+    - usestdlibvars
+    - exptostd
+    - sloglint
+    - loggercheck
     - depguard
     - gomodguard_v2
     - gomoddirectives
     - forbidigo
     - gosec
+    - asciicheck
+    - bidichk
+    - gocheckcompilerdirectives
     - unused
     - ineffassign
     - unparam
@@ -61,9 +77,21 @@ linters:
       disable:
         - fieldalignment
     gocognit:
-      min-complexity: 15
+      min-complexity: 20
     nestif:
       min-complexity: 4
+    gocritic:
+      enabled-checks:
+        - appendCombine
+        - equalFold
+        - indexAlloc
+        - preferStringWriter
+        - preferWriteByte
+        - rangeValCopy
+        - sliceClear
+      settings:
+        rangeValCopy:
+          sizeThreshold: 256
     interfacebloat:
       max: 5
     exhaustive:
@@ -121,3 +149,9 @@ linters:
           - wrapcheck
           - exhaustruct_v5
           - forbidigo
+          - perfsprint
+          - makezero
+          - gocritic
+          - intrange
+          - fatcontext
+          - mirror

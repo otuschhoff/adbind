@@ -279,6 +279,9 @@ func newOwner(options Options, username, realm string) (*Credentials, error) {
 //
 //nolint:nonamedreturns // Preserve the frozen public SDK declaration.
 func (owner *Credentials) Acquire(ctx context.Context) (result *Lease, resultErr error) {
+	if owner == nil {
+		return nil, errors.New("kerberos credentials owner is nil")
+	}
 	ctx, observed := owner.options.Hooks.StartOperation(ctx, "credential_acquire")
 	defer func() { observed(kerberosObserveError(resultErr)) }()
 	ctx, finish, err := owner.begin(ctx)
@@ -298,14 +301,23 @@ func (owner *Credentials) Acquire(ctx context.Context) (result *Lease, resultErr
 // Close cancels operations, retires cached state and waits for all leases.
 // The caller must release leases; a later Close may finish a timed-out drain.
 func (owner *Credentials) Close(ctx context.Context) error {
+	if owner == nil {
+		return nil
+	}
 	if ctx == nil {
 		return errors.New("kerberos cleanup context is nil")
 	}
 	owner.mu.Lock()
 	owner.closed = true
-	owner.stop()
+	if owner.stop != nil {
+		owner.stop()
+	}
 	owner.mu.Unlock()
-	if err := errors.Join(owner.selection.Close(ctx), owner.cache.Close(ctx)); err != nil {
+	var cacheErr error
+	if owner.cache != nil {
+		cacheErr = owner.cache.Close(ctx)
+	}
+	if err := errors.Join(owner.selection.Close(ctx), cacheErr); err != nil {
 		return err
 	}
 	for {
@@ -340,6 +352,9 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, fmt.Errorf("start Kerberos operation: %w", err)
+	}
+	if owner == nil || owner.lifecycle == nil {
+		return nil, nil, errors.New("kerberos credentials owner is not initialized")
 	}
 	owner.mu.Lock()
 	if owner.closed {

@@ -24,6 +24,11 @@ const (
 	maxSYSVOLFiles      = 4096
 	maxSYSVOLEntries    = 8192
 	maxSYSVOLTotalBytes = 128 << 20
+	maxFSReadPrealloc   = 1 << 20
+
+	machineRelPrefix  = "machine/"
+	computerRelPrefix = "computer/"
+	userRelPrefix     = "user/"
 )
 
 // PolicyPath validates domain and gpoGUID and returns the canonical relative
@@ -284,14 +289,15 @@ func decodeUTF16WithOrder(b []byte, order binary.ByteOrder) string {
 }
 
 func scopeFromRelativePath(relPath string) string {
-	lowerRel := strings.ToLower(relPath)
-	if strings.HasPrefix(lowerRel, "machine/") || strings.HasPrefix(lowerRel, "computer/") {
+	switch {
+	case len(relPath) >= len(machineRelPrefix) && strings.EqualFold(relPath[:len(machineRelPrefix)], machineRelPrefix),
+		len(relPath) >= len(computerRelPrefix) && strings.EqualFold(relPath[:len(computerRelPrefix)], computerRelPrefix):
 		return ScopeComputer
-	}
-	if strings.HasPrefix(lowerRel, "user/") {
+	case len(relPath) >= len(userRelPrefix) && strings.EqualFold(relPath[:len(userRelPrefix)], userRelPrefix):
 		return ScopeUser
+	default:
+		return ScopeRoot
 	}
-	return ScopeRoot
 }
 
 func parseTextSYSVOLFile(lowerBase, scope, text string, file *PolicyFile, details *SYSVOLDetails) bool {
@@ -386,6 +392,15 @@ func parseAndAppendXML[T any](
 }
 
 func applyKnownXML(kind xmlKind, data []byte, scope string, file *PolicyFile, details *SYSVOLDetails) error {
+	if kind == xmlKindUnknown {
+		return nil
+	}
+	if details == nil {
+		// Callers such as ParseFile(path, data, nil) may omit an aggregate sink;
+		// bind a local scratch target so each branch appends directly without
+		// per-type selector closures.
+		details = &SYSVOLDetails{}
+	}
 	switch kind {
 	case xmlKindUnknown:
 		return nil
@@ -396,37 +411,28 @@ func applyKnownXML(kind xmlKind, data []byte, scope string, file *PolicyFile, de
 			return err
 		}
 		file.DriveMaps = dm
-		if details != nil {
-			details.DriveMaps = append(details.DriveMaps, dm...)
-		}
+		details.DriveMaps = append(details.DriveMaps, dm...)
 		return nil
 	case xmlKindPrinters:
 		file.Extension = "Printers (GPP)"
-		return parseAndAppendXML(data, scope, ParsePrintersXML, detailsField(details, func(d *SYSVOLDetails) *[]Printer { return &d.Printers }))
+		return parseAndAppendXML(data, scope, ParsePrintersXML, &details.Printers)
 	case xmlKindShortcuts:
 		file.Extension = "Shortcuts (GPP)"
-		return parseAndAppendXML(data, scope, ParseShortcutsXML, detailsField(details, func(d *SYSVOLDetails) *[]Shortcut { return &d.Shortcuts }))
+		return parseAndAppendXML(data, scope, ParseShortcutsXML, &details.Shortcuts)
 	case xmlKindRegistry:
 		file.Extension = "Registry Settings (GPP)"
-		return parseAndAppendXML(data, scope, ParseRegistryXML, detailsField(details, func(d *SYSVOLDetails) *[]RegistrySetting { return &d.RegistrySettings }))
+		return parseAndAppendXML(data, scope, ParseRegistryXML, &details.RegistrySettings)
 	case xmlKindEnvVars:
 		file.Extension = "Environment Variables (GPP)"
-		return parseAndAppendXML(data, scope, ParseEnvironmentVarsXML, detailsField(details, func(d *SYSVOLDetails) *[]EnvVar { return &d.EnvironmentVars }))
+		return parseAndAppendXML(data, scope, ParseEnvironmentVarsXML, &details.EnvironmentVars)
 	case xmlKindTasks:
 		file.Extension = "Scheduled Tasks (GPP)"
-		return parseAndAppendXML(data, scope, ParseScheduledTasksXML, detailsField(details, func(d *SYSVOLDetails) *[]ScheduledTask { return &d.ScheduledTasks }))
+		return parseAndAppendXML(data, scope, ParseScheduledTasksXML, &details.ScheduledTasks)
 	case xmlKindGroups:
 		file.Extension = "Local Users & Groups (GPP)"
-		return parseAndAppendXML(data, scope, ParseLocalUsersGroupsXML, detailsField(details, func(d *SYSVOLDetails) *[]LocalGroup { return &d.LocalUsersGroups }))
+		return parseAndAppendXML(data, scope, ParseLocalUsersGroupsXML, &details.LocalUsersGroups)
 	}
 	return nil
-}
-
-func detailsField[T any](details *SYSVOLDetails, sel func(*SYSVOLDetails) *[]T) *[]T {
-	if details == nil {
-		return nil
-	}
-	return sel(details)
 }
 
 func parseXMLSYSVOLFile(baseName, lowerBase, scope string, data []byte, text string, file PolicyFile, details *SYSVOLDetails) (PolicyFile, error) {
@@ -457,6 +463,17 @@ type fsFileStore struct {
 	fsys fs.FS
 }
 
+func cleanFSPath(name string) (string, error) {
+	trimmed := strings.TrimLeft(name, "/")
+	if trimmed == "" {
+		trimmed = "."
+	}
+	if !fs.ValidPath(trimmed) {
+		return "", fmt.Errorf("%w: invalid path %q", ErrInvalidPath, name)
+	}
+	return trimmed, nil
+}
+
 func (s fsFileStore) ReadDir(ctx context.Context, name string) ([]DirEntry, error) {
 	if ctx == nil || s.fsys == nil {
 		return nil, fmt.Errorf("%w: context and filesystem required", ErrMalformed)
@@ -464,7 +481,11 @@ func (s fsFileStore) ReadDir(ctx context.Context, name string) ([]DirEntry, erro
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("read dir %s: %w", name, err)
 	}
-	raw, err := fs.ReadDir(s.fsys, strings.TrimPrefix(name, "/"))
+	clean, err := cleanFSPath(name)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := fs.ReadDir(s.fsys, clean)
 	if err != nil {
 		return nil, fmt.Errorf("read dir %s: %w", name, err)
 	}
@@ -484,7 +505,11 @@ func (s fsFileStore) ReadDirLimit(ctx context.Context, name string, limit int) (
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("read dir %s: %w", name, err)
 	}
-	f, err := s.fsys.Open(strings.TrimPrefix(name, "/"))
+	clean, err := cleanFSPath(name)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.fsys.Open(clean)
 	if err != nil {
 		if _, ok := s.fsys.(fs.ReadDirFS); !ok {
 			return nil, fmt.Errorf("read dir %s: %w", name, err)
@@ -524,21 +549,33 @@ func (s fsFileStore) ReadFile(ctx context.Context, name string) ([]byte, error) 
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("read file %s: %w", name, err)
 	}
-	f, err := s.fsys.Open(strings.TrimPrefix(name, "/"))
+	clean, err := cleanFSPath(name)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.fsys.Open(clean)
 	if err != nil {
 		return nil, fmt.Errorf("read file %s: %w", name, err)
 	}
 	defer func() { _ = f.Close() }()
 
-	if info, statErr := f.Stat(); statErr == nil && info.Size() > MaxSYSVOLFileBytes {
-		return nil, fmt.Errorf("read file %s: exceeds %d-byte limit", name, MaxSYSVOLFileBytes)
+	var buf bytes.Buffer
+	if info, statErr := f.Stat(); statErr == nil && info != nil {
+		if info.IsDir() {
+			return nil, fmt.Errorf("read file %s: path is a directory", name)
+		}
+		if info.Size() > MaxSYSVOLFileBytes {
+			return nil, fmt.Errorf("read file %s: exceeds %d-byte limit", name, MaxSYSVOLFileBytes)
+		}
+		if info.Size() > 0 {
+			buf.Grow(max(int(min(info.Size()+1, maxFSReadPrealloc)), bytes.MinRead))
+		}
 	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxSYSVOLFileBytes+1))
-	if err != nil {
+	if _, err := io.Copy(&buf, io.LimitReader(f, MaxSYSVOLFileBytes+1)); err != nil {
 		return nil, fmt.Errorf("read file %s: %w", name, err)
 	}
-	if len(data) > MaxSYSVOLFileBytes {
+	if buf.Len() > MaxSYSVOLFileBytes {
 		return nil, fmt.Errorf("read file %s: exceeds %d-byte limit", name, MaxSYSVOLFileBytes)
 	}
-	return data, nil
+	return buf.Bytes(), nil
 }

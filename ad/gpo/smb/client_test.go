@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/gpo"
+	"github.com/otuschhoff/adbind/ad/kerberos"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/schema"
 )
@@ -448,4 +449,104 @@ func TestClientFetchSYSVOLCoalescingAndCancellation(t *testing.T) {
 	if _, err := resilient.ListWithSYSVOL(cancelCtx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled from ListWithSYSVOL even with ContinueOnError, got %v", err)
 	}
+}
+
+func TestClientGuardsCancellationCloseAndPooledStoreLifecycle(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	unconfigured := NewClient(nil)
+	if _, err := unconfigured.DomainBase(ctx); err == nil {
+		t.Fatal("expected error from unconfigured Client.DomainBase")
+	}
+	if _, err := unconfigured.Domain(ctx); err == nil {
+		t.Fatal("expected error from unconfigured Client.Domain")
+	}
+
+	domainOnly := NewClientWithQuerier(nil, WithDomain("  Example.COM  "), WithFileStore(gpo.FSStore(sampleSYSVOLFS())))
+	if gotDom, err := domainOnly.Domain(ctx); err != nil || gotDom != "example.com" {
+		t.Fatalf("WithDomain canonicalization = %q, %v", gotDom, err)
+	}
+	if _, err := domainOnly.DomainBase(ctx); err == nil {
+		t.Fatal("expected error from DomainBase when only WithDomain is configured")
+	}
+	if details, err := domainOnly.FetchSYSVOL(ctx, "{31B2F340-016D-11D2-945F-00C04FB984F9}"); err != nil || details.CoreEngine == nil {
+		t.Fatalf("FetchSYSVOL with WithDomain+WithFileStore = %+v, %v", details, err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := domainOnly.Domain(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on cached Domain(canceled), got %v", err)
+	}
+
+	var nilClient *Client
+	if err := nilClient.Close(); err != nil {
+		t.Fatalf("nil Client.Close() = %v, want nil", err)
+	}
+
+	// Verify pooledStore reference counting, active-lease Client.Close, and closed-store skipping.
+	psClient := NewClientWithQuerier(nil, WithDomain("example.com"))
+	psClient.pooled = &pooledStore{store: &Store{}} // closed store must not be leased
+	if leased, _, err := psClient.tryLeasePooledStore(); err != nil || leased != nil {
+		t.Fatalf("expected closed pooled store to be skipped, got %v, %v", leased, err)
+	}
+	activeStore := WrapShare(nil)
+	activeStore.closed = false
+	psClient.pooled = &pooledStore{store: activeStore, refs: 1}
+	if err := psClient.Close(); err != nil {
+		t.Fatalf("psClient.Close() with active ref error: %v", err)
+	}
+	if !activeStore.isClosed() {
+		t.Fatal("expected Client.Close() to close pooled Store even when refs > 0")
+	}
+
+	// Verify stale cached RootDSE host invalidation and failover refresh in OpenSYSVOL.
+	failoverQ := &failoverHostQuerier{hosts: []string{"dc01.example.com", "dc02.example.com"}}
+	failoverClient := NewClientWithQuerier(
+		failoverQ,
+		WithCredentials(&kerberos.Credentials{}),
+	)
+	if _, err := failoverClient.Domain(ctx); err != nil {
+		t.Fatalf("failoverClient.Domain() error: %v", err)
+	}
+	if failoverClient.resolvedHost != "dc01.example.com" {
+		t.Fatalf("initial resolvedHost = %q, want dc01.example.com", failoverClient.resolvedHost)
+	}
+	_, dialErr := failoverClient.OpenSYSVOL(ctx)
+	if dialErr == nil || !strings.Contains(dialErr.Error(), "across 2 DCs") {
+		t.Fatalf("expected failover across dc01 and refreshed dc02, got %v", dialErr)
+	}
+	if failoverQ.idx != 2 {
+		t.Fatalf("expected RootDSE refresh query after dc01 failure, idx = %d, want 2", failoverQ.idx)
+	}
+	if failoverClient.resolvedHost != "" {
+		t.Fatalf("expected failed dc02 to be evicted from resolvedHost, got %q", failoverClient.resolvedHost)
+	}
+
+	if err := domainOnly.Close(); err != nil {
+		t.Fatalf("Client.Close() error: %v", err)
+	}
+	if err := domainOnly.Close(); err != nil {
+		t.Fatalf("second Client.Close() error: %v", err)
+	}
+	if _, err := domainOnly.Domain(ctx); err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("expected closed error after Client.Close, got %v", err)
+	}
+}
+
+type failoverHostQuerier struct {
+	hosts []string
+	idx   int
+}
+
+func (f *failoverHostQuerier) Query(_ context.Context, _ adldap.SearchRequest) ([]adldap.Entry, error) {
+	host := f.hosts[min(f.idx, len(f.hosts)-1)]
+	f.idx++
+	return []adldap.Entry{{
+		Attributes: []adldap.Attribute{
+			{Name: schema.RootDSEDefaultNamingContext, Values: [][]byte{[]byte("DC=example,DC=com")}},
+			{Name: schema.RootDSEDNSHostName, Values: [][]byte{[]byte(host)}},
+		},
+	}}, nil
 }

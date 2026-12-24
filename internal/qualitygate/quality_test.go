@@ -113,11 +113,13 @@ func policyMap(t *testing.T, policy map[string]any, keys ...string) map[string]a
 	return policy
 }
 
+const expectedBlockingAnalyzers = 53
+
 func TestBlockingPolicyAnalyzerRemoval(t *testing.T) {
 	approved := approvedBlockingPolicy(t)
 	names, ok := policyMap(t, approved, "linters")["enable"].([]string)
-	if !ok || len(names) != 37 {
-		t.Fatal("approved blocking fixture must pin all 37 analyzers")
+	if !ok || len(names) != expectedBlockingAnalyzers {
+		t.Fatalf("approved blocking fixture must pin all %d analyzers, got %d", expectedBlockingAnalyzers, len(names))
 	}
 	for index, name := range names {
 		t.Run(name, func(t *testing.T) {
@@ -137,8 +139,8 @@ func TestBlockingPolicyAnalyzerRemoval(t *testing.T) {
 func TestBlockingPolicyControls(t *testing.T) {
 	approved := approvedBlockingPolicy(t)
 	names, ok := policyMap(t, approved, "linters")["enable"].([]string)
-	if !ok || len(names) != 37 {
-		t.Fatal("approved blocking fixture must pin all 37 analyzers")
+	if !ok || len(names) != expectedBlockingAnalyzers {
+		t.Fatalf("approved blocking fixture must pin all %d analyzers, got %d", expectedBlockingAnalyzers, len(names))
 	}
 	unknown, duplicate := slices.Clone(names), slices.Clone(names)
 	unknown[0], duplicate[0] = "not-an-analyzer", duplicate[1]

@@ -104,8 +104,8 @@ func NewSPNEGOContextFromClient(ctx context.Context, cl *client.Client, service 
 	if ctx == nil {
 		return nil, errors.New("context is required")
 	}
-	if cl == nil {
-		return nil, errors.New("kerberos client is nil")
+	if cl == nil || cl.Credentials() == nil || cl.Config() == nil {
+		return nil, errors.New("kerberos client is nil or uninitialized")
 	}
 	spn := strings.TrimSpace(service)
 	if spn == "" {
@@ -166,6 +166,9 @@ func (c *SPNEGOContext) OID() asn1.ObjectIdentifier {
 
 // InitSecContext returns the initial SPNEGO NegTokenInit bytes.
 func (c *SPNEGOContext) InitSecContext() ([]byte, error) {
+	if c == nil {
+		return nil, errors.New("SPNEGO context is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.deleted || c.spnego == nil || len(c.initialToken) == 0 {
@@ -178,6 +181,9 @@ func (c *SPNEGOContext) InitSecContext() ([]byte, error) {
 // AcceptSecContext processes the server's SPNEGO NegTokenResp and returns the
 // follow-up DCE-style response token, if any.
 func (c *SPNEGOContext) AcceptSecContext(input []byte) ([]byte, error) {
+	if c == nil {
+		return nil, errors.New("SPNEGO context is nil")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.deleted || c.spnego == nil {
@@ -206,6 +212,9 @@ func (c *SPNEGOContext) AcceptSecContext(input []byte) ([]byte, error) {
 
 // Sum computes a GSS-API MIC over payload using the negotiated security context.
 func (c *SPNEGOContext) Sum(payload []byte) []byte {
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.deleted || c.spnego == nil {
@@ -226,6 +235,9 @@ func (c *SPNEGOContext) Sum(payload []byte) []byte {
 // negotiated Kerberos subkey (truncated or right-padded with zeros per
 // MS-SMB2 §3.2.5.3.1).
 func (c *SPNEGOContext) SessionKey() []byte {
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.deleted || c.spnego == nil {
@@ -242,6 +254,9 @@ func (c *SPNEGOContext) SessionKey() []byte {
 
 // Delete releases the retained credential lease and clears buffered token bytes.
 func (c *SPNEGOContext) Delete() error {
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.deleted {

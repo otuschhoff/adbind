@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"slices"
 	"strings"
@@ -25,7 +26,14 @@ const (
 	defaultSYSVOLConcurrency = 4
 	maxSYSVOLConcurrency     = 16
 	defaultSYSVOLTimeout     = 30 * time.Second
+	defaultIdleStoreTTL      = 10 * time.Second
 	maxSYSVOLFlights         = 64
+	maxStoreAcquireAttempts  = 2
+
+	topologyDomainFlightKey = "domain"
+	topologyHostFlightKey   = "host"
+	sharedStoreFlightKey    = "sysvol"
+	flightKeySep            = "\x00"
 )
 
 // ErrSYSVOLCapacity indicates that too many distinct SYSVOL fetches are in flight.
@@ -55,7 +63,7 @@ func WithHost(host string) ClientOption {
 // from the directory's defaultNamingContext.
 func WithDomain(domain string) ClientOption {
 	return func(c *Client) {
-		c.domain = strings.TrimSpace(domain)
+		c.domain = strings.ToLower(strings.TrimSpace(domain))
 	}
 }
 
@@ -82,7 +90,8 @@ func WithPort(port int) ClientOption {
 	}
 }
 
-// WithRequireEncryption enables SMB3 message encryption on SYSVOL connections.
+// WithRequireEncryption requires at least SMB 3.0 (rejecting SMB 2.x dialect
+// downgrades) and requests SMB3 message encryption on SYSVOL connections.
 // Message signing is always required.
 func WithRequireEncryption(enabled bool) ClientOption {
 	return func(c *Client) {
@@ -132,6 +141,13 @@ func WithConcurrency(n int) ClientOption {
 	}
 }
 
+type pooledStore struct {
+	store     *Store
+	idleTimer *time.Timer
+	refs      int
+	evicted   bool
+}
+
 // Client is a high-level GPO client that combines LDAP GPO discovery with
 // Kerberos-authenticated SMB2/3 SYSVOL access using minimal configuration.
 type Client struct {
@@ -153,10 +169,12 @@ type Client struct {
 	resolvedDomainBase string
 	resolvedDomain     string
 	resolvedHost       string
+	pooled             *pooledStore
+	closed             bool
 
 	topologyFlight flight.Group
+	storeFlight    flight.Group
 	sysvolFlight   *flight.Group
-	sysvolSessions chan struct{}
 	sysvolWork     chan struct{}
 }
 
@@ -164,13 +182,28 @@ type Client struct {
 // [*adclient.Client]. Domain, defaultNamingContext, and target DC are
 // discovered automatically on first use unless overridden via [ClientOption].
 func NewClient(ad *adclient.Client, opts ...ClientOption) *Client {
+	var q directory.Querier
+	var creds *kerberos.Credentials
+	if ad != nil {
+		q = ad
+		creds = ad.Credentials()
+	}
+	return newClient(ad, q, creds, opts...)
+}
+
+// NewClientWithQuerier constructs a high-level GPO client from any
+// [directory.Querier] paired with options such as [WithFileStore] or
+// [WithCredentials] + [WithHost].
+func NewClientWithQuerier(q directory.Querier, opts ...ClientOption) *Client {
+	return newClient(nil, q, nil, opts...)
+}
+
+func newClient(ad *adclient.Client, q directory.Querier, creds *kerberos.Credentials, opts ...ClientOption) *Client {
 	c := &Client{
 		ad:           ad,
+		querier:      q,
+		creds:        creds,
 		sysvolFlight: flight.NewWithTimeoutAndLimit(observe.Hooks{}, defaultSYSVOLTimeout, maxSYSVOLFlights),
-	}
-	if ad != nil {
-		c.querier = ad
-		c.creds = ad.Credentials()
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -180,20 +213,47 @@ func NewClient(ad *adclient.Client, opts ...ClientOption) *Client {
 	return c
 }
 
-// NewClientWithQuerier constructs a high-level GPO client from any
-// [directory.Querier] paired with options such as [WithFileStore] or
-// [WithCredentials] + [WithHost].
-func NewClientWithQuerier(q directory.Querier, opts ...ClientOption) *Client {
-	c := &Client{
-		querier:      q,
-		sysvolFlight: flight.NewWithTimeoutAndLimit(observe.Hooks{}, defaultSYSVOLTimeout, maxSYSVOLFlights),
+// Close releases any pooled SYSVOL SMB session and stops admitting new shared
+// flights on the client. It is safe to call Close multiple times.
+func (c *Client) Close() error {
+	if c == nil {
+		return nil
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(c)
+	var toClose *Store
+	c.mu.Lock()
+	c.closed = true
+	if ps := c.pooled; ps != nil {
+		ps.evicted = true
+		c.pooled = nil
+		if ps.idleTimer != nil {
+			ps.idleTimer.Stop()
+		}
+		// Unconditionally capture ps.store so Close never returns nil while an
+		// unflighted ListWithSYSVOL caller still holds an open SMB session;
+		// Store.Close is idempotent and drains active Store operations boundedly.
+		toClose = ps.store
+	}
+	c.mu.Unlock()
+
+	closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
+	defer cancel()
+
+	var errs []error
+	if err := c.sysvolFlightGroup().Close(closeCtx); err != nil {
+		errs = append(errs, fmt.Errorf("smb: drain SYSVOL flights: %w", err))
+	}
+	if err := c.storeFlight.Close(closeCtx); err != nil {
+		errs = append(errs, fmt.Errorf("smb: drain store flight: %w", err))
+	}
+	if err := c.topologyFlight.Close(closeCtx); err != nil {
+		errs = append(errs, fmt.Errorf("smb: drain topology flight: %w", err))
+	}
+	if toClose != nil {
+		if err := toClose.Close(); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	return c
+	return errors.Join(errs...)
 }
 
 // DomainBase returns the configured or RootDSE-discovered defaultNamingContext.
@@ -201,6 +261,9 @@ func (c *Client) DomainBase(ctx context.Context) (string, error) {
 	domainBase, _, err := c.resolveDomain(ctx)
 	if err != nil {
 		return "", err
+	}
+	if domainBase == "" {
+		return "", errors.New("smb: defaultNamingContext unavailable: configure an LDAP querier or WithDomainBase")
 	}
 	return domainBase, nil
 }
@@ -211,6 +274,9 @@ func (c *Client) Domain(ctx context.Context) (string, error) {
 	_, domain, err := c.resolveDomain(ctx)
 	if err != nil {
 		return "", err
+	}
+	if domain == "" {
+		return "", errors.New("smb: DNS domain unavailable: configure an LDAP querier, WithDomainBase, or WithDomain")
 	}
 	return domain, nil
 }
@@ -265,8 +331,9 @@ func (c *Client) Get(ctx context.Context, guidOrName string) (gpo.GPO, error) {
 }
 
 // OpenSYSVOL opens a Kerberos-authenticated SMB2/3 [*Store] against a
-// currently resolved Domain Controller's SYSVOL share. Callers must call
-// [Store.Close] when finished.
+// currently resolved Domain Controller's SYSVOL share, automatically failing
+// over across unpinned discovered DCs or refreshing a stale cached RootDSE
+// host when a DC is unreachable. Callers must call [Store.Close] when finished.
 func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 	if c == nil {
 		return nil, errors.New("smb: client is nil")
@@ -278,18 +345,59 @@ func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, err := c.resolveTargetHost(ctx, domain)
+	hosts, pinned, err := c.resolveTargetHosts(ctx, domain)
 	if err != nil {
 		return nil, err
 	}
-	return Dial(ctx, Options{
-		Host:              host,
-		Port:              c.port,
-		Share:             c.share,
-		Credentials:       c.creds,
-		DialContext:       c.dialContext,
-		RequireEncryption: c.requireEncryption,
-	})
+	return c.dialSYSVOLCandidates(ctx, domain, hosts, pinned)
+}
+
+func (c *Client) dialSYSVOLCandidates(ctx context.Context, domain string, hosts []string, pinned bool) (*Store, error) {
+	var errs []error
+	refreshedRootDSE := false
+	for i := 0; i < len(hosts); i++ {
+		if i > 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("smb: dial SYSVOL canceled: %w", err)
+			}
+		}
+		host := hosts[i]
+		store, err := Dial(ctx, Options{
+			Host:              host,
+			Port:              c.port,
+			Share:             c.share,
+			Credentials:       c.creds,
+			DialContext:       c.dialContext,
+			RequireEncryption: c.requireEncryption,
+		})
+		if err == nil {
+			return store, nil
+		}
+		errs = append(errs, err)
+		if pinned || ctx.Err() != nil {
+			break
+		}
+		if c.invalidateCachedHost(host) && !refreshedRootDSE && c.ad == nil && c.querier != nil {
+			refreshedRootDSE = true
+			if freshHost, refreshErr := c.queryRootDSEHost(ctx); refreshErr == nil && freshHost != "" && !slices.Contains(hosts, freshHost) {
+				hosts = append(hosts, freshHost)
+			}
+		}
+	}
+	if len(errs) == 1 {
+		return nil, errs[0]
+	}
+	return nil, fmt.Errorf("smb: dial SYSVOL for %s across %d DCs: %w", domain, len(errs), errors.Join(errs...))
+}
+
+func (c *Client) invalidateCachedHost(failedHost string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resolvedHost != "" && strings.EqualFold(c.resolvedHost, failedHost) {
+		c.resolvedHost = ""
+		return true
+	}
+	return false
 }
 
 // FetchSYSVOL downloads and parses the SYSVOL policy files for gpoGUID.
@@ -298,15 +406,10 @@ func (c *Client) OpenSYSVOL(ctx context.Context) (*Store, error) {
 // context cancellation. A maximum of 64 distinct fetches may be active or
 // queued; excess distinct requests return [ErrSYSVOLCapacity].
 // When [WithFileStore] was configured, that store is used directly; otherwise
-// a short-lived SMB2/3 SYSVOL session is opened and closed automatically.
+// a pooled short-lived SMB2/3 SYSVOL session is shared across concurrent and
+// back-to-back fetches and closed automatically after an idle period or [Client.Close].
 func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDetails, error) {
-	if c == nil {
-		return gpo.SYSVOLDetails{}, errors.New("smb: client is nil")
-	}
-	if ctx == nil {
-		return gpo.SYSVOLDetails{}, errors.New("smb: context is required")
-	}
-	_, domain, err := c.resolveDomain(ctx)
+	domain, err := c.Domain(ctx)
 	if err != nil {
 		return gpo.SYSVOLDetails{}, err
 	}
@@ -315,35 +418,71 @@ func (c *Client) FetchSYSVOL(ctx context.Context, gpoGUID string) (gpo.SYSVOLDet
 		return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, err)
 	}
 	group := c.sysvolFlightGroup()
-	key := strings.ToLower(domain) + "\x00" + normalizedGUID
+	key := buildSYSVOLFlightKey(domain, normalizedGUID)
+	// Return *gpo.SYSVOLDetails on the heap across flight.Group.Do so the 376-byte
+	// struct is neither copied when boxed into `any` nor copied by value into
+	// cloneSYSVOLDetails when shared across waiters.
 	raw, err, shared := group.Do(ctx, key, func(workCtx context.Context) (any, error) {
-		sessions, work := c.sysvolLimits()
-		if admitErr := acquireSYSVOLSlot(workCtx, sessions); admitErr != nil {
-			return gpo.SYSVOLDetails{}, admitErr
-		}
-		defer func() { <-sessions }()
-		store, closeStore, openErr := c.acquireFileStore(workCtx)
-		if openErr != nil {
-			return gpo.SYSVOLDetails{}, openErr
-		}
-		defer func() { _ = closeStore() }()
+		work := c.workSlots()
 		if admitErr := acquireSYSVOLSlot(workCtx, work); admitErr != nil {
-			return gpo.SYSVOLDetails{}, admitErr
+			return nil, admitErr
 		}
 		defer func() { <-work }()
-		return gpo.FetchSYSVOL(workCtx, store, domain, normalizedGUID)
+		store, lease, openErr := c.acquireFileStore(workCtx)
+		if openErr != nil {
+			return nil, openErr
+		}
+		details, fetchErr := gpo.FetchSYSVOL(workCtx, store, domain, normalizedGUID)
+		c.releasePooledStore(lease, isTransportFailure(fetchErr))
+		if fetchErr != nil {
+			return nil, fmt.Errorf("fetch SYSVOL: %w", fetchErr)
+		}
+		return &details, nil
 	})
 	if err != nil {
 		return gpo.SYSVOLDetails{}, fmt.Errorf("smb: fetch SYSVOL for %s: %w", gpoGUID, err)
 	}
-	details, ok := raw.(gpo.SYSVOLDetails)
-	if !ok {
+	details, ok := raw.(*gpo.SYSVOLDetails)
+	if !ok || details == nil {
 		return gpo.SYSVOLDetails{}, errors.New("smb: unexpected SYSVOL flight result type")
 	}
 	if shared {
 		return cloneSYSVOLDetails(details), nil
 	}
-	return details, nil
+	return *details, nil
+}
+
+func buildSYSVOLFlightKey(domain, normalizedGUID string) string {
+	hasUpper := false
+	for i := range len(domain) {
+		if domain[i] >= 'A' && domain[i] <= 'Z' {
+			hasUpper = true
+			break
+		}
+	}
+	if !hasUpper {
+		return domain + flightKeySep + normalizedGUID
+	}
+	var b strings.Builder
+	b.Grow(len(domain) + len(flightKeySep) + len(normalizedGUID))
+	for i := range len(domain) {
+		ch := domain[i]
+		if ch >= 'A' && ch <= 'Z' {
+			ch += 'a' - 'A'
+		}
+		b.WriteByte(ch)
+	}
+	b.WriteString(flightKeySep)
+	b.WriteString(normalizedGUID)
+	return b.String()
+}
+
+func (c *Client) effectiveConcurrency() int {
+	limit := c.concurrency
+	if limit <= 0 {
+		limit = defaultSYSVOLConcurrency
+	}
+	return min(limit, maxSYSVOLConcurrency)
 }
 
 func (c *Client) sysvolFlightGroup() *flight.Group {
@@ -355,19 +494,13 @@ func (c *Client) sysvolFlightGroup() *flight.Group {
 	return c.sysvolFlight
 }
 
-func (c *Client) sysvolLimits() (chan struct{}, chan struct{}) {
+func (c *Client) workSlots() chan struct{} {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.sysvolWork == nil {
-		limit := c.concurrency
-		if limit <= 0 {
-			limit = defaultSYSVOLConcurrency
-		}
-		limit = min(limit, maxSYSVOLConcurrency)
-		c.sysvolSessions = make(chan struct{}, limit)
-		c.sysvolWork = make(chan struct{}, limit)
+		c.sysvolWork = make(chan struct{}, c.effectiveConcurrency())
 	}
-	return c.sysvolSessions, c.sysvolWork
+	return c.sysvolWork
 }
 
 func acquireSYSVOLSlot(ctx context.Context, slots chan struct{}) error {
@@ -411,22 +544,17 @@ func (c *Client) ListWithSYSVOL(ctx context.Context) ([]Policy, error) {
 	if len(gpos) == 0 {
 		return nil, nil
 	}
-	_, domain, err := c.resolveDomain(ctx)
+	domain, err := c.Domain(ctx)
 	if err != nil {
 		return nil, err
 	}
-	sessions, _ := c.sysvolLimits()
-	if admitErr := acquireSYSVOLSlot(ctx, sessions); admitErr != nil {
-		return nil, admitErr
-	}
-	defer func() { <-sessions }()
-	store, closeStore, err := c.acquireFileStore(ctx)
+	store, lease, err := c.acquireFileStore(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = closeStore() }()
-
-	return c.fetchPoliciesConcurrently(ctx, store, domain, gpos)
+	policies, fetchErr := c.fetchPoliciesConcurrently(ctx, store, domain, gpos)
+	c.releasePooledStore(lease, isTransportFailure(fetchErr))
+	return policies, fetchErr
 }
 
 func (c *Client) fetchPoliciesConcurrently(
@@ -435,11 +563,7 @@ func (c *Client) fetchPoliciesConcurrently(
 	domain string,
 	gpos []gpo.GPO,
 ) ([]Policy, error) {
-	workers := c.concurrency
-	if workers <= 0 {
-		workers = defaultSYSVOLConcurrency
-	}
-	workers = min(workers, maxSYSVOLConcurrency, len(gpos))
+	workers := min(c.effectiveConcurrency(), len(gpos))
 
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -489,51 +613,189 @@ func (c *Client) runSYSVOLWorker(
 		if idx >= len(gpos) {
 			return
 		}
-		policy, fetchErr := c.fetchOnePolicy(ctx, store, domain, gpos[idx])
-		if fetchErr != nil {
+		if fetchErr := c.populatePolicy(ctx, store, domain, &gpos[idx], &policies[idx]); fetchErr != nil {
 			recordErr(fetchErr)
 			return
 		}
-		policies[idx] = policy
 	}
 }
 
-func (c *Client) fetchOnePolicy(
+func (c *Client) populatePolicy(
 	ctx context.Context,
 	store gpo.FileStore,
 	domain string,
-	item gpo.GPO,
-) (Policy, error) {
+	item *gpo.GPO,
+	dst *Policy,
+) error {
 	if err := ctx.Err(); err != nil {
-		return Policy{}, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, err)
+		return fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, err)
 	}
-	_, work := c.sysvolLimits()
+	work := c.workSlots()
 	if err := acquireSYSVOLSlot(ctx, work); err != nil {
-		return Policy{}, err
+		return err
 	}
 	defer func() { <-work }()
 	details, err := gpo.FetchSYSVOL(ctx, store, domain, item.GUID)
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !c.continueOnError {
-			return Policy{}, fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, err)
+			return fmt.Errorf("smb: fetch SYSVOL for %s (%s): %w", item.DisplayName, item.GUID, err)
 		}
 		details.GPOGUID = item.GUID
 		details.Domain = domain
 		details.Error = err.Error()
 	}
-	return Policy{GPO: item, SYSVOL: details}, nil
+	dst.GPO = *item
+	dst.SYSVOL = details
+	return nil
 }
 
-//nolint:ireturn // Returns caller-injected FileStore or newly opened *Store.
-func (c *Client) acquireFileStore(ctx context.Context) (gpo.FileStore, func() error, error) {
+func isTransportFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, fs.ErrNotExist) ||
+		errors.Is(err, fs.ErrPermission) ||
+		errors.Is(err, gpo.ErrInvalidGUID) ||
+		errors.Is(err, gpo.ErrInvalidPath) ||
+		errors.Is(err, gpo.ErrMalformed) {
+		return false
+	}
+	return true
+}
+
+//nolint:ireturn // Returns caller-injected FileStore (nil lease) or pooled *Store with its *pooledStore lease.
+func (c *Client) acquireFileStore(ctx context.Context) (gpo.FileStore, *pooledStore, error) {
 	if c.fileStore != nil {
-		return c.fileStore, func() error { return nil }, nil
+		c.mu.Lock()
+		closed := c.closed
+		c.mu.Unlock()
+		if closed {
+			return nil, nil, errors.New("smb: client is closed")
+		}
+		return c.fileStore, nil, nil
 	}
-	store, err := c.OpenSYSVOL(ctx)
+	return c.acquirePooledStore(ctx)
+}
+
+func (c *Client) acquirePooledStore(ctx context.Context) (*Store, *pooledStore, error) {
+	for range maxStoreAcquireAttempts {
+		if store, lease, err := c.tryLeasePooledStore(); err != nil || store != nil {
+			return store, lease, err
+		}
+		// Coalesce cold SYSVOL dials so concurrent FetchSYSVOL / ListWithSYSVOL
+		// callers share a single Kerberos + SMB2 handshake and tree mount.
+		_, err, _ := c.storeFlight.Do(ctx, sharedStoreFlightKey, func(workCtx context.Context) (any, error) {
+			return nil, c.ensurePooledStore(workCtx)
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("smb: open pooled SYSVOL store: %w", err)
+		}
+	}
+	if store, lease, err := c.tryLeasePooledStore(); err != nil || store != nil {
+		return store, lease, err
+	}
+	return nil, nil, errors.New("smb: pooled SYSVOL session evicted concurrently")
+}
+
+func (c *Client) ensurePooledStore(ctx context.Context) error {
+	c.mu.Lock()
+	ready := c.pooled != nil && !c.pooled.evicted && !c.pooled.store.isClosed()
+	closed := c.closed
+	c.mu.Unlock()
+	if closed {
+		return errors.New("smb: client is closed")
+	}
+	if ready {
+		return nil
+	}
+	opened, err := c.OpenSYSVOL(ctx)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	return store, store.Close, nil
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		_ = opened.Close()
+		return errors.New("smb: client is closed")
+	}
+	if c.pooled != nil && !c.pooled.evicted && !c.pooled.store.isClosed() {
+		c.mu.Unlock()
+		_ = opened.Close()
+		return nil
+	}
+	c.pooled = &pooledStore{store: opened}
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *Client) tryLeasePooledStore() (*Store, *pooledStore, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, nil, errors.New("smb: client is closed")
+	}
+	ps := c.pooled
+	if ps == nil || ps.evicted || ps.store.isClosed() {
+		return nil, nil, nil
+	}
+	if ps.idleTimer != nil {
+		ps.idleTimer.Stop()
+	}
+	ps.refs++
+	return ps.store, ps, nil
+}
+
+func (c *Client) releasePooledStore(ps *pooledStore, broken bool) {
+	if ps == nil {
+		return
+	}
+	var toClose *Store
+	c.mu.Lock()
+	if broken && c.pooled == ps {
+		ps.evicted = true
+		c.pooled = nil
+		if ps.idleTimer != nil {
+			ps.idleTimer.Stop()
+		}
+	}
+	ps.refs--
+	if ps.refs == 0 {
+		switch {
+		case ps.evicted || c.closed:
+			toClose = ps.store
+		case ps.idleTimer != nil:
+			ps.idleTimer.Reset(defaultIdleStoreTTL)
+		default:
+			ps.idleTimer = time.AfterFunc(defaultIdleStoreTTL, func() {
+				c.expirePooledStore(ps)
+			})
+		}
+	}
+	c.mu.Unlock()
+
+	if toClose != nil {
+		_ = toClose.Close()
+	}
+}
+
+func (c *Client) expirePooledStore(ps *pooledStore) {
+	defer func() {
+		_ = recover()
+	}()
+	var toClose *Store
+	c.mu.Lock()
+	if ps.refs == 0 && c.pooled == ps {
+		ps.evicted = true
+		c.pooled = nil
+		toClose = ps.store
+	}
+	c.mu.Unlock()
+
+	if toClose != nil {
+		_ = toClose.Close()
+	}
 }
 
 type domainTopology struct {
@@ -552,17 +814,24 @@ func (c *Client) resolveDomain(ctx context.Context) (string, string, error) {
 	if ctx == nil {
 		return "", "", errors.New("smb: context is required")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", "", fmt.Errorf("smb: context canceled: %w", err)
+	}
 
 	c.mu.Lock()
+	closed := c.closed
 	domainBase := cmp.Or(c.domainBase, c.resolvedDomainBase)
 	domain := cmp.Or(c.domain, c.resolvedDomain)
 	c.mu.Unlock()
+	if closed {
+		return "", "", errors.New("smb: client is closed")
+	}
 
 	if domainBase != "" && domain != "" {
 		return domainBase, domain, nil
 	}
 
-	raw, err, _ := c.topologyFlight.Do(ctx, "domain", func(workCtx context.Context) (any, error) {
+	raw, err, _ := c.topologyFlight.Do(ctx, topologyDomainFlightKey, func(workCtx context.Context) (any, error) {
 		return c.queryDomainTopology(workCtx, domainBase, domain)
 	})
 	if err != nil {
@@ -597,44 +866,71 @@ func (c *Client) queryDomainTopology(ctx context.Context, base, dom string) (dom
 		}
 		dom = derived
 	}
+	if base == "" && dom == "" {
+		return domainTopology{}, errors.New("smb: domain topology unavailable: configure an LDAP querier, WithDomainBase, or WithDomain")
+	}
 	return domainTopology{domainBase: base, domain: dom, host: host}, nil
 }
 
-func (c *Client) resolveTargetHost(ctx context.Context, domain string) (string, error) {
-	if host := cmp.Or(c.host, c.hostFromADClient()); host != "" {
-		return host, nil
+func (c *Client) resolveTargetHosts(ctx context.Context, domain string) ([]string, bool, error) {
+	if c.host != "" {
+		return []string{c.host}, true, nil
+	}
+	if c.ad != nil {
+		if pinned, ok := c.ad.PinnedEndpoint(); ok {
+			if h := strings.TrimSpace(pinned.Hostname); h != "" {
+				return []string{h}, true, nil
+			}
+		}
 	}
 	c.mu.Lock()
 	cachedHost := c.resolvedHost
 	c.mu.Unlock()
+
+	if candidates := c.candidateHostsFromADClient(cachedHost); len(candidates) > 0 {
+		return candidates, false, nil
+	}
 	if cachedHost != "" {
-		return cachedHost, nil
+		return []string{cachedHost}, false, nil
 	}
 	if c.querier != nil {
-		raw, err, _ := c.topologyFlight.Do(ctx, "host", func(workCtx context.Context) (any, error) {
-			meta, rootErr := directory.ReadRootDSEQuery(workCtx, c.querier)
-			if rootErr != nil {
-				return "", fmt.Errorf("smb: read RootDSE for target DC host: %w", rootErr)
-			}
-			return strings.TrimSpace(meta.DNSHostName), nil
-		})
+		host, err := c.queryRootDSEHost(ctx)
 		if err != nil {
-			return "", fmt.Errorf("smb: resolve target DC host: %w", err)
+			return nil, false, err
 		}
-		if host, ok := raw.(string); ok && host != "" {
-			c.mu.Lock()
-			c.resolvedHost = cmp.Or(c.resolvedHost, host)
-			c.mu.Unlock()
-			return host, nil
+		if host != "" {
+			return []string{host}, false, nil
 		}
 	}
 	if domain != "" {
-		return domain, nil
+		return []string{domain}, false, nil
 	}
-	return "", errors.New("smb: unable to determine target Domain Controller host")
+	return nil, false, errors.New("smb: unable to determine target Domain Controller host")
 }
 
-func cloneSYSVOLDetails(d gpo.SYSVOLDetails) gpo.SYSVOLDetails {
+func (c *Client) queryRootDSEHost(ctx context.Context) (string, error) {
+	raw, err, _ := c.topologyFlight.Do(ctx, topologyHostFlightKey, func(workCtx context.Context) (any, error) {
+		meta, rootErr := directory.ReadRootDSEQuery(workCtx, c.querier)
+		if rootErr != nil {
+			return "", fmt.Errorf("smb: read RootDSE for target DC host: %w", rootErr)
+		}
+		return strings.TrimSpace(meta.DNSHostName), nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("smb: resolve target DC host: %w", err)
+	}
+	host, ok := raw.(string)
+	if !ok || host == "" {
+		return "", nil
+	}
+	c.mu.Lock()
+	c.resolvedHost = cmp.Or(c.resolvedHost, host)
+	c.mu.Unlock()
+	return host, nil
+}
+
+func cloneSYSVOLDetails(src *gpo.SYSVOLDetails) gpo.SYSVOLDetails {
+	d := *src
 	if d.CoreEngine != nil {
 		ce := *d.CoreEngine
 		d.CoreEngine = &ce
@@ -653,7 +949,8 @@ func cloneSYSVOLDetails(d gpo.SYSVOLDetails) gpo.SYSVOLDetails {
 	d.Warnings = slices.Clone(d.Warnings)
 	if len(d.Files) > 0 {
 		files := make([]gpo.PolicyFile, len(d.Files))
-		for i, f := range d.Files {
+		for i := range d.Files {
+			f := d.Files[i]
 			f.DriveMaps = slices.Clone(f.DriveMaps)
 			files[i] = f
 		}
@@ -662,20 +959,26 @@ func cloneSYSVOLDetails(d gpo.SYSVOLDetails) gpo.SYSVOLDetails {
 	return d
 }
 
-func (c *Client) hostFromADClient() string {
+func (c *Client) candidateHostsFromADClient(preferred string) []string {
 	if c.ad == nil {
-		return ""
-	}
-	if pinned, ok := c.ad.PinnedEndpoint(); ok && strings.TrimSpace(pinned.Hostname) != "" {
-		return strings.TrimSpace(pinned.Hostname)
+		return nil
 	}
 	inv := c.ad.DiscoveryInventory()
-	for _, ep := range inv.LDAP.Candidates {
-		if h := strings.TrimSpace(ep.FQDN); h != "" {
-			return h
-		}
+	if len(inv.LDAP.Candidates) == 0 {
+		return nil
 	}
-	return ""
+	hosts := make([]string, 0, len(inv.LDAP.Candidates)+1)
+	if preferred != "" {
+		hosts = append(hosts, preferred)
+	}
+	for i := range inv.LDAP.Candidates {
+		h := strings.TrimSpace(inv.LDAP.Candidates[i].FQDN)
+		if h == "" || slices.ContainsFunc(hosts, func(existing string) bool { return strings.EqualFold(existing, h) }) {
+			continue
+		}
+		hosts = append(hosts, h)
+	}
+	return hosts
 }
 
 func domainDNToDNS(dn string) (string, error) {

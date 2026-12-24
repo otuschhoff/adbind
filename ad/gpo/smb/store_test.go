@@ -2,8 +2,12 @@ package smb
 
 import (
 	"context"
+	"io/fs"
 	"strings"
 	"testing"
+	"time"
+
+	smb2 "github.com/oiweiwei/go-smb2.fork"
 
 	"github.com/otuschhoff/adbind/ad/gpo"
 	"github.com/otuschhoff/adbind/ad/kerberos"
@@ -17,6 +21,7 @@ func TestNormalizeSMBPath(t *testing.T) {
 		in   string
 		want string
 	}{
+		{`example.com\Policies\{GUID}\GPT.INI`, `example.com\Policies\{GUID}\GPT.INI`},
 		{"example.com/Policies/{GUID}/GPT.INI", `example.com\Policies\{GUID}\GPT.INI`},
 		{"/example.com/Policies/{GUID}", `example.com\Policies\{GUID}`},
 		{`\example.com\Policies\{GUID}\Machine\Registry.pol`, `example.com\Policies\{GUID}\Machine\Registry.pol`},
@@ -43,8 +48,16 @@ func TestNormalizeSMBPath(t *testing.T) {
 		"example.com/../../etc/passwd",
 		"example.com/Policies\x00/GPT.INI",
 		"example.com/Policies\n/GPT.INI",
+		"example.com/Policies/GPT.INI\n",
+		"\r\nexample.com/Policies/GPT.INI",
 		"C:/Windows/System32",
 		"example.com/file.txt:stream",
+		"example.com/Policies/*/GPT.INI",
+		"example.com/Policies/?/GPT.INI",
+		`example.com\Policies\<bad>\GPT.INI`,
+		`example.com\Policies\"bad"\GPT.INI`,
+		`example.com\Policies\bad|pipe\GPT.INI`,
+		strings.Repeat("a", maxSMBPathBytes+1),
 	}
 	for _, in := range invalid {
 		if got, err := normalizeSMBPath(in); err == nil {
@@ -78,6 +91,33 @@ func TestDialValidation(t *testing.T) {
 	}
 	if _, err := Dial(ctx, Options{Host: "dc01.example.com", Credentials: dummyCreds, Kerberos: dummyKrb}); err == nil {
 		t.Fatal("expected error when both Credentials and Kerberos are set")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := Dial(canceled, Options{Host: "dc01.example.com", Kerberos: dummyKrb}); err == nil {
+		t.Fatal("expected error for pre-canceled context")
+	}
+	for _, badShare := range []string{`SYSVOL\..\ADMIN$`, "SYSVOL/sub", "SYSVOL\n"} {
+		if _, err := Dial(ctx, Options{Host: "dc01.example.com", Share: badShare, Kerberos: dummyKrb}); err == nil {
+			t.Fatalf("expected error for invalid share %q", badShare)
+		}
+	}
+	for _, badHost := range []string{"dc01.example.com:445", "dc01\n", "dc01/sysvol", `dc01\sysvol`, "dc01 evil"} {
+		if _, err := Dial(ctx, Options{Host: badHost, Kerberos: dummyKrb}); err == nil {
+			t.Fatalf("expected error for invalid host %q", badHost)
+		}
+	}
+	if _, err := Dial(ctx, Options{Host: "dc01.example.com", SPN: "cifs/dc01\r\n", Kerberos: dummyKrb}); err == nil {
+		t.Fatal("expected error for SPN containing control characters")
+	}
+	for _, ipv6Host := range []string{"2001:db8::1", "[2001:db8::1]"} {
+		normHost, port, share, spn, err := normalizeDialOptions(Options{Host: ipv6Host})
+		if err != nil {
+			t.Fatalf("normalizeDialOptions(%q) unexpected error: %v", ipv6Host, err)
+		}
+		if normHost != "2001:db8::1" || port != DefaultPort || share != DefaultShare || spn != "cifs/2001:db8::1" {
+			t.Fatalf("normalizeDialOptions(%q) = (%q, %d, %q, %q)", ipv6Host, normHost, port, share, spn)
+		}
 	}
 }
 
@@ -113,5 +153,59 @@ func TestStoreClosedAndNilGuards(t *testing.T) {
 	oversized := make([]byte, gpo.MaxSYSVOLFileBytes+1)
 	if err := s.WriteFile(ctx, "example.com/GPT.INI", oversized); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("expected oversized WriteFile error, got %v", err)
+	}
+}
+
+type stubFileInfo struct {
+	fs.FileInfo
+	name  string
+	isDir bool
+}
+
+func (s stubFileInfo) Name() string { return s.name }
+func (s stubFileInfo) IsDir() bool  { return s.isDir }
+
+func TestStoreCloseDrainsInFlightOpAndDirFilter(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := WrapShare(&smb2.Share{})
+	if _, _, err := s.beginShareOp(ctx, "example.com/GPT.INI"); err != nil {
+		t.Fatalf("beginShareOp() error: %v", err)
+	}
+
+	closedDone := make(chan error, 1)
+	go func() {
+		closedDone <- s.Close()
+	}()
+
+	// New operations must be rejected immediately once Close marks the store closed.
+	deadline := time.Now().Add(time.Second)
+	for {
+		if _, _, opErr := s.beginShareOp(ctx, "example.com/GPT.INI"); opErr != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			s.endShareOp()
+			t.Fatal("timed out waiting for Store.Close to reject new operations")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	s.endShareOp()
+	if closeErr := <-closedDone; closeErr != nil {
+		t.Fatalf("Store.Close() error: %v", closeErr)
+	}
+
+	infos := []fs.FileInfo{
+		nil,
+		stubFileInfo{name: ".", isDir: true},
+		stubFileInfo{name: "..", isDir: true},
+		stubFileInfo{name: "Machine", isDir: true},
+		stubFileInfo{name: "GPT.INI", isDir: false},
+	}
+	got := appendFilteredDirEntries(nil, infos, 1)
+	if len(got) != 1 || got[0].Name != "Machine" || !got[0].IsDir {
+		t.Fatalf("appendFilteredDirEntries = %+v, want [Machine]", got)
 	}
 }

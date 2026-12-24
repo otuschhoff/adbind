@@ -141,4 +141,13 @@ func TestLDAPLinkUnlinkAndBlockInheritance(t *testing.T) {
 	if err != nil || len(unlinkedSpaced) != 0 {
 		t.Fatalf("UnlinkFromContainer spaced DN = %#v, %v", unlinkedSpaced, err)
 	}
+
+	if _, unlinkBadErr := gpo.UnlinkFromContainer(ctx, fake, fake, containerDN, ""); !errors.Is(unlinkBadErr, gpo.ErrMalformed) {
+		t.Fatalf("expected ErrMalformed for empty UnlinkFromContainer gpoDN, got %v", unlinkBadErr)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, listCancelErr := gpo.List(canceled, fake, "DC=example,DC=com"); !errors.Is(listCancelErr, context.Canceled) {
+		t.Fatalf("expected context.Canceled from List, got %v", listCancelErr)
+	}
 }

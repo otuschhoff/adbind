@@ -69,7 +69,9 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 				if loadErr != nil || !found {
 					t.Fatal("missing source", loadErr)
 				}
-				expiry = time.Now().Add(1500 * time.Millisecond)
+				// Strip the monotonic clock (Round(0)) so the test wait loop and
+				// the CBOR-deserialized attribute expiry compare the same wall clock.
+				expiry = time.Now().UTC().Add(1500 * time.Millisecond).Round(0)
 				record.AttributeExpiry["uidnumber"] = expiry
 				if setErr := d.identityStore().SetCBORWithExpiry("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", &record, record.ExpiresAt); setErr != nil {
 					t.Fatal(setErr)
@@ -92,8 +94,11 @@ func TestEnumerationSnapshotRejectsDeletedEvictedExpiredAndReplacedSources(t *te
 				}
 			case "attribute-expiry":
 				revision := d.identityStore().Revision()
-				for !time.Now().After(expiry) {
-					wait := time.Until(expiry)
+				// Wait past a full Windows 15.6ms wall-clock tick beyond expiry so
+				// wall-clock checks against the CBOR-deserialized timestamp never race.
+				waitUntil := expiry.Add(50 * time.Millisecond)
+				for !time.Now().UTC().After(waitUntil) {
+					wait := time.Until(waitUntil)
 					if wait < 25*time.Millisecond {
 						wait = 25 * time.Millisecond
 					}

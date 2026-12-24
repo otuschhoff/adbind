@@ -59,7 +59,10 @@ func unmarshalGPPXML(data []byte, dest any, kind string) error {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	elements, attributes := 0, 0
 	for {
-		token, err := decoder.Token()
+		// Use RawToken during the structural budget check to avoid copying
+		// CharData, Comment, and Directive byte slices before xml.Unmarshal
+		// performs full tag-stack and entity validation below.
+		token, err := decoder.RawToken()
 		if errors.Is(err, io.EOF) {
 			break
 		}

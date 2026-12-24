@@ -5,8 +5,9 @@
 //
 //  1. High-level [Client]: pass an existing [*adclient.Client] to [NewClient]
 //     and call [Client.List], [Client.Get], [Client.FetchSYSVOL],
-//     [Client.GetWithSYSVOL], or [Client.ListWithSYSVOL]. Domain name,
-//     defaultNamingContext, and target Domain Controller are discovered
+//     [Client.GetWithSYSVOL], or [Client.ListWithSYSVOL], then [Client.Close]
+//     when finished to release any pooled SYSVOL session immediately. Domain
+//     name, defaultNamingContext, and target Domain Controller are discovered
 //     automatically from RootDSE and the client's discovery inventory.
 //
 //  2. Low-level [Store]: call [Dial] (with [*kerberos.Credentials] or a raw

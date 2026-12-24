@@ -140,9 +140,18 @@ type readDirOnlyFS struct{ fstest.MapFS }
 
 func (readDirOnlyFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
 
+type nilStatFS struct{}
+
+func (nilStatFS) Open(string) (fs.File, error) { return nilStatFile{strings.NewReader("payload")}, nil }
+
+type nilStatFile struct{ *strings.Reader }
+
+func (nilStatFile) Stat() (fs.FileInfo, error) { return nil, nil }
+func (nilStatFile) Close() error               { return nil }
+
 func TestFSStoreBoundedDirectoryRead(t *testing.T) {
 	store := gpo.FSStore(fstest.MapFS{
-		"dir/a": &fstest.MapFile{},
+		"dir/a": &fstest.MapFile{Data: []byte("ok")},
 		"dir/b": &fstest.MapFile{},
 		"dir/c": &fstest.MapFile{},
 	})
@@ -150,12 +159,25 @@ func TestFSStoreBoundedDirectoryRead(t *testing.T) {
 	if !ok {
 		t.Fatal("FSStore does not support bounded directory reads")
 	}
-	entries, err := bounded.ReadDirLimit(t.Context(), "dir", 2)
+	entries, err := bounded.ReadDirLimit(t.Context(), "//dir", 2)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("bounded read = %+v, %v", entries, err)
 	}
 	if _, limitErr := bounded.ReadDirLimit(t.Context(), "dir", 0); !errors.Is(limitErr, gpo.ErrMalformed) {
 		t.Fatalf("invalid limit: %v", limitErr)
+	}
+	if _, dirReadErr := store.ReadFile(t.Context(), "dir"); dirReadErr == nil || !strings.Contains(dirReadErr.Error(), "directory") {
+		t.Fatalf("expected directory error from ReadFile, got %v", dirReadErr)
+	}
+	if _, pathErr := store.ReadFile(t.Context(), "../secret"); !errors.Is(pathErr, gpo.ErrInvalidPath) {
+		t.Fatalf("expected ErrInvalidPath for traversal, got %v", pathErr)
+	}
+	nilStat := gpo.FSStore(nilStatFS{})
+	if got, statErr := nilStat.ReadFile(t.Context(), "file.txt"); statErr != nil || string(got) != "payload" {
+		t.Fatalf("nil Stat() ReadFile = %q, %v", got, statErr)
+	}
+	if pf, parseErr := gpo.ParseFile("Machine/Preferences/Drives/Drives.xml", []byte("<Drives><Drive name='Z:'/></Drives>"), nil); parseErr != nil || pf.Scope != gpo.ScopeComputer || len(pf.DriveMaps) != 1 {
+		t.Fatalf("ParseFile with nil details = %+v, %v", pf, parseErr)
 	}
 	fallback := gpo.FSStore(readDirOnlyFS{fstest.MapFS{
 		"dir/a": &fstest.MapFile{},
@@ -209,6 +231,9 @@ func TestMetadataHelpers(t *testing.T) {
 	links := gpo.ParseGPLink(rawLinks)
 	if len(links) != 2 || !links[0].Enabled || links[0].Enforced || !links[1].Enabled || !links[1].Enforced || links[1].Order != 2 {
 		t.Fatalf("ParseGPLink = %#v", links)
+	}
+	if mixed := gpo.ParseGPLink(strings.Replace(rawLinks, "[LDAP://", "[LdAp://", 1)); len(mixed) != 2 {
+		t.Fatalf("ParseGPLink mixed case = %#v", mixed)
 	}
 	if formatted := gpo.FormatGPLink(links); formatted != rawLinks {
 		t.Fatalf("FormatGPLink = %q, want %q", formatted, rawLinks)

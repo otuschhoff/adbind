@@ -21,19 +21,18 @@ const (
 	gpoObjectFilter       = "(objectClass=" + schema.ObjectClassGroupPolicyContainer + ")"
 )
 
-func gpoLDAPAttributes() []string {
-	return []string{
-		schema.AttrCN,
-		schema.AttrDisplayName,
-		schema.AttrGPCFileSysPath,
-		schema.AttrFlags,
-		schema.AttrVersionNumber,
-		schema.AttrGPCMachineExtensionNames,
-		schema.AttrGPCUserExtensionNames,
-		schema.AttrGPCWQLFilter,
-		schema.AttrWhenCreated,
-		schema.AttrWhenChanged,
-	}
+//nolint:gochecknoglobals // Read-only GPO LDAP attribute projection list cloned by directory.Querier.
+var gpoLDAPAttributes = []string{
+	schema.AttrCN,
+	schema.AttrDisplayName,
+	schema.AttrGPCFileSysPath,
+	schema.AttrFlags,
+	schema.AttrVersionNumber,
+	schema.AttrGPCMachineExtensionNames,
+	schema.AttrGPCUserExtensionNames,
+	schema.AttrGPCWQLFilter,
+	schema.AttrWhenCreated,
+	schema.AttrWhenChanged,
 }
 
 // PoliciesBaseDN validates domainBase as a non-root LDAP DN and returns the
@@ -94,6 +93,9 @@ func List(ctx context.Context, q directory.Querier, domainBase string) ([]GPO, e
 	if ctx == nil || q == nil {
 		return nil, fmt.Errorf("%w: context and querier required", ErrMalformed)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("list GPOs: %w", err)
+	}
 	baseDN, err := PoliciesBaseDN(domainBase)
 	if err != nil {
 		return nil, err
@@ -103,7 +105,7 @@ func List(ctx context.Context, q directory.Querier, domainBase string) ([]GPO, e
 		Scope:        adldap.ScopeSingleLevel,
 		DerefAliases: adldap.NeverDerefAliases,
 		Filter:       gpoObjectFilter,
-		Attributes:   gpoLDAPAttributes(),
+		Attributes:   gpoLDAPAttributes,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list GPOs under %s: %w", baseDN, err)
@@ -147,6 +149,9 @@ func GetByGUID(ctx context.Context, q directory.Querier, domainBase, guid string
 	if ctx == nil || q == nil {
 		return GPO{}, fmt.Errorf("%w: context and querier required", ErrMalformed)
 	}
+	if err := ctx.Err(); err != nil {
+		return GPO{}, fmt.Errorf("get GPO %s: %w", guid, err)
+	}
 	baseDN, err := PoliciesBaseDN(domainBase)
 	if err != nil {
 		return GPO{}, err
@@ -162,7 +167,7 @@ func GetByGUID(ctx context.Context, q directory.Querier, domainBase, guid string
 		DerefAliases: adldap.NeverDerefAliases,
 		SizeLimit:    singleObjectSizeLimit,
 		Filter:       gpoObjectFilter,
-		Attributes:   gpoLDAPAttributes(),
+		Attributes:   gpoLDAPAttributes,
 	})
 	if err != nil {
 		return GPO{}, fmt.Errorf("get GPO %s: %w", normalized, err)
@@ -179,6 +184,9 @@ func GetByGUID(ctx context.Context, q directory.Querier, domainBase, guid string
 func GetByName(ctx context.Context, q directory.Querier, domainBase, displayName string) (GPO, error) {
 	if ctx == nil || q == nil {
 		return GPO{}, fmt.Errorf("%w: context and querier required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return GPO{}, fmt.Errorf("get GPO %q: %w", displayName, err)
 	}
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" {
@@ -199,7 +207,7 @@ func GetByName(ctx context.Context, q directory.Querier, domainBase, displayName
 		DerefAliases: adldap.NeverDerefAliases,
 		SizeLimit:    singleObjectSizeLimit,
 		Filter:       filter,
-		Attributes:   gpoLDAPAttributes(),
+		Attributes:   gpoLDAPAttributes,
 	})
 	if err != nil {
 		return GPO{}, fmt.Errorf("get GPO %q: %w", displayName, err)
@@ -218,6 +226,9 @@ func GetByName(ctx context.Context, q directory.Querier, domainBase, displayName
 func ReadLinks(ctx context.Context, q directory.Querier, containerDN string) ([]Link, uint32, error) {
 	if ctx == nil || q == nil {
 		return nil, 0, fmt.Errorf("%w: context and querier required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, 0, fmt.Errorf("read GPO links on %s: %w", containerDN, err)
 	}
 	trimmedDN := strings.TrimSpace(containerDN)
 	if _, err := adldap.ParseDN(trimmedDN); err != nil || trimmedDN == "" {
@@ -250,6 +261,9 @@ func SetDisplayName(ctx context.Context, m directory.Mutator, gpoDN, displayName
 	if ctx == nil || m == nil {
 		return fmt.Errorf("%w: context and mutator required", ErrMalformed)
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("set GPO displayName on %s: %w", gpoDN, err)
+	}
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" || strings.ContainsFunc(displayName, unicode.IsControl) {
 		return fmt.Errorf("%w: displayName must be non-empty without control characters", ErrMalformed)
@@ -262,6 +276,9 @@ func SetDisplayName(ctx context.Context, m directory.Mutator, gpoDN, displayName
 func SetFlags(ctx context.Context, m directory.Mutator, gpoDN string, flags uint32) error {
 	if ctx == nil || m == nil {
 		return fmt.Errorf("%w: context and mutator required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("set GPO flags on %s: %w", gpoDN, err)
 	}
 	if flags > FlagsAllDisabled {
 		return fmt.Errorf("%w: unsupported GPO flags %d", ErrMalformed, flags)
@@ -284,6 +301,9 @@ func BumpVersion(
 ) (uint32, error) {
 	if ctx == nil || q == nil || m == nil {
 		return 0, fmt.Errorf("%w: context, querier, and mutator required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, fmt.Errorf("bump GPO version on %s: %w", gpoDN, err)
 	}
 	if !bumpUser && !bumpComputer {
 		return 0, fmt.Errorf("%w: at least one of bumpUser or bumpComputer must be true", ErrMalformed)
@@ -351,6 +371,9 @@ func LinkToContainer(
 	if ctx == nil || q == nil || m == nil {
 		return nil, fmt.Errorf("%w: context, querier, and mutator required", ErrMalformed)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("link GPO %s on %s: %w", gpoDN, containerDN, err)
+	}
 	gpoDN = strings.TrimSpace(gpoDN)
 	if _, err := adldap.ParseDN(gpoDN); err != nil || !isSafeGPLinkDN(gpoDN) {
 		return nil, fmt.Errorf("%w: invalid GPO DN %q", ErrMalformed, gpoDN)
@@ -404,11 +427,17 @@ func UnlinkFromContainer(
 	if ctx == nil || q == nil || m == nil {
 		return nil, fmt.Errorf("%w: context, querier, and mutator required", ErrMalformed)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("unlink GPO %s on %s: %w", gpoDN, containerDN, err)
+	}
+	targetDN := strings.TrimSpace(gpoDN)
+	if _, err := adldap.ParseDN(targetDN); err != nil || targetDN == "" {
+		return nil, fmt.Errorf("%w: invalid GPO DN %q", ErrMalformed, gpoDN)
+	}
 	links, _, err := ReadLinks(ctx, q, containerDN)
 	if err != nil {
 		return nil, err
 	}
-	targetDN := strings.TrimSpace(gpoDN)
 	remaining := make([]Link, 0, len(links))
 	for _, link := range links {
 		if sameLDAPDN(link.DN, targetDN) {
@@ -437,6 +466,9 @@ func UnlinkFromContainer(
 func SetBlockInheritance(ctx context.Context, m directory.Mutator, containerDN string, block bool) error {
 	if ctx == nil || m == nil {
 		return fmt.Errorf("%w: context and mutator required", ErrMalformed)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("set GPO block inheritance on %s: %w", containerDN, err)
 	}
 	var opts uint32
 	if block {
