@@ -489,6 +489,7 @@ func whoAmIInspectNesting(
 	dnsBySID := make(map[string]string, len(groups))
 	for _, grp := range groups {
 		key := strings.ToLower(grp.DN)
+		//nolint:gocritic // equalFold: must match managed map's strings.ToLower key canonicalization.
 		if prev := dnsBySID[grp.SID]; prev != "" && strings.ToLower(prev) != key {
 			result.Issue = "managed group identity changed during discovery"
 			return result
@@ -538,15 +539,19 @@ func (w *whoAmINestingWalker) targets(ctx context.Context, source string, limit 
 	targets := map[string]bool{}
 	seen := map[string]bool{strings.ToLower(source): true}
 	queue := []string{source}
-	for i := 0; i < len(queue); i++ {
+	// visitParents appends newly discovered groups onto queue during BFS traversal;
+	// pop from the front rather than using `range len(queue)`, which freezes length.
+	for step := 0; len(queue) > 0; step++ {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("walk group nesting: %w", err)
 		}
-		parents, err := w.memberOf(ctx, queue[i])
+		current := queue[0]
+		queue = queue[1:]
+		parents, err := w.memberOf(ctx, current)
 		if err != nil {
 			return nil, err
 		}
-		if visitErr := w.visitParents(parents, i != 0, limit, targets, seen, &queue); visitErr != nil {
+		if visitErr := w.visitParents(parents, step != 0, limit, targets, seen, &queue); visitErr != nil {
 			return nil, visitErr
 		}
 	}

@@ -80,8 +80,9 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 	if err := parent.Err(); err != nil {
 		return "", fmt.Errorf("start LDAP controller discovery: %w", err)
 	}
+	fallbackURL := "ldap://" + net.JoinHostPort(dnsDomain, strconv.Itoa(serviceport.LDAP))
 	if resolver == nil {
-		return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), nil
+		return fallbackURL, nil
 	}
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := ldapDCSRVPrefix + dnsDomain
@@ -95,13 +96,16 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 	if ctx.Err() != nil {
 		return "", fmt.Errorf("look up LDAP controller service records: %w", ctx.Err())
 	}
-	if err != nil || len(addrs) == 0 {
+	if err != nil {
 		// Fallback: try to connect directly to domain name on port 389
-		return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), err
+		return fallbackURL, fmt.Errorf("look up LDAP SRV %s: %w", service, err)
+	}
+	if len(addrs) == 0 {
+		return fallbackURL, nil
 	}
 	addrs = uniqueSRVRecords(addrs)
 	if len(addrs) == 0 {
-		return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), fmt.Errorf("no usable LDAP SRV records found for %s", service)
+		return fallbackURL, fmt.Errorf("no usable LDAP SRV records found for %s", service)
 	}
 
 	setPrimaryLookupDomain(resolver, dnsDomain)
@@ -123,7 +127,7 @@ func (o *Owner) discoverDCWithResolverContext(parent context.Context, dnsDomain 
 	if ok && selected.FQDN != "" {
 		dnsDomain = selected.FQDN
 	}
-	return fmt.Sprintf("ldap://%s:%d", dnsDomain, serviceport.LDAP), nil
+	return "ldap://" + net.JoinHostPort(dnsDomain, strconv.Itoa(serviceport.LDAP)), nil
 }
 
 func (o *Owner) updateLDAPDiscoverySite(ctx context.Context, domain string, resolver DiscoveryResolver, router *Router) error {

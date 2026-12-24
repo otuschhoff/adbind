@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -224,7 +225,7 @@ func TestCredentialStoreCapsWipingAliasesAndFences(t *testing.T) {
 	if _, ok := store.put("after", "CN=after", "after", "", []byte("secret"), "generation", revision); ok {
 		t.Fatal("closed store accepted a late fill")
 	}
-	if strings := fmt.Sprint(store.snapshot("generation")); bytes.Contains([]byte(strings), []byte("Password")) {
+	if snap := fmt.Sprint(store.snapshot("generation")); strings.Contains(snap, "Password") {
 		t.Fatal("statistics exported secret data")
 	}
 }

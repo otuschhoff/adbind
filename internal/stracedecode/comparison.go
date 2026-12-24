@@ -339,7 +339,7 @@ func (r *reportOutput) printReplayMismatchDetails(pkt, response comparePacket, l
 }
 
 func (r *reportOutput) printReplayFirstDifference(ref, live []byte) {
-	for i := 0; i < min(len(ref), len(live)); i++ {
+	for i := range min(len(ref), len(live)) {
 		if ref[i] == live[i] {
 			continue
 		}

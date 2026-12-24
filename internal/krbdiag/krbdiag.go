@@ -119,7 +119,7 @@ func runLegacyDiscovery(
 	return kdcDiscovery(discoverKDC).legacy(ctx, progress, configPath, debug)
 }
 
-//nolint:cyclop,funlen,gocognit // Keep the ordered legacy stages and their cleanup in one flow.
+//nolint:cyclop,funlen // Keep the ordered legacy stages and their cleanup in one flow.
 func (discover kdcDiscovery) legacy(
 	ctx context.Context,
 	progress *diagnosticProgress,

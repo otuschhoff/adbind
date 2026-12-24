@@ -188,9 +188,9 @@ func formatPOLValue(regType uint32, valBytes []byte) (string, string) {
 // EncodeRegistryPOL serializes [RegistrySetting] entries into the binary
 // [MS-GPREG] Registry.pol wire format (PReg header + UTF-16LE records).
 func EncodeRegistryPOL(settings []RegistrySetting) ([]byte, error) {
-	out := make([]byte, polHeaderSize)
-	copy(out[:4], polHeaderSignature)
-	binary.LittleEndian.PutUint32(out[4:8], polVersion1)
+	out := make([]byte, 0, polHeaderSize+len(settings)*32)
+	out = append(out, polHeaderSignature...)
+	out = binary.LittleEndian.AppendUint32(out, polVersion1)
 
 	for _, setting := range settings {
 		if strings.ContainsRune(setting.Key, 0) || strings.ContainsRune(setting.ValueName, 0) {

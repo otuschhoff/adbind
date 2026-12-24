@@ -193,7 +193,8 @@ func ParseDrivesXML(data []byte, scope string) ([]DriveMap, error) {
 		return nil, err
 	}
 	maps := make([]DriveMap, 0, len(root.Drives))
-	for _, drive := range root.Drives {
+	for i := range root.Drives {
+		drive := &root.Drives[i]
 		letter := cmp.Or(drive.Properties.Letter, drive.Properties.ThisDrive)
 		if letter != "" && !strings.HasSuffix(letter, ":") {
 			letter += ":"

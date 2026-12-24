@@ -165,7 +165,8 @@ func readResponseRecord(packet []byte, query dnsmessage.Question, answers int) (
 		return nil, ErrMalformed
 	}
 	queryName := query.Name.String()
-	for _, echo := range echoes {
+	for i := range echoes {
+		echo := &echoes[i]
 		if !strings.EqualFold(echo.Name.String(), queryName) || echo.Type != query.Type || echo.Class != query.Class {
 			return nil, ErrMalformed
 		}

@@ -1,6 +1,7 @@
 package winbindquery
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -21,7 +22,7 @@ const (
 
 func nativeLines(extra []byte) ([]string, error) {
 	if len(extra) == 0 || extra[len(extra)-1] != 0 || !utf8.Valid(extra) ||
-		strings.ContainsRune(string(extra[:len(extra)-1]), 0) {
+		bytes.IndexByte(extra[:len(extra)-1], 0) >= 0 {
 		return nil, queryError(identityquery.InvalidRequest, "invalid terminated native batch")
 	}
 	text := string(extra[:len(extra)-1])

@@ -151,7 +151,7 @@ func extractRIDFromWbinfoArgs(args []string) (uint32, bool) {
 	for len(args) > 0 {
 		arg := strings.TrimSpace(args[0])
 		args = args[1:]
-		value := ""
+		var value string
 		switch {
 		case arg == "-R" || arg == "--lookup-rids" || arg == "--rid-to-name":
 			if len(args) == 0 {

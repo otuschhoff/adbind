@@ -291,8 +291,6 @@ func (s *Store) ReadDir(ctx context.Context, relPath string) ([]gpo.DirEntry, er
 }
 
 // ReadDirLimit lists at most limit immediate entries on the mounted share.
-//
-//nolint:gocognit // Bounded paging handles filtered entries and partial EOF separately.
 func (s *Store) ReadDirLimit(ctx context.Context, relPath string, limit int) ([]gpo.DirEntry, error) {
 	if limit <= 0 {
 		return nil, errors.New("smb: directory limit must be positive")

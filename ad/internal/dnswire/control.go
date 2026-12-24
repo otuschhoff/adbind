@@ -80,7 +80,8 @@ func noteTTL(ctx context.Context, message *dnsmessage.Message) {
 }
 
 func (hints *TTLHints) recordSectionLocked(section []dnsmessage.Resource) {
-	for _, record := range section {
+	for i := range section {
+		record := &section[i]
 		if record.Header.Class != dnsmessage.ClassINET {
 			continue
 		}

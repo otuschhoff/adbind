@@ -27,6 +27,9 @@ type failureTraceKey struct{}
 
 // WithFailureTrace attaches private failure attribution to a lookup.
 func WithFailureTrace(ctx context.Context, trace FailureTrace) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, failureTraceKey{}, trace)
 }
 

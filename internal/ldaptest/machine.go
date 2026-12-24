@@ -359,13 +359,13 @@ func (c *machineSealedConn) Write(p []byte) (int, error) {
 		if err != nil {
 			return written, err
 		}
-		header := make([]byte, sealedRecordHeaderBytes)
 		length, err := syntheticRecordLength(len(record))
 		if err != nil {
 			return written, err
 		}
-		binary.BigEndian.PutUint32(header, length)
-		if _, err := c.Conn.Write(append(header, record...)); err != nil {
+		frame := binary.BigEndian.AppendUint32(make([]byte, 0, sealedRecordHeaderBytes+len(record)), length)
+		frame = append(frame, record...)
+		if _, err := c.Conn.Write(frame); err != nil {
 			return written, fmt.Errorf("write synthetic sealed record: %w", err)
 		}
 		written += len(chunk)

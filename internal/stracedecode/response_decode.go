@@ -474,7 +474,7 @@ func (r *reportOutput) decodeDsGetDCName(payload []byte) error {
 	r.printf("  ds_getdcname_info:\n")
 
 	// Fields 0-2: standard fstring extraction
-	for i := 0; i <= 2; i++ {
+	for i := range 3 {
 		offset := i * fstringLen
 		field := payload[offset : offset+fstringLen]
 		value := formatString(protocol.ExtractString(field))

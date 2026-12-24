@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -320,13 +321,13 @@ func selectADServer(appLogger *logging.Logger, config Config) (string, error) {
 	}
 	router := config.Routing.GetDomainRouter(config.DNSDomain)
 	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
-		server := fmt.Sprintf("ldap://%s:%d", dc.FQDN, serviceport.LDAP)
+		server := "ldap://" + net.JoinHostPort(dc.FQDN, strconv.Itoa(serviceport.LDAP))
 		if appLogger != nil {
 			appLogger.Infof("Auto-discovered domain controller: %s", server)
 		}
 		return server, nil
 	}
-	server := fmt.Sprintf("ldap://%s:%d", config.DNSDomain, serviceport.LDAP)
+	server := "ldap://" + net.JoinHostPort(config.DNSDomain, strconv.Itoa(serviceport.LDAP))
 	if appLogger != nil {
 		appLogger.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
 	}

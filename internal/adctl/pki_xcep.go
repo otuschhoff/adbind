@@ -124,7 +124,7 @@ func buildPKIXCEPCATable(resp *pki.XCEPResponse) tblx.Table {
 		}
 	}
 	return tblx.Table{
-		Title: fmt.Sprintf("XCEP Enrollment CAs — %s", resp.PolicyFriendlyName),
+		Title: "XCEP Enrollment CAs — " + resp.PolicyFriendlyName,
 		Columns: []tblx.Column{
 			{Key: "id", Header: "CA REF", Kind: tblx.KindNumber},
 			{Key: "auth", Header: "AUTH", Kind: tblx.KindText},

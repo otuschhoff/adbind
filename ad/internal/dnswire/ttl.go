@@ -11,12 +11,13 @@ import (
 // AnswerTTL bounds positive, alias-only and SOA-backed negative evidence.
 // It does not retain answers or select a cache policy.
 func AnswerTTL(message *dnsmessage.Message, negativeLimit time.Duration) time.Duration {
-	if len(message.Questions) != 1 {
+	if message == nil || len(message.Questions) != 1 {
 		return 0
 	}
 	minimum := uint32(math.MaxUint32)
 	positive, alias := false, false
-	for _, record := range message.Answers {
+	for i := range message.Answers {
+		record := &message.Answers[i]
 		if record.Header.Type == message.Questions[0].Type {
 			positive = true
 		}
@@ -46,17 +47,18 @@ func AnswerTTL(message *dnsmessage.Message, negativeLimit time.Duration) time.Du
 func negativeTTL(message *dnsmessage.Message) uint32 {
 	var query string
 	var haveQuery bool
-	for _, record := range message.Authorities {
+	for i := range message.Authorities {
+		record := &message.Authorities[i]
 		soa, ok := record.Body.(*dnsmessage.SOAResource)
-		if !ok {
+		if !ok || soa == nil || record.Header.Name.Length == 0 {
 			continue
 		}
 		if !haveQuery {
 			query = negativeName(message)
 			haveQuery = true
 		}
-		zone := strings.ToLower(record.Header.Name.String())
-		if zone == "." || query == zone || strings.HasSuffix(query, "."+zone) {
+		rawZone := record.Header.Name.String()
+		if rawZone == "." || matchesDomainFold(query, strings.TrimSuffix(rawZone, ".")) {
 			return min(record.Header.TTL, soa.MinTTL)
 		}
 	}
@@ -64,10 +66,10 @@ func negativeTTL(message *dnsmessage.Message) uint32 {
 }
 
 func negativeName(message *dnsmessage.Message) string {
-	query := strings.ToLower(message.Questions[0].Name.String())
-	for _, answer := range message.Answers {
-		if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
-			query = strings.ToLower(cname.CNAME.String())
+	query := message.Questions[0].Name.String()
+	for i := range message.Answers {
+		if cname, ok := message.Answers[i].Body.(*dnsmessage.CNAMEResource); ok && cname != nil {
+			query = cname.CNAME.String()
 		}
 	}
 	return query

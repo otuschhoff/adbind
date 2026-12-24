@@ -730,7 +730,8 @@ func hasNegativeAuthority(message *dnsmessage.Message, proofName string) bool {
 		return false
 	}
 	name := strings.ToLower(proofName)
-	for _, resource := range message.Authorities {
+	for i := range message.Authorities {
+		resource := &message.Authorities[i]
 		if resource.Header.Class != dnsmessage.ClassINET || resource.Header.Type != dnsmessage.TypeSOA {
 			continue
 		}

@@ -1146,7 +1146,7 @@ func TestInfoPipeOriginalXMLPublicProperties(t *testing.T) {
 				}
 				for _, iface := range node.Interfaces {
 					for _, method := range iface.Methods {
-						want := ""
+						var want string
 						switch {
 						case (iface.Name == ifpDestination+".Users" || iface.Name == ifpDestination+".Groups") && method.Name == "FindByName":
 							want = "in:s out:o"

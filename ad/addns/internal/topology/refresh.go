@@ -70,7 +70,8 @@ func (owner *Owner) discover(ctx context.Context, hints *dnswire.TTLHints) (map[
 
 func (owner *Owner) mergeNSRecords(found map[string]host, records []dnsmessage.Resource, now time.Time) (int, error) {
 	count := 0
-	for _, record := range records {
+	for i := range records {
+		record := &records[i]
 		if record.Header.Type != dnsmessage.TypeNS || record.Header.Class != dnsmessage.ClassINET ||
 			normalize(record.Header.Name.String()) != owner.options.Domain {
 			continue

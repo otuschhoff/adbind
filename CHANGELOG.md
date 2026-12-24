@@ -6,6 +6,41 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.91 - 2026-12-24
+
+Tags: `v0.23.91` (application), `ad/v0.65.30` (AD SDK; PKI module remains `pki/v0.2.17`).
+
+CLI development defaults advance to `v0.23.91+dev`; release builds inject `v0.23.91`.
+
+- **DNS wire hardening, zero-alloc name/frame handling & CI linter expansion (`ad/internal/dnswire`, `.golangci.yml`, `Makefile`, `ad/...`, `pkg/...`, `internal/...`)**:
+  - `ad/internal/dnswire`: Recovered dialer/hook panics in `ExchangeWithPeer`;
+    guarded nil `*dnsmessage.Message`, nil `query` callbacks, `(nil, nil)`
+    callback returns, typed-nil `SOAResource`/`CNAMEResource` bodies, and nil
+    `ctx`/`AttemptCounts` across `Answers`, `WalkAliases`, `AnswerTTL`, and
+    context/observation helpers; added pre-flight and pre-TCP-fallback context
+    checks plus a `defaultExchangeTimeout` (`5s`) socket deadline fallback;
+    packed single-question frames with an inline 2-byte TCP header reservation
+    via `packQuestionFrame` (`dnsmessage.NewBuilder`) and reused a shared
+    `defaultDialer`; replaced `.String()` / `strings.ToLower` / `"."+zone`
+    allocations with inline `dnsmessage.Name` byte-slice comparisons; and
+    shared exported `Max*` limit constants with `topology`.
+  - `.golangci.yml` & `Makefile`: Raised `gocognit.min-complexity` to `20`
+    (keeping `nestif: 4`); enabled 16 additional blocking linters (`asasalint`,
+    `fatcontext`, `makezero`, `nosprintfhostport`, `reassign`, `wastedassign`,
+    `intrange`, `mirror`, `perfsprint`, `usestdlibvars`, `exptostd`,
+    `sloglint`, `loggercheck`, `asciicheck`, `bidichk`, and
+    `gocheckcompilerdirectives`) plus `gocritic` performance checks
+    (`rangeValCopy` at `256` bytes, `appendCombine`, `equalFold`, `indexAlloc`,
+    `preferStringWriter`, `preferWriteByte`, `sliceClear`); wired `pki-format`
+    into `make format`; and added `pki` `govulncheck` coverage to `make security`.
+  - Repository-wide lint fixes: Eliminated ≥256-byte per-iteration struct
+    copies across DNS, GPO, query-endpoint, WINS, and cache loops; switched
+    `ldap://` endpoint formatting to `net.JoinHostPort` in `pkg/dcrouter`,
+    `pkg/domain`, and `pkg/ldapclient`; preallocated slices without leading
+    zero elements in `ad/gpo`, `internal/ldaptest`, and `internal/stracedecode`;
+    replaced allocating byte/string conversions and loop SDDL concatenation;
+    and documented dynamic BFS queue and store-key canonicalization invariants.
+
 ## 0.23.90 - 2026-12-23
 
 Tags: `v0.23.90` (application), `ad/v0.65.29` (AD SDK; PKI module remains `pki/v0.2.17`).

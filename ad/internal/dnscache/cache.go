@@ -180,7 +180,8 @@ func (pending *Transaction) Finish(complete bool) {
 		return
 	}
 	if complete {
-		for _, entry := range pending.entries {
+		for i := range pending.entries {
+			entry := &pending.entries[i]
 			entry.cache.Put(entry.query, entry.message, entry.token, entry.started, entry.limit)
 		}
 	}

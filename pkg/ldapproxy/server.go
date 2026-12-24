@@ -377,7 +377,7 @@ func (c *connection) dispatch(req request) bool {
 		}
 		return c.write(result(req.id, berTagExtendedResp, ldapResultOperations, "Bind is still pending", ""))
 	}
-	responseTag := byte(0)
+	var responseTag byte
 	switch req.op.tag {
 	case berTagBindRequest:
 		responseTag = berTagBindResponse

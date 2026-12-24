@@ -96,7 +96,7 @@ func dropInDirectories(name string) []string {
 	_, kind, _ := unitTarget(name)
 	stem := strings.TrimSuffix(name, kind)
 	result := []string{strings.TrimPrefix(kind, ".") + ".d", name + ".d"}
-	for i := 0; i < len(stem); i++ {
+	for i := range len(stem) {
 		if stem[i] == '-' {
 			result = append(result, stem[:i+1]+kind+".d")
 		}

@@ -78,7 +78,6 @@ func FetchSYSVOL(ctx context.Context, store FileStore, domain, gpoGUID string) (
 	return details, nil
 }
 
-//nolint:gocognit // The traversal distinguishes cancellation, root errors, and partial results.
 func walkSYSVOL(ctx context.Context, store FileStore, currentPath string, depth int, state *sysvolWalkState) error {
 	if state.details.Truncated {
 		return nil

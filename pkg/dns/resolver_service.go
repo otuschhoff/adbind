@@ -612,8 +612,8 @@ func (s *ResolverService) buildCompatibilityReply(ctx context.Context, header dn
 	if startQuestionsErr := builder.StartQuestions(); startQuestionsErr != nil {
 		return nil, fmt.Errorf("start DNS reply questions: %w", startQuestionsErr)
 	}
-	for _, q := range questions {
-		if questionErr := builder.Question(q); questionErr != nil {
+	for i := range questions {
+		if questionErr := builder.Question(questions[i]); questionErr != nil {
 			return nil, fmt.Errorf("append DNS reply question: %w", questionErr)
 		}
 	}
@@ -622,8 +622,8 @@ func (s *ResolverService) buildCompatibilityReply(ctx context.Context, header dn
 	}
 
 	rcode := dnsmessage.RCodeSuccess
-	for _, q := range questions {
-		_, rErr := s.answerQuestionContext(ctx, &builder, q)
+	for i := range questions {
+		_, rErr := s.answerQuestionContext(ctx, &builder, questions[i])
 		if rErr != nil {
 			var dnsErr *net.DNSError
 			if errors.As(rErr, &dnsErr) && dnsErr.IsNotFound {
@@ -653,8 +653,8 @@ func buildEmptyErrorReply(responseHeader dnsmessage.Header, questions []dnsmessa
 	if err := reBuilder.StartQuestions(); err != nil {
 		return nil, fmt.Errorf("start DNS error reply questions: %w", err)
 	}
-	for _, q := range questions {
-		if err := reBuilder.Question(q); err != nil {
+	for i := range questions {
+		if err := reBuilder.Question(questions[i]); err != nil {
 			return nil, fmt.Errorf("append DNS error reply question: %w", err)
 		}
 	}

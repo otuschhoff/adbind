@@ -211,7 +211,7 @@ func isMostlyPrintable(value string) bool {
 		return false
 	}
 	printable := 0
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		b := value[i]
 		if b >= 32 && b <= 126 {
 			printable++
@@ -283,7 +283,7 @@ func highlightNonZeroHex(value string) string {
 	}
 	bold := color.New(color.Bold, color.Underline)
 	var b strings.Builder
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		ch := value[i]
 		isHex := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
 		if isHex && ch != '0' {
@@ -329,14 +329,14 @@ func styleDataZeros(value string) (string, bool, bool) {
 	if value == "" || value == "<empty>" {
 		return value, false, false
 	}
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		ch := value[i]
 		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') && (ch < 'A' || ch > 'F') {
 			return value, false, false
 		}
 	}
 	lastNonZero := -1
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		if value[i] != '0' {
 			lastNonZero = i
 		}

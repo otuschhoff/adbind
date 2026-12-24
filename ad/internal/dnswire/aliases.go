@@ -29,6 +29,9 @@ type aliasChain struct {
 
 // WalkAliases assembles a bounded answer using the supplied single-question exchange.
 func WalkAliases(question dnsmessage.Question, query func(dnsmessage.Question) (*dnsmessage.Message, error)) (*dnsmessage.Message, error) {
+	if query == nil {
+		return nil, fmt.Errorf("%w: missing DNS alias query callback", ErrInvalidOptions)
+	}
 	original := question
 	chain := aliasChain{visited: make(map[string]bool)}
 	authoritative := true
@@ -40,6 +43,9 @@ func WalkAliases(question dnsmessage.Question, query func(dnsmessage.Question) (
 		message, err := query(question)
 		if err != nil {
 			return nil, err
+		}
+		if message == nil {
+			return nil, &net.DNSError{Err: "empty DNS response", IsTemporary: true}
 		}
 		authoritative = authoritative && message.Authoritative
 		message.Authoritative = authoritative

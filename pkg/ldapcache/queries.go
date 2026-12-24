@@ -308,7 +308,7 @@ func CanonicalDNKey(dn *ldap.DN) string {
 // EqualFoldKey preserves strings.EqualFold equivalence, unlike lowercasing.
 func EqualFoldKey(value string) string {
 	hasLower := false
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		c := value[i]
 		if c >= 0x80 {
 			return equalFoldKeyUnicode(value)
@@ -321,7 +321,7 @@ func EqualFoldKey(value string) string {
 		return value
 	}
 	buf := make([]byte, len(value))
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		c := value[i]
 		if c >= 'a' && c <= 'z' {
 			c -= 'a' - 'A'

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -168,7 +169,7 @@ func (n *nativeInstall) providerAction() Action {
 func (n *nativeInstall) command(verify bool) string {
 	args := []string{
 		filepath.Join(n.plan.Paths.InstallDir, "adbind.exe"), "--service", "--config", n.plan.Paths.Config,
-		"--state-dir", n.plan.Paths.StateDir, "--name", n.plan.Name, "--generation", fmt.Sprint(n.next.Generation),
+		"--state-dir", n.plan.Paths.StateDir, "--name", n.plan.Name, "--generation", strconv.FormatUint(n.next.Generation, 10),
 	}
 	if verify {
 		args = append(args, "--verify-credentials")

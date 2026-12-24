@@ -29,7 +29,7 @@ check-core: quality resources query-support build test vet race shuffle sdk-chec
 
 quality: format tidy lint golangci sdk-quality pki-quality
 
-format: sdk-format
+format: sdk-format pki-format
 	@files="$$(find pkg cmd internal -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
 	if [ -n "$$files" ]; then printf 'Unformatted maintained Go files:\n%s\n' "$$files"; exit 1; fi
 
@@ -218,6 +218,7 @@ tools: lint-tools
 security:
 	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/govulncheck" $(PACKAGES)
 	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/govulncheck" ./...
+	@if [ -d pki ]; then cd pki && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/govulncheck" ./...; fi
 
 bench:
 	$(GO) test ./pkg/persist ./pkg/stats ./pkg/protocol -run '^$$' -bench 'Benchmark(Store.*|DCChurn|LargeGroupSerialization)$$' -benchmem -benchtime=100ms -count=8 -cpu=4 > "$(BENCH_OUTPUT)"

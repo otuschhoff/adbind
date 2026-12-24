@@ -169,7 +169,8 @@ func (cache *Cache) validResponse(message *dnsmessage.Message, key string, entry
 
 func validAnswerChain(answers []dnsmessage.Resource, question dnsmessage.Question) bool {
 	owner := question.Name.String()
-	for _, answer := range answers {
+	for i := range answers {
+		answer := &answers[i]
 		if answer.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(answer.Header.Name.String(), owner) {
 			return false
 		}
@@ -355,8 +356,8 @@ func packResponse(message *dnsmessage.Message) ([]byte, error) {
 }
 
 func capNegativeSOATTL(message *dnsmessage.Message, kind dnsmessage.Type, ttl time.Duration) {
-	for _, answer := range message.Answers {
-		if answer.Header.Type == kind {
+	for i := range message.Answers {
+		if message.Answers[i].Header.Type == kind {
 			return
 		}
 	}
@@ -387,7 +388,7 @@ func wireTargets(preferred, fallback []string, delay time.Duration) []wireTarget
 	if delay > 0 {
 		ready = time.Now().Add(delay)
 	}
-	for index := 0; index < max(len(preferred), len(fallback)); index++ {
+	for index := range max(len(preferred), len(fallback)) {
 		if index < len(preferred) {
 			targets = append(targets, wireTarget{server: preferred[index]})
 		}
@@ -466,8 +467,8 @@ func (r *Resolver) LookupSRV(ctx context.Context, name string) (string, []*net.S
 	}
 	canonical := ensureTrailingDot(name)
 	var records []*net.SRV
-	for _, resource := range message.Answers {
-		switch body := resource.Body.(type) {
+	for i := range message.Answers {
+		switch body := message.Answers[i].Body.(type) {
 		case *dnsmessage.CNAMEResource:
 			canonical = body.CNAME.String()
 		case *dnsmessage.SRVResource:
@@ -522,8 +523,8 @@ func (r *Resolver) LookupHost(ctx context.Context, name string) ([]string, error
 			failures = append(failures, err)
 			continue
 		}
-		for _, resource := range message.Answers {
-			switch body := resource.Body.(type) {
+		for i := range message.Answers {
+			switch body := message.Answers[i].Body.(type) {
 			case *dnsmessage.AResource:
 				addresses = append(addresses, net.IP(body.A[:]).String())
 			case *dnsmessage.AAAAResource:
@@ -566,8 +567,8 @@ func (r *Resolver) LookupAddr(ctx context.Context, address string) ([]string, er
 		return nil, err
 	}
 	var names []string
-	for _, resource := range message.Answers {
-		if body, ok := resource.Body.(*dnsmessage.PTRResource); ok {
+	for i := range message.Answers {
+		if body, ok := message.Answers[i].Body.(*dnsmessage.PTRResource); ok {
 			names = append(names, body.PTR.String())
 		}
 	}

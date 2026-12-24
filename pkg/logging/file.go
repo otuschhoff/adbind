@@ -554,7 +554,7 @@ func (s *FileSink) Write(ctx context.Context, record Record) error {
 		}
 	}
 	start := s.size
-	n, err := io.WriteString(s.file, record.Line)
+	n, err := s.file.WriteString(record.Line)
 	s.size += int64(n)
 	if err == nil && n != len(record.Line) {
 		err = io.ErrShortWrite

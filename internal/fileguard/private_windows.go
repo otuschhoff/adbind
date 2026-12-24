@@ -247,7 +247,7 @@ func trustedPrivateSID(identity, sid string) bool {
 func validatePrivateDACL(acl *windows.ACL, ownerSID, sid string, control windows.SECURITY_DESCRIPTOR_CONTROL) error {
 	currentUser := false
 	managed := make(map[string]bool, acl.AceCount)
-	for index := uint32(0); index < uint32(acl.AceCount); index++ {
+	for index := range uint32(acl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, index, &ace); err != nil {
 			return err //nolint:wrapcheck // Preserve the raw ACE lookup error.

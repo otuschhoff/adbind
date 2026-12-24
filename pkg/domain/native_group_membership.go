@@ -214,6 +214,7 @@ func readNativeGroupMembers(ctx context.Context, base, sid string, search native
 		seen: make(map[string]*ldap.DN),
 	}
 	var users []string
+	//nolint:intrange // walk.visit appends to walk.queue and checks cumulative len(walk.queue) against maxNativeMembershipSIDs.
 	for index := 0; index < len(walk.queue); index++ {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("resolve native group member SIDs: %w", err)

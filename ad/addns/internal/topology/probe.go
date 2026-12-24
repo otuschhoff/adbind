@@ -302,11 +302,12 @@ func namespaceEvidence(response *dnsmessage.Message, name string) error {
 		return fmt.Errorf("%w: candidate did not prove AD namespace DNS service", dns.ErrUnavailable)
 	}
 	var proved, alias bool
-	for _, record := range response.Answers {
+	for i := range response.Answers {
+		record := &response.Answers[i]
 		switch {
-		case matchesProbeAnswer(record.Header, name, dnsmessage.TypeCNAME):
+		case matchesProbeAnswer(&record.Header, name, dnsmessage.TypeCNAME):
 			alias = true
-		case matchesProbeAnswer(record.Header, name, dnsmessage.TypeSOA):
+		case matchesProbeAnswer(&record.Header, name, dnsmessage.TypeSOA):
 			if _, ok := record.Body.(*dnsmessage.SOAResource); ok {
 				proved = true
 			}
@@ -321,7 +322,7 @@ func namespaceEvidence(response *dnsmessage.Message, name string) error {
 	return nil
 }
 
-func matchesProbeAnswer(header dnsmessage.ResourceHeader, name string, kind dnsmessage.Type) bool {
+func matchesProbeAnswer(header *dnsmessage.ResourceHeader, name string, kind dnsmessage.Type) bool {
 	return header.Class == dnsmessage.ClassINET && header.Type == kind && normalize(header.Name.String()) == name
 }
 
@@ -348,11 +349,16 @@ func RecursionEvidence(response *dnsmessage.Message, name string, kind dnsmessag
 }
 
 func recursionAnswerEvidence(answers []dnsmessage.Resource, name string, kind dnsmessage.Type) (bool, error) {
-	alias := slices.ContainsFunc(answers, func(record dnsmessage.Resource) bool {
-		return matchesProbeAnswer(record.Header, name, dnsmessage.TypeCNAME)
-	})
-	for _, record := range answers {
-		if !matchesProbeAnswer(record.Header, name, kind) {
+	alias := false
+	for i := range answers {
+		if matchesProbeAnswer(&answers[i].Header, name, dnsmessage.TypeCNAME) {
+			alias = true
+			break
+		}
+	}
+	for i := range answers {
+		record := &answers[i]
+		if !matchesProbeAnswer(&record.Header, name, kind) {
 			continue
 		}
 		// The first matching address record decides the positive proof.
@@ -387,15 +393,17 @@ func recursionAnswerAddress(body dnsmessage.ResourceBody, kind dnsmessage.Type) 
 
 func recursionNegativeEvidence(response *dnsmessage.Message, name string, kind dnsmessage.Type) error {
 	// Alias-only probes are not proof of recursion for the terminal namespace.
-	for _, record := range response.Answers {
+	for i := range response.Answers {
+		record := &response.Answers[i]
 		if record.Header.Type == dnsmessage.TypeCNAME {
 			return dns.ErrMalformed
 		}
-		if matchesProbeAnswer(record.Header, name, kind) {
+		if matchesProbeAnswer(&record.Header, name, kind) {
 			return dns.ErrInconsistent
 		}
 	}
-	for _, record := range response.Authorities {
+	for i := range response.Authorities {
+		record := &response.Authorities[i]
 		zone := normalize(record.Header.Name.String())
 		if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == dnsmessage.TypeSOA &&
 			(zone == "" || name == zone || strings.HasSuffix(name, "."+zone)) {

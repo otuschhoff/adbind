@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -193,7 +195,7 @@ func (d *Domain) reserveLDAPConnection(ctx context.Context, fqdn string, dc AdDC
 }
 
 func (d *Domain) openLDAPConnection(ctx context.Context, cfg Config, dc AdDC, fqdn string) (*ldapclient.ADClient, error) {
-	server := fmt.Sprintf("ldap://%s:%d", fqdn, serviceport.LDAP)
+	server := "ldap://" + net.JoinHostPort(fqdn, strconv.Itoa(serviceport.LDAP))
 	if endpoint, err := ldaptransport.Endpoint(cfg.LDAPServer); cfg.LDAPServer != "" && err == nil &&
 		strings.EqualFold(strings.TrimSuffix(endpoint.Hostname(), "."), fqdn) {
 		server = cfg.LDAPServer

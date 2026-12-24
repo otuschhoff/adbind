@@ -77,10 +77,11 @@ type raceLease struct {
 
 func (lease *raceLease) release(ctx context.Context, racer *RaceClient, discard bool) error {
 	lease.once.Do(func() {
+		baseCtx := ctx
 		if lease.ctx != nil {
-			ctx = lease.ctx
+			baseCtx = lease.ctx
 		}
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), racer.ReadProfile().OperationTimeout)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(baseCtx), racer.ReadProfile().OperationTimeout)
 		defer cancel()
 		if lease.token != nil {
 			lease.err = racer.parent.options.Locator.FinishAttempt(*lease.token, lease.outcome)

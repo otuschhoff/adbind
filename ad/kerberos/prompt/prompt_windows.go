@@ -147,7 +147,7 @@ func (t *windowsTerminal) readPasswordWithLabel(ctx context.Context, label strin
 	if err := windows.SetConsoleMode(inHandle, origMode); err != nil {
 		restoreErr = fmt.Errorf("restore console mode: %w", err)
 	}
-	if n, err := t.out.Write([]byte(consoleCRLF)); err != nil {
+	if n, err := t.out.WriteString(consoleCRLF); err != nil {
 		restoreErr = errors.Join(restoreErr, fmt.Errorf("write controlling terminal: %w", err))
 	} else if n != len(consoleCRLF) {
 		restoreErr = errors.Join(restoreErr, io.ErrShortWrite)

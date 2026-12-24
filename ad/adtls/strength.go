@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -67,9 +68,9 @@ func PublicKeyStrength(pub crypto.PublicKey) (string, int) {
 		params := k.Params()
 		name := params.Name
 		if name == "" {
-			name = fmt.Sprintf("%d", params.BitSize)
+			name = strconv.Itoa(params.BitSize)
 		}
-		return fmt.Sprintf("ECDSA-%s", name), ecdsaClassicalStrength(params.BitSize)
+		return "ECDSA-" + name, ecdsaClassicalStrength(params.BitSize)
 	case ed25519.PublicKey:
 		if len(k) != ed25519.PublicKeySize {
 			return "Ed25519-invalid", 0

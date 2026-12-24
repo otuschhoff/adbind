@@ -35,7 +35,7 @@ func adapterDNSServers() ([]string, error) {
 	pin.Pin(first)
 	defer pin.Unpin()
 	size := capacity
-	for attempts := 0; attempts < 3; attempts++ {
+	for range 3 {
 		if size == 0 || size > maxSize {
 			return nil, errors.New("native adapter DNS buffer exceeds its bound")
 		}

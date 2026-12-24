@@ -280,7 +280,7 @@ func isPIDOnlyDataDiff(ref comparePacket, target comparePacket) bool {
 		return false
 	}
 	pidDiff := false
-	for i := 0; i < len(ref.data); i++ {
+	for i := range len(ref.data) {
 		if ref.data[i] == target.data[i] {
 			continue
 		}

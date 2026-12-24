@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -127,9 +126,6 @@ func (budget *Budget) Acquire(ctx context.Context) (func(), error) {
 // ContextError reports cancellation or an elapsed deadline, even if the
 // context's deadline timer has not fired yet.
 func ContextError(ctx context.Context) error {
-	if ctx == nil {
-		return errors.New("dns operation requires context")
-	}
 	if err := operationContextError(ctx); err != nil {
 		return err
 	}
@@ -188,33 +184,58 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 }
 
 const (
-	defaultDialTimeout = 2 * time.Second
-	tcpLengthBytes     = 2
-	dnsHeaderBytes     = 12
+	defaultDialTimeout     = 2 * time.Second
+	defaultExchangeTimeout = 5 * time.Second
+	tcpLengthBytes         = 2
+	dnsHeaderBytes         = 12
+	// maxInlinePacketBytes fits a single-question DNS message (12-byte header +
+	// <=255-byte QNAME + 4-byte QTYPE/QCLASS = 271 bytes max) on the stack.
+	maxInlinePacketBytes = 280
+
+	dnsQDCountOffset = 4
+	dnsANCountOffset = 6
+	dnsNSCountOffset = 8
+	dnsARCountOffset = 10
+
+	transportUDP = "udp"
+	transportTCP = "tcp"
+	protocolDNS  = "dns"
 )
 
+//nolint:gochecknoglobals // Shared default dialer avoids allocating a net.Dialer per Exchange call when dial == nil.
+var defaultDialer = net.Dialer{Timeout: defaultDialTimeout}
+
 // ExchangeWithPeer also returns the peer metadata of the last attempted transport.
-func ExchangeWithPeer(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (*dnsmessage.Message, connutil.Peer, error) {
+//
+//nolint:nonamedreturns // Recover dialer or hook panics as errors and report accurate finish status.
+func ExchangeWithPeer(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (result *dnsmessage.Message, peer connutil.Peer, err error) {
 	if ctx == nil {
 		return nil, connutil.Peer{}, errors.New("dns exchange requires context")
 	}
 	if dial == nil {
-		dial = (&net.Dialer{Timeout: defaultDialTimeout}).DialContext
+		dial = defaultDialer.DialContext
 	}
 	exchange := wireExchange{
 		server: server, question: question, dial: dial, limits: limits,
 		legacy: limits == (Limits{}),
 	}
-	var err error
 	defer func() {
-		if exchange.finish != nil {
-			exchange.finish(exchange.peer.Address, exchange.responded, err)
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("dns exchange panicked: %v", recovered)
 		}
+		if exchange.finish != nil {
+			exchange.finish(exchange.peer.Address, exchange.responded && err == nil, err)
+		}
+		peer = exchange.peer
 	}()
-	result, err := exchange.run(ctx)
+	result, err = exchange.run(ctx)
 	if !exchange.legacy {
 		if cause := ContextError(ctx); cause != nil {
-			result, err = nil, errors.Join(cause, err)
+			result = nil
+			if !errors.Is(err, cause) {
+				err = errors.Join(cause, err)
+			}
 		}
 	}
 	return result, exchange.peer, err
@@ -231,6 +252,13 @@ type wireExchange struct {
 	responded bool
 }
 
+func (x *wireExchange) checkContext(ctx context.Context) error {
+	if x.legacy {
+		return operationContextError(ctx)
+	}
+	return ContextError(ctx)
+}
+
 func (x *wireExchange) malformed(text string) error {
 	if x.legacy {
 		return &net.DNSError{Err: text, IsTemporary: true}
@@ -245,25 +273,44 @@ func (x *wireExchange) parseError(err error) error {
 	return errors.Join(ErrMalformed, err)
 }
 
+// packQuestionFrame reserves a 2-byte TCP length header at frame[:tcpLengthBytes]
+// using dnsmessage.NewBuilder's prefix-preserving start offset, avoiding both a
+// []dnsmessage.Question heap slice and any second buffer/copy on TCP fallback.
+func packQuestionFrame(id uint16, question *dnsmessage.Question, buf *[tcpLengthBytes + maxInlinePacketBytes]byte) ([]byte, error) {
+	builder := dnsmessage.NewBuilder(buf[:tcpLengthBytes], dnsmessage.Header{ID: id, RecursionDesired: true})
+	if err := builder.StartQuestions(); err != nil {
+		return nil, fmt.Errorf("pack dns question: %w", err)
+	}
+	if err := builder.Question(*question); err != nil {
+		return nil, fmt.Errorf("pack dns question: %w", err)
+	}
+	frame, err := builder.Finish()
+	if err != nil {
+		return nil, fmt.Errorf("pack dns question: %w", err)
+	}
+	return frame, nil
+}
+
 func (x *wireExchange) run(ctx context.Context) (*dnsmessage.Message, error) {
+	if err := x.checkContext(ctx); err != nil {
+		return nil, err
+	}
 	var random [2]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return nil, fmt.Errorf("generate dns transaction id: %w", err)
 	}
-	request := dnsmessage.Message{
-		Header:    dnsmessage.Header{ID: binary.BigEndian.Uint16(random[:]), RecursionDesired: true},
-		Questions: []dnsmessage.Question{x.question},
-	}
-	packet, err := request.Pack()
-	if err != nil {
-		return nil, fmt.Errorf("pack dns question: %w", err)
-	}
-
-	response, err := x.attempt(ctx, "udp", packet)
+	id := binary.BigEndian.Uint16(random[:])
+	var frameBuf [tcpLengthBytes + maxInlinePacketBytes]byte
+	frame, err := packQuestionFrame(id, &x.question, &frameBuf)
 	if err != nil {
 		return nil, err
 	}
-	fallback, err := x.truncatedUDP(response, request.ID)
+
+	response, err := x.attempt(ctx, transportUDP, frame)
+	if err != nil {
+		return nil, err
+	}
+	fallback, err := x.truncatedUDP(response, id)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +318,10 @@ func (x *wireExchange) run(ctx context.Context) (*dnsmessage.Message, error) {
 		finish := x.finish
 		x.finish = nil
 		finish(x.peer.Address, true, nil)
-		response, err = x.attempt(ctx, "tcp", packet)
+		if err = x.checkContext(ctx); err != nil {
+			return nil, err
+		}
+		response, err = x.attempt(ctx, transportTCP, frame)
 		if err != nil {
 			return nil, err
 		}
@@ -279,7 +329,7 @@ func (x *wireExchange) run(ctx context.Context) (*dnsmessage.Message, error) {
 			return nil, err
 		}
 	}
-	message, err := x.unpack(response, request.ID)
+	message, err := x.unpack(response, id)
 	if err != nil {
 		return nil, err
 	}
@@ -288,11 +338,11 @@ func (x *wireExchange) run(ctx context.Context) (*dnsmessage.Message, error) {
 	return message, nil
 }
 
-func (x *wireExchange) attempt(ctx context.Context, transport string, packet []byte) ([]byte, error) {
+func (x *wireExchange) attempt(ctx context.Context, transport string, frame []byte) ([]byte, error) {
 	noteAttempt(ctx, x.server)
 	hooks, _ := ctx.Value(hooksKey{}).(observe.Hooks)
 	attempt, completed := hooks.StartAttempt(ctx, observe.ExchangeTrace,
-		observe.ExchangeEvent{Protocol: "dns", Request: x.question.Type.String(), Server: x.server, Transport: transport})
+		observe.ExchangeEvent{Protocol: protocolDNS, Request: x.question.Type.String(), Server: x.server, Transport: transport})
 	x.finish, x.responded, x.peer = completed, false, connutil.Peer{}
 	conn, dialErr := connutil.CapturePeer(x.dial, &x.peer)(attempt, transport, x.server)
 	if dialErr != nil {
@@ -301,48 +351,54 @@ func (x *wireExchange) attempt(ctx context.Context, transport string, packet []b
 	if conn == nil {
 		return nil, errors.New("dns dial returned no connection")
 	}
+	defer func() { _ = conn.Close() }() // LIFO: stop() unregisters AfterFunc before conn.Close() runs.
+	stop := connutil.CloseOnCancel(attempt, conn)
+	defer stop()
 
-	stop := connutil.CloseOnCancel(ctx, conn)
-	deadline, _ := ctx.Deadline()
+	deadline, ok := attempt.Deadline()
+	if !ok {
+		deadline = time.Now().Add(defaultExchangeTimeout)
+	}
 	if err := conn.SetDeadline(deadline); err != nil {
-		_ = conn.Close() // Cleanup errors do not supersede the deadline failure.
-		stop()
 		return nil, fmt.Errorf("set dns connection deadline: %w", err)
 	}
-	response, err := func() ([]byte, error) {
-		defer func() { _ = conn.Close() }()
-		maxBytes := x.limits.MessageBytes
-		if maxBytes == 0 {
-			maxBytes = math.MaxUint16
-		}
-		if transport == "tcp" {
-			return exchangeTCP(conn, packet, maxBytes, x.legacy)
-		}
-		return exchangeUDP(conn, packet, maxBytes, x.legacy)
-	}()
-	stop()
-	if cause := operationContextError(ctx); cause != nil {
+	maxBytes := x.limits.MessageBytes
+	if maxBytes == 0 {
+		maxBytes = math.MaxUint16
+	}
+	var response []byte
+	var err error
+	if transport == transportTCP {
+		response, err = exchangeTCP(conn, frame, maxBytes, x.legacy)
+	} else {
+		response, err = exchangeUDP(conn, frame[tcpLengthBytes:], maxBytes, x.legacy)
+	}
+	if cause := operationContextError(attempt); cause != nil {
 		return nil, cause
 	}
 	return response, err
 }
 
-func exchangeTCP(conn net.Conn, packet []byte, maxBytes int, legacy bool) ([]byte, error) {
-	packetSize := len(packet)
-	if packetSize < 0 || packetSize > math.MaxUint16 {
+func exchangeTCP(conn net.Conn, frame []byte, maxBytes int, legacy bool) ([]byte, error) {
+	packetSize := len(frame) - tcpLengthBytes
+	if packetSize <= 0 || packetSize > math.MaxUint16 {
 		return nil, ErrCapacity
 	}
-	frame := make([]byte, tcpLengthBytes+packetSize)
-	binary.BigEndian.PutUint16(frame, uint16(packetSize))
-	copy(frame[tcpLengthBytes:], packet)
+	binary.BigEndian.PutUint16(frame[:tcpLengthBytes], uint16(packetSize))
 	if err := writePacket(conn, frame, legacy); err != nil {
 		return nil, err
 	}
-	var length [2]byte
+	var length [tcpLengthBytes]byte
 	if _, err := io.ReadFull(conn, length[:]); err != nil {
 		return nil, fmt.Errorf("read dns tcp length: %w", err)
 	}
 	size := int(binary.BigEndian.Uint16(length[:]))
+	if size == 0 || (!legacy && size < dnsHeaderBytes) {
+		if legacy {
+			return nil, fmt.Errorf("read dns tcp response: %w", io.ErrUnexpectedEOF)
+		}
+		return nil, errors.Join(ErrMalformed, io.ErrUnexpectedEOF)
+	}
 	if size > maxBytes {
 		return nil, ErrCapacity
 	}
@@ -393,12 +449,13 @@ func (x *wireExchange) checkBounds(response []byte) error {
 	if len(response) < dnsHeaderBytes {
 		return errors.Join(ErrMalformed, io.ErrUnexpectedEOF)
 	}
-	if binary.BigEndian.Uint16(response[4:6]) != 1 {
+	if binary.BigEndian.Uint16(response[dnsQDCountOffset:dnsANCountOffset]) != 1 {
 		return x.malformed("invalid DNS questions")
 	}
 	if x.limits.Records > 0 {
-		count := int(binary.BigEndian.Uint16(response[6:8])) +
-			int(binary.BigEndian.Uint16(response[8:10])) + int(binary.BigEndian.Uint16(response[10:12]))
+		count := int(binary.BigEndian.Uint16(response[dnsANCountOffset:dnsNSCountOffset])) +
+			int(binary.BigEndian.Uint16(response[dnsNSCountOffset:dnsARCountOffset])) +
+			int(binary.BigEndian.Uint16(response[dnsARCountOffset:dnsHeaderBytes]))
 		if count > x.limits.Records {
 			return ErrCapacity
 		}
@@ -419,7 +476,7 @@ func (x *wireExchange) truncatedUDP(response []byte, id uint16) (bool, error) {
 		return false, nil
 	}
 	actual, err := parser.Question()
-	if err != nil || !matchesHeader(header, id) || !x.matchesQuestion(actual) {
+	if err != nil || !x.matchesReply(header, id, &actual) {
 		return false, x.malformed("mismatched truncated DNS response")
 	}
 	if _, err := parser.Question(); !errors.Is(err, dnsmessage.ErrSectionDone) {
@@ -429,24 +486,22 @@ func (x *wireExchange) truncatedUDP(response []byte, id uint16) (bool, error) {
 }
 
 func (x *wireExchange) unpack(response []byte, id uint16) (*dnsmessage.Message, error) {
-	var message dnsmessage.Message
+	message := new(dnsmessage.Message)
 	if err := message.Unpack(response); err != nil {
 		return nil, x.parseError(err)
 	}
-	if !matchesHeader(message.Header, id) || len(message.Questions) != 1 || !x.matchesQuestion(message.Questions[0]) {
+	if len(message.Questions) != 1 || !x.matchesReply(message.Header, id, &message.Questions[0]) {
 		return nil, x.malformed("mismatched DNS response")
 	}
 	if message.Truncated {
 		return nil, x.malformed("truncated TCP DNS response")
 	}
-	return &message, nil
+	return message, nil
 }
 
-func matchesHeader(header dnsmessage.Header, id uint16) bool {
-	return header.Response && header.ID == id && header.OpCode == 0
-}
-
-func (x *wireExchange) matchesQuestion(actual dnsmessage.Question) bool {
-	return actual.Type == x.question.Type && actual.Class == x.question.Class &&
-		strings.EqualFold(actual.Name.String(), x.question.Name.String())
+func (x *wireExchange) matchesReply(header dnsmessage.Header, id uint16, actual *dnsmessage.Question) bool {
+	return header.Response && header.ID == id && header.OpCode == 0 &&
+		actual.Type == x.question.Type && actual.Class == x.question.Class &&
+		actual.Name.Length == x.question.Name.Length &&
+		bytes.EqualFold(actual.Name.Data[:actual.Name.Length], x.question.Name.Data[:x.question.Name.Length])
 }

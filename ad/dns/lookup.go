@@ -22,8 +22,8 @@ func malformedName(err error) error {
 func answerData(message *dnsmessage.Message, query dnsmessage.Question) ([]dnsmessage.Resource, string, error) {
 	records, aliases := dnswire.Answers(message, query.Name.String(), query.Type)
 	var alias string
-	for _, resource := range aliases {
-		if body, ok := resource.Body.(*dnsmessage.CNAMEResource); ok {
+	for i := range aliases {
+		if body, ok := aliases[i].Body.(*dnsmessage.CNAMEResource); ok {
 			normalized, err := question(body.CNAME.String(), query.Type)
 			if err != nil {
 				return nil, "", malformedName(err)
@@ -288,9 +288,9 @@ func hostAddresses(records []dnsmessage.Resource, limit int) ([]netip.Addr, erro
 	if len(records) > mapDedupThreshold {
 		seen = make(map[netip.Addr]struct{}, min(len(records), limit))
 	}
-	for _, record := range records {
+	for i := range records {
 		var address netip.Addr
-		switch body := record.Body.(type) {
+		switch body := records[i].Body.(type) {
 		case *dnsmessage.AResource:
 			address = netip.AddrFrom4(body.A)
 		case *dnsmessage.AAAAResource:
@@ -322,8 +322,8 @@ func (client *Client) lookupSRV(current *operation, name string) (SRVResult, err
 	}
 	result := SRVResult{Records: make([]*net.SRV, 0, len(records))}
 	disabled := false
-	for _, record := range records {
-		body, ok := record.Body.(*dnsmessage.SRVResource)
+	for i := range records {
+		body, ok := records[i].Body.(*dnsmessage.SRVResource)
 		if !ok {
 			return SRVResult{}, ErrMalformed
 		}

@@ -49,7 +49,7 @@ func appendLowerDCLabel(dst []byte, label string) []byte {
 	if len(dst) > 0 {
 		dst = append(dst, '.')
 	}
-	for i := 0; i < len(label); i++ {
+	for i := range len(label) {
 		dst = append(dst, lowerASCII(label[i]))
 	}
 	return dst
@@ -103,7 +103,7 @@ func isSimpleAttrValue(s string) bool {
 	if s == "" {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if c < 0x20 || c >= 0x7f {
 			return false
@@ -181,18 +181,19 @@ func equalKeyForDN(key, domain, trimmedDN string) bool {
 	}
 	dnPart := rest[len(domain)+1:]
 	if len(dnPart) == len(trimmedDN) && isASCII(trimmedDN) {
-		for i := 0; i < len(trimmedDN); i++ {
+		for i := range len(trimmedDN) {
 			if dnPart[i] != lowerASCII(trimmedDN[i]) {
 				return false
 			}
 		}
 		return true
 	}
+	//nolint:gocritic // equalFold: store keys must match exact strings.ToLower canonicalization, not symmetric EqualFold.
 	return dnPart == strings.ToLower(trimmedDN)
 }
 
 func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] >= 0x80 {
 			return false
 		}

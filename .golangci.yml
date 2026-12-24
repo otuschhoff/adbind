@@ -35,9 +35,15 @@ linters:
     - sqlclosecheck
     - copyloopvar
     - durationcheck
+    - asasalint
+    - fatcontext
+    - makezero
+    - nosprintfhostport
+    - reassign
+    - wastedassign
     - nilaway
 
-    # Readability, Simplicity & Local Reasoning
+    # Readability, Simplicity, Performance & Local Reasoning
     - gocognit
     - nestif
     - gochecknoglobals
@@ -48,6 +54,13 @@ linters:
     - ireturn
     - revive
     - gocritic
+    - intrange
+    - mirror
+    - perfsprint
+    - usestdlibvars
+    - exptostd
+    - sloglint
+    - loggercheck
 
     # Architecture, Security & Hygiene
     - depguard
@@ -55,6 +68,9 @@ linters:
     - gomoddirectives
     - forbidigo
     - gosec
+    - asciicheck
+    - bidichk
+    - gocheckcompilerdirectives
     - unused
     - ineffassign
     - unparam
@@ -68,10 +84,23 @@ linters:
         - fieldalignment # Avoid premature struct-layout micro-optimization
 
     gocognit:
-      min-complexity: 15 # Keeps functions easy to read in a single screen
+      min-complexity: 20 # Allows flat defensive guard clauses without forcing zero-value helpers
 
     nestif:
       min-complexity: 4  # Encourages early-return guard clauses
+
+    gocritic:
+      enabled-checks:
+        - appendCombine
+        - equalFold
+        - indexAlloc
+        - preferStringWriter
+        - preferWriteByte
+        - rangeValCopy
+        - sliceClear
+      settings:
+        rangeValCopy:
+          sizeThreshold: 256 # Flag copying >=256B structs per loop iteration without breaking value-Options APIs
 
     interfacebloat:
       max: 5 # Enforces small, focused interfaces
@@ -142,3 +171,9 @@ linters:
           - wrapcheck
           - exhaustruct_v5
           - forbidigo
+          - perfsprint
+          - makezero
+          - gocritic
+          - intrange
+          - fatcontext
+          - mirror

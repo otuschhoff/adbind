@@ -136,12 +136,27 @@ func matchesDomainFold(rawName, domain string) bool {
 	return name[prefixLen-1] == '.' && strings.EqualFold(name[prefixLen:], domain)
 }
 
+func matchesQuestionDomainFold(name *dnsmessage.Name, domain string) bool {
+	raw := name.Data[:name.Length]
+	if len(raw) > 0 && raw[len(raw)-1] == '.' {
+		raw = raw[:len(raw)-1]
+	}
+	if len(raw) == len(domain) {
+		return equalBytesFold(raw, domain)
+	}
+	if len(raw) <= len(domain) || domain == "" {
+		return false
+	}
+	prefixLen := len(raw) - len(domain)
+	return raw[prefixLen-1] == '.' && equalBytesFold(raw[prefixLen:], domain)
+}
+
 // Recursive reports whether the response flags satisfy the operation's data policy.
 func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmessage.Question) bool {
 	if message == nil {
 		return false
 	}
-	inDomain := matchesDomainFold(question.Name.String(), policy.Domain)
+	inDomain := matchesQuestionDomainFold(&question.Name, policy.Domain)
 	if policy.NamespaceOnly && !inDomain {
 		return false
 	}
@@ -156,7 +171,7 @@ func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmes
 // CheckQuestion confines namespace-only data work before network dispatch.
 // Bootstrap control lookups deliberately have no data QueryPolicy.
 func (policy QueryPolicy) CheckQuestion(question dnsmessage.Question) error {
-	if policy.NamespaceOnly && !matchesDomainFold(question.Name.String(), policy.Domain) {
+	if policy.NamespaceOnly && !matchesQuestionDomainFold(&question.Name, policy.Domain) {
 		return ErrNamespaceScope
 	}
 	return nil

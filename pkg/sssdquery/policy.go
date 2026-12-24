@@ -26,7 +26,7 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 		return nil, err
 	}
 	var result []string
-	for raw := uint32(0); raw <= 0x130; raw++ {
+	for raw := range uint32(0x131) {
 		command, known := profile.Command(raw)
 		if !known {
 			continue

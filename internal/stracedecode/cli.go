@@ -428,8 +428,7 @@ func packetDeclaredLength(data []byte) (uint32, bool) {
 }
 
 func appendFollowingPackets(packets []stracePacket, start int, targetLen int) ([]byte, int) {
-	data := make([]byte, len(packets[start].data))
-	copy(data, packets[start].data)
+	data := append(make([]byte, 0, max(len(packets[start].data), targetLen)), packets[start].data...)
 	consumedUntil := start
 	for j := start + 1; j < len(packets) && packets[j].op == packets[start].op; j++ {
 		data = append(data, packets[j].data...)

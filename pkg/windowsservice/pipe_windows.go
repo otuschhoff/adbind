@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -92,7 +93,10 @@ func openPlatform(r *runtimeOwner) (io.Closer, error) {
 
 func pipeSecurity(owner string, readerSIDs []string) (string, map[string]bool, error) {
 	readers := map[string]bool{owner: true}
-	descriptor := "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + owner + ")"
+	var descriptor strings.Builder
+	descriptor.WriteString("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;")
+	descriptor.WriteString(owner)
+	descriptor.WriteByte(')')
 	for _, raw := range readerSIDs {
 		sid, err := windows.StringToSid(raw)
 		if err != nil || sid.String() != raw {
@@ -102,10 +106,12 @@ func pipeSecurity(owner string, readerSIDs []string) (string, map[string]bool, e
 			continue
 		}
 		// GENERIC_WRITE would allow creating additional server instances.
-		descriptor += "(A;;0x0012008b;;;" + raw + ")"
+		descriptor.WriteString("(A;;0x0012008b;;;")
+		descriptor.WriteString(raw)
+		descriptor.WriteByte(')')
 		readers[raw] = true
 	}
-	return descriptor, readers, nil
+	return descriptor.String(), readers, nil
 }
 
 func (p *pipeOwner) accept(r *runtimeOwner, readers map[string]bool) {

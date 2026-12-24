@@ -240,7 +240,7 @@ func ldapReferenceKey(dn string, token Token) (string, error) {
 
 func substitute(dn string, token Token, key string) (string, error) {
 	var value strings.Builder
-	for i := 0; i < len(token.Text); i++ {
+	for i := range len(token.Text) {
 		ch := token.Text[i]
 		if !token.Escaped[i] && (ch == '$' || ch == '`') {
 			return "", parseError(dn, ErrUnsupported, "variable, user or executable location expansion", token.offset(i))

@@ -2,8 +2,11 @@ package dnswire
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -223,5 +226,133 @@ func TestRacePanicIsolationAndDNSWireNilGuards(t *testing.T) {
 		return &negReadDNSConn{}, nil
 	}, Limits{MessageBytes: 512}); err == nil {
 		t.Fatal("expected error on negative UDP Read count")
+	}
+	if _, err := Exchange(t.Context(), "127.0.0.1:53", q, func(context.Context, string, string) (net.Conn, error) {
+		panic("synthetic dialer panic")
+	}, Limits{MessageBytes: 512}); err == nil {
+		t.Fatal("expected error when dialer panics")
+	}
+	canceledCtx, cancelNow := context.WithCancel(t.Context())
+	cancelNow()
+	dialed := false
+	if _, err := Exchange(canceledCtx, "127.0.0.1:53", q, func(context.Context, string, string) (net.Conn, error) {
+		dialed = true
+		return nil, errors.New("unexpected dial")
+	}, Limits{MessageBytes: 512}); !errors.Is(err, context.Canceled) || dialed {
+		t.Fatalf("canceled Exchange dialed=%t err=%v, want Canceled without dial", dialed, err)
+	}
+
+	if r, a := Answers(nil, "dc01.example.test.", dnsmessage.TypeA); r != nil || a != nil {
+		t.Fatal("expected nil slices for nil message in Answers")
+	}
+	if _, err := WalkAliases(q, nil); !errors.Is(err, ErrInvalidOptions) {
+		t.Fatalf("WalkAliases(nil) = %v, want ErrInvalidOptions", err)
+	}
+	if _, err := WalkAliases(q, func(dnsmessage.Question) (*dnsmessage.Message, error) { return nil, nil }); err == nil {
+		t.Fatal("expected error when WalkAliases query returns (nil, nil)")
+	}
+	if ttl := AnswerTTL(nil, time.Minute); ttl != 0 {
+		t.Fatalf("AnswerTTL(nil) = %v, want 0", ttl)
+	}
+	var typedNilSOA *dnsmessage.SOAResource
+	var typedNilCNAME *dnsmessage.CNAMEResource
+	if ttl := AnswerTTL(&dnsmessage.Message{
+		Header:      dnsmessage.Header{RCode: dnsmessage.RCodeNameError},
+		Questions:   []dnsmessage.Question{q},
+		Answers:     []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeCNAME, TTL: 10}, Body: typedNilCNAME}},
+		Authorities: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeSOA, TTL: 10}, Body: typedNilSOA}},
+	}, time.Minute); ttl != 0 {
+		t.Fatalf("typed-nil SOA/CNAME produced nonzero TTL %v", ttl)
+	}
+	var nilCounts *AttemptCounts
+	if servers, attempts := nilCounts.Snapshot(); servers != 0 || attempts != 0 {
+		t.Fatalf("nilCounts.Snapshot() = (%d, %d), want (0, 0)", servers, attempts)
+	}
+	_ = WithQuestionCache(nilCtx, nil)
+	_ = QuestionCacheFrom(nilCtx)
+	_ = WithFailureTrace(nilCtx, FailureTrace{})
+	_ = WithPurpose(nilCtx, "test")
+	_ = Purpose(nilCtx)
+	_ = WithAttemptCounts(nilCtx, nilCounts)
+	noteAttempt(nilCtx, "127.0.0.1:53")
+}
+
+func TestExchangeRealTCPVectoredWriteFallback(t *testing.T) {
+	t.Parallel()
+
+	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tcpLn.Close() }()
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		conn, acceptErr := tcpLn.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		var hdr [2]byte
+		if _, readErr := io.ReadFull(conn, hdr[:]); readErr != nil {
+			return
+		}
+		body := make([]byte, binary.BigEndian.Uint16(hdr[:]))
+		if _, readErr := io.ReadFull(conn, body); readErr != nil {
+			return
+		}
+		var req dnsmessage.Message
+		if req.Unpack(body) != nil || len(req.Questions) != 1 {
+			return
+		}
+		resp := dnsmessage.Message{
+			Header:    dnsmessage.Header{ID: req.ID, Response: true, RecursionAvailable: true},
+			Questions: req.Questions,
+			Answers: []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{Name: req.Questions[0].Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+				Body:   &dnsmessage.AResource{A: [4]byte{192, 0, 2, 77}},
+			}},
+		}
+		packed, packErr := resp.Pack()
+		if packErr != nil {
+			return
+		}
+		binary.BigEndian.PutUint16(hdr[:], uint16(len(packed))) //nolint:gosec // Test reply fits within uint16.
+		_, _ = conn.Write(append(hdr[:], packed...))
+	})
+
+	q, err := Question("dc01.example.test", dnsmessage.TypeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := Exchange(t.Context(), tcpLn.Addr().String(), q, func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network == "udp" {
+			left, right := net.Pipe()
+			wg.Go(func() {
+				defer func() { _ = right.Close() }()
+				buf := make([]byte, 512)
+				n, readErr := right.Read(buf)
+				if readErr != nil {
+					return
+				}
+				var req dnsmessage.Message
+				if req.Unpack(buf[:n]) != nil {
+					return
+				}
+				trunc := dnsmessage.Message{
+					Header:    dnsmessage.Header{ID: req.ID, Response: true, Truncated: true},
+					Questions: req.Questions,
+				}
+				if packed, packErr := trunc.Pack(); packErr == nil {
+					_, _ = right.Write(packed)
+				}
+			})
+			return left, nil
+		}
+		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	}, Limits{MessageBytes: 4096, Records: 16})
+	wg.Wait()
+	if err != nil || msg == nil || len(msg.Answers) != 1 {
+		t.Fatalf("TCP vectored fallback failed: msg=%+v err=%v", msg, err)
 	}
 }

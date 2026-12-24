@@ -91,7 +91,7 @@ func ParseExtensionNames(raw string) []Extension {
 	var items []Extension
 	var seen map[string]struct{}
 
-	for i := 0; i < len(raw); i++ {
+	for i := range len(raw) {
 		if raw[i] != '[' || i+1 >= len(raw) || raw[i+1] != '{' {
 			continue
 		}

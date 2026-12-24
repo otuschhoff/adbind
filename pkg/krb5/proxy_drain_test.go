@@ -37,7 +37,7 @@ func TestProxyListenerDrainParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bound := ""
+		var bound string
 		if transport == "tcp" {
 			bound = service.tcpLn.Addr().String()
 		} else {

@@ -30,11 +30,17 @@ type QuestionCacheBinding struct {
 
 // WithQuestionCache attaches a discovery cache without changing public DNS defaults.
 func WithQuestionCache(ctx context.Context, cache QuestionCache) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, questionCacheKey{}, QuestionCacheBinding{Cache: cache})
 }
 
 // QuestionCacheFrom returns an empty binding when no cache was attached.
 func QuestionCacheFrom(ctx context.Context) QuestionCacheBinding {
+	if ctx == nil {
+		return QuestionCacheBinding{}
+	}
 	binding, _ := ctx.Value(questionCacheKey{}).(QuestionCacheBinding)
 	return binding
 }

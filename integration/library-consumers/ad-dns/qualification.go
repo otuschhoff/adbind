@@ -226,7 +226,8 @@ func checkDNSResult(result dns.Result, server int, records int) error {
 		return errors.New("qualification returned an invalid recursive A response")
 	}
 	var racingAddresses [2][4]byte
-	for index, record := range result.Message.Answers {
+	for index := range result.Message.Answers {
+		record := &result.Message.Answers[index]
 		address, ok := record.Body.(*dnsmessage.AResource)
 		if !ok || address == nil || record.Header.Type != dnsmessage.TypeA ||
 			record.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(record.Header.Name.String(), result.Message.Questions[0].Name.String()) {

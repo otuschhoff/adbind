@@ -169,8 +169,8 @@ func (set *QueryEndpoints) planListeners(endpoints []QueryEndpoint, limits netut
 	paths := make(map[string]bool, len(endpoints))
 	activationNames := make(map[string]bool, len(activated))
 	set.listeners = make([]*queryListener, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		if err := set.planListener(endpoint, limits, activated, names, paths, activationNames); err != nil {
+	for i := range endpoints {
+		if err := set.planListener(endpoints[i], limits, activated, names, paths, activationNames); err != nil {
 			return err
 		}
 	}

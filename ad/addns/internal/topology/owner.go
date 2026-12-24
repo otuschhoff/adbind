@@ -142,11 +142,11 @@ func applyCapacityDefaults(options *Options) error {
 	}{
 		{&options.MaxCandidates, DefaultMaxCandidates, 4096},
 		{&options.MaxAddressesPerCandidate, 64, 64},
-		{&options.ConcurrentProbes, dns.DefaultConcurrentServers, 32},
-		{&options.DNS.MaxServers, dns.DefaultMaxServers, 128},
-		{&options.DNS.MaxOperations, dns.DefaultMaxOperations, 1024},
-		{&options.DNS.MaxAttempts, dns.DefaultMaxAttempts, 128},
-		{&options.DNS.MaxAddresses, dns.DefaultMaxAddresses, 4096},
+		{&options.ConcurrentProbes, dns.DefaultConcurrentServers, dnswire.MaxConcurrent},
+		{&options.DNS.MaxServers, dns.DefaultMaxServers, dnswire.MaxServers},
+		{&options.DNS.MaxOperations, dns.DefaultMaxOperations, dnswire.MaxOperations},
+		{&options.DNS.MaxAttempts, dns.DefaultMaxAttempts, dnswire.MaxAttempts},
+		{&options.DNS.MaxAddresses, dns.DefaultMaxAddresses, dnswire.MaxAddresses},
 	} {
 		if *entry.value == 0 {
 			*entry.value = entry.fallback
@@ -194,7 +194,7 @@ func (owner *Owner) configureControl(servers []netip.AddrPort) error {
 	}
 	options := owner.options
 	controlOptions := options.DNS
-	controlOptions.Servers, controlOptions.MaxServers = slices.Clone(servers), 128
+	controlOptions.Servers, controlOptions.MaxServers = slices.Clone(servers), dnswire.MaxServers
 	controlOptions.MaxOperations = dns.DefaultMaxOperations
 	if hook := options.DNS.Summary; hook != nil {
 		controlOptions.Summary = func(event dns.SummaryEvent) {
