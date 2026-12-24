@@ -41,7 +41,7 @@ func IsTransientReplicationError(err error) bool {
 // backoff; any non-transient error fails immediately.
 //
 // If timeout > 0, WaitForReplication derives a deadline child context from ctx.
-// If hosts is empty, it validates inputs and returns ctx.Err().
+// If hosts is empty, it validates inputs (including ctx.Err()) and returns nil.
 func WaitForReplication(
 	ctx context.Context,
 	hosts []string,
@@ -108,7 +108,7 @@ func probeReplicationRound(
 			res.remaining = append(res.remaining, host)
 			return res
 		}
-		err := probe(ctx, host)
+		err := safeReplicationProbe(ctx, host, probe)
 		if err == nil {
 			continue
 		}
@@ -124,6 +124,15 @@ func probeReplicationRound(
 		res.remaining = append(res.remaining, host)
 	}
 	return res
+}
+
+func safeReplicationProbe(ctx context.Context, host string, probe func(context.Context, string) error) (probeErr error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			probeErr = fmt.Errorf("probe panicked: %v", recovered)
+		}
+	}()
+	return probe(ctx, host)
 }
 
 func waitReplicationBackoff(ctx context.Context, d time.Duration, lastHost string, lastErr error) error {

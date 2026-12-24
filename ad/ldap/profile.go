@@ -28,4 +28,9 @@ func ValidateReadProfile(profile ReadProfile) (ReadProfile, error) {
 }
 
 // ReadProfile returns the client's effective read policy.
-func (client *Client) ReadProfile() ReadProfile { return client.options.ReadProfile }
+func (client *Client) ReadProfile() ReadProfile {
+	if client == nil {
+		return DefaultReadProfile()
+	}
+	return client.options.ReadProfile
+}

@@ -132,7 +132,7 @@ type Session struct {
 // persists password-acquired TGTs via [kerberos.Lease.SaveTGTWithPolicy].
 func OpenSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 	if ctx == nil {
-		return nil, nilOperationContext()
+		return nil, errNilOperationContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("start open session: %w", err)
@@ -167,17 +167,35 @@ func OpenSession(ctx context.Context, opts SessionOptions) (*Session, error) {
 }
 
 // Pinned returns the verified read-only pinned DC client.
-func (s *Session) Pinned() *Client { return s.pinned }
+func (s *Session) Pinned() *Client {
+	if s == nil {
+		return nil
+	}
+	return s.pinned
+}
 
 // Owner returns the topology/DNS owner client.
-func (s *Session) Owner() *Client { return s.owner }
+func (s *Session) Owner() *Client {
+	if s == nil {
+		return nil
+	}
+	return s.owner
+}
 
 // Authenticator returns the fixed-lease authenticator bound to the session's
 // Kerberos lease.
-func (s *Session) Authenticator() *FixedLeaseAuthenticator { return s.auth }
+func (s *Session) Authenticator() *FixedLeaseAuthenticator {
+	if s == nil {
+		return nil
+	}
+	return s.auth
+}
 
 // Evidence returns a caller-owned copy of the session's redacted evidence.
 func (s *Session) Evidence() SessionEvidence {
+	if s == nil {
+		return SessionEvidence{}
+	}
 	ev := s.evidence
 	ev.Attempts = slices.Clone(ev.Attempts)
 	ev.Warnings = slices.Clone(ev.Warnings)
@@ -192,7 +210,7 @@ func (s *Session) OpenWritablePin(ctx context.Context, readProfile *ReadProfile)
 		return nil, ErrClosed
 	}
 	if ctx == nil {
-		return nil, nilOperationContext()
+		return nil, errNilOperationContext
 	}
 	s.mu.Lock()
 	closed := s.closed
@@ -224,7 +242,7 @@ func (s *Session) ClientFor(
 		return nil, nil, ErrClosed
 	}
 	if ctx == nil {
-		return nil, nil, nilOperationContext()
+		return nil, nil, errNilOperationContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, fmt.Errorf("select session client: %w", err)
@@ -494,16 +512,12 @@ func acquirePasswordSource(
 		if err := ctx.Err(); err != nil {
 			return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
 		}
-		principal, secret, ownedSecret, err := obtainInteractiveAttempt(ctx, attempt, maxAttempts, opts)
-		if err != nil {
-			return nil, fmt.Errorf("password prompt: %w", err)
-		}
-		res, acqErr := acquireOnePasswordAttempt(ctx, owner, realm, kdcProvider, principal, secret, opts)
-		if ownedSecret {
-			clear(secret)
+		res, promptErr, acqErr := runPasswordAttempt(ctx, attempt, maxAttempts, owner, realm, kdcProvider, opts)
+		if promptErr != nil {
+			return nil, fmt.Errorf("password prompt: %w", promptErr)
 		}
 		attempts = append(attempts, SessionAttempt{Source: SessionAuthPassword, Err: acqErr})
-		if acqErr == nil {
+		if acqErr == nil && res != nil {
 			res.attempts = attempts
 			return res, nil
 		}
@@ -512,6 +526,27 @@ func acquirePasswordSource(
 		}
 	}
 	return nil, formatSessionAuthFailure(attempts)
+}
+
+func runPasswordAttempt(
+	ctx context.Context,
+	attempt, maxAttempts int,
+	owner *Client,
+	realm string,
+	kdcProvider kerberos.KDCProvider,
+	opts SessionOptions,
+) (*acquiredSessionCreds, error, error) {
+	principal, secret, ownedSecret, promptErr := obtainInteractiveAttempt(ctx, attempt, maxAttempts, opts)
+	if ownedSecret {
+		// Defer clear immediately so interactive passwords are always zeroed even
+		// if a custom KDC dialer, provider, or hook panics during acquisition.
+		defer clear(secret)
+	}
+	if promptErr != nil {
+		return nil, promptErr, nil
+	}
+	res, acqErr := acquireOnePasswordAttempt(ctx, owner, realm, kdcProvider, principal, secret, opts)
+	return res, nil, acqErr
 }
 
 func resolveMaxPasswordAttempts(opts SessionOptions) int {
@@ -530,7 +565,7 @@ func obtainInteractiveAttempt(
 	opts SessionOptions,
 ) (string, []byte, bool, error) {
 	if opts.PasswordPrompt != nil {
-		principal, secret, err := opts.PasswordPrompt(ctx, attempt, maxAttempts)
+		principal, secret, err := safePasswordPrompt(ctx, attempt, maxAttempts, opts.PasswordPrompt)
 		if err != nil {
 			clear(secret)
 			return "", nil, false, err
@@ -544,6 +579,23 @@ func obtainInteractiveAttempt(
 		return "", nil, false, errors.New("password or PasswordPrompt required for password auth")
 	}
 	return strings.TrimSpace(opts.Principal), opts.Password, false, nil
+}
+
+//nolint:nonamedreturns // Named returns are required so deferred recover() can clear secret and return a panic error.
+func safePasswordPrompt(
+	ctx context.Context,
+	attempt, maxAttempts int,
+	prompt func(context.Context, int, int) (string, []byte, error),
+) (principal string, secret []byte, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			clear(secret)
+			principal = ""
+			secret = nil
+			err = fmt.Errorf("password prompt panicked: %v", recovered)
+		}
+	}()
+	return prompt(ctx, attempt, maxAttempts)
 }
 
 func acquireOnePasswordAttempt(

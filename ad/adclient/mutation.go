@@ -56,6 +56,9 @@ type mutationKey struct{}
 
 func (client *Client) prepareMutation(ctx context.Context, request MutationRequest) (MutationRequest, EndpointProvenance, error) {
 	var provenance EndpointProvenance
+	if client == nil {
+		return MutationRequest{}, provenance, ErrClosed
+	}
 	if endpoint, ok := client.PinnedEndpoint(); ok {
 		provenance = EndpointProvenance{Source: EndpointExplicit, Endpoint: endpoint}
 	}
@@ -63,7 +66,7 @@ func (client *Client) prepareMutation(ctx context.Context, request MutationReque
 		return MutationRequest{}, provenance, ErrMutationDisabled
 	}
 	if ctx == nil {
-		return MutationRequest{}, provenance, errors.New("AD operation context is nil")
+		return MutationRequest{}, provenance, errNilOperationContext
 	}
 	if err := ctx.Err(); err != nil {
 		return MutationRequest{}, provenance, err //nolint:wrapcheck // Preserve the caller's context error.
@@ -88,8 +91,9 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 	if err != nil {
 		return result, provenance, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
-	defer cancel()
+	if ctx == nil {
+		return result, provenance, errNilOperationContext
+	}
 	var finish func(error) error
 	defer func() {
 		if finish != nil {

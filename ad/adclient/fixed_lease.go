@@ -66,7 +66,7 @@ func (auth *FixedLeaseAuthenticator) Acquire(ctx context.Context) (Authenticatio
 		return nil, errors.New("fixed-lease authenticator is nil")
 	}
 	if ctx == nil {
-		return nil, nilOperationContext()
+		return nil, errNilOperationContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("acquire fixed-lease authentication: %w", err)

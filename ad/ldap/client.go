@@ -50,13 +50,15 @@ const (
 )
 
 const (
-	defaultPageSize   = 256
-	defaultMaxEntries = 1000
-	defaultMaxBytes   = 16 << 20
-	maxPageSize       = 4096
-	maxReadEntries    = 100000
-	minReadBytes      = 1024
-	maxReadBytes      = 256 << 20
+	defaultPageSize      = 256
+	defaultMaxEntries    = 1000
+	defaultMaxBytes      = 16 << 20
+	maxPageSize          = 4096
+	maxReadEntries       = 100000
+	minReadBytes         = 1024
+	maxReadBytes         = 256 << 20
+	berEnvelopeNodes     = 8
+	berNodesPerAttribute = 3
 )
 
 type (
@@ -284,6 +286,9 @@ func legacyReadProfile(options Options) (ReadProfile, error) {
 // referrals, repeated cookies and aggregate record/byte limit violations.
 // The request is copied; controls are not mutated.
 func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) { //nolint:nonamedreturns // Keep the public declaration; cleanup and observation use the final error.
+	if client == nil {
+		return nil, ErrClosed
+	}
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_search")
 	defer func() { observed(transport.ObserveError(resultErr)) }()
 	ctx, finish, err := client.begin(ctx)
@@ -317,6 +322,9 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 // Close stops admission and joins active/queued operations and diagnostics.
 // A canceled cleanup still stops work; a later Close may complete the drain.
 func (client *Client) Close(ctx context.Context) error {
+	if client == nil {
+		return nil
+	}
 	if ctx == nil {
 		return errors.New("LDAP cleanup context is nil")
 	}
@@ -507,7 +515,7 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 		ProxyFrames: true, Hooks: client.options.Hooks,
 		Mutation:         client.mutation,
 		OperationTimeout: profile.OperationTimeout, MaxFrameBytes: profile.MaxFrameBytes,
-		MaxBERNodes: 8 + profile.MaxAttributes*3 + profile.MaxValues,
+		MaxBERNodes: berEnvelopeNodes + profile.MaxAttributes*berNodesPerAttribute + profile.MaxValues,
 		// The wire dependency flattens decoder errors; retain their typed cause.
 		FrameError: func(err error) {
 			if errors.Is(err, transport.ErrProxyProtocol) {

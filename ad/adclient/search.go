@@ -58,21 +58,33 @@ func (client *Client) WithSearchOptions(options SearchOptions) *SearchView {
 
 // Search runs a raw search with the view's policy.
 func (view *SearchView) Search(ctx context.Context, request *ldap.SearchRequest) ([]Entry, error) {
+	if view == nil || view.client == nil {
+		return nil, ErrClosed
+	}
 	return view.client.SearchWithOptions(ctx, request, view.options) //nolint:wrapcheck // A borrowed view preserves the owner's exact error.
 }
 
 // SearchWithProvenance also reports the endpoint that served the search.
 func (view *SearchView) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest) ([]Entry, EndpointProvenance, error) {
+	if view == nil || view.client == nil {
+		return nil, EndpointProvenance{}, ErrClosed
+	}
 	return view.client.SearchWithProvenance(ctx, request, view.options) //nolint:wrapcheck // A borrowed view preserves the owner's exact error.
 }
 
 // FindUnique looks up exactly one entry under the view's policy.
 func (view *SearchView) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, error) {
+	if view == nil || view.client == nil {
+		return nil, ErrClosed
+	}
 	return view.client.findUnique(ctx, selector, attributes, view.options)
 }
 
 // FindUniqueWithProvenance also reports the endpoint used for the lookup.
 func (view *SearchView) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
+	if view == nil || view.client == nil {
+		return nil, EndpointProvenance{}, ErrClosed
+	}
 	return view.client.findUniqueWithProvenance(ctx, selector, attributes, view.options)
 }
 
@@ -83,7 +95,12 @@ func (view *SearchView) Users() *directory.Users { return directory.NewUsers(vie
 func (view *SearchView) Groups() *directory.Groups { return directory.NewGroups(view) }
 
 // ReadProfile reports the originating client's read limits and paging policy.
-func (view *SearchView) ReadProfile() ReadProfile { return view.client.ReadProfile() }
+func (view *SearchView) ReadProfile() ReadProfile {
+	if view == nil || view.client == nil {
+		return DefaultReadProfile()
+	}
+	return view.client.ReadProfile()
+}
 
 type policySearcher struct {
 	search  directory.Searcher

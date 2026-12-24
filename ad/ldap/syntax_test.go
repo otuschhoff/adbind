@@ -1,6 +1,7 @@
 package ldap_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -123,8 +124,24 @@ func TestDNOUPathLeafValueAndSplitAttributeOption(t *testing.T) {
 		t.Fatalf("rootOnly.OUPath() = %q, want empty", got)
 	}
 	var nilDN *ldap.DN
-	if nilDN.LeafValue() != "" || nilDN.OUPath() != "" {
-		t.Fatal("nil DN helpers should return empty string")
+	if nilDN.LeafValue() != "" || nilDN.OUPath() != "" || nilDN.String() != "" || nilDN.CanonicalString() != "" || len(nilDN.RDNs()) != 0 {
+		t.Fatal("nil DN helpers should return zero values")
+	}
+	if gotCanon, wantCanon := dn.CanonicalString(), ldap.FormatRDNs(dn.RDNs()); gotCanon != wantCanon {
+		t.Fatalf("CanonicalString() = %q, want %q", gotCanon, wantCanon)
+	}
+	var nilClient *ldap.Client
+	if closeErr := nilClient.Close(t.Context()); closeErr != nil {
+		t.Fatalf("nil Client.Close() = %v, want nil", closeErr)
+	}
+	if _, searchErr := nilClient.Search(t.Context(), nil); !errors.Is(searchErr, ldap.ErrClosed) {
+		t.Fatalf("nil Client.Search() err = %v, want ErrClosed", searchErr)
+	}
+	if _, mutErr := nilClient.Mutate(t.Context(), ldap.MutationRequest{}); !errors.Is(mutErr, ldap.ErrClosed) {
+		t.Fatalf("nil Client.Mutate() err = %v, want ErrClosed", mutErr)
+	}
+	if prof := nilClient.ReadProfile(); prof != ldap.DefaultReadProfile() {
+		t.Fatalf("nil Client.ReadProfile() = %+v, want DefaultReadProfile", prof)
 	}
 
 	domBase, base, err := ldap.ResolveSearchBase("example.test", "")

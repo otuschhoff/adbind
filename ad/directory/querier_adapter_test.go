@@ -242,6 +242,12 @@ func TestWalkMemberOfCyclesDomainFilterAndCaps(t *testing.T) {
 	}); !errors.Is(err, directory.ErrWalkLimitExceeded) {
 		t.Fatalf("MaxLinks err = %v, want ErrWalkLimitExceeded", err)
 	}
+
+	// Reject typed-nil Querier proactively without panicking.
+	var typedNil *stubQuerier
+	if _, err := directory.WalkMemberOf(t.Context(), typedNil, []string{user}, directory.WalkOptions{}); !errors.Is(err, directory.ErrMalformed) {
+		t.Fatalf("typed-nil Querier err = %v, want ErrMalformed", err)
+	}
 }
 
 func TestPOSIXHelpers(t *testing.T) {

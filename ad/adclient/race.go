@@ -119,6 +119,9 @@ type RaceClient struct {
 // credential loading or connection work. Existing Client operations are
 // unchanged. Explicit pinned sequences cannot opt into multi-DC racing.
 func (client *Client) WithRacing(options RaceOptions) (*RaceClient, error) {
+	if client == nil {
+		return nil, ErrClosed
+	}
 	if options.MaxCandidates == 0 {
 		options.MaxCandidates = defaultRaceCandidates
 	}
@@ -187,7 +190,12 @@ func (client *Client) WithSingleUseRace(
 }
 
 // ReadProfile reports the parent's read limits and paging policy.
-func (racer *RaceClient) ReadProfile() ReadProfile { return racer.parent.ReadProfile() }
+func (racer *RaceClient) ReadProfile() ReadProfile {
+	if racer == nil {
+		return DefaultReadProfile()
+	}
+	return racer.parent.ReadProfile()
+}
 
 // Users returns user lookups that use racing.
 func (racer *RaceClient) Users() *directory.Users { return directory.NewUsers(racer) }
@@ -243,6 +251,9 @@ func (racer *RaceClient) WithSearchOptions(options SearchOptions) *SearchView {
 func (racer *RaceClient) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("AD racing cleanup context is nil")
+	}
+	if racer == nil {
+		return nil
 	}
 	racer.mu.Lock()
 	racer.closed = true
@@ -418,6 +429,9 @@ func (racer *RaceClient) findUniqueWithProvenance(ctx context.Context, selector 
 
 //nolint:nonamedreturns // Ordered defers report the cleanup error and clear failed results before returning.
 func (racer *RaceClient) read(ctx context.Context, stage string, read func(context.Context, *searcher, *raceSession) raceRead) (result raceRead, resultErr error) {
+	if racer == nil {
+		return raceRead{}, ErrClosed
+	}
 	if ctx == nil {
 		return raceRead{}, errors.New("AD racing operation context is nil")
 	}
@@ -519,6 +533,20 @@ func raceEndpointKey(endpoint discovery.Endpoint) string {
 }
 
 func (racer *RaceClient) reconcile(ctx context.Context, found discovery.Result) error {
+	// Fast-path RaceSingleUse (and cold RacePooled) when no pooled or allocated
+	// lanes exist, avoiding per-search candidate map and strings.Builder allocations.
+	racer.mu.Lock()
+	if found.Generation < racer.generation {
+		racer.mu.Unlock()
+		return ErrRaceTopology
+	}
+	if len(racer.sessions) == 0 && len(racer.allocated) == 0 {
+		racer.generation = found.Generation
+		racer.mu.Unlock()
+		return nil
+	}
+	racer.mu.Unlock()
+
 	current := make(map[string]bool, len(found.Candidates))
 	for _, endpoint := range found.Candidates {
 		current[raceEndpointKey(endpoint)] = true

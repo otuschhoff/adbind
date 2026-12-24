@@ -113,7 +113,7 @@ func TargetFromContext(ctx context.Context) (Endpoint, bool) {
 // or lazy resolution. Dynamic resolver answers appear in per-read provenance,
 // not in this configuration snapshot.
 func (client *Client) PinnedEndpoint() (Endpoint, bool) {
-	if client.options.Endpoint == nil {
+	if client == nil || client.options.Endpoint == nil {
 		return Endpoint{}, false
 	}
 	endpoint := *client.options.Endpoint
@@ -126,6 +126,9 @@ func (client *Client) PinnedEndpoint() (Endpoint, bool) {
 // Close each pinned client explicitly; SDK-owned parent credentials must outlive
 // it. A pinned read never enters discovery routing or changes locator health.
 func (client *Client) Pin(pin PinOptions) (*Client, error) {
+	if client == nil {
+		return nil, ErrClosed
+	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if client.closed {
@@ -151,8 +154,11 @@ func (client *Client) PinEndpoint(
 	auth Authenticator,
 	opts PinEndpointOptions,
 ) (*Client, directory.RootDSEMetadata, error) {
+	if client == nil {
+		return nil, directory.RootDSEMetadata{}, ErrClosed
+	}
 	if ctx == nil {
-		return nil, directory.RootDSEMetadata{}, nilOperationContext()
+		return nil, directory.RootDSEMetadata{}, errNilOperationContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, directory.RootDSEMetadata{}, fmt.Errorf("start pin endpoint: %w", err)

@@ -299,6 +299,28 @@ func TestQueryEndpointCleanupPreservesReplacement(t *testing.T) {
 	}
 }
 
+type panickingQueryConn struct {
+	net.Conn
+}
+
+func (panickingQueryConn) SetReadDeadline(time.Time) error {
+	panic("connection deadline panic")
+}
+
+func TestWinbindQueryAdapterNilAndPanicRecovery(t *testing.T) {
+	srv, err := NewServer(nil, filepath.Join(t.TempDir(), "pipe"), &mockHandler{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := srv.QueryAdapter()
+	if serveErr := adapter.Serve(t.Context(), nil); serveErr == nil {
+		t.Fatal("expected error for nil connection")
+	}
+	if serveErr := adapter.Serve(t.Context(), panickingQueryConn{}); serveErr == nil || !strings.Contains(serveErr.Error(), "panicked") {
+		t.Fatalf("expected recovered panic error from QueryAdapter.Serve, got %v", serveErr)
+	}
+}
+
 func TestQueryEndpointsAggregateAndPerEndpointAdmission(t *testing.T) {
 	for _, resource := range []string{"workers", "bytes", "connections", "endpoint"} {
 		t.Run(resource, func(t *testing.T) {

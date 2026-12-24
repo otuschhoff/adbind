@@ -280,6 +280,32 @@ func TestFanOutBoundedConcurrencyAndPerEndpointSerialization(t *testing.T) {
 	if len(timeoutRes) != 1 || !errors.Is(timeoutRes[0].Err, context.DeadlineExceeded) {
 		t.Fatalf("expected DeadlineExceeded on item, got %+v", timeoutRes)
 	}
+
+	// Panic on one FanOut item must be isolated into results[i].Err and release the per-endpoint lock.
+	var calls atomic.Int32
+	panicRes, err := adclient.FanOut(t.Context(), []adclient.Endpoint{ep1, ep1}, adclient.FanOutOptions{
+		Workers:              2,
+		SerializePerEndpoint: true,
+	}, func(_ context.Context, _ adclient.Endpoint) (string, error) {
+		if calls.Add(1) == 1 {
+			panic("boom")
+		}
+		return "recovered", nil
+	})
+	if err != nil || len(panicRes) != 2 {
+		t.Fatalf("FanOut panic isolation = (%+v, %v)", panicRes, err)
+	}
+	if (panicRes[0].Err == nil) == (panicRes[1].Err == nil) {
+		t.Fatalf("expected exactly one panicked item and one recovered item, got %+v", panicRes)
+	}
+
+	// Panicking probe in WaitForReplication is converted into a permanent error.
+	repErr := adclient.WaitForReplication(t.Context(), []string{"dc01.example.test"}, time.Second, func(context.Context, string) error {
+		panic("probe boom")
+	})
+	if repErr == nil {
+		t.Fatal("expected error from panicking replication probe")
+	}
 }
 
 type staticDiscoveryResolver struct {

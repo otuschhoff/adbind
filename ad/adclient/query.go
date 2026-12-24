@@ -164,6 +164,9 @@ func (client *Client) QueryWithOptions(ctx context.Context, request SearchReques
 
 // QueryWithProvenance runs an SDK-owned search and returns endpoint evidence.
 func (client *Client) QueryWithProvenance(ctx context.Context, request SearchRequest, options SearchOptions) ([]Entry, EndpointProvenance, error) {
+	if client == nil {
+		return nil, EndpointProvenance{}, ErrClosed
+	}
 	return runQuery(ctx, client, request, options)
 }
 
@@ -180,6 +183,9 @@ func (racer *RaceClient) QueryWithOptions(ctx context.Context, request SearchReq
 
 // QueryWithProvenance runs an SDK-owned racing search and returns endpoint evidence.
 func (racer *RaceClient) QueryWithProvenance(ctx context.Context, request SearchRequest, options SearchOptions) ([]Entry, EndpointProvenance, error) {
+	if racer == nil {
+		return nil, EndpointProvenance{}, ErrClosed
+	}
 	return runQuery(ctx, racer, request, options)
 }
 
@@ -191,6 +197,9 @@ func (view *SearchView) Query(ctx context.Context, request SearchRequest) ([]Ent
 
 // QueryWithProvenance runs an SDK-owned search with the view's policy and returns endpoint evidence.
 func (view *SearchView) QueryWithProvenance(ctx context.Context, request SearchRequest) ([]Entry, EndpointProvenance, error) {
+	if view == nil || view.client == nil {
+		return nil, EndpointProvenance{}, ErrClosed
+	}
 	return runQuery(ctx, view.client, request, view.options)
 }
 

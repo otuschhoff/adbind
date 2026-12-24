@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -17,6 +18,8 @@ import (
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/internal/dnsname"
 )
+
+const maxFanOutWorkers = 64
 
 // ReplicaRole classifies a domain controller in a domain replica roster.
 type ReplicaRole string
@@ -295,8 +298,11 @@ func (client *Client) ConnectPinned(
 	auth Authenticator,
 	opts ConnectPinnedOptions,
 ) (*Client, directory.RootDSEMetadata, error) {
+	if client == nil {
+		return nil, directory.RootDSEMetadata{}, ErrClosed
+	}
 	if ctx == nil {
-		return nil, directory.RootDSEMetadata{}, nilOperationContext()
+		return nil, directory.RootDSEMetadata{}, errNilOperationContext
 	}
 	if opts.PerCandidateTimeout < 0 {
 		return nil, directory.RootDSEMetadata{}, errors.New("per-candidate timeout must be non-negative")
@@ -401,6 +407,9 @@ func (l *EndpointLocker) slot(ep Endpoint) chan struct{} {
 
 // Lock acquires the per-endpoint lock for ep and returns an unlock function.
 func (l *EndpointLocker) Lock(ep Endpoint) func() {
+	if l == nil {
+		return func() {}
+	}
 	ch := l.slot(ep)
 	ch <- struct{}{}
 	return func() { <-ch }
@@ -410,14 +419,21 @@ func (l *EndpointLocker) Lock(ep Endpoint) func() {
 // while waiting.
 func (l *EndpointLocker) LockContext(ctx context.Context, ep Endpoint) (func(), error) {
 	if ctx == nil {
-		return nil, nilOperationContext()
+		return nil, errNilOperationContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
+	if l == nil {
+		return func() {}, nil
+	}
 	ch := l.slot(ep)
 	select {
 	case ch <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-ch
+			return nil, err //nolint:wrapcheck // Preserve caller context cancellation.
+		}
 		return func() { <-ch }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err() //nolint:wrapcheck // Preserve caller context cancellation.
@@ -425,7 +441,7 @@ func (l *EndpointLocker) LockContext(ctx context.Context, ep Endpoint) (func(), 
 }
 
 func canonicalEndpointKey(ep Endpoint) string {
-	return normalizeHostname(ep.Hostname) + ":" + strconv.Itoa(int(ep.Port))
+	return net.JoinHostPort(normalizeHostname(ep.Hostname), strconv.Itoa(int(ep.Port)))
 }
 
 // FanOutOptions configures bounded per-DC execution in [FanOut].
@@ -472,7 +488,7 @@ func FanOut[T any](
 	}
 
 	frozen := cloneEndpoints(endpoints)
-	workers := min(max(opts.Workers, 1), len(frozen))
+	workers := min(max(opts.Workers, 1), maxFanOutWorkers, len(frozen))
 
 	locker := opts.Locker
 	if locker == nil && opts.SerializePerEndpoint {
@@ -507,26 +523,31 @@ func cloneEndpoints(endpoints []Endpoint) []Endpoint {
 	return frozen
 }
 
-//nolint:ireturn // Generic fan-out helper returns caller's type parameter T.
+//nolint:ireturn,nonamedreturns // Generic fan-out helper returns caller's type parameter T and recovers panics into retErr.
 func runFanOutItem[T any](
 	ctx context.Context,
 	ep Endpoint,
 	timeout time.Duration,
 	locker *EndpointLocker,
 	fn func(context.Context, Endpoint) (T, error),
-) (T, error) {
+) (retVal T, retErr error) {
 	if err := ctx.Err(); err != nil {
-		var zero T
-		return zero, err //nolint:wrapcheck // Preserve caller context cancellation.
+		return retVal, err //nolint:wrapcheck // Preserve caller context cancellation.
 	}
 	if locker != nil {
 		unlock, err := locker.LockContext(ctx, ep)
 		if err != nil {
-			var zero T
-			return zero, err
+			return retVal, err
 		}
 		defer unlock()
 	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			var zero T
+			retVal = zero
+			retErr = fmt.Errorf("fan-out endpoint %s panicked: %v", ep.Address(), recovered)
+		}
+	}()
 	itemCtx := ctx
 	var cancel context.CancelFunc
 	if timeout > 0 {

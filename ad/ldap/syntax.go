@@ -32,8 +32,45 @@ func ParseDN(raw string) (*DN, error) {
 	return &DN{parsed: *parsed}, nil
 }
 
-// String returns the normalized, escaped representation of the DN.
-func (dn *DN) String() string { return dn.parsed.String() }
+// String returns the normalized, escaped representation of the DN, or "" when
+// dn is nil.
+func (dn *DN) String() string {
+	if dn == nil {
+		return ""
+	}
+	return dn.parsed.String()
+}
+
+// CanonicalString formats dn directly into an RFC 4514 string with lowercased
+// attribute types (matching FormatRDNs(dn.RDNs())) without allocating
+// intermediate RelativeDN/DNAttribute slices. Returns "" when dn is nil.
+func (dn *DN) CanonicalString() string {
+	if dn == nil || len(dn.parsed.RDNs) == 0 {
+		return ""
+	}
+	size := 0
+	for _, rdn := range dn.parsed.RDNs {
+		for _, attr := range rdn.Attributes {
+			size += len(attr.Type) + len(attr.Value) + len("=,")
+		}
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for i, rdn := range dn.parsed.RDNs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		for j, attr := range rdn.Attributes {
+			if j > 0 {
+				b.WriteByte('+')
+			}
+			writeASCIIFold(&b, attr.Type)
+			b.WriteByte('=')
+			b.WriteString(EscapeDNValue(attr.Value))
+		}
+	}
+	return b.String()
+}
 
 // EqualFold compares parsed components, ignoring case in types and values.
 // It does not consult the directory schema for attribute matching rules.
@@ -51,8 +88,11 @@ func (dn *DN) EqualOrAncestorOf(other *DN) bool {
 	return dn.EqualFold(other) || dn.AncestorOf(other)
 }
 
-// RDNs returns detached components in leaf-to-root order.
+// RDNs returns detached components in leaf-to-root order, or an empty slice when dn is nil.
 func (dn *DN) RDNs() []RelativeDN {
+	if dn == nil {
+		return []RelativeDN{}
+	}
 	result := make([]RelativeDN, len(dn.parsed.RDNs))
 	for i, rdn := range dn.parsed.RDNs {
 		attrs := make([]DNAttribute, len(rdn.Attributes))
@@ -162,10 +202,10 @@ func (dn *DN) IsDeletedObject() bool {
 // and its trailing ",DC=..." domain suffix. When dn is nil, has no trailing
 // DC= components, or consists solely of DC= components, domainTail is "".
 func (dn *DN) SplitDomainTail() (string, string) {
-	if dn == nil {
+	if dn == nil || len(dn.parsed.RDNs) == 0 {
 		return "", ""
 	}
-	full := FormatRDNs(dn.RDNs())
+	full := dn.CanonicalString()
 	rdns := dn.parsed.RDNs
 	dcCount := 0
 	for i := len(rdns) - 1; i >= 0; i-- {
@@ -382,12 +422,22 @@ func FormatRDNs(rdns []RelativeDN) string {
 			if j > 0 {
 				b.WriteByte('+')
 			}
-			b.WriteString(strings.ToLower(attr.Type))
+			writeASCIIFold(&b, attr.Type)
 			b.WriteByte('=')
 			b.WriteString(EscapeDNValue(attr.Value))
 		}
 	}
 	return b.String()
+}
+
+func writeASCIIFold(b *strings.Builder, s string) {
+	for i := range len(s) {
+		ch := s[i]
+		if ch >= 'A' && ch <= 'Z' {
+			ch += 'a' - 'A'
+		}
+		b.WriteByte(ch)
+	}
 }
 
 // Active Directory extensible LDAP matching rule OIDs ([MS-ADTS] §3.1.1.3.4.4).

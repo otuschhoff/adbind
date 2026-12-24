@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	defaultWalkMaxGroups = 1_000
-	defaultWalkMaxLinks  = 10_000
+	defaultWalkMaxGroups      = 1_000
+	defaultWalkMaxLinks       = 10_000
+	walkQueueCompactThreshold = 64
 )
 
 // ErrWalkLimitExceeded indicates that [WalkMemberOf] exceeded MaxGroups or MaxLinks.
@@ -76,7 +77,8 @@ func WalkMemberOf(
 		return MemberOfGraph{}, nil
 	}
 
-	queue, queued, err := seedWalkQueue(start, domainDN)
+	dnCache := make(map[string]cachedWalkDN, len(start))
+	queue, queued, err := seedWalkQueue(start, domainDN, dnCache)
 	if err != nil {
 		return MemberOfGraph{}, err
 	}
@@ -92,11 +94,17 @@ func WalkMemberOf(
 		queued:    queued,
 		visited:   make(map[string]string, len(queue)),
 		adj:       make(map[string][]string, len(queue)),
+		dnCache:   dnCache,
 	}
 	if err := state.run(ctx); err != nil {
 		return MemberOfGraph{}, err
 	}
 	return buildMemberOfGraph(state.visited, state.adj, state.edges), nil
+}
+
+type cachedWalkDN struct {
+	key string
+	ok  bool
 }
 
 type walkState struct {
@@ -107,20 +115,28 @@ type walkState struct {
 	maxGroups int
 	maxLinks  int
 	queue     []walkNode
+	head      int
 	queued    map[string]struct{}
 	visited   map[string]string
 	adj       map[string][]string
+	dnCache   map[string]cachedWalkDN
 	edges     []MemberOfEdge
 }
 
 func (s *walkState) run(ctx context.Context) error {
-	for len(s.queue) > 0 {
+	for s.head < len(s.queue) {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("walk memberOf: %w", err)
 		}
-		cur := s.queue[0]
-		s.queue[0] = walkNode{}
-		s.queue = s.queue[1:]
+		cur := s.queue[s.head]
+		s.queue[s.head] = walkNode{}
+		s.head++
+		if s.head >= walkQueueCompactThreshold && s.head*2 >= len(s.queue) {
+			n := copy(s.queue, s.queue[s.head:])
+			clear(s.queue[n:])
+			s.queue = s.queue[:n]
+			s.head = 0
+		}
 		if _, done := s.visited[cur.key]; done {
 			continue
 		}
@@ -142,7 +158,7 @@ func (s *walkState) expandNode(ctx context.Context, cur walkNode) error {
 	}
 	seenParents := make(map[string]struct{}, len(parents))
 	for _, parentDN := range parents {
-		parentKey, ok := filterWalkDN(parentDN, s.domainDN)
+		parentKey, ok := filterWalkDN(parentDN, s.domainDN, s.dnCache)
 		if !ok {
 			continue
 		}
@@ -168,7 +184,7 @@ func (s *walkState) expandNode(ctx context.Context, cur walkNode) error {
 }
 
 func validateWalkInputs(ctx context.Context, q Querier, opts WalkOptions) (*adldap.DN, int, int, error) {
-	if ctx == nil || q == nil {
+	if ctx == nil || isNilInterface(q) {
 		return nil, 0, 0, fmt.Errorf("walk memberOf: %w: context and querier required", ErrMalformed)
 	}
 	if opts.MaxGroups < 0 || opts.MaxLinks < 0 {
@@ -199,7 +215,7 @@ func validateWalkInputs(ctx context.Context, q Querier, opts WalkOptions) (*adld
 	return domainDN, maxGroups, maxLinks, nil
 }
 
-func seedWalkQueue(start []string, domainDN *adldap.DN) ([]walkNode, map[string]struct{}, error) {
+func seedWalkQueue(start []string, domainDN *adldap.DN, dnCache map[string]cachedWalkDN) ([]walkNode, map[string]struct{}, error) {
 	queue := make([]walkNode, 0, len(start))
 	queued := make(map[string]struct{}, len(start))
 	for _, raw := range start {
@@ -207,7 +223,7 @@ func seedWalkQueue(start []string, domainDN *adldap.DN) ([]walkNode, map[string]
 		if err := validateDirectoryDN(dn); err != nil {
 			return nil, nil, fmt.Errorf("walk memberOf start dn: %w", err)
 		}
-		key, ok := filterWalkDN(dn, domainDN)
+		key, ok := filterWalkDN(dn, domainDN, dnCache)
 		if !ok {
 			continue
 		}
@@ -220,15 +236,22 @@ func seedWalkQueue(start []string, domainDN *adldap.DN) ([]walkNode, map[string]
 	return queue, queued, nil
 }
 
-func filterWalkDN(dn string, domainDN *adldap.DN) (string, bool) {
+func filterWalkDN(dn string, domainDN *adldap.DN, dnCache map[string]cachedWalkDN) (string, bool) {
+	if cached, hit := dnCache[dn]; hit {
+		return cached.key, cached.ok
+	}
 	parsed, err := adldap.ParseDN(dn)
 	if err != nil {
+		dnCache[dn] = cachedWalkDN{}
 		return "", false
 	}
 	if domainDN != nil && !domainDN.EqualOrAncestorOf(parsed) {
+		dnCache[dn] = cachedWalkDN{}
 		return "", false
 	}
-	return strings.ToLower(adldap.FormatRDNs(parsed.RDNs())), true
+	res := cachedWalkDN{key: strings.ToLower(parsed.CanonicalString()), ok: true}
+	dnCache[dn] = res
+	return res.key, true
 }
 
 func buildMemberOfGraph(

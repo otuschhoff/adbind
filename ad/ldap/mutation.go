@@ -103,7 +103,7 @@ func (request MutationRequest) Snapshot(profile ReadProfile) (MutationRequest, e
 	if err != nil {
 		return MutationRequest{}, err
 	}
-	if _, err := prepareMutation(request, profile); err != nil {
+	if _, err := prepareMutationWithMode(request, profile, false); err != nil {
 		return MutationRequest{}, err
 	}
 	request.Attributes = slices.Clone(request.Attributes)
@@ -157,14 +157,17 @@ func (budget *mutationBudget) take(n int) error {
 }
 
 const (
-	mutationAttrOverhead    = 32
-	mutationValueOverhead   = 16
-	mutationDNOverhead      = 64
-	mutationControlOverhead = 32
+	mutationAttrOverhead     = 32
+	mutationValueOverhead    = 16
+	mutationDNOverhead       = 64
+	mutationControlOverhead  = 32
+	maxMutationAttrNameBytes = 256
+	maxMutationDNBytes       = 4096
+	maxMutationOIDBytes      = 128
 )
 
-func (budget *mutationBudget) attribute(attribute Attribute, requireValues bool) ([]string, error) {
-	if len(attribute.Name) > 256 || !mutationAttributeName.MatchString(attribute.Name) || requireValues && len(attribute.Values) == 0 {
+func (budget *mutationBudget) attribute(attribute Attribute, requireValues, buildWire bool) ([]string, error) {
+	if len(attribute.Name) > maxMutationAttrNameBytes || !mutationAttributeName.MatchString(attribute.Name) || requireValues && len(attribute.Values) == 0 {
 		return nil, ErrInvalidMutation
 	}
 	if err := budget.take(len(attribute.Name) + mutationAttrOverhead); err != nil {
@@ -174,7 +177,10 @@ func (budget *mutationBudget) attribute(attribute Attribute, requireValues bool)
 		return nil, ErrMutationCapacity
 	}
 	budget.values -= len(attribute.Values)
-	values := make([]string, len(attribute.Values))
+	var values []string
+	if buildWire {
+		values = make([]string, len(attribute.Values))
+	}
 	for index, value := range attribute.Values {
 		if err := budget.take(mutationValueOverhead); err != nil {
 			return nil, err
@@ -182,7 +188,9 @@ func (budget *mutationBudget) attribute(attribute Attribute, requireValues bool)
 		if err := budget.take(len(value)); err != nil {
 			return nil, err
 		}
-		values[index] = string(value)
+		if values != nil {
+			values[index] = string(value)
+		}
 	}
 	return values, nil
 }
@@ -211,8 +219,12 @@ type preparedMutation struct {
 }
 
 func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutation, error) {
+	return prepareMutationWithMode(input, profile, true)
+}
+
+func prepareMutationWithMode(input MutationRequest, profile ReadProfile, buildWire bool) (preparedMutation, error) {
 	var prepared preparedMutation
-	if len(input.DN) == 0 || len(input.DN) > 4096 || !utf8.ValidString(input.DN) || strings.ContainsRune(input.DN, 0) {
+	if len(input.DN) == 0 || len(input.DN) > maxMutationDNBytes || !utf8.ValidString(input.DN) || strings.ContainsRune(input.DN, 0) {
 		return prepared, ErrInvalidMutation
 	}
 	dn, parseErr := ldapwire.ParseDN(input.DN)
@@ -226,32 +238,38 @@ func prepareMutation(input MutationRequest, profile ReadProfile) (preparedMutati
 	if err := budget.take(len(input.DN) + mutationDNOverhead); err != nil {
 		return prepared, err
 	}
-	prepared.controls = make(map[string]struct{}, len(input.Controls))
-	controls, err := budget.prepareControls(input.Controls, prepared.controls)
+	var seenControls map[string]struct{}
+	if len(input.Controls) > 0 || buildWire {
+		seenControls = make(map[string]struct{}, len(input.Controls))
+	}
+	prepared.controls = seenControls
+	controls, err := budget.prepareControls(input.Controls, seenControls, buildWire)
 	if err != nil {
 		return prepared, err
 	}
 	switch input.Operation {
 	case MutationAdd:
-		err = prepared.prepareAdd(input, controls, &budget)
+		err = prepared.prepareAdd(input, controls, &budget, buildWire)
 	case MutationModify:
-		err = prepared.prepareModify(input, controls, &budget)
+		err = prepared.prepareModify(input, controls, &budget, buildWire)
 	case MutationDelete:
 		if len(input.Attributes) != 0 || len(input.Changes) != 0 {
 			return prepared, ErrInvalidMutation
 		}
-		request := ldapwire.NewDelRequest(input.DN, controls)
-		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationDelRequest, ldapwire.ApplicationDelResponse, "delete"
-		prepared.run = func(connection *ldapwire.Conn) error { return connection.Del(request) }
+		if buildWire {
+			request := ldapwire.NewDelRequest(input.DN, controls)
+			prepared.request, prepared.response, prepared.name = ldapwire.ApplicationDelRequest, ldapwire.ApplicationDelResponse, "delete"
+			prepared.run = func(connection *ldapwire.Conn) error { return connection.Del(request) }
+		}
 	case MutationModifyDN:
-		err = prepared.prepareModifyDN(input, controls, &budget)
+		err = prepared.prepareModifyDN(input, controls, &budget, buildWire)
 	default:
 		return prepared, ErrInvalidMutation
 	}
 	return prepared, err
 }
 
-func (prepared *preparedMutation) prepareModifyDN(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget) error {
+func (prepared *preparedMutation) prepareModifyDN(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget, buildWire bool) error {
 	if len(input.Attributes) != 0 || len(input.Changes) != 0 {
 		return ErrInvalidMutation
 	}
@@ -263,15 +281,17 @@ func (prepared *preparedMutation) prepareModifyDN(input MutationRequest, control
 			return err
 		}
 	}
-	request := ldapwire.NewModifyDNRequest(input.DN, input.NewRDN, input.DeleteOldRDN, input.NewSuperior)
-	request.Controls = controls
-	prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyDNRequest, ldapwire.ApplicationModifyDNResponse, "modify_dn"
-	prepared.run = func(connection *ldapwire.Conn) error { return connection.ModifyDN(request) }
+	if buildWire {
+		request := ldapwire.NewModifyDNRequest(input.DN, input.NewRDN, input.DeleteOldRDN, input.NewSuperior)
+		request.Controls = controls
+		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyDNRequest, ldapwire.ApplicationModifyDNResponse, "modify_dn"
+		prepared.run = func(connection *ldapwire.Conn) error { return connection.ModifyDN(request) }
+	}
 	return nil
 }
 
 func validateMutationDNPart(raw string, singleRDN bool, budget *mutationBudget) error {
-	if len(raw) == 0 || len(raw) > 4096 || !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
+	if len(raw) == 0 || len(raw) > maxMutationDNBytes || !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
 		return ErrInvalidMutation
 	}
 	parsed, err := ldapwire.ParseDN(raw)
@@ -281,10 +301,22 @@ func validateMutationDNPart(raw string, singleRDN bool, budget *mutationBudget) 
 	return budget.take(len(raw) + mutationDNOverhead)
 }
 
-func (budget *mutationBudget) prepareControls(input []MutationControl, seen map[string]struct{}) ([]ldapwire.Control, error) {
-	controls := make([]ldapwire.Control, len(input))
+func (budget *mutationBudget) prepareControls(input []MutationControl, seen map[string]struct{}, buildWire bool) ([]ldapwire.Control, error) {
+	if len(input) == 0 {
+		if buildWire {
+			return []ldapwire.Control{}, nil
+		}
+		return nil, nil
+	}
+	if seen == nil {
+		seen = make(map[string]struct{}, len(input))
+	}
+	var controls []ldapwire.Control
+	if buildWire {
+		controls = make([]ldapwire.Control, len(input))
+	}
 	for index, control := range input {
-		if len(control.OID) > 128 || !mutationOID.MatchString(control.OID) || control.OID == ldapwire.ControlTypePaging {
+		if len(control.OID) > maxMutationOIDBytes || !mutationOID.MatchString(control.OID) || control.OID == ldapwire.ControlTypePaging {
 			return nil, ErrInvalidMutation
 		}
 		if _, duplicate := seen[control.OID]; duplicate {
@@ -297,17 +329,22 @@ func (budget *mutationBudget) prepareControls(input []MutationControl, seen map[
 			return nil, err
 		}
 		seen[control.OID] = struct{}{}
-		control.Value = slices.Clone(control.Value)
-		controls[index] = ownedMutationControl{value: control}
+		if controls != nil {
+			control.Value = slices.Clone(control.Value)
+			controls[index] = ownedMutationControl{value: control}
+		}
 	}
 	return controls, nil
 }
 
-func (prepared *preparedMutation) prepareAdd(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget) error {
+func (prepared *preparedMutation) prepareAdd(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget, buildWire bool) error {
 	if len(input.Attributes) == 0 || len(input.Changes) != 0 {
 		return ErrInvalidMutation
 	}
-	request := ldapwire.NewAddRequest(input.DN, controls)
+	var request *ldapwire.AddRequest
+	if buildWire {
+		request = ldapwire.NewAddRequest(input.DN, controls)
+	}
 	seen := make(map[string]struct{}, len(input.Attributes))
 	for _, attribute := range input.Attributes {
 		name := strings.ToLower(attribute.Name)
@@ -315,37 +352,48 @@ func (prepared *preparedMutation) prepareAdd(input MutationRequest, controls []l
 			return ErrInvalidMutation
 		}
 		seen[name] = struct{}{}
-		values, err := budget.attribute(attribute, true)
+		values, err := budget.attribute(attribute, true, buildWire)
 		if err != nil {
 			return err
 		}
-		request.Attribute(attribute.Name, values)
+		if request != nil {
+			request.Attribute(attribute.Name, values)
+		}
 	}
-	prepared.request, prepared.response, prepared.name = ldapwire.ApplicationAddRequest, ldapwire.ApplicationAddResponse, "add"
-	prepared.run = func(connection *ldapwire.Conn) error { return connection.Add(request) }
+	if request != nil {
+		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationAddRequest, ldapwire.ApplicationAddResponse, "add"
+		prepared.run = func(connection *ldapwire.Conn) error { return connection.Add(request) }
+	}
 	return nil
 }
 
-func (prepared *preparedMutation) prepareModify(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget) error {
+func (prepared *preparedMutation) prepareModify(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget, buildWire bool) error {
 	if len(input.Attributes) != 0 || len(input.Changes) == 0 {
 		return ErrInvalidMutation
 	}
-	request := ldapwire.NewModifyRequest(input.DN, controls)
+	var request *ldapwire.ModifyRequest
+	if buildWire {
+		request = ldapwire.NewModifyRequest(input.DN, controls)
+	}
 	for _, change := range input.Changes {
 		if change.Operation > MutationReplaceValues {
 			return ErrInvalidMutation
 		}
-		values, err := budget.attribute(change.Attribute, change.Operation == MutationAddValues)
+		values, err := budget.attribute(change.Attribute, change.Operation == MutationAddValues, buildWire)
 		if err != nil {
 			return err
 		}
-		request.Changes = append(request.Changes, ldapwire.Change{
-			Operation:    uint(change.Operation),
-			Modification: ldapwire.PartialAttribute{Type: change.Attribute.Name, Vals: values},
-		})
+		if request != nil {
+			request.Changes = append(request.Changes, ldapwire.Change{
+				Operation:    uint(change.Operation),
+				Modification: ldapwire.PartialAttribute{Type: change.Attribute.Name, Vals: values},
+			})
+		}
 	}
-	prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyRequest, ldapwire.ApplicationModifyResponse, "modify"
-	prepared.run = func(connection *ldapwire.Conn) error { return connection.Modify(request) }
+	if request != nil {
+		prepared.request, prepared.response, prepared.name = ldapwire.ApplicationModifyRequest, ldapwire.ApplicationModifyResponse, "modify"
+		prepared.run = func(connection *ldapwire.Conn) error { return connection.Modify(request) }
+	}
 	return nil
 }
 
@@ -356,6 +404,9 @@ func (prepared *preparedMutation) prepareModify(input MutationRequest, controls 
 //nolint:nonamedreturns // Preserve the public declaration and let deferred hooks observe the final returned error.
 func (client *Client) Mutate(ctx context.Context, request MutationRequest) (result MutationResult, resultErr error) {
 	result.Outcome = MutationNotSent
+	if client == nil {
+		return result, ErrClosed
+	}
 	if !client.options.EnableMutations {
 		return result, ErrMutationDisabled
 	}
@@ -365,8 +416,6 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 	if err := ctx.Err(); err != nil {
 		return result, err //nolint:wrapcheck // Preserve the exact caller context error before tracing or dialing.
 	}
-	ctx, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
-	defer cancel()
 	prepared, err := prepareMutation(request, client.options.ReadProfile)
 	if err != nil {
 		return result, err

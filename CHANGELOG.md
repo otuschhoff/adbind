@@ -6,6 +6,44 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.93 - 2026-12-24
+
+Tags: `v0.23.93` (application), `ad/v0.65.32` (AD SDK; PKI module remains `pki/v0.2.17`).
+
+CLI development defaults advance to `v0.23.93+dev`; release builds inject `v0.23.93`.
+
+- **Core LDAP, AD client, directory graph & winbind server hardening (`ad/ldap`, `ad/adclient`, `ad/directory`, `pkg/server`)**:
+  - `ad/ldap`: Added borrowed-slice `Entry.rawSingleValue` so `Text`, `Texts`,
+    `Int64`, `Uint32`, `GUID`, and `SID` skip transient `[]byte`/`[][]byte`
+    clones while `Bytes` and `AllBytes` still return caller-owned copies;
+    replaced `strings.ToLower` in `SplitAttributeOption` with `EqualFold`
+    prefix matching and inlined `splitAttrOption`; added `DN.CanonicalString`
+    (used by `DN.SplitDomainTail` and `WalkMemberOf`) and guarded nil `*DN` in
+    `DN.String` / `DN.RDNs` plus nil `*Client` receivers across `Search`,
+    `Close`, `Mutate`, and `ReadProfile`; split `prepareMutationWithMode` so
+    `MutationRequest.Snapshot` validates without allocating discarded wire
+    requests; removed the duplicate pre-`begin` timeout wrapper in `Mutate`;
+    and promoted named BER and mutation-limit constants.
+  - `ad/adclient`: Isolated panics in `FanOut` workers (preserving per-endpoint
+    unlock) and `WaitForReplication` probes (`safeReplicationProbe`); wrapped
+    interactive password acquisition in `runPasswordAttempt` with immediate
+    `defer clear(secret)` and panic-safe `safePasswordPrompt`; switched
+    `ControllerPin.connectionID` to lock-free `atomic.Uint64` with
+    `CompareAndSwap` enforcement; added a zero-allocation fast path in
+    `RaceClient.reconcile` when no sessions are allocated; guarded nil
+    receivers across `Client`, `RaceClient`, `SearchView`, `ControllerPin`,
+    `EndpointLocker`, and `Session`; capped `FanOut` workers at
+    `maxFanOutWorkers` (`64`), re-checked `ctx.Err()` on `LockContext`
+    acquisition, switched `canonicalEndpointKey` to `net.JoinHostPort`, removed
+    the duplicate pre-`begin` timeout in `Mutate`, replaced
+    `nilOperationContext()` with `errNilOperationContext`, and promoted
+    `protectionTLS` / `protectionGSSSeal` constants.
+  - `ad/directory`: Guarded typed-nil `Querier` inputs in `WalkMemberOf` via
+    `isNilInterface`, memoized parsed DNs per walk using `DN.CanonicalString`,
+    and compacted the BFS queue in `walkState.run`.
+  - `pkg/server`: Added nil `conn` validation and panic recovery to
+    `Server.QueryAdapter().Serve`.
+
 ## 0.23.92 - 2026-12-24
 
 Tags: `v0.23.92` (application), `ad/v0.65.31` (AD SDK; PKI module remains `pki/v0.2.17`).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/otuschhoff/adbind/ad/directory"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -39,7 +40,7 @@ var (
 type ControllerPin struct {
 	client       PinClient
 	endpoint     string
-	connectionID ConnectionID
+	connectionID atomic.Uint64
 }
 
 // NewControllerPin wraps client with single-connection provenance enforcement
@@ -63,6 +64,9 @@ func OpenControllerPin(opts Options) (*ControllerPin, error) {
 
 // Close closes the underlying client.
 func (p *ControllerPin) Close(ctx context.Context) error {
+	if p == nil || p.client == nil {
+		return nil
+	}
 	if err := p.client.Close(ctx); err != nil {
 		return fmt.Errorf("close pinned controller %q: %w", p.endpoint, err)
 	}
@@ -70,28 +74,50 @@ func (p *ControllerPin) Close(ctx context.Context) error {
 }
 
 // ReadProfile returns the underlying client's read profile.
-func (p *ControllerPin) ReadProfile() ReadProfile { return p.client.ReadProfile() }
+func (p *ControllerPin) ReadProfile() ReadProfile {
+	if p == nil || p.client == nil {
+		return DefaultReadProfile()
+	}
+	return p.client.ReadProfile()
+}
 
 // ConnectionID returns the locked ConnectionID, or 0 before the first query.
-func (p *ControllerPin) ConnectionID() ConnectionID { return p.connectionID }
+func (p *ControllerPin) ConnectionID() ConnectionID {
+	if p == nil {
+		return 0
+	}
+	return ConnectionID(p.connectionID.Load())
+}
 
 // Endpoint returns the expected explicit endpoint address.
-func (p *ControllerPin) Endpoint() string { return p.endpoint }
+func (p *ControllerPin) Endpoint() string {
+	if p == nil {
+		return ""
+	}
+	return p.endpoint
+}
 
 // SameEndpoint reports whether provenance came from the pinned explicit endpoint.
 func (p *ControllerPin) SameEndpoint(provenance EndpointProvenance) bool {
-	return provenance.Source == EndpointExplicit && provenance.Endpoint.Address() == p.endpoint
+	return p != nil && provenance.Source == EndpointExplicit && provenance.Endpoint.Address() == p.endpoint
 }
 
 // SameConnection reports whether provenance came from the pinned explicit
 // endpoint on the already-locked ConnectionID.
 func (p *ControllerPin) SameConnection(provenance EndpointProvenance) bool {
-	return p.SameEndpoint(provenance) && p.connectionID != 0 && p.connectionID == provenance.ConnectionID
+	if !p.SameEndpoint(provenance) {
+		return false
+	}
+	locked := ConnectionID(p.connectionID.Load())
+	return locked != 0 && locked == provenance.ConnectionID
 }
 
 // Query executes req on the pinned controller while enforcing single-connection
 // provenance. It implements [directory.Querier].
 func (p *ControllerPin) Query(ctx context.Context, req adldap.SearchRequest) ([]Entry, error) {
+	if p == nil || p.client == nil {
+		return nil, ErrClosed
+	}
 	if req.DerefAliases == 0 {
 		req.DerefAliases = NeverDerefAliases
 	}
@@ -99,16 +125,17 @@ func (p *ControllerPin) Query(ctx context.Context, req adldap.SearchRequest) ([]
 		SingleNamingContext: req.BaseDN != "",
 	})
 	if err != nil {
-		if p.connectionID == 0 && provenance.ConnectionID == 0 {
+		if p.connectionID.Load() == 0 && provenance.ConnectionID == 0 {
 			return nil, fmt.Errorf("%w: %w", ErrPinUnreachable, err)
 		}
 		return nil, fmt.Errorf("query pinned controller %q: %w", p.endpoint, err)
 	}
-	if !p.SameEndpoint(provenance) || provenance.ConnectionID == 0 ||
-		(p.connectionID != 0 && !p.SameConnection(provenance)) {
+	if !p.SameEndpoint(provenance) || provenance.ConnectionID == 0 {
 		return nil, ErrPinProvenance
 	}
-	p.connectionID = provenance.ConnectionID
+	if !p.connectionID.CompareAndSwap(0, uint64(provenance.ConnectionID)) && !p.SameConnection(provenance) {
+		return nil, ErrPinProvenance
+	}
 	return rows, nil
 }
 
@@ -116,6 +143,9 @@ func (p *ControllerPin) Query(ctx context.Context, req adldap.SearchRequest) ([]
 // (Outcome != MutationNotSent) and provenance does not match the locked
 // ConnectionID, it returns MutationUnknown and [ErrPinProvenance].
 func (p *ControllerPin) Mutate(ctx context.Context, req MutationRequest) (MutationResult, error) {
+	if p == nil || p.client == nil {
+		return MutationResult{Outcome: MutationNotSent}, ErrClosed
+	}
 	outcome, provenance, err := p.client.Mutate(ctx, req)
 	if outcome.Outcome != MutationNotSent && !p.SameConnection(provenance) {
 		return MutationResult{Outcome: MutationUnknown}, ErrPinProvenance

@@ -3,6 +3,7 @@ package adclient_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
@@ -157,5 +158,54 @@ func TestControllerPinVerifyController(t *testing.T) {
 	}
 	if _, err := makePin(true).VerifyController(t.Context(), domainBase, host, false); !errors.Is(err, adclient.ErrPinRoleMismatch) {
 		t.Fatalf("VerifyController(rodc vs writable) err = %v, want ErrPinRoleMismatch", err)
+	}
+}
+
+func TestControllerPinConcurrentQueriesAndNilGuards(t *testing.T) {
+	t.Parallel()
+
+	const addr = "dc1.example.test:389"
+	pin := adclient.NewControllerPin(&fakePinClient{
+		query: func(context.Context, adclient.SearchRequest, adclient.SearchOptions) ([]adclient.Entry, adclient.EndpointProvenance, error) {
+			return []adclient.Entry{{DN: "DC=example,DC=test"}}, testPinProvenance(42), nil
+		},
+	}, addr)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := pin.Query(t.Context(), adldap.SearchRequest{BaseDN: "DC=example,DC=test", Filter: "(objectClass=*)"}); err != nil {
+				t.Errorf("concurrent Query: %v", err)
+			}
+			_ = pin.ConnectionID()
+			_ = pin.SameConnection(testPinProvenance(42))
+		})
+	}
+	wg.Wait()
+	if pin.ConnectionID() != 42 {
+		t.Fatalf("ConnectionID = %d, want 42", pin.ConnectionID())
+	}
+
+	var nilPin *adclient.ControllerPin
+	if err := nilPin.Close(t.Context()); err != nil {
+		t.Fatalf("nilPin.Close = %v", err)
+	}
+	if _, err := nilPin.Query(t.Context(), adldap.SearchRequest{}); !errors.Is(err, adclient.ErrClosed) {
+		t.Fatalf("nilPin.Query err = %v, want ErrClosed", err)
+	}
+	var nilClient *adclient.Client
+	if err := nilClient.Close(t.Context()); err != nil {
+		t.Fatalf("nilClient.Close = %v", err)
+	}
+	if _, err := nilClient.Query(t.Context(), adldap.SearchRequest{}); !errors.Is(err, adclient.ErrClosed) {
+		t.Fatalf("nilClient.Query err = %v, want ErrClosed", err)
+	}
+	var nilRacer *adclient.RaceClient
+	if err := nilRacer.Close(t.Context()); err != nil {
+		t.Fatalf("nilRacer.Close = %v", err)
+	}
+	var nilView *adclient.SearchView
+	if _, err := nilView.Query(t.Context(), adldap.SearchRequest{}); !errors.Is(err, adclient.ErrClosed) {
+		t.Fatalf("nilView.Query err = %v, want ErrClosed", err)
 	}
 }

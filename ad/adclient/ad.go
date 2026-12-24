@@ -214,6 +214,9 @@ func (client *Client) LookupCanonicalMailbox(
 	principal, realm string,
 	raceCandidates int,
 ) (directory.CanonicalMailbox, error) {
+	if client == nil {
+		return directory.CanonicalMailbox{}, ErrClosed
+	}
 	if raceCandidates < 0 {
 		return directory.CanonicalMailbox{}, fmt.Errorf("invalid raceCandidates %d: must be non-negative", raceCandidates)
 	}
@@ -249,7 +252,12 @@ func (client *Client) LookupCanonicalMailbox(
 // this owner separately. Client.Close retires it only for owned constructors.
 // Broker-backed New clients return nil; use their application-owned broker,
 // not a synthesized or fallback SDK credential owner.
-func (client *Client) Credentials() *kerberos.Credentials { return client.options.Credentials }
+func (client *Client) Credentials() *kerberos.Credentials {
+	if client == nil {
+		return nil
+	}
+	return client.options.Credentials
+}
 
 // DiscoveryInventory returns current LDAP/Kerberos candidates and existing
 // health evidence without discovery, refresh, connection or admission. Nested
@@ -260,7 +268,7 @@ func (client *Client) Credentials() *kerberos.Credentials { return client.option
 // Pinned clients never publish their target as discovered; without a borrowed
 // locator this returns an undiscovered empty inventory, including after Close.
 func (client *Client) DiscoveryInventory() discovery.Inventory {
-	if client.options.Locator == nil {
+	if client == nil || client.options.Locator == nil {
 		return discovery.Inventory{}
 	}
 	return client.options.Locator.Inventory()
@@ -276,8 +284,11 @@ type RefreshResult struct {
 // Partial DNS qualification may retain a useful pool, but its error is returned
 // alongside all completed results. No credential or failed LDAP read is replayed.
 func (client *Client) Refresh(ctx context.Context) (result RefreshResult, resultErr error) { //nolint:nonamedreturns // Preserve the public result names.
+	if client == nil {
+		return result, ErrClosed
+	}
 	if ctx == nil {
-		return result, nilOperationContext()
+		return result, errNilOperationContext
 	}
 	var finish func(error) error
 	defer func() {

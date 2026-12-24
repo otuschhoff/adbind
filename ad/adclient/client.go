@@ -37,9 +37,15 @@ var (
 	ErrClosed = errors.New("AD client closed")
 	// ErrTrustRequired indicates that TLS protection was requested without Trust roots.
 	ErrTrustRequired = adldap.ErrTrustRequired
+
+	errNilOperationContext = errors.New("AD operation context is nil")
 )
 
-const ldapDialTimeout = 2 * time.Second
+const (
+	ldapDialTimeout   = 2 * time.Second
+	protectionTLS     = "tls"
+	protectionGSSSeal = "gss_seal"
+)
 
 type (
 	// Trust is a snapshot of the trust roots used for LDAP TLS.
@@ -173,12 +179,12 @@ func New(options Options) (*Client, error) {
 		binder = brokerBinder
 	}
 	if options.Protection == "" {
-		options.Protection = "gss_seal"
+		options.Protection = protectionGSSSeal
 	}
 	if policyErr := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: options.Protection}); policyErr != nil {
 		return nil, fmt.Errorf("validate AD client transport policy: %w", policyErr)
 	}
-	if options.Protection == "tls" && options.Trust == nil {
+	if options.Protection == protectionTLS && options.Trust == nil {
 		return nil, ErrTrustRequired
 	}
 	if err := validateClientCertificateOptions(&options); err != nil {
@@ -193,7 +199,7 @@ func New(options Options) (*Client, error) {
 
 func validateClientCertificateOptions(options *Options) error {
 	if options.ClientCertificate != nil {
-		if options.Protection != "tls" {
+		if options.Protection != protectionTLS {
 			return errors.New("AD client certificate requires tls protection")
 		}
 		cloned, err := adtls.CloneClientCertificate(options.ClientCertificate)
@@ -206,7 +212,7 @@ func validateClientCertificateOptions(options *Options) error {
 		options.ClientCertificate = cloned
 	}
 	if options.ExternalBind {
-		if options.Protection != "tls" {
+		if options.Protection != protectionTLS {
 			return errors.New("AD SASL EXTERNAL bind requires tls protection")
 		}
 		if options.ClientCertificate == nil {
@@ -379,6 +385,9 @@ func (client *Client) Close(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("AD cleanup context is nil")
 	}
+	if client == nil {
+		return nil
+	}
 	client.mu.Lock()
 	client.closed = true
 	client.cancel()
@@ -439,13 +448,12 @@ func (client *Client) closeOwned(ctx context.Context) error {
 	return result
 }
 
-func nilOperationContext() error {
-	return errors.New("AD operation context is nil")
-}
-
 func (client *Client) begin(ctx context.Context) (context.Context, func(error) error, error) {
+	if client == nil {
+		return nil, nil, ErrClosed
+	}
 	if ctx == nil {
-		return nil, nil, nilOperationContext()
+		return nil, nil, errNilOperationContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, fmt.Errorf("start AD operation: %w", err)
@@ -598,8 +606,11 @@ func (client *Client) findUniqueWithProvenance(ctx context.Context, selector dir
 }
 
 func (client *Client) runRead(ctx context.Context, name string, operation func(context.Context) error) (resultErr error) {
+	if client == nil {
+		return ErrClosed
+	}
 	if ctx == nil {
-		return nilOperationContext()
+		return errNilOperationContext
 	}
 	var finish func(error) error
 	// Report the operation result to both hooks before releasing admission.

@@ -300,4 +300,40 @@ func TestOpenSessionAutoFallbackPasswordRetriesPersistAndClose(t *testing.T) {
 	if _, nilErr := nilSess.OpenWritablePin(t.Context(), nil); !errors.Is(nilErr, adclient.ErrClosed) {
 		t.Fatalf("nil OpenWritablePin err = %v, want ErrClosed", nilErr)
 	}
+	if nilSess.Pinned() != nil || nilSess.Owner() != nil || nilSess.Authenticator() != nil || nilSess.Evidence().Principal != "" {
+		t.Fatal("nil Session accessors should return zero values")
+	}
+
+	// Interactive password slices must be zeroed even when PasswordPrompt or KDC dial panics.
+	panicSecret := []byte("super-secret")
+	_, promptPanicErr := adclient.OpenSession(t.Context(), adclient.SessionOptions{
+		Owner:         owner,
+		AuthSource:    adclient.SessionAuthPassword,
+		ExpectedRealm: "EXAMPLE.TEST",
+		KDCProvider:   kdcProvider,
+		PasswordPrompt: func(context.Context, int, int) (string, []byte, error) {
+			panic("prompt crashed")
+		},
+	})
+	if promptPanicErr == nil {
+		t.Fatal("expected error when PasswordPrompt panics")
+	}
+	_, dialPanicErr := adclient.OpenSession(t.Context(), adclient.SessionOptions{
+		Owner:         owner,
+		AuthSource:    adclient.SessionAuthPassword,
+		ExpectedRealm: "EXAMPLE.TEST",
+		KDCProvider:   kdcProvider,
+		KDCDialContext: func(context.Context, string, string) (net.Conn, error) {
+			panic("dialer crashed")
+		},
+		PasswordPrompt: func(context.Context, int, int) (string, []byte, error) {
+			return "alice@EXAMPLE.TEST", panicSecret, nil
+		},
+	})
+	if dialPanicErr == nil {
+		t.Fatal("expected error when KDCDialContext panics")
+	}
+	if !bytes.Equal(panicSecret, make([]byte, len(panicSecret))) {
+		t.Fatalf("interactive secret was not zeroed on KDC panic: %q", string(panicSecret))
+	}
 }

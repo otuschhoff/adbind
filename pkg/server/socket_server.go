@@ -157,10 +157,19 @@ const (
 // QueryAdapter reuses the existing codec without its historical socket setup.
 // It is only for the translated legacy endpoint, not a native/SSSD profile.
 func (s *Server) QueryAdapter() QueryAdapter {
-	return QueryAdapter{ConnectionBytes: winbindConnectionBytes, Serve: func(ctx context.Context, conn net.Conn) error {
+	return QueryAdapter{ConnectionBytes: winbindConnectionBytes, Serve: func(ctx context.Context, conn net.Conn) (serveErr error) {
 		if s == nil {
 			return errors.New("socket server is nil")
 		}
+		if conn == nil {
+			return errors.New("socket connection is nil")
+		}
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				s.logger.Errorf("Winbind query adapter: recovered panic in connection handler: %v", recovered)
+				serveErr = fmt.Errorf("winbind query adapter panicked: %v", recovered)
+			}
+		}()
 		s.serveConnection(ctx, conn)
 		return nil
 	}}
