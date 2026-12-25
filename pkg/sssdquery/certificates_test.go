@@ -19,6 +19,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+func TestCertificateResponseAccountsEmptySliceGuard(t *testing.T) {
+	if _, err := certificateResponseAccounts(cmdGetNameByCert, nil); identityquery.CodeOf(err) != identityquery.NotFound {
+		t.Fatalf("certificateResponseAccounts(empty) err = %v, want NotFound", err)
+	}
+}
+
 func certificateFixture(t *testing.T, der []byte, multi bool) *identityquery.Service {
 	t.Helper()
 	base, backend := querytest.New(t)

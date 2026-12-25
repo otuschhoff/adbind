@@ -15,7 +15,9 @@ func (r *Responder) netgroup(ctx context.Context, name string) ([]byte, error) {
 		return nil, queryError(identityquery.Unsupported, "SSSD netgroup provider is disabled")
 	}
 	var body []byte
+	called := false
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
 		if service == nil {
 			return queryError(identityquery.Unavailable, "netgroup query service is not ready")
 		}
@@ -38,5 +40,11 @@ func (r *Responder) netgroup(ctx context.Context, name string) ([]byte, error) {
 		body = e.body
 		return e.err
 	})
+	if err == nil && !called {
+		err = queryError(identityquery.Unavailable, "netgroup generation borrow did not execute")
+	}
+	if canceled := ctx.Err(); canceled != nil {
+		return body, fmt.Errorf("SSSD netgroup query canceled: %w", canceled)
+	}
 	return body, err
 }

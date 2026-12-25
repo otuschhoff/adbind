@@ -47,7 +47,9 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		return nil, queryError(identityquery.InvalidRequest, "zero enumeration page size")
 	}
 	var body []byte
+	called := false
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
 		if service == nil {
 			return queryError(identityquery.Unavailable, "identity query service is not ready")
 		}
@@ -55,11 +57,15 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		if strings.HasPrefix(query.command, "SET") {
 			return session.Reset(ctx, service, recordEncoder)
 		}
-		records, err := session.Next(ctx, service, recordEncoder, query.id, maxBodySize-8)
+		records, err := session.Next(ctx, service, recordEncoder, query.id, maxBodySize-sssdEmptyCountBytes)
 		if err != nil {
 			return fmt.Errorf("read SSSD enumeration batch: %w", err)
 		}
-		var e encoder
+		totalBytes := sssdEmptyCountBytes
+		for _, record := range records {
+			totalBytes += len(record.Data)
+		}
+		e := encoder{body: make([]byte, 0, totalBytes)}
 		e.count(len(records))
 		e.word(0)
 		for _, record := range records {
@@ -68,6 +74,12 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		body = e.body
 		return e.err
 	})
+	if err == nil && !called {
+		err = queryError(identityquery.Unavailable, "enumeration generation borrow did not execute")
+	}
+	if canceled := ctx.Err(); canceled != nil {
+		err = fmt.Errorf("SSSD enumeration query canceled: %w", canceled)
+	}
 	if err != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
 		session.Fail(users)
 	}

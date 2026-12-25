@@ -15,8 +15,13 @@ import (
 
 // Frozen SSSD uses Linux AF_INET/AF_INET6 even for a 32-bit NSS caller.
 const (
-	inetFamily  = 2
-	inet6Family = 10
+	inetFamily                 = 2
+	inet6Family                = 10
+	ipv4ByteLen                = 4
+	ipv6ByteLen                = 16
+	servicePortMinRequestBytes = 9
+	servicePortHeaderBytes     = 8
+	servicePortPaddingBytes    = 6
 )
 
 func databaseKind(command string) (identityquery.DatabaseKind, bool) {
@@ -55,13 +60,13 @@ func parseTerminated(body []byte) (string, []byte, error) {
 	if end < 0 || end > maxNameSize {
 		return "", nil, queryError(identityquery.InvalidRequest, "database name/protocol must be bounded and terminated")
 	}
-	value := string(body[:end])
-	for _, c := range []byte(value) {
+	raw := body[:end]
+	for _, c := range raw {
 		if c <= ' ' || c >= 127 {
 			return "", nil, queryError(identityquery.InvalidRequest, "invalid database name/protocol text")
 		}
 	}
-	return value, body[end+1:], nil
+	return string(raw), body[end+1:], nil
 }
 
 func (r *Responder) parseDatabase(command string, body []byte) (lookup, error) {
@@ -103,10 +108,11 @@ func parseServiceSelector(query lookup, body []byte) (lookup, error) {
 		query.name, query.protocol = name, proto
 		return query, nil
 	}
-	if len(body) < 9 || !bytes.Equal(body[2:8], make([]byte, 6)) {
+	var zeroPad [servicePortPaddingBytes]byte
+	if len(body) < servicePortMinRequestBytes || !bytes.Equal(body[2:servicePortHeaderBytes], zeroPad[:]) {
 		return query, queryError(identityquery.InvalidRequest, "invalid service port request")
 	}
-	proto, err := parseServiceProtocol(body[8:])
+	proto, err := parseServiceProtocol(body[servicePortHeaderBytes:])
 	if err != nil {
 		return query, err
 	}
@@ -129,7 +135,7 @@ func parseDatabaseEnumeration(query lookup, body []byte) (lookup, error) {
 		}
 		return query, nil
 	}
-	if len(body) != 4 || binary.LittleEndian.Uint32(body) == 0 {
+	if len(body) != sssdUint32Bytes || binary.LittleEndian.Uint32(body) == 0 {
 		return query, queryError(identityquery.InvalidRequest, "invalid database enumeration page count")
 	}
 	query.id = binary.LittleEndian.Uint32(body)
@@ -137,15 +143,15 @@ func parseDatabaseEnumeration(query lookup, body []byte) (lookup, error) {
 }
 
 func parseDatabaseAddress(command string, body []byte) (netip.Addr, error) {
-	if len(body) < 8 {
+	if len(body) < sssdEmptyCountBytes {
 		return netip.Addr{}, queryError(identityquery.InvalidRequest, "short database address")
 	}
-	family, length := binary.LittleEndian.Uint32(body), binary.LittleEndian.Uint32(body[4:])
-	if family != inetFamily && family != inet6Family || family == inetFamily && length != 4 || family == inet6Family && length != 16 ||
-		command == cmdGetNetByAddr && family != inetFamily || int64(len(body)-8) != int64(length) {
+	family, length := binary.LittleEndian.Uint32(body), binary.LittleEndian.Uint32(body[sssdUint32Bytes:])
+	if family != inetFamily && family != inet6Family || family == inetFamily && length != ipv4ByteLen || family == inet6Family && length != ipv6ByteLen ||
+		command == cmdGetNetByAddr && family != inetFamily || int64(len(body)-sssdEmptyCountBytes) != int64(length) {
 		return netip.Addr{}, queryError(identityquery.InvalidRequest, "invalid address family or length")
 	}
-	address, ok := netip.AddrFromSlice(body[8:])
+	address, ok := netip.AddrFromSlice(body[sssdEmptyCountBytes:])
 	if !ok {
 		return netip.Addr{}, queryError(identityquery.InvalidRequest, "invalid database address bytes")
 	}

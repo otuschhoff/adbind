@@ -41,6 +41,9 @@ const (
 var dbusAuthBeginBytes = []byte("BEGIN\r\n")
 
 func (c *boundedConn) Read(p []byte) (int, error) {
+	if c == nil || c.Conn == nil {
+		return 0, net.ErrClosed
+	}
 	if len(p) == 0 {
 		return 0, nil
 	}
@@ -48,7 +51,11 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		if c.authBytes >= dbusAuthMaxBytes {
 			return 0, errors.New("InfoPipe bus authentication exceeds bound")
 		}
-		n, err := c.Conn.Read(p[:min(len(p), dbusAuthMaxBytes-c.authBytes)])
+		maxRead := min(len(p), dbusAuthMaxBytes-c.authBytes)
+		n, err := c.Conn.Read(p[:maxRead])
+		if n < 0 || n > maxRead {
+			return 0, errors.New("invalid InfoPipe authentication read count")
+		}
 		c.authBytes += n
 		return n, busReadError("read InfoPipe bus authentication", err)
 	}
@@ -113,6 +120,9 @@ func busReadError(operation string, err error) error {
 }
 
 func (c *boundedConn) Write(p []byte) (int, error) {
+	if c == nil || c.Conn == nil {
+		return 0, net.ErrClosed
+	}
 	if !c.binary.Load() && bytes.Equal(p, dbusAuthBeginBytes) {
 		c.binary.Store(true)
 	}

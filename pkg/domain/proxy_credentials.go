@@ -2,8 +2,10 @@ package domain
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
-	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -23,23 +25,30 @@ type ProxyBindSelectionError struct {
 }
 
 func (e *ProxyBindSelectionError) Error() string { return "protected DC selection incomplete" }
-func (e *ProxyBindSelectionError) Unwrap() error { return e.Cause }
+func (e *ProxyBindSelectionError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
 
 // EligibleBindCandidates reports whether incomplete selection still found usable bind candidates.
-func (e *ProxyBindSelectionError) EligibleBindCandidates() bool { return e.Usable }
+func (e *ProxyBindSelectionError) EligibleBindCandidates() bool { return e != nil && e.Usable }
 
 // ProxyCredentialGeneration returns an opaque identifier for credential
 // authority. It survives transport and pool churn but tracks trust, principal,
 // domain configuration, and whether the domain has stopped.
 func (d *Domain) ProxyCredentialGeneration() string {
+	if d == nil || d.domainState == nil {
+		return ""
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	trust := ""
-	if d.cfg.LDAPTrust != nil {
-		trust = fmt.Sprintf("%x", d.cfg.LDAPTrust.Fingerprint())
-	}
 	var fingerprints []string
 	for _, client := range d.dcClients {
+		if client == nil {
+			continue
+		}
 		if fingerprint := client.ProxyCredentialTrustGeneration(); fingerprint != "" {
 			fingerprints = append(fingerprints, fingerprint)
 		}
@@ -48,17 +57,56 @@ func (d *Domain) ProxyCredentialGeneration() string {
 		slices.Sort(fingerprints)
 		d.proxyCredentialTrust = strings.Join(slices.Compact(fingerprints), ":")
 	}
-	trust += ":" + d.proxyCredentialTrust
 	stopped := false
 	select {
 	case <-d.stopCh:
 		stopped = true
 	default:
 	}
-	state := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%d\x00%t", d.dnsDomain, d.baseDN,
-		(credentialbackend.Identity{Backend: d.cfg.CredentialBackend, Principal: d.cfg.KerberosPrincipal}).Scope(),
-		trust, d.cfg.TLSCAFile, d.cfg.TLSRevocation, d.cfg.Protection, stopped, d.router.ProtectionRevision(), d.cfg.LDAPProxyReads)
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(state)))
+	var protectionRev uint64
+	if d.router != nil {
+		protectionRev = d.router.ProtectionRevision()
+	}
+
+	// Stream directly into sha256 using io.WriteString and stack buffers so
+	// hot-path credential-generation checks avoid fmt.Sprintf allocations.
+	hasher := sha256.New()
+	var sepBuf [1]byte
+	var numBuf [8]byte
+	writeBool := func(v bool) {
+		if v {
+			_, _ = hasher.Write([]byte{1})
+		} else {
+			_, _ = hasher.Write(sepBuf[:])
+		}
+	}
+	_, _ = io.WriteString(hasher, d.dnsDomain)
+	_, _ = hasher.Write(sepBuf[:])
+	_, _ = io.WriteString(hasher, d.baseDN)
+	_, _ = hasher.Write(sepBuf[:])
+	_, _ = io.WriteString(hasher, (credentialbackend.Identity{Backend: d.cfg.CredentialBackend, Principal: d.cfg.KerberosPrincipal}).Scope())
+	_, _ = hasher.Write(sepBuf[:])
+	if d.cfg.LDAPTrust != nil {
+		fp := d.cfg.LDAPTrust.Fingerprint()
+		_, _ = hasher.Write(fp[:])
+	}
+	_, _ = hasher.Write(sepBuf[:])
+	_, _ = io.WriteString(hasher, d.proxyCredentialTrust)
+	_, _ = hasher.Write(sepBuf[:])
+	_, _ = io.WriteString(hasher, d.cfg.TLSCAFile)
+	_, _ = hasher.Write(sepBuf[:])
+	_, _ = io.WriteString(hasher, d.cfg.TLSRevocation)
+	_, _ = hasher.Write(sepBuf[:])
+	_, _ = io.WriteString(hasher, d.cfg.Protection)
+	_, _ = hasher.Write(sepBuf[:])
+	writeBool(stopped)
+	binary.BigEndian.PutUint64(numBuf[:], protectionRev)
+	_, _ = hasher.Write(numBuf[:])
+	writeBool(d.cfg.LDAPProxyReads)
+
+	var sum [sha256.Size]byte
+	hasher.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
 }
 
 func connectivityHealth(health dcrouter.HealthSnapshot, now time.Time) bool {
@@ -71,6 +119,9 @@ func connectivityHealth(health dcrouter.HealthSnapshot, now time.Time) bool {
 // ProxyCredentialOutage requires recorded backoff, not merely an empty route
 // list or unknown health. Callers also require a previously validated generation.
 func (d *Domain) ProxyCredentialOutage() bool {
+	if d == nil || d.domainState == nil || d.router == nil {
+		return false
+	}
 	select {
 	case <-d.stopCh:
 		return false

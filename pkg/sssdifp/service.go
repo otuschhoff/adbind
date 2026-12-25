@@ -88,6 +88,9 @@ func validateStartOptions(ctx context.Context, opts Options) (netutil.Limits, er
 	if ctx == nil || opts.Borrow == nil {
 		return netutil.Limits{}, errors.New("InfoPipe requires lifecycle and typed query generation")
 	}
+	if err := ctx.Err(); err != nil {
+		return netutil.Limits{}, fmt.Errorf("start InfoPipe service: %w", err)
+	}
 	if _, err := protocol.SSSDProfileByID(opts.Profile); err != nil {
 		return netutil.Limits{}, fmt.Errorf("load InfoPipe SSSD profile: %w", err)
 	}
@@ -154,7 +157,15 @@ func Start(ctx context.Context, opts Options) (*Service, error) {
 	}
 	s.owned.Store(true)
 	rejectDone := make(chan struct{})
-	go func() { defer close(rejectDone); s.rejectLoop() }()
+	go func() {
+		defer close(rejectDone)
+		defer func() {
+			if recover() != nil {
+				s.cancel()
+			}
+		}()
+		s.rejectLoop()
+	}()
 	go func() { defer close(s.done); <-s.conn.Context().Done(); s.cancel(); <-rejectDone }()
 	return s, nil
 }

@@ -113,6 +113,36 @@ func TestInfoPipeFrameBoundsBeforeDecoderAllocation(t *testing.T) {
 	}
 }
 
+type negativeAuthConn struct{ net.Conn }
+
+func (negativeAuthConn) Read([]byte) (int, error) { return -1, nil }
+
+func TestInfoPipeBoundedConnNilAndNegativeAuthReadAndPathEscape(t *testing.T) {
+	var nilConn *boundedConn
+	if _, err := nilConn.Read(make([]byte, 4)); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("nil boundedConn.Read err = %v, want net.ErrClosed", err)
+	}
+	if _, err := nilConn.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("nil boundedConn.Write err = %v, want net.ErrClosed", err)
+	}
+	neg := &boundedConn{Conn: negativeAuthConn{}}
+	if _, err := neg.Read(make([]byte, 4)); err == nil {
+		t.Fatal("expected error for negative auth read count")
+	}
+
+	gotEsc := escape("corp-1.example.test")
+	if gotEsc != "corp_2d1_2eexample_2etest" {
+		t.Fatalf("escape = %q", gotEsc)
+	}
+	gotUnesc, err := unescape(gotEsc)
+	if err != nil || gotUnesc != "corp-1.example.test" {
+		t.Fatalf("unescape(%q) = (%q, %v)", gotEsc, gotUnesc, err)
+	}
+	if _, badErr := unescape("bad_zz"); badErr == nil {
+		t.Fatal("expected error for invalid hex escape")
+	}
+}
+
 func FuzzInfoPipeFrameBounds(f *testing.F) {
 	f.Add([]byte{'l', 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, body []byte) {

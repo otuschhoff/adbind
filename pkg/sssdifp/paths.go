@@ -1,7 +1,7 @@
 package sssdifp
 
 import (
-	"encoding/hex"
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -18,6 +18,7 @@ const (
 	maxPathBytes = 4096
 	maxNameBytes = 1024
 	maxDomains   = 128
+	hexDigits    = "0123456789abcdef"
 )
 
 func escape(value string) string {
@@ -25,16 +26,31 @@ func escape(value string) string {
 		return "_"
 	}
 	var out strings.Builder
+	out.Grow(len(value))
 	for i := range len(value) {
 		c := value[i]
 		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
 			out.WriteByte(c)
 		} else {
 			out.WriteByte('_')
-			out.WriteString(hex.EncodeToString([]byte{c}))
+			out.WriteByte(hexDigits[c>>4])
+			out.WriteByte(hexDigits[c&0x0f])
 		}
 	}
 	return out.String()
+}
+
+func fromHexNibble(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 
 func unescape(value string) (string, error) {
@@ -42,6 +58,7 @@ func unescape(value string) (string, error) {
 		return "", nil
 	}
 	var out strings.Builder
+	out.Grow(len(value))
 	for i := 0; i < len(value); i++ {
 		if value[i] != '_' {
 			out.WriteByte(value[i])
@@ -50,11 +67,12 @@ func unescape(value string) (string, error) {
 		if i+2 >= len(value) {
 			return "", dbusError("InvalidArgs", "malformed InfoPipe path escape")
 		}
-		raw, err := hex.DecodeString(value[i+1 : i+3])
-		if err != nil {
+		hi, okHi := fromHexNibble(value[i+1])
+		lo, okLo := fromHexNibble(value[i+2])
+		if !okHi || !okLo {
 			return "", dbusError("InvalidArgs", "malformed InfoPipe path escape")
 		}
-		out.WriteByte(raw[0])
+		out.WriteByte(hi<<4 | lo)
 		i += 2
 	}
 	text := out.String()
@@ -111,7 +129,7 @@ func parseIdentityObject(parts []string, domain string) (object, error) {
 		return object{}, dbusError("UnknownObject", "unknown InfoPipe object")
 	}
 	n, err := strconv.ParseUint(parts[2], 10, 32)
-	if err != nil || n == 0 || n == 1<<32-1 || strconv.FormatUint(n, 10) != parts[2] {
+	if err != nil || n == 0 || n == math.MaxUint32 || strconv.FormatUint(n, 10) != parts[2] {
 		return object{}, dbusError("InvalidArgs", "malformed InfoPipe numeric path")
 	}
 	kind := kindUser

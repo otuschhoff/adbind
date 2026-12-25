@@ -6,6 +6,37 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.96 - 2026-12-25
+
+Tags: `v0.23.96` (application; AD SDK remains `ad/v0.65.34`, PKI module remains `pki/v0.2.17`).
+
+CLI development defaults advance to `v0.23.96+dev`; release builds inject `v0.23.96`.
+
+- **Domain proxy & SSSD InfoPipe/NSS responder hardening (`pkg/domain`, `pkg/sssdifp`, `pkg/sssdquery`)**:
+  - `pkg/domain`: Added pre-flight `ctx.Err()` check before router admission
+    and direct `if machine` dispatch (eliminating closure indirection) in
+    `ProxyReadSession.search`; guarded zero-value `Domain` (`domainState == nil`)
+    and nil `router` / `client` / `ProxyBindSelectionError` receivers across
+    `proxy_read.go` and `proxy_credentials.go`; switched
+    `ProxyReadCacheGeneration` and `ProxyCredentialGeneration` to stream
+    directly into `sha256.New()` via `io.WriteString` and stack buffers; and
+    preallocated `sessions` with a `limit <= 0` guard in `borrowReadSessions`.
+  - `pkg/sssdifp`: Replaced per-character `hex.EncodeToString` /
+    `hex.DecodeString` allocations in `escape` and `unescape` with direct
+    nibble encoding/decoding and pre-sized builders (removing `encoding/hex`);
+    replaced `1<<32-1` with `math.MaxUint32`; promoted read-only property lists
+    for `fieldsFor`; guarded nil `boundedConn` and negative auth read counts in
+    `transport.go`; and added pre-flight `ctx.Err()` plus deferred `recover()`
+    on the `rejectLoop` goroutine in `Start`.
+  - `pkg/sssdquery`: Guarded empty `accounts` in `certificateResponseAccounts`
+    against index-out-of-range panics; added `called` borrow-execution and
+    post-borrow `ctx.Err()` checks to `enumerate` and `netgroup`; preallocated
+    the enumeration reply buffer in `enumerate` and the 6-word subID buffer in
+    `subID`; validated `body[:end]` before `string(...)` in `parseTerminated`;
+    replaced `make([]byte, 6)` with a stack array in `parseServiceSelector`;
+    replaced `new(encoder)` with stack `encoder` in `subID` and `certificate`;
+    and promoted named wire-length constants in `databases.go`.
+
 ## 0.23.95 - 2026-12-25
 
 Tags: `v0.23.95` (application), `ad/v0.65.34` (AD SDK; PKI module remains `pki/v0.2.17`).

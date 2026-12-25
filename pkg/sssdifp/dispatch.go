@@ -29,14 +29,21 @@ func ifaceFor(obj object) string {
 	}
 }
 
+//nolint:gochecknoglobals // Immutable read-only InfoPipe property allowlists per object kind.
+var (
+	userFields   = []string{propName, propUIDNumber, propGIDNumber, "gecos", "homeDirectory", "loginShell", propGroups, kindDomain, "domainname"}
+	groupFields  = []string{propName, propGIDNumber, propUsers}
+	domainFields = []string{propName}
+)
+
 func fieldsFor(obj object) []string {
 	switch obj.kind {
 	case kindUser:
-		return []string{propName, propUIDNumber, propGIDNumber, "gecos", "homeDirectory", "loginShell", propGroups, kindDomain, "domainname"}
+		return userFields
 	case kindGroup:
-		return []string{propName, propGIDNumber, propUsers}
+		return groupFields
 	case kindDomain:
-		return []string{propName}
+		return domainFields
 	default:
 		return nil
 	}

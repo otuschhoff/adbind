@@ -22,13 +22,18 @@ func (r *Responder) parseSubID(body []byte) (lookup, error) {
 		return lookup{}, queryError(identityquery.Unsupported, "SSSD subordinate ID provider is disabled")
 	}
 	if len(body) < 2 || len(body) > subidranges.MaxName+1 || body[len(body)-1] != 0 ||
-		bytes.IndexByte(body[:len(body)-1], 0) >= 0 || !subidranges.ValidOwnerName(string(body[:len(body)-1])) {
+		bytes.IndexByte(body[:len(body)-1], 0) >= 0 {
 		return lookup{}, queryError(identityquery.InvalidRequest, "subordinate ID owner must be one bounded terminated UTF-8 name")
 	}
-	return lookup{command: cmdGetSubIDRanges, name: string(body[:len(body)-1])}, nil
+	name := string(body[:len(body)-1])
+	if !subidranges.ValidOwnerName(name) {
+		return lookup{}, queryError(identityquery.InvalidRequest, "subordinate ID owner must be one bounded terminated UTF-8 name")
+	}
+	return lookup{command: cmdGetSubIDRanges, name: name}, nil
 }
 
 func (r *Responder) subID(ctx context.Context, name string) ([]byte, error) {
+	const subIDReplyWords = 6
 	var body []byte
 	called := false
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
@@ -40,8 +45,8 @@ func (r *Responder) subID(ctx context.Context, name string) ([]byte, error) {
 		if err != nil {
 			return fmt.Errorf("resolve SSSD subordinate ID ranges: %w", err)
 		}
-		e := new(encoder)
-		for _, word := range []uint32{1, 1, record.UID.Start, record.UID.Count, record.GID.Start, record.GID.Count} {
+		e := encoder{body: make([]byte, 0, subIDReplyWords*sssdUint32Bytes)}
+		for _, word := range [subIDReplyWords]uint32{1, 1, record.UID.Start, record.UID.Count, record.GID.Start, record.GID.Count} {
 			e.word(word)
 		}
 		if err := service.CheckCurrent(ctx); err != nil {

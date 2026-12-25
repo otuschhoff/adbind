@@ -139,4 +139,24 @@ func TestProxyIdentityControlCharsAndNilGuards(t *testing.T) {
 	if _, err := nilMachineSess.SearchBounded(t.Context(), nil, 1024); err == nil {
 		t.Fatal("expected error from nil MachineReadSession.SearchBounded")
 	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := (&ProxyReadSession{}).Search(canceled, nil); !strings.Contains(err.Error(), "canceled") {
+		t.Fatalf("expected context.Canceled from pre-canceled ProxyReadSession.Search, got %v", err)
+	}
+	if _, err := (&ProxyReadSession{domain: &Domain{}}).Search(t.Context(), nil); err == nil {
+		t.Fatal("expected error from ProxyReadSession with nil router")
+	}
+
+	var nilSelErr *ProxyBindSelectionError
+	if nilSelErr.Unwrap() != nil || nilSelErr.EligibleBindCandidates() {
+		t.Fatal("nil ProxyBindSelectionError should return zero values")
+	}
+	if nilDomain.ProxyCredentialGeneration() != "" || nilDomain.ProxyCredentialOutage() {
+		t.Fatal("nil Domain credential helpers should return zero values")
+	}
+	if (&Domain{}).ProxyCredentialGeneration() != "" || (&Domain{}).ProxyCredentialOutage() {
+		t.Fatal("zero-value Domain credential helpers should return zero values")
+	}
 }

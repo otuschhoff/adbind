@@ -49,7 +49,7 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 		if err != nil {
 			return err
 		}
-		e := new(encoder)
+		var e encoder
 		e.count(len(accounts))
 		e.word(0)
 		for _, account := range accounts {
@@ -74,6 +74,9 @@ func (r *Responder) certificate(ctx context.Context, query lookup) ([]byte, erro
 func certificateResponseAccounts(command string, accounts []identityquery.Account) ([]identityquery.Account, error) {
 	if command != cmdGetNameByCert {
 		return accounts, nil
+	}
+	if len(accounts) == 0 {
+		return nil, queryError(identityquery.NotFound, "certificate matched no accounts")
 	}
 	first := accounts[0].Domain
 	if len(accounts) > 1 && accounts[1].Domain == first {
