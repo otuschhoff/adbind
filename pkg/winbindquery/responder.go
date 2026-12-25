@@ -521,6 +521,13 @@ func nativeGroupMembers(ctx context.Context, service *identityquery.Service, nam
 	return members.Bytes(), memberCount, nil
 }
 
+func checkDomainDNS(expected, actual string) error {
+	if expected != "" && !strings.EqualFold(expected, actual) {
+		return queryError(identityquery.InvalidRequest, "native request domain does not own result")
+	}
+	return nil
+}
+
 func checkDomain(ctx context.Context, service *identityquery.Service, selector, actual string) error {
 	if selector == "" {
 		return nil
@@ -529,8 +536,5 @@ func checkDomain(ctx context.Context, service *identityquery.Service, selector, 
 	if err != nil {
 		return fmt.Errorf("resolve requested winbind domain: %w", err)
 	}
-	if !strings.EqualFold(info.DNSName, actual) {
-		return queryError(identityquery.InvalidRequest, "native request domain does not own result")
-	}
-	return nil
+	return checkDomainDNS(info.DNSName, actual)
 }

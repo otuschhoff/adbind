@@ -16,7 +16,9 @@ import (
 )
 
 const (
-	maxBatchItems = 4096
+	maxBatchItems           = 4096
+	maxBatchMemoPrealloc    = 64
+	sidLookupHeaderOverhead = 32
 
 	// MS-SAMR §2.2.1.3 SID_NAME_USE values synthesized by winbind.
 	sidTypeDomain  = 3 // SidTypeDomain
@@ -317,7 +319,16 @@ func encodeNativeSIDBatch(
 	lines []string,
 	results []string,
 ) ([]byte, error) {
+	total := 1
+	for _, result := range results {
+		total += max(len(result), len(unmappedSIDToken)) + 1
+	}
 	var buf bytes.Buffer
+	buf.Grow(min(total, protocol.NativeWinbindMaxExtra))
+
+	// Memoize verified SIDs within this single Atomic batch so duplicate SIDs
+	// do not repeat service.LookupSID for domain ownership checks.
+	checked := make(map[string]struct{}, min(len(results), maxBatchMemoPrealloc))
 	for i, result := range results {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("winbind SID batch encoding canceled: %w", err)
@@ -327,7 +338,7 @@ func encodeNativeSIDBatch(
 			if command == protocol.CmdNameSIDsToXIDs {
 				sid = lines[i]
 			}
-			if err := checkNativeSIDBatchDomain(ctx, service, expectedDomainDNS, sid); err != nil {
+			if err := checkNativeSIDBatchDomain(ctx, service, expectedDomainDNS, sid, checked); err != nil {
 				return nil, err
 			}
 		}
@@ -399,20 +410,44 @@ func formatNativeUnixIDs(ids []identityquery.UnixID) []string {
 	return results
 }
 
-func checkNativeSIDBatchDomain(ctx context.Context, service *identityquery.Service, expectedDomainDNS, sid string) error {
+func checkNativeSIDBatchDomain(ctx context.Context, service *identityquery.Service, expectedDomainDNS, sid string, checked map[string]struct{}) error {
+	if _, ok := checked[sid]; ok {
+		return nil
+	}
 	account, err := service.LookupSID(ctx, sid)
 	if err != nil {
 		return fmt.Errorf("resolve batch account domain: %w", err)
 	}
-	if !strings.EqualFold(expectedDomainDNS, account.Domain) {
-		return queryError(identityquery.InvalidRequest, "native request domain does not own result")
+	if err := checkDomainDNS(expectedDomainDNS, account.Domain); err != nil {
+		return err
 	}
+	checked[sid] = struct{}{}
 	return nil
 }
 
 type cachedBatchRow struct {
 	row  string
 	info identityquery.DomainInfo
+}
+
+func appendLookupBatchRow(buf *bytes.Buffer, withIndex bool, index int, row string) error {
+	if !withIndex {
+		return appendNativeLine(buf, row)
+	}
+	if !utf8.ValidString(row) || strings.ContainsAny(row, "\x00\r\n") {
+		return queryError(identityquery.InvalidMapping, "invalid native batch result")
+	}
+	var idxBuf [20]byte
+	prefix := strconv.AppendInt(idxBuf[:0], int64(index), 10)
+	lineLen := len(prefix) + 1 + len(row)
+	if lineLen > protocol.NativeWinbindMaxExtra-buf.Len()-2 {
+		return queryError(identityquery.TooLarge, "native batch response exceeds profile limit")
+	}
+	buf.Write(prefix)
+	buf.WriteByte(' ')
+	buf.WriteString(row)
+	buf.WriteByte('\n')
+	return nil
 }
 
 func lookupBatch(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest, expectedDomainDNS string, lines []string) ([]byte, []byte, error) {
@@ -429,7 +464,8 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 	}
 	// Memoize repeated SID/RID tokens within this single Atomic batch so ACL
 	// lookups with duplicate SIDs avoid redundant backend queries.
-	resolved := make(map[string]cachedBatchRow, min(len(lines), 64))
+	resolved := make(map[string]cachedBatchRow, min(len(lines), maxBatchMemoPrealloc))
+	withIndex := command == protocol.CmdNameLookupSIDs
 	for _, token := range lines {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, fmt.Errorf("winbind SID lookup batch canceled: %w", err)
@@ -449,11 +485,7 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 			domainIndexes[entry.info.SID] = index
 			domains = append(domains, entry.info)
 		}
-		line := entry.row
-		if command == protocol.CmdNameLookupSIDs {
-			line = strconv.Itoa(index) + " " + line
-		}
-		if err := appendNativeLine(&rows, line); err != nil {
+		if err := appendLookupBatchRow(&rows, withIndex, index, entry.row); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -478,8 +510,8 @@ func nativeRIDLookupDomain(ctx context.Context, service *identityquery.Service, 
 	if err != nil {
 		return identityquery.DomainInfo{}, fmt.Errorf("resolve RID lookup domain: %w", err)
 	}
-	if expectedDomainDNS != "" && !strings.EqualFold(expectedDomainDNS, info.DNSName) {
-		return identityquery.DomainInfo{}, queryError(identityquery.InvalidRequest, "native request domain does not own result")
+	if err := checkDomainDNS(expectedDomainDNS, info.DNSName); err != nil {
+		return identityquery.DomainInfo{}, err
 	}
 	return info, nil
 }
@@ -513,14 +545,14 @@ func nativeSIDLookupRow(
 	if err != nil {
 		return "", identityquery.DomainInfo{}, fmt.Errorf("resolve SID batch entry: %w", err)
 	}
-	if expectedDomainDNS != "" && !strings.EqualFold(expectedDomainDNS, info.DNSName) {
-		return "", identityquery.DomainInfo{}, queryError(identityquery.InvalidRequest, "native request domain does not own result")
+	if err := checkDomainDNS(expectedDomainDNS, info.DNSName); err != nil {
+		return "", identityquery.DomainInfo{}, err
 	}
 	return strconv.FormatUint(uint64(kind), 10) + " " + name, info, nil
 }
 
 func encodeNativeSIDLookup(domains []identityquery.DomainInfo, count int, rows *bytes.Buffer) ([]byte, error) {
-	headerEstimate := 32
+	headerEstimate := sidLookupHeaderOverhead
 	for _, info := range domains {
 		headerEstimate += len(info.SID) + len(info.NetbiosName) + 2
 	}

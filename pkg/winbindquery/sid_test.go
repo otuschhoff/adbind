@@ -401,4 +401,29 @@ func TestNativeSIDBatchMemoizationAndControlCharRejection(t *testing.T) {
 	if dupCalls != singleCalls {
 		t.Fatalf("duplicate LOOKUPSIDS batch made %d backend calls, want %d (memoized)", dupCalls, singleCalls)
 	}
+
+	// Duplicate SIDs in encodeNativeSIDBatch (SIDS_TO_XIDS with domain check)
+	// should memoize domain-ownership lookups as well.
+	service, singleBackend := newFixture(t)
+	lines := make([]string, 8)
+	results := make([]string, 8)
+	for i := range lines {
+		lines[i] = fixtureSID + "-1000"
+		results[i] = "U20001"
+	}
+	singleBackend.Calls.Store(0)
+	extra, err := encodeNativeSIDBatch(t.Context(), service, protocol.CmdNameSIDsToXIDs, "example.test", lines[:1], results[:1])
+	if err != nil || string(extra) != "U20001\n\x00" {
+		t.Fatalf("single encodeNativeSIDBatch = (%q, %v)", extra, err)
+	}
+	oneBatchCalls := singleBackend.Calls.Load()
+
+	singleBackend.Calls.Store(0)
+	extra, err = encodeNativeSIDBatch(t.Context(), service, protocol.CmdNameSIDsToXIDs, "example.test", lines, results)
+	if err != nil || string(extra) != strings.Repeat("U20001\n", 8)+"\x00" {
+		t.Fatalf("dup encodeNativeSIDBatch = (%q, %v)", extra, err)
+	}
+	if got := singleBackend.Calls.Load(); got != oneBatchCalls {
+		t.Fatalf("duplicate encodeNativeSIDBatch made %d backend calls, want %d (memoized)", got, oneBatchCalls)
+	}
 }
