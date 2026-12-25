@@ -1,6 +1,10 @@
 package keytabutil
 
-import "github.com/otuschhoff/gokrb5/v9/keytab"
+import (
+	"slices"
+
+	"github.com/otuschhoff/gokrb5/v9/keytab"
+)
 
 // Metadata returns detached, non-secret descriptors from an in-memory keytab.
 func Metadata(kt *keytab.Keytab) []EntryMetadata {
@@ -11,7 +15,7 @@ func Metadata(kt *keytab.Keytab) []EntryMetadata {
 	for _, entry := range kt.Entries {
 		entries = append(entries, EntryMetadata{
 			Realm:      entry.Principal.Realm,
-			Components: append([]string(nil), entry.Principal.Components...),
+			Components: slices.Clone(entry.Principal.Components),
 			Enctype:    entry.Key.KeyType,
 			KeyLength:  len(entry.Key.KeyValue),
 		})

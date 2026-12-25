@@ -52,7 +52,7 @@ func authenticate(login *client.Client, config *krbconfig.Config, recorded *reco
 	}
 	var expiry time.Time
 	for _, entry := range snapshot.GetEntries() {
-		if len(entry.Server.PrincipalName.NameString) > 0 && entry.Server.PrincipalName.NameString[0] == "krbtgt" &&
+		if len(entry.Server.PrincipalName.NameString) > 0 && strings.EqualFold(entry.Server.PrincipalName.NameString[0], "krbtgt") &&
 			(expiry.IsZero() || entry.EndTime.Before(expiry)) {
 			expiry = entry.EndTime
 		}

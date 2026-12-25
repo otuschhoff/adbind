@@ -113,3 +113,35 @@ func TestBuildDirectKrb5Conf_UsesExplicitKDCs(t *testing.T) {
 		}
 	}
 }
+
+func TestKrb5ConfNilOwnerAndInjectionSafety(t *testing.T) {
+	var nilOwner *Owner
+	if err := nilOwner.SyncLocalKrb5ConfForProxy("example.com"); err == nil {
+		t.Fatal("nil Owner SyncLocalKrb5ConfForProxy succeeded")
+	}
+	if _, err := nilOwner.BuildDirectKrb5ConfFromTopology("example.com"); err == nil {
+		t.Fatal("nil Owner BuildDirectKrb5ConfFromTopology succeeded")
+	}
+
+	owner := new(Owner)
+	for _, bad := range []string{"example.com\n[evil]", "example.com=bad", "example.com{x}"} {
+		if _, err := owner.BuildDirectKrb5ConfFromTopology(bad); err == nil {
+			t.Fatalf("BuildDirectKrb5ConfFromTopology(%q) accepted delimiter/control char", bad)
+		}
+	}
+
+	content := buildDirectKrb5Conf(
+		"example.com",
+		[]string{"EXAMPLE.COM", "EVIL\nREALM"},
+		map[string][]string{
+			"EXAMPLE.COM": {"dc1.example.com", "dc2.example.com\n  kdc = evil.invalid", "dc3=bad"},
+			"EVIL\nREALM": {"evil.invalid"},
+		},
+	)
+	if strings.Contains(content, "evil.invalid") || strings.Contains(content, "EVIL") || strings.Contains(content, "dc3=bad") {
+		t.Fatalf("injected krb5.conf token leaked into output:\n%s", content)
+	}
+	if !strings.Contains(content, "kdc = dc1.example.com") {
+		t.Fatalf("valid KDC missing from output:\n%s", content)
+	}
+}

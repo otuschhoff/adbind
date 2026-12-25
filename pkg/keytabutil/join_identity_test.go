@@ -136,3 +136,25 @@ func openKeytabFixtureRoot(t *testing.T) *os.Root {
 	})
 	return root
 }
+
+func TestCheckJoinPendingStrictValidation(t *testing.T) {
+	if err := CheckJoinPending(""); err == nil {
+		t.Fatal("CheckJoinPending(\"\") succeeded, want error")
+	}
+	dir := openKeytabFixtureRoot(t)
+	keytabPath := filepath.Join(dir.Name(), "machine.keytab")
+	pendingFile := filepath.Base(JoinPendingPath(keytabPath))
+	for _, body := range [][]byte{
+		[]byte(`{"version":1,"recovery_directory":"/var/lib/adbind","extra":true}`),
+		[]byte(`{"version":1,"recovery_directory":"/var/lib/adbind"}{}`),
+		[]byte(`{"version":1,"recovery_directory":"/var/lib/adbind\ninjected"}`),
+	} {
+		if err := dir.WriteFile(pendingFile, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckJoinPending(keytabPath)
+		if err == nil || strings.Contains(err.Error(), "recovery_required") {
+			t.Fatalf("malformed pending marker %q = %v, want invalid marker error", body, err)
+		}
+	}
+}

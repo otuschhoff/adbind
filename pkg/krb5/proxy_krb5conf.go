@@ -2,16 +2,33 @@ package krb5
 
 import (
 	"errors"
-	"sort"
+	"slices"
 	"strings"
+	"unicode"
 )
+
+const krb5ConfDisallowedChars = "{}[]="
+
+// isValidKrb5ConfToken rejects control characters, whitespace, and MIT krb5.conf
+// structural delimiters so untrusted domain/KDC values cannot inject sections or keys.
+func isValidKrb5ConfToken(value string) bool {
+	if value == "" || strings.ContainsAny(value, krb5ConfDisallowedChars) {
+		return false
+	}
+	return strings.IndexFunc(value, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.IsSpace(r)
+	}) < 0
+}
 
 // SyncLocalKrb5ConfForProxy rejects unowned proxy Kerberos configuration writes.
 //
 // Deprecated: configure explicit host_integration.kerberos ownership instead.
 func (o *Owner) SyncLocalKrb5ConfForProxy(primaryDomain string) error {
+	if o == nil {
+		return errors.New("krb5 owner is nil")
+	}
 	primary := normalizeDomainForConf(primaryDomain)
-	if primary == "" {
+	if !isValidKrb5ConfToken(primary) {
 		return errors.New("primary domain is required")
 	}
 
@@ -31,8 +48,11 @@ func RestoreLocalKrb5ConfAfterProxy(_ string) error {
 
 // BuildDirectKrb5ConfFromTopology renders a direct configuration using this owner's topology.
 func (o *Owner) BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
+	if o == nil {
+		return "", errors.New("krb5 owner is nil")
+	}
 	primary := normalizeDomainForConf(primaryDomain)
-	if primary == "" {
+	if !isValidKrb5ConfToken(primary) {
 		return "", errors.New("primary domain is required")
 	}
 
@@ -70,7 +90,7 @@ func (t topology) collectKrbRealms(primaryDomain string) []string {
 
 	for _, domain := range knownDomains {
 		normalized := normalizeDomainForConf(domain)
-		if normalized == "" {
+		if !isValidKrb5ConfToken(normalized) {
 			continue
 		}
 		if len(t.servers(normalized)) == 0 {
@@ -79,7 +99,7 @@ func (t topology) collectKrbRealms(primaryDomain string) []string {
 		realmSet[strings.ToUpper(normalized)] = struct{}{}
 	}
 
-	if len(t.servers(primaryDomain)) > 0 {
+	if isValidKrb5ConfToken(primaryDomain) && len(t.servers(primaryDomain)) > 0 {
 		realmSet[strings.ToUpper(primaryDomain)] = struct{}{}
 	}
 
@@ -87,14 +107,12 @@ func (t topology) collectKrbRealms(primaryDomain string) []string {
 	for realm := range realmSet {
 		realms = append(realms, realm)
 	}
-	sort.Strings(realms)
+	slices.Sort(realms)
 	return realms
 }
 
-func buildLocalKrb5Conf(primaryDomain string, realms []string) string {
+func writeKrb5LibDefaults(b *strings.Builder, primaryDomain string) {
 	primaryRealm := strings.ToUpper(normalizeDomainForConf(primaryDomain))
-
-	b := &strings.Builder{}
 	b.WriteString("[libdefaults]\n")
 	b.WriteString(" default_realm = ")
 	b.WriteString(primaryRealm)
@@ -105,64 +123,79 @@ func buildLocalKrb5Conf(primaryDomain string, realms []string) string {
 	b.WriteString(" default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
 	b.WriteString(" default_tgs_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
 	b.WriteString(" permitted_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n\n")
+}
+
+func writeKrb5DomainRealmEntry(b *strings.Builder, realm string) {
+	domain := strings.ToLower(realm)
+	b.WriteString(" .")
+	b.WriteString(domain)
+	b.WriteString(" = ")
+	b.WriteString(realm)
+	b.WriteString("\n ")
+	b.WriteString(domain)
+	b.WriteString(" = ")
+	b.WriteString(realm)
+	b.WriteByte('\n')
+}
+
+func buildLocalKrb5Conf(primaryDomain string, realms []string) string {
+	var b strings.Builder
+	writeKrb5LibDefaults(&b, primaryDomain)
 
 	b.WriteString("[realms]\n")
 	for _, realm := range realms {
+		if !isValidKrb5ConfToken(realm) {
+			continue
+		}
 		b.WriteString(" ")
 		b.WriteString(realm)
 		b.WriteString(" = {\n")
 		b.WriteString("  kdc = localhost\n")
 		b.WriteString(" }\n")
 	}
-	b.WriteString("\n")
-
-	b.WriteString("[domain_realm]\n")
+	b.WriteString("\n[domain_realm]\n")
 	for _, realm := range realms {
-		domain := strings.ToLower(realm)
-		b.WriteString(" .")
-		b.WriteString(domain)
-		b.WriteString(" = ")
-		b.WriteString(realm)
-		b.WriteString("\n")
-		b.WriteString(" ")
-		b.WriteString(domain)
-		b.WriteString(" = ")
-		b.WriteString(realm)
-		b.WriteString("\n")
+		if !isValidKrb5ConfToken(realm) {
+			continue
+		}
+		writeKrb5DomainRealmEntry(&b, realm)
 	}
 
 	return b.String()
 }
 
 func buildDirectKrb5Conf(primaryDomain string, realms []string, realmKDCs map[string][]string) string {
-	primaryRealm := strings.ToUpper(normalizeDomainForConf(primaryDomain))
+	var b strings.Builder
+	writeKrb5LibDefaults(&b, primaryDomain)
 
-	b := &strings.Builder{}
-	b.WriteString("[libdefaults]\n default_realm = ")
-	b.WriteString(primaryRealm)
-	b.WriteString("\n dns_lookup_kdc = false\n dns_lookup_realm = false\n rdns = false\n\n" +
-		" default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n" +
-		" default_tgs_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n" +
-		" permitted_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n\n[realms]\n")
-
+	b.WriteString("[realms]\n")
 	for _, realm := range realms {
+		if !isValidKrb5ConfToken(realm) {
+			continue
+		}
 		kdcs := realmKDCs[realm]
 		if len(kdcs) == 0 {
 			continue
 		}
-		b.WriteString(" " + realm + " = {\n")
+		b.WriteString(" ")
+		b.WriteString(realm)
+		b.WriteString(" = {\n")
 		for _, kdc := range kdcs {
-			b.WriteString("  kdc = " + kdc + "\n")
+			if !isValidKrb5ConfToken(kdc) {
+				continue
+			}
+			b.WriteString("  kdc = ")
+			b.WriteString(kdc)
+			b.WriteByte('\n')
 		}
 		b.WriteString(" }\n")
 	}
 	b.WriteString("\n[domain_realm]\n")
 	for _, realm := range realms {
-		if len(realmKDCs[realm]) == 0 {
+		if !isValidKrb5ConfToken(realm) || len(realmKDCs[realm]) == 0 {
 			continue
 		}
-		domain := strings.ToLower(realm)
-		b.WriteString(" ." + domain + " = " + realm + "\n " + domain + " = " + realm + "\n")
+		writeKrb5DomainRealmEntry(&b, realm)
 	}
 	return b.String()
 }
@@ -172,7 +205,7 @@ func uniqueSortedKDCs(input []string) []string {
 	result := make([]string, 0, len(input))
 	for _, raw := range input {
 		kdc := strings.TrimSpace(raw)
-		if kdc == "" {
+		if !isValidKrb5ConfToken(kdc) {
 			continue
 		}
 		key := strings.ToLower(kdc)
@@ -182,7 +215,7 @@ func uniqueSortedKDCs(input []string) []string {
 		seen[key] = struct{}{}
 		result = append(result, kdc)
 	}
-	sort.Strings(result)
+	slices.Sort(result)
 	return result
 }
 

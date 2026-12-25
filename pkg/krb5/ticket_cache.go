@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -87,7 +88,8 @@ func (tc *TicketMetadataCache) GetTGTExpiry(value *client.Client, realm string) 
 
 func displayExpiryKey(identity, spn, realm string) string {
 	encoded, _ := json.Marshal([]string{spn, realm})
-	return krbDisplayPrefix + identity + ":" + fmt.Sprintf("%x", sha256.Sum256(encoded))
+	sum := sha256.Sum256(encoded)
+	return krbDisplayPrefix + identity + ":" + hex.EncodeToString(sum[:])
 }
 
 func persistDisplayExpiry(store *persist.Store, identity string, entry TicketInfo) {
@@ -120,7 +122,15 @@ func (tc *TicketMetadataCache) GetCacheJSON(value *client.Client) (string, error
 	if value == nil {
 		return "", nil
 	}
-	return getKrbCacheJSON(value)
+	entries, _, err := ticketMetadataSnapshot(value)
+	if err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		return "", fmt.Errorf("encode Kerberos ticket metadata: %w", err)
+	}
+	return string(encoded), nil
 }
 
 // FormatExpiry formats a ticket expiry for diagnostics.
@@ -129,20 +139,6 @@ func (tc *TicketMetadataCache) FormatExpiry(expiry time.Time) string {
 		return "unknown"
 	}
 	return expiry.UTC().Format(time.RFC3339)
-}
-
-func getKrbCacheJSON(value *client.Client) (string, error) {
-	entries, err := ticketMetadata(value)
-	if err != nil {
-		return "", err
-	}
-	encoded, err := json.Marshal(entries)
-	return string(encoded), err
-}
-
-func ticketMetadata(value *client.Client) ([]TicketInfo, error) {
-	entries, _, err := ticketMetadataSnapshot(value)
-	return entries, err
 }
 
 func ticketMetadataSnapshot(value *client.Client) ([]TicketInfo, string, error) {
