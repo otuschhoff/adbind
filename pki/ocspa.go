@@ -84,6 +84,9 @@ func (s *OCSPASession) GetMyRoles(ctx context.Context) (int32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("IOCSPAdminD::GetMyRoles: %w", err)
 	}
+	if resp == nil {
+		return 0, errors.New("IOCSPAdminD::GetMyRoles returned nil response")
+	}
 	return resp.Roles, nil
 }
 
@@ -104,6 +107,9 @@ func (s *OCSPASession) GetProperty(ctx context.Context, name string) (string, er
 	if err != nil {
 		return "", fmt.Errorf("IOCSPAdminD::GetOCSPProperty(%q): %w", name, err)
 	}
+	if resp == nil {
+		return "", fmt.Errorf("IOCSPAdminD::GetOCSPProperty(%q) returned nil response", name)
+	}
 	return formatVariantValue(resp.EntryValue), nil
 }
 
@@ -123,6 +129,9 @@ func (s *OCSPASession) GetHashAlgorithms(ctx context.Context, configID string) (
 	})
 	if err != nil {
 		return "", fmt.Errorf("IOCSPAdminD::GetHashAlgorithms(%q): %w", configID, err)
+	}
+	if resp == nil {
+		return "", fmt.Errorf("IOCSPAdminD::GetHashAlgorithms(%q) returned nil response", configID)
 	}
 	return formatVariantValue(resp.HashAlgorithms), nil
 }

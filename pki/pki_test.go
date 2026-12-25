@@ -11,10 +11,12 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -440,5 +442,68 @@ func TestCSRAListColumnsCachedClonesSliceAndHonorsCanceledContext(t *testing.T) 
 	empty := &CSRASession{}
 	if _, err := empty.listColumnsCached(canceled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled listColumnsCached = %v, want context.Canceled", err)
+	}
+}
+
+func TestDecodeADIntervalAndFormatCompactDurationOverflowSafety(t *testing.T) {
+	t.Parallel()
+
+	var minInt64Buf [8]byte
+	binary.LittleEndian.PutUint64(minInt64Buf[:], uint64(1)<<63)
+	got := DecodeADInterval(minInt64Buf[:])
+	if got == "" || strings.HasPrefix(got, "-") {
+		t.Fatalf("DecodeADInterval(MinInt64) = %q, want non-empty positive duration", got)
+	}
+
+	over292Years := uint64(math.MaxInt64/int64(time.Second)) + 17
+	formatted := FormatCompactDuration(over292Years)
+	if strings.HasPrefix(formatted, "-") || !strings.HasSuffix(formatted, "s") {
+		t.Fatalf("FormatCompactDuration(%d) = %q, want non-negative seconds fallback", over292Years, formatted)
+	}
+}
+
+func TestOpenICPRTrimmedEndpointAndCancel(t *testing.T) {
+	t.Parallel()
+
+	if _, err := buildICPRDialOptions(t.Context(), "ca01.corp.example.com", "  ncacn_np:[\\pipe\\cert]  ", "", DefaultTimeout, Options{}); err == nil || !strings.Contains(err.Error(), "Kerberos client") {
+		t.Fatalf("buildICPRDialOptions(trimmed named pipe, nil krb) = %v, want Kerberos client error", err)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := OpenICPR(canceled, Options{Host: "ca01.corp.example.com", UseSSPI: true}, DefaultICPREndpoint, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("OpenICPR(canceled) = %v, want context.Canceled", err)
+	}
+}
+
+func TestOCSPASessionNilAndZeroValueGuards(t *testing.T) {
+	t.Parallel()
+
+	for _, s := range []*OCSPASession{nil, {}} {
+		if err := s.Ping(t.Context()); err == nil {
+			t.Fatal("expected Ping error on uninitialized OCSPASession")
+		}
+		if _, err := s.GetMyRoles(t.Context()); err == nil {
+			t.Fatal("expected GetMyRoles error on uninitialized OCSPASession")
+		}
+		if _, err := s.GetProperty(t.Context(), "SigningFlags"); err == nil {
+			t.Fatal("expected GetProperty error on uninitialized OCSPASession")
+		}
+		if _, err := s.GetHashAlgorithms(t.Context(), "cfg-1"); err == nil {
+			t.Fatal("expected GetHashAlgorithms error on uninitialized OCSPASession")
+		}
+	}
+}
+
+func TestFormatCAListBuilderOutput(t *testing.T) {
+	t.Parallel()
+
+	services := []directory.EnrollmentService{
+		{Name: "CORP-CA1", DNSHostName: "ca1.corp.example.com"},
+		{Name: "CORP-CA2", DNSHostName: "ca2.corp.example.com"},
+	}
+	want := "CORP-CA1 (ca1.corp.example.com), CORP-CA2 (ca2.corp.example.com)"
+	if got := FormatCAList(services); got != want {
+		t.Fatalf("FormatCAList = %q, want %q", got, want)
 	}
 }

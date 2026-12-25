@@ -187,6 +187,9 @@ func (s *CSRASession) GetMyRoles(ctx context.Context) (int32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("ICertAdminD2::GetMyRoles: %w", err)
 	}
+	if resp == nil {
+		return 0, errors.New("ICertAdminD2::GetMyRoles returned nil response")
+	}
 	return resp.Roles, nil
 }
 

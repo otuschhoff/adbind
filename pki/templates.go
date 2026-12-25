@@ -122,6 +122,28 @@ type ADTemplateInfo struct {
 	HasSupplySubj bool
 }
 
+// adTemplateAttributes lists the LDAP attributes fetched for each
+// pKICertificateTemplate object in AD.
+//
+//nolint:gochecknoglobals // Read-only LDAP attribute list shared across FetchADTemplates calls.
+var adTemplateAttributes = []string{
+	schema.AttrCN,
+	schema.AttrDisplayName,
+	attrDescription,
+	schema.AttrFlags,
+	attrRevision,
+	attrTemplateOID,
+	attrTemplateSchemaVer,
+	attrTemplateMinorRev,
+	attrMinimalKeySize,
+	attrCertNameFlag,
+	attrEnrollmentFlag,
+	attrPrivateKeyFlag,
+	attrExpirationPeriod,
+	attrOverlapPeriod,
+	attrExtendedKeyUsage,
+}
+
 // FetchADTemplates queries Active Directory's Certificate Templates container
 // and returns maps indexed by lowercased CN and by OID.
 func FetchADTemplates(ctx context.Context, adCli *adclient.Client) (map[string]ADTemplateInfo, map[string]ADTemplateInfo, error) {
@@ -129,6 +151,9 @@ func FetchADTemplates(ctx context.Context, adCli *adclient.Client) (map[string]A
 		return nil, nil, errors.New("AD client is required")
 	}
 	ctx = safeContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, nil, fmt.Errorf("fetch AD templates canceled: %w", err)
+	}
 	root, err := directory.ReadRootDSE(ctx, adCli)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read RootDSE: %w", err)
@@ -142,24 +167,8 @@ func FetchADTemplates(ctx context.Context, adCli *adclient.Client) (map[string]A
 		BaseDN:       baseDN,
 		Scope:        adclient.ScopeSingleLevel,
 		DerefAliases: adclient.NeverDerefAliases,
-		Filter:       "(objectClass=" + objectClassCertTmpl + ")",
-		Attributes: []string{
-			schema.AttrCN,
-			schema.AttrDisplayName,
-			attrDescription,
-			schema.AttrFlags,
-			attrRevision,
-			attrTemplateOID,
-			attrTemplateSchemaVer,
-			attrTemplateMinorRev,
-			attrMinimalKeySize,
-			attrCertNameFlag,
-			attrEnrollmentFlag,
-			attrPrivateKeyFlag,
-			attrExpirationPeriod,
-			attrOverlapPeriod,
-			attrExtendedKeyUsage,
-		},
+		Filter:       directory.FilterEquals(schema.AttrObjectClass, objectClassCertTmpl),
+		Attributes:   adTemplateAttributes,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("search certificate templates: %w", err)
@@ -339,26 +348,31 @@ func DecodeADInterval(b []byte) string {
 	if len(b) != 8 {
 		return ""
 	}
-	ticks := int64(binary.LittleEndian.Uint64(b)) //nolint:gosec // MS-CRTD intervals are signed 64-bit little-endian two's-complement FILETIME ticks.
-	if ticks == 0 {
+	raw := binary.LittleEndian.Uint64(b)
+	if raw == 0 {
 		return ""
 	}
-	if ticks < 0 {
-		ticks = -ticks
+	// MS-CRTD intervals are signed 64-bit little-endian two's-complement FILETIME
+	// ticks. Compute the unsigned two's-complement magnitude directly in uint64
+	// so math.MinInt64 (0x8000000000000000) never overflows signed negation.
+	absTicks := raw
+	if raw&(1<<63) != 0 {
+		absTicks = ^raw + 1
 	}
-	const ticksPerSecond = 10_000_000
-	return FormatCompactDuration(uint64(ticks / ticksPerSecond)) //nolint:gosec // ticks is non-negative after negation check.
+	const ticksPerSecond uint64 = 10_000_000
+	return FormatCompactDuration(absTicks / ticksPerSecond)
 }
 
 // FormatCompactDuration formats a duration in seconds as a compact string
 // such as "2y", "6mo", "6w", "90d", "12h", or Go duration syntax.
 func FormatCompactDuration(secs uint64) string {
 	const (
-		secHour  = 3600
-		secDay   = 24 * secHour
-		secWeek  = 7 * secDay
-		secMonth = 30 * secDay
-		secYear  = 365 * secDay
+		secHour        = 3600
+		secDay         = 24 * secHour
+		secWeek        = 7 * secDay
+		secMonth       = 30 * secDay
+		secYear        = 365 * secDay
+		maxDurationSec = uint64(math.MaxInt64 / int64(time.Second))
 	)
 	switch {
 	case secs == 0:
@@ -373,7 +387,10 @@ func FormatCompactDuration(secs uint64) string {
 		return fmt.Sprintf("%dd", secs/secDay)
 	case secs%secHour == 0 && secs >= secHour:
 		return fmt.Sprintf("%dh", secs/secHour)
+	case secs > maxDurationSec:
+		// Guard against int64 nanosecond overflow in time.Duration (~292 years).
+		return fmt.Sprintf("%ds", secs)
 	default:
-		return (time.Duration(secs) * time.Second).String() //nolint:gosec // Bounded duration display.
+		return (time.Duration(secs) * time.Second).String()
 	}
 }

@@ -45,15 +45,20 @@ func SelectEnrollmentService(ctx context.Context, services []directory.Enrollmen
 	return "", "", fmt.Errorf("%w (%s); specify host and/or CA", ErrAmbiguousCA, FormatCAList(services))
 }
 
+func filterEnrollmentServicesByCA(services []directory.EnrollmentService, ca string) []directory.EnrollmentService {
+	var filtered []directory.EnrollmentService
+	for _, svc := range services {
+		if strings.EqualFold(svc.Name, ca) || strings.EqualFold(svc.DisplayName, ca) {
+			filtered = append(filtered, svc)
+		}
+	}
+	return filtered
+}
+
 func selectByHost(ctx context.Context, services []directory.EnrollmentService, host, ca string) (string, string, error) {
 	matches := MatchEnrollmentServicesForHost(ctx, services, host)
 	if ca != "" && len(matches) > 0 {
-		var filtered []directory.EnrollmentService
-		for _, svc := range matches {
-			if strings.EqualFold(svc.Name, ca) || strings.EqualFold(svc.DisplayName, ca) {
-				filtered = append(filtered, svc)
-			}
-		}
+		filtered := filterEnrollmentServicesByCA(matches, ca)
 		if len(filtered) == 0 {
 			return "", "", fmt.Errorf("%w named %q on host %q (available on host: %s)", ErrNoEnrollmentServices, ca, host, FormatCAList(matches))
 		}
@@ -69,12 +74,7 @@ func selectByHost(ctx context.Context, services []directory.EnrollmentService, h
 }
 
 func selectByCA(services []directory.EnrollmentService, ca string) (string, string, error) {
-	var matches []directory.EnrollmentService
-	for _, svc := range services {
-		if strings.EqualFold(svc.Name, ca) || strings.EqualFold(svc.DisplayName, ca) {
-			matches = append(matches, svc)
-		}
-	}
+	matches := filterEnrollmentServicesByCA(services, ca)
 	if len(matches) == 1 {
 		return matches[0].DNSHostName, matches[0].Name, nil
 	}
@@ -86,9 +86,15 @@ func selectByCA(services []directory.EnrollmentService, ca string) (string, stri
 
 // FormatCAList formats enrollment services as a comma-separated summary.
 func FormatCAList(services []directory.EnrollmentService) string {
-	parts := make([]string, 0, len(services))
-	for _, s := range services {
-		parts = append(parts, fmt.Sprintf("%s (%s)", s.Name, s.DNSHostName))
+	var b strings.Builder
+	for i, s := range services {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(s.Name)
+		b.WriteString(" (")
+		b.WriteString(s.DNSHostName)
+		b.WriteByte(')')
 	}
-	return strings.Join(parts, ", ")
+	return b.String()
 }

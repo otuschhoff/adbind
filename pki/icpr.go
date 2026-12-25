@@ -40,11 +40,15 @@ type ICPRSession struct {
 // OpenICPR dials and binds ICertPassage over SMB2 named pipe (default) or EPM.
 func OpenICPR(ctx context.Context, opts Options, endpoint, smbSPN string) (*ICPRSession, error) {
 	ctx = safeContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("open ICPR canceled: %w", err)
+	}
 	host := strings.TrimSpace(opts.Host)
 	if host == "" {
 		return nil, errors.New("target host is required")
 	}
-	if strings.TrimSpace(endpoint) == "" {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
 		endpoint = DefaultICPREndpoint
 	}
 
@@ -113,8 +117,9 @@ func (s *ICPRSession) CA() string {
 }
 
 func buildICPRDialOptions(ctx context.Context, host, endpoint, smbSPN string, timeout time.Duration, opts Options) ([]dcerpc.Option, error) {
+	endpoint = strings.TrimSpace(endpoint)
 	dialOpts := []dcerpc.Option{dcerpc.WithTimeout(timeout)}
-	if strings.EqualFold(strings.TrimSpace(endpoint), icprEndpointEPM) {
+	if strings.EqualFold(endpoint, icprEndpointEPM) {
 		return append(dialOpts, epm.EndpointMapper(ctx, host, dcerpc.WithTimeout(timeout))), nil
 	}
 	dialOpts = append(dialOpts, dcerpc.WithEndpoint(endpoint))
@@ -202,6 +207,9 @@ func (s *ICPRSession) Request(ctx context.Context, flags, requestID uint32, attr
 	})
 	if err != nil {
 		return EnrollResult{}, fmt.Errorf("ICertPassage::CertServerRequest: %w", err)
+	}
+	if resp == nil {
+		return EnrollResult{}, errors.New("ICertPassage::CertServerRequest returned nil response")
 	}
 	return enrollResultFromBlobs(resp.RequestID, resp.Disposition, resp.DispositionMessage, resp.EncodedCert), nil
 }
