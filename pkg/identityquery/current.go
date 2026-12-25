@@ -3,7 +3,6 @@ package identityquery
 import (
 	"context"
 	"errors"
-	"strings"
 )
 
 // CheckCurrent fences publication by adapters that assemble several typed reads.
@@ -32,7 +31,9 @@ func (s *Service) DomainName(ctx context.Context, selector string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	name := strings.Clone(s.scopes[index].DNSName)
+	// DNSName is normalized and immutable for the lifetime of the Service, so
+	// returning it directly avoids an unnecessary heap clone per call.
+	name := s.scopes[index].DNSName
 	if err := s.CheckCurrent(ctx); err != nil {
 		return "", err
 	}
@@ -46,7 +47,7 @@ func (s *Service) DomainNames(ctx context.Context) ([]string, error) {
 	}
 	names := make([]string, len(s.scopes))
 	for i, scope := range s.scopes {
-		names[i] = strings.Clone(scope.DNSName)
+		names[i] = scope.DNSName
 	}
 	if err := s.CheckCurrent(ctx); err != nil {
 		return nil, err

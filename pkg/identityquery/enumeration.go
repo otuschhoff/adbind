@@ -201,6 +201,11 @@ func (s *Service) encodeEnumeration(ctx context.Context, encoder EnumerationEnco
 
 func encodeEnumerationRecords[T any](ctx context.Context, values []T, encode func(context.Context, T) (EnumerationRecord, error), add func(EnumerationRecord, error) error) error {
 	for _, value := range values {
+		// Check cancellation before each record so large enumerations abort
+		// promptly instead of continuing to encode remaining entries.
+		if err := ctx.Err(); err != nil {
+			return classified(err)
+		}
 		if err := add(encode(ctx, value)); err != nil {
 			return err
 		}
@@ -274,7 +279,10 @@ func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, c
 	if count == 0 || maxBytes <= 0 {
 		return nil, failure(InvalidRequest, errors.New("enumeration page budget must be positive"))
 	}
-	if e.closed || owner == nil || owner.lifetime != e.owner || !time.Now().Before(e.expires) || e.owner.Err() != nil {
+	// Guard e.owner == nil explicitly so a zero-value &Enumeration{} paired with
+	// a zero-value &Service{} (where owner.lifetime == nil == e.owner) cannot
+	// panic on e.owner.Err().
+	if e.closed || e.owner == nil || owner == nil || owner.lifetime != e.owner || !time.Now().Before(e.expires) || e.owner.Err() != nil {
 		e.close()
 		return nil, failure(Busy, errors.New("enumeration expired or generation retired; reset required"))
 	}

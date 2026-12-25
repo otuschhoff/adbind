@@ -61,18 +61,9 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		if err != nil {
 			return fmt.Errorf("read SSSD enumeration batch: %w", err)
 		}
-		totalBytes := sssdEmptyCountBytes
-		for _, record := range records {
-			totalBytes += len(record.Data)
-		}
-		e := encoder{body: make([]byte, 0, totalBytes)}
-		e.count(len(records))
-		e.word(0)
-		for _, record := range records {
-			e.append(record.Data)
-		}
-		body = e.body
-		return e.err
+		var encodeErr error
+		body, encodeErr = encodeRecordPage(records)
+		return encodeErr
 	})
 	if err == nil && !called {
 		err = queryError(identityquery.Unavailable, "enumeration generation borrow did not execute")
@@ -84,6 +75,22 @@ func (r *Responder) enumerate(ctx context.Context, query lookup, session *identi
 		session.Fail(users)
 	}
 	return body, err
+}
+
+// encodeRecordPage preallocates the exact SSSD enumeration page reply buffer
+// (8-byte count+reserved header followed by concatenated record payloads).
+func encodeRecordPage(records []identityquery.EnumerationRecord) ([]byte, error) {
+	totalBytes := sssdEmptyCountBytes
+	for _, record := range records {
+		totalBytes += len(record.Data)
+	}
+	packet := encoder{body: make([]byte, 0, totalBytes)}
+	packet.count(len(records))
+	packet.word(0)
+	for _, record := range records {
+		packet.append(record.Data)
+	}
+	return packet.body, packet.err
 }
 
 func enumerationEncoder(service *identityquery.Service, users bool) identityquery.EnumerationEncoder {

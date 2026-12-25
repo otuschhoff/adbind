@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/certmapping"
@@ -91,9 +92,13 @@ type Scope struct {
 type Service struct {
 	enumeration *EnumerationAccounting
 	scopes      []Scope
-	aliases     map[string]int
-	lifetime    context.Context
-	retire      context.CancelFunc
+	// allScopes holds the immutable [0..len(scopes)-1] index table shared by
+	// unqualified lookups and single-scope sub-slices to avoid per-query heap
+	// allocations on the hot path.
+	allScopes []int
+	aliases   map[string]int
+	lifetime  context.Context
+	retire    context.CancelFunc
 }
 
 // New creates a query generation without opening any backends. It requires at
@@ -112,7 +117,12 @@ func NewWithEnumeration(scopes []Scope, accounting *EnumerationAccounting) (*Ser
 	if accounting == nil {
 		accounting = new(EnumerationAccounting)
 	}
-	s := &Service{enumeration: accounting, aliases: make(map[string]int), scopes: make([]Scope, len(scopes))}
+	s := &Service{
+		enumeration: accounting,
+		aliases:     make(map[string]int),
+		scopes:      make([]Scope, len(scopes)),
+		allScopes:   make([]int, len(scopes)),
+	}
 	primary := false
 	for i, scope := range scopes {
 		if scope.Primary && primary {
@@ -120,11 +130,12 @@ func NewWithEnumeration(scopes []Scope, accounting *EnumerationAccounting) (*Ser
 		}
 		primary = primary || scope.Primary
 		scope.DNSName = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(scope.DNSName), "."))
-		if scope.DNSName == "" || strings.ContainsAny(scope.DNSName, "\\/@\x00\r\n") || scope.Open == nil {
+		if scope.DNSName == "" || strings.ContainsAny(scope.DNSName, "\\/@") || hasControlRune(scope.DNSName) || scope.Open == nil {
 			return nil, failure(InvalidRequest, errors.New("invalid query domain"))
 		}
 		scope.Aliases = slices.Clone(scope.Aliases)
 		s.scopes[i] = scope
+		s.allScopes[i] = i
 		if err := s.registerAliases(i, scope); err != nil {
 			return nil, err
 		}
@@ -155,7 +166,7 @@ func (s *Service) registerAliases(index int, scope Scope) error {
 
 func (s *Service) registerAlias(index int, alias string) error {
 	key := strings.ToLower(strings.TrimSpace(alias))
-	if key == "" || strings.ContainsAny(key, "\\/@\x00\r\n") {
+	if key == "" || strings.ContainsAny(key, "\\/@") || hasControlRune(key) {
 		return failure(InvalidRequest, errors.New("invalid query domain alias"))
 	}
 	if previous, ok := s.aliases[key]; ok && previous != index {
@@ -174,14 +185,14 @@ func (s *Service) Retire() {
 
 func (s *Service) parseName(name string) (string, []int, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || strings.ContainsAny(name, "\x00\r\n/,") {
+	if name == "" || strings.ContainsAny(name, "/,") || hasControlRune(name) {
 		return "", nil, failure(InvalidRequest, errors.New("invalid account name"))
 	}
 	qualifier, account := "", name
-	if strings.Contains(name, "\\") {
-		qualifier, account, _ = strings.Cut(name, "\\")
-	} else if strings.Contains(name, "@") {
-		account, qualifier, _ = strings.Cut(name, "@")
+	if left, right, ok := strings.Cut(name, "\\"); ok {
+		qualifier, account = left, right
+	} else if left, right, ok := strings.Cut(name, "@"); ok {
+		account, qualifier = left, right
 	}
 	if account == "" || strings.TrimSpace(account) != account || strings.ContainsAny(account, "\\@") || strings.ContainsAny(qualifier, "\\@") {
 		return "", nil, failure(InvalidRequest, errors.New("invalid qualified account name"))
@@ -192,16 +203,12 @@ func (s *Service) parseName(name string) (string, []int, error) {
 		if !ok {
 			return "", nil, failure(InvalidRequest, errors.New("unknown query domain qualifier"))
 		}
-		return account, []int{index}, nil
+		return account, s.allScopes[index : index+1], nil
 	}
 	if account != name {
 		return "", nil, failure(InvalidRequest, errors.New("empty query domain qualifier"))
 	}
-	indexes := make([]int, len(s.scopes))
-	for i := range indexes {
-		indexes[i] = i
-	}
-	return account, indexes, nil
+	return account, s.allScopes, nil
 }
 
 // QualifiedName returns name in account@DNS-domain form without looking it up.
@@ -272,7 +279,9 @@ func (dst *queryResult[T]) execute(ctx context.Context, s *Service, query func(s
 }
 
 func execute(ctx context.Context, s *Service, query func(session) error) error {
-	if s == nil {
+	// Reject both nil and zero-value (&Service{}) receivers so callers cannot
+	// run empty sessions without configured scopes or a lifecycle context.
+	if s == nil || len(s.scopes) == 0 {
 		return failure(Unavailable, errors.New("query service is nil"))
 	}
 	if ctx == nil {
@@ -384,15 +393,15 @@ func one[T any](indexes []int, query func(int) (T, error)) (scopeMatch[T], error
 }
 
 func (s *Service) all() []int {
-	indexes := make([]int, len(s.scopes))
-	for i := range indexes {
-		indexes[i] = i
-	}
-	return indexes
+	return s.allScopes
+}
+
+func hasControlRune(value string) bool {
+	return strings.IndexFunc(value, unicode.IsControl) >= 0
 }
 
 func validName(name string) bool {
-	return name != "" && strings.TrimSpace(name) == name && !strings.ContainsAny(name, "\\/@,\x00\r\n")
+	return name != "" && strings.TrimSpace(name) == name && !strings.ContainsAny(name, "\\/@,") && !hasControlRune(name)
 }
 
 func validUser(user *ldapattr.UserInfo) error {

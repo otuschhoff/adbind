@@ -704,3 +704,81 @@ func TestSIDFamiliesAndPOSIXWidth(t *testing.T) {
 		t.Fatalf("UID/GID namespaces conflated: %s %v", sid, err)
 	}
 }
+
+func TestZeroValueServiceControlCharsAndParseNameAllocs(t *testing.T) {
+	var zero Service
+	if _, err := zero.UserByName(t.Context(), "alice"); CodeOf(err) != Unavailable {
+		t.Fatalf("zero-value UserByName = %v, want Unavailable", err)
+	}
+	if _, err := zero.GroupByName(t.Context(), "primary"); CodeOf(err) != Unavailable {
+		t.Fatalf("zero-value GroupByName = %v, want Unavailable", err)
+	}
+	if _, err := zero.DomainName(t.Context(), ""); CodeOf(err) != Unavailable {
+		t.Fatalf("zero-value DomainName = %v, want Unavailable", err)
+	}
+	if _, err := zero.DomainNames(t.Context()); CodeOf(err) != Unavailable {
+		t.Fatalf("zero-value DomainNames = %v, want Unavailable", err)
+	}
+	if err := zero.Atomic(t.Context(), func(context.Context) error { return nil }); CodeOf(err) != Unavailable {
+		t.Fatalf("zero-value Atomic = %v, want Unavailable", err)
+	}
+
+	b := fixtureBackend()
+	open := func(ctx context.Context) (Backend, func() error) {
+		return &memoryBackend{ctx: ctx, users: b.users, groups: b.groups, calls: b.calls, revision: b.revision}, func() error { return nil }
+	}
+	for _, bad := range []string{"a\x1b.test", "a\x7f.test", "a\t.test", "a\u0085.test"} {
+		if _, err := New([]Scope{{DNSName: bad, Open: open}}); CodeOf(err) != InvalidRequest {
+			t.Fatalf("New(DNSName=%q) = %v, want InvalidRequest", bad, err)
+		}
+		if _, err := New([]Scope{{DNSName: "a.test", Aliases: []string{bad}, Open: open}}); CodeOf(err) != InvalidRequest {
+			t.Fatalf("New(Alias=%q) = %v, want InvalidRequest", bad, err)
+		}
+	}
+
+	s, err := New([]Scope{
+		{DNSName: "a.test", Aliases: []string{"A"}, Primary: true, Open: open},
+		{DNSName: "b.test", Aliases: []string{"B"}, Open: open},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Retire)
+
+	for _, bad := range []string{"al\x1bice", "al\x7fice", "al\tice", "al\u0085ice", "a\x1b\\alice", "alice@a\x7f.test"} {
+		if _, _, err := s.parseName(bad); CodeOf(err) != InvalidRequest {
+			t.Fatalf("parseName(%q) = %v, want InvalidRequest", bad, err)
+		}
+	}
+	if validName("al\x1bice") || validName("al\tice") || validName("al\u0085ice") {
+		t.Fatal("validName accepted control character")
+	}
+	// Verify validUser still permits POSIX GECOS fields while rejecting NUL/CR/LF.
+	if err := validUser(&ldapattr.UserInfo{Username: "alice", UID: 1001, GID: 2001, Gecos: "Alice\tUser"}); err != nil {
+		t.Fatalf("validUser rejected valid GECOS tab: %v", err)
+	}
+
+	if allocs := testing.AllocsPerRun(50, func() {
+		account, scopes, err := s.parseName("alice")
+		if err != nil || account != "alice" || len(scopes) != 2 {
+			t.Fatalf("unqualified parseName: %q %v %v", account, scopes, err)
+		}
+	}); allocs != 0 {
+		t.Fatalf("unqualified parseName allocated %v times, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		account, scopes, err := s.parseName("alice@b.test")
+		if err != nil || account != "alice" || len(scopes) != 1 || scopes[0] != 1 {
+			t.Fatalf("qualified parseName: %q %v %v", account, scopes, err)
+		}
+	}); allocs != 0 {
+		t.Fatalf("qualified parseName allocated %v times, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		if len(s.all()) != 2 {
+			t.Fatal("unexpected scope count")
+		}
+	}); allocs != 0 {
+		t.Fatalf("s.all() allocated %v times, want 0", allocs)
+	}
+}

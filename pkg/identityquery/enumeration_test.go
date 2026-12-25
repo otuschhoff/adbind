@@ -336,3 +336,37 @@ func TestEnumerationMultiDomainNamesAndNumericCollisions(t *testing.T) {
 		})
 	}
 }
+
+func TestZeroValueEnumerationPageAndMidEncodeCancellation(t *testing.T) {
+	service, _ := querytest.New(t)
+
+	var zeroLease identityquery.Enumeration
+	var zeroService identityquery.Service
+	if rows, err := zeroLease.Page(t.Context(), &zeroService, 1, 100); rows != nil || identityquery.CodeOf(err) != identityquery.Busy {
+		t.Fatalf("zero lease + zero service Page = %v, %v; want Busy", rows, err)
+	}
+	if rows, err := zeroLease.PageAt(t.Context(), &zeroService, 0, 1, 100); rows != nil || identityquery.CodeOf(err) != identityquery.Busy {
+		t.Fatalf("zero lease + zero service PageAt = %v, %v; want Busy", rows, err)
+	}
+	if rows, err := zeroLease.Page(t.Context(), service, 1, 100); rows != nil || identityquery.CodeOf(err) != identityquery.Busy {
+		t.Fatalf("zero lease + live service Page = %v, %v; want Busy", rows, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	encoded := 0
+	encoder := identityquery.EnumerationEncoder{
+		User: func(_ context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+			encoded++
+			cancel()
+			return identityquery.EnumerationRecord{Data: []byte(user.Username)}, nil
+		},
+	}
+	lease, err := service.Enumerate(ctx, encoder)
+	if lease != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("mid-encode cancellation = %v, %v; want context.Canceled", lease, err)
+	}
+	if encoded != 1 {
+		t.Fatalf("encoded %d users after cancellation, want 1", encoded)
+	}
+}

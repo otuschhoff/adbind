@@ -347,7 +347,9 @@ func (r *Responder) handleLookup(ctx context.Context, query lookup, enumeration 
 		return r.enumerate(ctx, query, enumeration)
 	}
 	var body []byte
+	called := false
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
 		if service == nil {
 			return queryError(identityquery.Unavailable, "identity query service is not ready")
 		}
@@ -362,6 +364,12 @@ func (r *Responder) handleLookup(ctx context.Context, query lookup, enumeration 
 			return operationErr
 		})
 	})
+	if err == nil && !called {
+		err = queryError(identityquery.Unavailable, "identity generation borrow did not execute")
+	}
+	if canceled := ctx.Err(); canceled != nil {
+		return body, fmt.Errorf("SSSD lookup canceled: %w", canceled)
+	}
 	return body, err
 }
 

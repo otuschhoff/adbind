@@ -19,6 +19,14 @@ const (
 	Group Kind = 2
 )
 
+// MS-SAMR SID_NAME_USE values (MS-SAMR §2.2.1.3) accepted from native SID
+// name-type providers.
+const (
+	sidNameUseUser  uint32 = 1 // SidTypeUser
+	sidNameUseGroup uint32 = 2 // SidTypeGroup
+	sidNameUseAlias uint32 = 4 // SidTypeAlias
+)
+
 // Account identifies a directory principal by name, SID, kind, and owning
 // DNS domain, without requiring a POSIX ID.
 type Account struct {
@@ -110,7 +118,8 @@ func (s *Service) NativeSIDNameType(ctx context.Context, sid string) (uint32, er
 		if err != nil {
 			return 0, required(err)
 		}
-		if account.Kind == User && kind != 1 || account.Kind == Group && kind != 2 && kind != 4 {
+		if account.Kind == User && kind != sidNameUseUser ||
+			account.Kind == Group && kind != sidNameUseGroup && kind != sidNameUseAlias {
 			return 0, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
 		}
 		return kind, nil

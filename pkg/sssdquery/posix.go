@@ -64,11 +64,12 @@ func membershipResponse(ctx context.Context, service *identityquery.Service, nam
 	if err != nil {
 		return nil, fmt.Errorf("resolve SSSD supplementary groups: %w", err)
 	}
-	if len(membership.Supplementary)+1 > (maxBodySize-8)/4 {
+	totalGIDs := len(membership.Supplementary) + 1
+	if totalGIDs > (maxBodySize-sssdEmptyCountBytes)/sssdUint32Bytes {
 		return nil, queryError(identityquery.TooLarge, "SSSD membership exceeds packet limit")
 	}
-	var e encoder
-	e.count(len(membership.Supplementary) + 1)
+	e := encoder{body: make([]byte, 0, sssdEmptyCountBytes+totalGIDs*sssdUint32Bytes)}
+	e.count(totalGIDs)
 	e.word(0)
 	e.word(membership.Primary)
 	for _, gid := range membership.Supplementary {
@@ -78,6 +79,10 @@ func membershipResponse(ctx context.Context, service *identityquery.Service, nam
 }
 
 func appendUser(e *encoder, user *ldapattr.UserInfo) {
+	if user == nil {
+		e.err = queryError(identityquery.Unavailable, "missing SSSD user record")
+		return
+	}
 	e.word(user.UID)
 	e.word(user.GID)
 	e.text(qualified(user.Username, user.Domain))
@@ -88,8 +93,11 @@ func appendUser(e *encoder, user *ldapattr.UserInfo) {
 }
 
 func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder, group *ldapattr.GroupInfo) error {
+	if group == nil {
+		return queryError(identityquery.Unavailable, "missing SSSD group record")
+	}
 	e.word(group.GID)
-	if len(group.Members) > (maxBodySize-16)/2 {
+	if len(group.Members) > (maxBodySize-2*sssdEmptyCountBytes)/2 {
 		return queryError(identityquery.TooLarge, "SSSD group member count exceeds packet limit")
 	}
 	e.count(len(group.Members))
@@ -102,6 +110,9 @@ func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
 			return fmt.Errorf("resolve SSSD group member: %w", err)
+		}
+		if user == nil {
+			return queryError(identityquery.Unavailable, "missing SSSD group member record")
 		}
 		e.text(qualified(user.Username, user.Domain))
 		if e.err != nil {

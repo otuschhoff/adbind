@@ -202,20 +202,8 @@ func (r *Responder) database(ctx context.Context, query lookup, session *identit
 	if !r.databaseEnabled(kind) {
 		return nil, queryError(identityquery.Unsupported, "database provider disabled")
 	}
-	enumerating := isDatabaseEnumeration(query.command)
-	if !enumerating {
-		var body []byte
-		err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
-			if service == nil {
-				return queryError(identityquery.Unavailable, "database service unavailable")
-			}
-			data, lookupErr := databaseLookupReply(ctx, service, query)
-			if data != nil {
-				body = data
-			}
-			return lookupErr
-		})
-		return body, err
+	if !isDatabaseEnumeration(query.command) {
+		return r.databaseLookup(ctx, query)
 	}
 	if session == nil {
 		return nil, queryError(identityquery.Unsupported, "database enumeration requires connection state")
@@ -229,38 +217,59 @@ func (r *Responder) database(ctx context.Context, query lookup, session *identit
 	return r.databasePage(ctx, query, session, kind)
 }
 
+func (r *Responder) databaseLookup(ctx context.Context, query lookup) ([]byte, error) {
+	var body []byte
+	called := false
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
+		if service == nil {
+			return queryError(identityquery.Unavailable, "database service unavailable")
+		}
+		data, lookupErr := databaseLookupReply(ctx, service, query)
+		if data != nil {
+			body = data
+		}
+		return lookupErr
+	})
+	if err == nil && !called {
+		err = queryError(identityquery.Unavailable, "database generation borrow did not execute")
+	}
+	if canceled := ctx.Err(); canceled != nil {
+		return body, fmt.Errorf("SSSD database query canceled: %w", canceled)
+	}
+	return body, err
+}
+
 func (r *Responder) databasePage(ctx context.Context, query lookup, session *identityquery.EnumerationSession, kind identityquery.DatabaseKind) ([]byte, error) {
 	recordEncoder := identityquery.DatabaseEncoder{Service: appendService, Host: appendHost, Network: appendNetwork}
 	var body []byte
+	called := false
 	borrowErr := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
 		if service == nil {
 			return queryError(identityquery.Unavailable, "database service unavailable")
 		}
 		if strings.HasPrefix(query.command, "SET") {
 			return session.ResetDatabase(ctx, service, kind, recordEncoder)
 		}
-		records, err := session.NextDatabase(ctx, service, kind, recordEncoder, query.id, maxBodySize-8)
+		records, err := session.NextDatabase(ctx, service, kind, recordEncoder, query.id, maxBodySize-sssdEmptyCountBytes)
 		if err != nil {
 			return fmt.Errorf("read NSS database enumeration page: %w", err)
 		}
 		var encodeErr error
-		body, encodeErr = encodeDatabasePage(records)
+		body, encodeErr = encodeRecordPage(records)
 		return encodeErr
 	})
+	if borrowErr == nil && !called {
+		borrowErr = queryError(identityquery.Unavailable, "database enumeration generation borrow did not execute")
+	}
+	if canceled := ctx.Err(); canceled != nil {
+		borrowErr = fmt.Errorf("SSSD database enumeration canceled: %w", canceled)
+	}
 	if borrowErr != nil && identityquery.CodeOf(borrowErr) != identityquery.EnumerationEnd {
 		borrowErr = errors.Join(borrowErr, session.FailDatabase(kind))
 	}
 	return body, borrowErr
-}
-
-func encodeDatabasePage(records []identityquery.EnumerationRecord) ([]byte, error) {
-	var packet encoder
-	packet.count(len(records))
-	packet.word(0)
-	for _, record := range records {
-		packet.append(record.Data)
-	}
-	return packet.body, packet.err
 }
 
 func databaseLookupReply(ctx context.Context, service *identityquery.Service, query lookup) ([]byte, error) {
@@ -268,7 +277,7 @@ func databaseLookupReply(ctx context.Context, service *identityquery.Service, qu
 	if err != nil {
 		return nil, err
 	}
-	var packet encoder
+	packet := encoder{body: make([]byte, 0, sssdEmptyCountBytes+len(record))}
 	packet.word(1)
 	packet.word(0)
 	packet.append(record)
