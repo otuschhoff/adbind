@@ -106,7 +106,7 @@ func Validate(records []Record) ([]Record, error) {
 func projectRecord(record Record, owners, names map[string]bool) (Record, error) {
 	if record.Name == "" || len(record.Name) > MaxName || !utf8.ValidString(record.Name) ||
 		strings.TrimSpace(record.Name) != record.Name || strings.ContainsAny(record.Name, "\\/@,") || strings.ContainsFunc(record.Name, unicode.IsControl) ||
-		len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || len(record.Certificates) == 0 {
+		len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsFunc(record.OwnerDN, unicode.IsControl) || len(record.Certificates) == 0 {
 		return Record{}, ErrInvalid
 	}
 	dn, err := adldap.ParseDN(record.OwnerDN)
@@ -120,8 +120,8 @@ func projectRecord(record Record, owners, names map[string]bool) (Record, error)
 	}
 	owners[key], names[name] = true, true
 	projected := Record{
-		Name:         strings.Clone(record.Name),
-		OwnerDN:      strings.Clone(dn.String()),
+		Name:         record.Name,
+		OwnerDN:      dn.String(),
 		Certificates: make([][]byte, 0, len(record.Certificates)),
 	}
 	if len(projected.OwnerDN) > directoryquery.MaxDNBytes {

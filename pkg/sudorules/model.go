@@ -2,6 +2,7 @@
 package sudorules
 
 import (
+	"cmp"
 	"errors"
 	"regexp"
 	"slices"
@@ -170,7 +171,7 @@ func canonicalRule(record Rule, budget int) (Rule, error) {
 	if len(record.Attributes) > attributeCount {
 		return Rule{}, ErrTooLarge
 	}
-	item := Rule{Name: strings.Clone(record.Name), Attributes: make([]Attribute, 0, len(record.Attributes)+1)}
+	item := Rule{Name: record.Name, Attributes: make([]Attribute, 0, len(record.Attributes)+1)}
 	seen := make(map[string]bool, len(record.Attributes)+1)
 	size := recordOverhead + len(record.Name)
 	for _, attr := range record.Attributes {
@@ -225,7 +226,7 @@ func copyAttributeValues(raw []string, size, budget int) ([]string, int, error) 
 		if size > budget {
 			return nil, 0, ErrTooLarge
 		}
-		values = append(values, strings.Clone(value))
+		values = append(values, value)
 	}
 	return values, size, nil
 }
@@ -270,12 +271,8 @@ func validRuleTimeRange(item Rule) bool {
 }
 
 func compareRules(a, b Rule) int {
-	x, y := ruleOrder(a), ruleOrder(b)
-	if x > y {
-		return -1
-	}
-	if x < y {
-		return 1
+	if order := cmp.Compare(ruleOrder(b), ruleOrder(a)); order != 0 {
+		return order
 	}
 	return strings.Compare(ldapcache.EqualFoldKey(a.Name), ldapcache.EqualFoldKey(b.Name))
 }

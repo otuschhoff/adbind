@@ -22,21 +22,28 @@ func sudoProfile() directoryquery.Profile {
 // Read loads and validates the complete sudo candidate projection beneath base.
 func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Rule, error) {
 	records, err := directoryquery.Read(ctx, appLogger, session, base, sudoProfile(), func(entry *ldap.Entry) (Rule, error) {
+		if entry == nil {
+			return Rule{}, ErrInvalid
+		}
 		name, err := ldapattr.SingleAttribute(entry, "cn")
 		if err != nil {
 			return Rule{}, fmt.Errorf("read directory sudo rule name: %w", err)
 		}
+		if !ValidText(name, MaxName) {
+			return Rule{}, ErrInvalid
+		}
 		item := Rule{Name: name, Attributes: make([]Attribute, 0, len(sudoAttributeNames))}
 		for _, attribute := range sudoAttributeNames {
 			if values := entry.GetEqualFoldAttributeValues(attribute); len(values) > 0 {
+				if len(values) > MaxValues {
+					return Rule{}, ErrTooLarge
+				}
 				item.Attributes = append(item.Attributes, Attribute{Name: attribute, Values: values})
 			}
 		}
-		valid, err := Validate([]Rule{item})
-		if err != nil {
-			return Rule{}, err
-		}
-		return valid[0], nil
+		// Full canonicalization, time parsing, and cross-rule deduplication
+		// run once in Validate(records) below.
+		return item, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read directory sudo rule census: %w", err)

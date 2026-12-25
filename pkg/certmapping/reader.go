@@ -26,6 +26,9 @@ func certificateProfile() directoryquery.Profile {
 // computer entries and returning no inventory if validation fails.
 func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Record, error) {
 	records, err := directoryquery.Read(ctx, appLogger, session, base, certificateProfile(), func(entry *ldap.Entry) (Record, error) {
+		if entry == nil {
+			return Record{}, ErrInvalid
+		}
 		classes := entry.GetEqualFoldAttributeValues(schema.AttrObjectClass)
 		hasClass := func(name string) bool {
 			return slices.ContainsFunc(classes, func(value string) bool { return strings.EqualFold(value, name) })
@@ -41,11 +44,15 @@ func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 		if len(certificates) == 0 {
 			certificates = entry.GetEqualFoldRawAttributeValues("userCertificate")
 		}
-		valid, err := Validate([]Record{{Name: name, OwnerDN: entry.DN, Certificates: certificates}})
-		if err != nil {
-			return Record{}, err
+		if len(certificates) == 0 {
+			return Record{}, ErrInvalid
 		}
-		return valid[0], nil
+		if len(certificates) > MaxCertificates {
+			return Record{}, ErrTooLarge
+		}
+		// Full DN/X.509 parsing, deduplication, and sorting run once in
+		// Validate(records) below, avoiding double x509.ParseCertificate passes.
+		return Record{Name: name, OwnerDN: entry.DN, Certificates: certificates}, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read certificate mappings: %w", err)

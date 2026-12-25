@@ -129,3 +129,16 @@ func FuzzCertificateDER(f *testing.F) {
 		}
 	})
 }
+
+func TestValidateRejectsControlCharsInOwnerDN(t *testing.T) {
+	der := certificateDER(t)
+	for _, dn := range []string{
+		"CN=alice\t,DC=example,DC=test",
+		"CN=alice\x1b,DC=example,DC=test",
+		"CN=alice\x7f,DC=example,DC=test",
+	} {
+		if _, err := Validate([]Record{{Name: "alice", OwnerDN: dn, Certificates: [][]byte{der}}}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("Validate(OwnerDN=%q) = %v, want ErrInvalid", dn, err)
+		}
+	}
+}
