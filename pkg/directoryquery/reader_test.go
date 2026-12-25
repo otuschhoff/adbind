@@ -108,6 +108,8 @@ func TestValidateBase(t *testing.T) {
 		{name: "different domain", base: domainRoot, domain: "example.invalid"},
 		{name: "invalid DNS labels", base: domainRoot, domain: "example..test"},
 		{name: "literal line break", base: "OU=bad\n," + domainRoot, domain: "example.test"},
+		{name: "escape control char", base: "OU=bad\x1b," + domainRoot, domain: "example.test"},
+		{name: "tab control char", base: "OU=bad\t," + domainRoot, domain: "example.test"},
 		{name: "empty base", domain: "example.test"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

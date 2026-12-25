@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/otuschhoff/adbind/ad/schema"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -111,7 +112,7 @@ func (s searcher) SearchContext(ctx context.Context, request *ldap.SearchRequest
 
 // ValidateBase verifies that baseDN is a bounded LDAP DN inside the configured AD domain.
 func ValidateBase(baseDN, domain string) error {
-	if len(baseDN) > MaxDNBytes || strings.ContainsAny(baseDN, "\x00\r\n") {
+	if len(baseDN) > MaxDNBytes || strings.ContainsFunc(baseDN, unicode.IsControl) {
 		return errors.New("directory query base_dn must be an explicit bounded LDAP DN")
 	}
 	base, err := ldap.ParseDN(baseDN)
@@ -147,7 +148,7 @@ func readSchemaNamingContext(search searcher) (string, *ldap.DN, error) {
 		return "", nil, ErrSchema
 	}
 	namingContext, err := ldapattr.SingleAttribute(root.Entries[0], "schemaNamingContext")
-	if err != nil || len(namingContext) > MaxDNBytes || strings.ContainsAny(namingContext, "\x00\r\n") {
+	if err != nil || len(namingContext) > MaxDNBytes || strings.ContainsFunc(namingContext, unicode.IsControl) {
 		return "", nil, ErrSchema
 	}
 	base, err := ldap.ParseDN(namingContext)
@@ -283,6 +284,25 @@ type Identity struct {
 
 // ValidateEntry certifies an LDAP entry and extracts its stable identity and scan key.
 func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity, error) {
+	if base == nil || len(base.RDNs) == 0 {
+		return Identity{}, &ldapattr.MappingError{Attribute: "directory query source", Kind: ldapattr.ErrInvalidMapping}
+	}
+	return validateEntryWith(entry, base, ldapcache.DomainForDN(base.String()), profile, profileAllowedAttributes(profile))
+}
+
+func profileAllowedAttributes(profile Profile) map[string]bool {
+	allowed := make(map[string]bool, 4+len(profile.Attributes))
+	allowed["objectclass"] = true
+	allowed["objectguid"] = true
+	allowed["usnchanged"] = true
+	allowed["cn"] = true
+	for name := range profile.Attributes {
+		allowed[strings.ToLower(name)] = true
+	}
+	return allowed
+}
+
+func validateEntryWith(entry *ldap.Entry, base *ldap.DN, baseDomain string, profile Profile, allowed map[string]bool) (Identity, error) {
 	invalid := func() (Identity, error) {
 		return Identity{}, &ldapattr.MappingError{Attribute: "directory query source", Kind: ldapattr.ErrInvalidMapping}
 	}
@@ -290,10 +310,10 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 		return invalid()
 	}
 	dn, err := ldap.ParseDN(entry.DN)
-	if err != nil || !base.EqualFold(dn) && !base.AncestorOfFold(dn) || ldapcache.DomainForDN(entry.DN) != ldapcache.DomainForDN(base.String()) {
+	if err != nil || !base.EqualFold(dn) && !base.AncestorOfFold(dn) || ldapcache.DomainForDN(entry.DN) != baseDomain {
 		return invalid()
 	}
-	if !matchesEntryProfile(entry, profile) {
+	if !matchesEntryProfile(entry, profile, allowed) {
 		return invalid()
 	}
 	guid := entry.GetEqualFoldRawAttributeValues(schema.AttrObjectGUID)
@@ -311,15 +331,7 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 	return Identity{DN: strings.ToLower(dn.String()), GUID: hex.EncodeToString(guid[0]), USN: usn, key: ldapcache.CanonicalDNKey(dn)}, nil
 }
 
-func matchesEntryProfile(entry *ldap.Entry, profile Profile) bool {
-	allowed := make(map[string]bool, 4+len(profile.Attributes))
-	allowed["objectclass"] = true
-	allowed["objectguid"] = true
-	allowed["usnchanged"] = true
-	allowed["cn"] = true
-	for name := range profile.Attributes {
-		allowed[strings.ToLower(name)] = true
-	}
+func matchesEntryProfile(entry *ldap.Entry, profile Profile, allowed map[string]bool) bool {
 	seen := make(map[string]bool, len(entry.Attributes))
 	for _, attribute := range entry.Attributes {
 		if attribute == nil {
@@ -434,6 +446,8 @@ func censusRequest(baseDN string, profile Profile) func() *ldap.SearchRequest {
 }
 
 func scanCensus[T any](ctx context.Context, current func() bool, search func() ([]*ldap.Entry, error), base *ldap.DN, profile Profile, project func(*ldap.Entry) (T, error)) ([]T, error) {
+	baseDomain := ldapcache.DomainForDN(base.String())
+	allowed := profileAllowedAttributes(profile)
 	var previous [sha256.Size]byte
 	for scan := range MaxScans {
 		if err := ctx.Err(); err != nil {
@@ -442,7 +456,7 @@ func scanCensus[T any](ctx context.Context, current func() bool, search func() (
 		if !current() {
 			return nil, errors.New("directory query source changed before scan")
 		}
-		records, hash, err := readCensusPass(search, base, profile, project)
+		records, hash, err := readCensusPass(ctx, search, base, baseDomain, profile, allowed, project)
 		if err != nil {
 			return nil, err
 		}
@@ -460,12 +474,12 @@ func scanCensus[T any](ctx context.Context, current func() bool, search func() (
 	return nil, ErrUnstable
 }
 
-func readCensusPass[T any](search func() ([]*ldap.Entry, error), base *ldap.DN, profile Profile, project func(*ldap.Entry) (T, error)) ([]record[T], [sha256.Size]byte, error) {
+func readCensusPass[T any](ctx context.Context, search func() ([]*ldap.Entry, error), base *ldap.DN, baseDomain string, profile Profile, allowed map[string]bool, project func(*ldap.Entry) (T, error)) ([]record[T], [sha256.Size]byte, error) {
 	entries, err := search()
 	if err != nil {
 		return nil, [sha256.Size]byte{}, fmt.Errorf("read directory census pages: %w", err)
 	}
-	records, err := projectCensus(entries, base, profile, project)
+	records, err := projectCensus(ctx, entries, base, baseDomain, profile, allowed, project)
 	if err != nil {
 		return nil, [sha256.Size]byte{}, err
 	}
@@ -475,11 +489,15 @@ func readCensusPass[T any](search func() ([]*ldap.Entry, error), base *ldap.DN, 
 
 func censusHash[T any](records []record[T]) ([sha256.Size]byte, error) {
 	slices.SortFunc(records, func(a, b record[T]) int { return strings.Compare(a.DN, b.DN) })
-	body, err := json.Marshal(records)
-	if err != nil {
+	// Stream JSON directly into SHA-256 to avoid materializing a large
+	// contiguous JSON buffer solely for scan-stability comparison.
+	hasher := sha256.New()
+	if err := json.NewEncoder(hasher).Encode(records); err != nil {
 		return [sha256.Size]byte{}, fmt.Errorf("encode directory census record: %w", err)
 	}
-	return sha256.Sum256(body), nil
+	var sum [sha256.Size]byte
+	hasher.Sum(sum[:0])
+	return sum, nil
 }
 
 func censusValues[T any](records []record[T]) []T {
@@ -490,12 +508,15 @@ func censusValues[T any](records []record[T]) []T {
 	return values
 }
 
-func projectCensus[T any](entries []*ldap.Entry, base *ldap.DN, profile Profile, project func(*ldap.Entry) (T, error)) ([]record[T], error) {
+func projectCensus[T any](ctx context.Context, entries []*ldap.Entry, base *ldap.DN, baseDomain string, profile Profile, allowed map[string]bool, project func(*ldap.Entry) (T, error)) ([]record[T], error) {
 	records := make([]record[T], 0, len(entries))
 	dns := make(map[string]bool, len(entries))
 	guids := make(map[string]bool, len(entries))
 	for _, entry := range entries {
-		id, err := ValidateEntry(entry, base, profile)
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("project directory census canceled: %w", err)
+		}
+		id, err := validateEntryWith(entry, base, baseDomain, profile, allowed)
 		if err != nil {
 			return nil, err
 		}

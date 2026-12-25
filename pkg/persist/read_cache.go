@@ -88,14 +88,19 @@ func (c *storeReadCache) put(revision uint64, key string, expiry time.Time, body
 		delete(c.missing, key)
 		c.missBytes -= len(key)
 	}
+	entrySize := len(copied) + len(key)
 	if existing, exists := c.entries[key]; exists {
 		c.bytes -= len(existing.body) + len(key)
-	} else if len(c.entries) >= readCacheMaxEntries || c.bytes+len(copied)+len(key) > readCacheMaxBytes {
+		if c.bytes+entrySize > readCacheMaxBytes {
+			clear(c.entries)
+			c.bytes = 0
+		}
+	} else if len(c.entries) >= readCacheMaxEntries || c.bytes+entrySize > readCacheMaxBytes {
 		clear(c.entries)
 		c.bytes = 0
 	}
 	c.entries[key] = cachedRecord{expiry: expiry, body: copied}
-	c.bytes += len(copied) + len(key)
+	c.bytes += entrySize
 }
 
 func (c *storeReadCache) putMissing(revision uint64, key string) {

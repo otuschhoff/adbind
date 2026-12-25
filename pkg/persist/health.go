@@ -63,6 +63,9 @@ const (
 )
 
 func (area Area) diagnosticName() string {
+	if area >= areaCount {
+		return "unknown"
+	}
 	return [areaCount]string{
 		UnknownArea:      "unknown",
 		DNSSRV:           "dns_srv",
@@ -76,6 +79,9 @@ func (area Area) diagnosticName() string {
 }
 
 func (operation Operation) diagnosticName() string {
+	if operation >= operationCount {
+		return "unknown"
+	}
 	return [operationCount]string{
 		UnknownOperation: "unknown",
 		Read:             "read",
@@ -90,6 +96,9 @@ func (operation Operation) diagnosticName() string {
 }
 
 func (category failureCategory) diagnosticName() string {
+	if category >= failureCategoryCount {
+		return "other"
+	}
 	return [failureCategoryCount]string{
 		failureClosed:      "closed",
 		failureCorrupt:     "corrupt",

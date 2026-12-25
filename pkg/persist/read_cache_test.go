@@ -172,3 +172,21 @@ func TestStoreReadCacheRejectsStaleRevisionAndOversizedKey(t *testing.T) {
 		t.Fatalf("oversized key bypassed byte budget: state=%d", bigState)
 	}
 }
+
+func TestStoreReadCacheOverwriteRespectsByteBudget(t *testing.T) {
+	var cache storeReadCache
+	expiry := time.Now().Add(time.Minute)
+	small := []byte("x")
+	large := make([]byte, readCacheMaxValue)
+
+	// Fill near readCacheMaxBytes, then overwrite an existing small key with
+	// a max-sized value; c.bytes must never exceed readCacheMaxBytes.
+	cache.put(2, "k0", expiry, small)
+	for i := 1; i <= 16; i++ {
+		cache.put(2, fmt.Sprintf("k%02d", i), expiry, large)
+	}
+	cache.put(2, "k0", expiry, large)
+	if cache.bytes > readCacheMaxBytes {
+		t.Fatalf("cache.bytes = %d after overwrite, want <= %d", cache.bytes, readCacheMaxBytes)
+	}
+}

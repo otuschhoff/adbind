@@ -68,3 +68,15 @@ func TestFailureDiagnosticsConcurrentCounts(t *testing.T) {
 		t.Fatalf("lost concurrent failures: %+v", rows)
 	}
 }
+
+func TestDiagnosticNameOutOfRangeDoesNotPanic(t *testing.T) {
+	if got := Area(255).diagnosticName(); got != "unknown" {
+		t.Fatalf("Area(255).diagnosticName() = %q, want unknown", got)
+	}
+	if got := Operation(255).diagnosticName(); got != "unknown" {
+		t.Fatalf("Operation(255).diagnosticName() = %q, want unknown", got)
+	}
+	if got := failureCategory(255).diagnosticName(); got != "other" {
+		t.Fatalf("failureCategory(255).diagnosticName() = %q, want other", got)
+	}
+}
