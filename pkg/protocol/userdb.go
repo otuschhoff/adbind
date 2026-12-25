@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -193,13 +192,19 @@ func readUserDBFrame(reader *bufio.Reader) ([]byte, error) {
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		if err != nil {
-			if err == io.EOF && len(body) != 0 {
-				err = io.ErrUnexpectedEOF
-			}
-			return body, err
+		if err == nil {
+			return body, nil
 		}
-		return body, nil
+		switch {
+		case errors.Is(err, io.EOF) && len(body) != 0:
+			return body, io.ErrUnexpectedEOF
+		case errors.Is(err, io.EOF):
+			return body, io.EOF
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return body, io.ErrUnexpectedEOF
+		default:
+			return body, fmt.Errorf("read userdb request frame: %w", err)
+		}
 	}
 }
 
@@ -273,21 +278,41 @@ func userDBUnicode(body []byte) bool {
 	return true
 }
 
-func userDBUnicodeEscape(body []byte) (int, bool) {
-	if len(body) < 4 {
+func parseHex16(raw []byte) (uint16, bool) {
+	if len(raw) < 4 {
 		return 0, false
 	}
-	value, err := strconv.ParseUint(string(body[:4]), 16, 16)
+	var value uint16
+	for i := range 4 {
+		c := raw[i]
+		var nibble uint16
+		switch {
+		case c >= '0' && c <= '9':
+			nibble = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			nibble = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			nibble = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		value = value<<4 | nibble
+	}
+	return value, true
+}
+
+func userDBUnicodeEscape(body []byte) (int, bool) {
+	value, ok := parseHex16(body)
 	switch {
-	case err != nil || value >= utf16LowSurrogateMin && value <= utf16LowSurrogateMax:
+	case !ok || value >= utf16LowSurrogateMin && value <= utf16LowSurrogateMax:
 		return 0, false
 	case value < utf16HighSurrogateMin || value > utf16HighSurrogateMax:
 		return 4, true
 	case len(body) < 10 || body[4] != '\\' || body[5] != 'u':
 		return 0, false
 	}
-	low, err := strconv.ParseUint(string(body[6:10]), 16, 16)
-	return 10, err == nil && low >= utf16LowSurrogateMin && low <= utf16LowSurrogateMax
+	low, ok := parseHex16(body[6:10])
+	return 10, ok && low >= utf16LowSurrogateMin && low <= utf16LowSurrogateMax
 }
 
 func userDBBool(raw []byte, target *bool) error {
@@ -330,7 +355,7 @@ func userDBObject(body []byte) (map[string]json.RawMessage, error) {
 	if _, err := decoder.Token(); err != nil {
 		return nil, fmt.Errorf("read userdb object terminator: %w", err)
 	}
-	if _, err := decoder.Token(); err != io.EOF {
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("trailing userdb JSON value")
 	}
 	return result, nil

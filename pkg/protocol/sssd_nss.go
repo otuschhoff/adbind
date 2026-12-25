@@ -206,15 +206,8 @@ func (p SSSDProfile) ReadRequest(reader io.Reader) (*SSSDRequest, error) {
 		return nil, errors.New("invalid SSSD NSS profile")
 	}
 	var header [SSSDHeaderSize]byte
-	if _, err := io.ReadFull(reader, header[:]); err != nil {
-		switch err {
-		case io.EOF:
-			return nil, io.EOF
-		case io.ErrUnexpectedEOF:
-			return nil, io.ErrUnexpectedEOF
-		default:
-			return nil, fmt.Errorf("read SSSD request header: %w", err)
-		}
+	if err := readFramedBytes(reader, header[:], "read SSSD request header"); err != nil {
+		return nil, err
 	}
 	length := binary.LittleEndian.Uint32(header[:])
 	if length < SSSDHeaderSize || length > SSSDMaxPacket {
@@ -225,11 +218,13 @@ func (p SSSDProfile) ReadRequest(reader io.Reader) (*SSSDRequest, error) {
 	}
 	request := &SSSDRequest{
 		Command: binary.LittleEndian.Uint32(header[4:]),
-		Body:    make([]byte, int(length)-SSSDHeaderSize),
 	}
-	if _, err := io.ReadFull(reader, request.Body); err != nil {
-		request.Clear()
-		return nil, fmt.Errorf("SSSD request body: %w", err)
+	if bodyLen := int(length) - SSSDHeaderSize; bodyLen > 0 {
+		request.Body = make([]byte, bodyLen)
+		if _, err := io.ReadFull(reader, request.Body); err != nil {
+			request.Clear()
+			return nil, fmt.Errorf("SSSD request body: %w", err)
+		}
 	}
 	return request, nil
 }

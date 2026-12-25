@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -98,4 +99,79 @@ func FuzzUserDBRequest(f *testing.F) {
 			request.Clear()
 		}
 	})
+}
+
+type wrappedEOFReader struct {
+	err error
+}
+
+func (r wrappedEOFReader) Read([]byte) (int, error) {
+	return 0, r.err
+}
+
+func TestProtocolWrappedEOFSentinelsAndUnicodeZeroAlloc(t *testing.T) {
+	wrappedEOF := fmt.Errorf("transport closed: %w", io.EOF)
+	wrappedUnexpected := fmt.Errorf("short frame: %w", io.ErrUnexpectedEOF)
+
+	sssdProfile := SSSDProfiles()[0]
+	nslcdProfile := NSLCDProfiles()[0]
+	winbindProfile := NativeWinbindProfiles()[0]
+	userDBProfile := UserDBProfiles()[0]
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"eof", wrappedEOF, io.EOF},
+		{"unexpected_eof", wrappedUnexpected, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := sssdProfile.ReadRequest(wrappedEOFReader{err: tc.err}); !errors.Is(err, tc.want) {
+				t.Fatalf("SSSD ReadRequest(%s) = %v, want %v", tc.name, err, tc.want)
+			}
+			if _, err := nslcdProfile.ReadRequest(wrappedEOFReader{err: tc.err}); !errors.Is(err, tc.want) {
+				t.Fatalf("NSLCD ReadRequest(%s) = %v, want %v", tc.name, err, tc.want)
+			}
+			if _, err := winbindProfile.ReadRequest(wrappedEOFReader{err: tc.err}); !errors.Is(err, tc.want) {
+				t.Fatalf("NativeWinbind ReadRequest(%s) = %v, want %v", tc.name, err, tc.want)
+			}
+			if _, err := userDBProfile.ReadRequest(bufio.NewReader(wrappedEOFReader{err: tc.err})); !errors.Is(err, tc.want) {
+				t.Fatalf("UserDB ReadRequest(%s) = %v, want %v", tc.name, err, tc.want)
+			}
+		})
+	}
+
+	validCases := [][]byte{
+		[]byte(`{"userName":"alice\u0040example.test"}`),
+		[]byte(`{"userName":"emoji\uD83D\uDE00"}`),
+		[]byte(`{"userName":"lower\ud83d\ude00"}`),
+	}
+	for _, input := range validCases {
+		if !userDBUnicode(input) {
+			t.Fatalf("userDBUnicode rejected valid input %q", input)
+		}
+	}
+	invalidCases := [][]byte{
+		[]byte(`{"userName":"\uD83D"}`),       // lone high surrogate
+		[]byte(`{"userName":"\uDE00"}`),       // lone low surrogate
+		[]byte(`{"userName":"\uD83D\u0041"}`), // high surrogate + non-low
+		[]byte(`{"userName":"\u123"}`),        // truncated escape
+		[]byte(`{"userName":"\u123G"}`),       // non-hex escape
+		[]byte(`{"userName":"\u1234\`),        // trailing backslash
+	}
+	for _, input := range invalidCases {
+		if userDBUnicode(input) {
+			t.Fatalf("userDBUnicode accepted invalid input %q", input)
+		}
+	}
+
+	sample := []byte(`{"userName":"alice\u0040example.test\uD83D\uDE00"}`)
+	if allocs := testing.AllocsPerRun(50, func() {
+		if !userDBUnicode(sample) {
+			t.Fatal("expected valid unicode")
+		}
+	}); allocs != 0 {
+		t.Fatalf("userDBUnicode allocated %v times, want 0", allocs)
+	}
 }

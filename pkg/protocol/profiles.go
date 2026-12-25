@@ -1,5 +1,11 @@
 package protocol
 
+import (
+	"errors"
+	"fmt"
+	"io"
+)
+
 const (
 	profileUbuntu2204AMD64 = "ubuntu2204-amd64"
 	profileUbuntu2404AMD64 = "ubuntu2404-amd64"
@@ -13,3 +19,19 @@ const (
 	clientABIAMD64 = "amd64"
 	clientABII386  = "i386"
 )
+
+// readFramedBytes reads len(dst) bytes from reader, preserving bare or wrapped
+// io.EOF and io.ErrUnexpectedEOF sentinels for framed connection loops.
+func readFramedBytes(reader io.Reader, dst []byte, op string) error {
+	if _, err := io.ReadFull(reader, dst); err != nil {
+		switch {
+		case errors.Is(err, io.EOF):
+			return io.EOF
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return io.ErrUnexpectedEOF
+		default:
+			return fmt.Errorf("%s: %w", op, err)
+		}
+	}
+	return nil
+}

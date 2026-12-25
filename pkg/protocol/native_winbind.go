@@ -17,6 +17,10 @@ const (
 	NativeWinbindResponseData = 3992
 	NativeWinbindRequestData  = 1800
 
+	nativeWinbindCmdOff      = 4
+	nativeWinbindPIDOff      = 12
+	nativeWinbindWBFlagsOff  = 16
+	nativeWinbindFlagsOff    = 20
 	nativeWinbindDomainStart = 24
 	nativeWinbindDomainEnd   = 280
 	nativeWinbindClientEnd   = 312
@@ -141,15 +145,8 @@ func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindReque
 	var fixedBuf [nativeLayout64Size]byte
 	fixed := fixedBuf[:p.requestSize]
 	defer clear(fixed)
-	if _, lengthErr := io.ReadFull(reader, fixed[:4]); lengthErr != nil {
-		switch lengthErr {
-		case io.EOF:
-			return nil, io.EOF
-		case io.ErrUnexpectedEOF:
-			return nil, io.ErrUnexpectedEOF
-		default:
-			return nil, fmt.Errorf("read native winbind request length: %w", lengthErr)
-		}
+	if lengthErr := readFramedBytes(reader, fixed[:4], "read native winbind request length"); lengthErr != nil {
+		return nil, lengthErr
 	}
 	if int64(binary.LittleEndian.Uint32(fixed[:4])) != int64(p.requestSize) {
 		return nil, errors.New("native winbind request length does not match configured profile")
@@ -173,18 +170,20 @@ func (p NativeWinbindProfile) ReadRequest(reader io.Reader) (*NativeWinbindReque
 		return nil, err
 	}
 	request := &NativeWinbindRequest{
-		Command:    binary.LittleEndian.Uint32(fixed[4:]),
-		PID:        binary.LittleEndian.Uint32(fixed[12:]),
-		WBFlags:    binary.LittleEndian.Uint32(fixed[16:]),
-		Flags:      binary.LittleEndian.Uint32(fixed[20:]),
+		Command:    binary.LittleEndian.Uint32(fixed[nativeWinbindCmdOff:]),
+		PID:        binary.LittleEndian.Uint32(fixed[nativeWinbindPIDOff:]),
+		WBFlags:    binary.LittleEndian.Uint32(fixed[nativeWinbindWBFlagsOff:]),
+		Flags:      binary.LittleEndian.Uint32(fixed[nativeWinbindFlagsOff:]),
 		Domain:     domain,
 		ClientName: client,
 		Data:       append([]byte(nil), fixed[p.dataOffset:p.dataOffset+NativeWinbindRequestData]...),
-		Extra:      make([]byte, int(extraLength)),
 	}
-	if _, err := io.ReadFull(reader, request.Extra); err != nil {
-		request.Clear()
-		return nil, fmt.Errorf("native winbind extra data: %w", err)
+	if extraLength > 0 {
+		request.Extra = make([]byte, int(extraLength))
+		if _, err := io.ReadFull(reader, request.Extra); err != nil {
+			request.Clear()
+			return nil, fmt.Errorf("native winbind extra data: %w", err)
+		}
 	}
 	return request, nil
 }

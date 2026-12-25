@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"strings"
@@ -112,4 +113,41 @@ func FuzzNSLCDRequest(f *testing.F) {
 			request.Clear()
 		}
 	})
+}
+
+func TestNSLCDTextInvalidUTF8AndAddressWrapping(t *testing.T) {
+	profile := NSLCDProfiles()[0]
+
+	// Invalid UTF-8 bytes in PASSWD_BYNAME must be rejected cleanly.
+	var invalidUTF8 bytes.Buffer
+	_ = binary.Write(&invalidUTF8, binary.BigEndian, uint32(NSLCDVersion))
+	_ = binary.Write(&invalidUTF8, binary.BigEndian, uint32(nslcdActionPasswdByName))
+	_ = binary.Write(&invalidUTF8, binary.BigEndian, uint32(2))
+	invalidUTF8.Write([]byte{0xff, 0xfe})
+	if _, err := profile.ReadRequest(&invalidUTF8); err == nil {
+		t.Fatal("ReadRequest accepted invalid UTF-8 string")
+	}
+
+	// Empty protocol string in SERVICE_BYNAME is valid (wildcard protocol).
+	var emptyProto bytes.Buffer
+	_ = binary.Write(&emptyProto, binary.BigEndian, uint32(NSLCDVersion))
+	_ = binary.Write(&emptyProto, binary.BigEndian, uint32(nslcdActionServiceByName))
+	_ = binary.Write(&emptyProto, binary.BigEndian, uint32(4))
+	emptyProto.WriteString("http")
+	_ = binary.Write(&emptyProto, binary.BigEndian, uint32(0))
+	req, err := profile.ReadRequest(&emptyProto)
+	if err != nil || req.Name != "http" || req.Protocol != "" {
+		t.Fatalf("SERVICE_BYNAME with empty protocol = (%+v, %v), want Name=http Protocol=\"\"", req, err)
+	}
+
+	// Malformed address family must fail without double "nslcd request:" wrapping.
+	var badAddr bytes.Buffer
+	_ = binary.Write(&badAddr, binary.BigEndian, uint32(NSLCDVersion))
+	_ = binary.Write(&badAddr, binary.BigEndian, uint32(nslcdActionHostByAddr))
+	_ = binary.Write(&badAddr, binary.BigEndian, uint32(99))
+	_ = binary.Write(&badAddr, binary.BigEndian, uint32(4))
+	_, addrErr := profile.ReadRequest(&badAddr)
+	if addrErr == nil || strings.Count(addrErr.Error(), "nslcd request:") != 1 {
+		t.Fatalf("HOST_BYADDR bad family err = %v, want single nslcd request prefix", addrErr)
+	}
 }
