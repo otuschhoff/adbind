@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,7 +9,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -566,5 +569,165 @@ func TestDefaultDNSVerifierUsesCustomResolver(t *testing.T) {
 	}
 	if dialCalls.Load() == 0 {
 		t.Fatal("custom Resolver.Dial was never invoked")
+	}
+}
+
+type fixedDispositionStore struct {
+	pending []PendingRequest
+	disp    uint32
+	denied  []uint32
+}
+
+func (s *fixedDispositionStore) ListPending(context.Context, uint32) ([]PendingRequest, error) {
+	return s.pending, nil
+}
+
+func (s *fixedDispositionStore) Approve(context.Context, uint32) (uint32, error) {
+	return s.disp, nil
+}
+
+func (s *fixedDispositionStore) Deny(_ context.Context, id uint32) error {
+	s.denied = append(s.denied, id)
+	return nil
+}
+
+func TestValidatorRequesterDomainsDispositionConfigCloneAndCancel(t *testing.T) {
+	t.Parallel()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	goodCSR, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:  pkix.Name{CommonName: "app01.corp.example.com"},
+		DNSNames: []string{"app01.corp.example.com"},
+	}, key)
+	if err != nil {
+		t.Fatalf("CreateCertificateRequest: %v", err)
+	}
+
+	dir := &fakeComputerDir{
+		computers: map[string]ComputerSPNInfo{
+			"APP01$": {
+				SAMAccountName: "APP01$",
+				DNSHostName:    "app01.corp.example.com",
+				Enabled:        true,
+			},
+		},
+	}
+
+	t.Run("enforces AllowedRequesterDomains and clones caller config slices", func(t *testing.T) {
+		t.Parallel()
+		store := &fakePendingStore{
+			pending: []PendingRequest{
+				{RequestID: 1, RequesterName: `CORP\APP01$`, CertificateTemplate: "Web", RawRequest: goodCSR},
+				{RequestID: 2, RequesterName: `FOREIGN\APP01$`, CertificateTemplate: "Web", RawRequest: goodCSR},
+				{RequestID: 3, RequesterName: `APP01$`, CertificateTemplate: "Web", RawRequest: goodCSR},
+				{RequestID: 4, RequesterName: `APP01$@corp.example.com`, CertificateTemplate: "Web", RawRequest: goodCSR},
+			},
+		}
+		domains := []string{"corp.example.com"}
+		reqDomains := []string{"CORP", "corp.example.com"}
+		v, err := NewValidator(store, dir, nil, ValidatorConfig{
+			Templates:               []string{"Web"},
+			AllowedDomains:          domains,
+			AllowedRequesterDomains: reqDomains,
+			DenyInvalid:             true,
+		})
+		if err != nil {
+			t.Fatalf("NewValidator: %v", err)
+		}
+		// Mutate caller slices after construction to prove defensive cloning.
+		domains[0] = "mutated.invalid"
+		reqDomains[0] = "MUTATED"
+
+		stats, err := v.ProcessOnce(t.Context())
+		if err != nil {
+			t.Fatalf("ProcessOnce: %v", err)
+		}
+		if stats.Approved != 2 || stats.Denied != 2 || stats.Errors != 0 {
+			t.Fatalf("stats = %+v, want Approved=2 Denied=2 Errors=0", stats)
+		}
+		if !slices.Equal(store.approved, []uint32{1, 4}) {
+			t.Errorf("approved = %v, want [1 4]", store.approved)
+		}
+		if !slices.Equal(store.denied, []uint32{2, 3}) {
+			t.Errorf("denied = %v, want [2 3]", store.denied)
+		}
+	})
+
+	t.Run("non-issued ResubmitRequest disposition increments Errors not Approved", func(t *testing.T) {
+		t.Parallel()
+		store := &fixedDispositionStore{
+			pending: []PendingRequest{
+				{RequestID: 10, RequesterName: `CORP\APP01$`, CertificateTemplate: "Web", RawRequest: goodCSR},
+			},
+			disp: CRDispDenied,
+		}
+		v, err := NewValidator(store, dir, nil, ValidatorConfig{
+			Templates:      []string{"Web"},
+			AllowedDomains: []string{"corp.example.com"},
+		})
+		if err != nil {
+			t.Fatalf("NewValidator: %v", err)
+		}
+		stats, err := v.ProcessOnce(t.Context())
+		if err != nil {
+			t.Fatalf("ProcessOnce: %v", err)
+		}
+		if stats.Approved != 0 || stats.Errors != 1 {
+			t.Fatalf("stats = %+v, want Approved=0 Errors=1", stats)
+		}
+	})
+
+	t.Run("pre-canceled context aborts before ListPending", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		v, err := NewValidator(&fakePendingStore{}, dir, nil, ValidatorConfig{
+			Templates:      []string{"Web"},
+			AllowedDomains: []string{"corp.example.com"},
+		})
+		if err != nil {
+			t.Fatalf("NewValidator: %v", err)
+		}
+		if _, err := v.ProcessOnce(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("ProcessOnce(canceled) = %v, want context.Canceled", err)
+		}
+	})
+}
+
+func TestDecodeRawRequestDERConformity(t *testing.T) {
+	t.Parallel()
+
+	sampleDER := []byte{asn1SequenceTag, 0x03, 0x01, 0x02, 0x03}
+	validPEM := pem.EncodeToMemory(&pem.Block{Type: pemTypeCertRequest, Bytes: sampleDER})
+	newReqPEM := pem.EncodeToMemory(&pem.Block{Type: pemTypeNewCertRequest, Bytes: sampleDER})
+	wrongTypePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: sampleDER})
+	trailingPEM := append(slices.Clone(validPEM), []byte("trailing garbage")...)
+	rawB64 := []byte(base64.StdEncoding.EncodeToString(sampleDER))
+	wrappedB64 := []byte("  " + base64.StdEncoding.EncodeToString(sampleDER) + "\r\n")
+
+	for name, input := range map[string][]byte{
+		"raw DER":           sampleDER,
+		"PEM cert request":  validPEM,
+		"PEM new request":   newReqPEM,
+		"raw base64":        rawB64,
+		"whitespace base64": wrappedB64,
+	} {
+		got, err := decodeRawRequestDER(input)
+		if err != nil || !bytes.Equal(got, sampleDER) {
+			t.Errorf("%s: got (%x, %v), want (%x, nil)", name, got, err, sampleDER)
+		}
+	}
+
+	for name, input := range map[string][]byte{
+		"wrong PEM type":    wrongTypePEM,
+		"trailing PEM data": trailingPEM,
+		"whitespace only":   []byte(" \r\n\t "),
+	} {
+		if got, err := decodeRawRequestDER(input); err == nil {
+			t.Errorf("%s: unexpectedly succeeded with %x", name, got)
+		}
 	}
 }

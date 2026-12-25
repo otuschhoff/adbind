@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
@@ -8,15 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sync/singleflight"
-
-	"github.com/otuschhoff/adbind/ad/adclient"
-	"github.com/otuschhoff/adbind/ad/directory"
-	"github.com/otuschhoff/adbind/pki/internal/spn"
 )
 
 const (
@@ -28,19 +26,10 @@ const (
 	maxCycleCachePrealloc   = 16
 
 	asn1SequenceTag byte = 0x30
-)
 
-// pendingRowColumns lists the AD CS database columns fetched for each pending
-// request. decodePendingRow relies on this exact column ordering.
-//
-//nolint:gochecknoglobals // Read-only column list shared across ListPending queries.
-var pendingRowColumns = []string{
-	"RequestID",
-	"Request.RequesterName",
-	"CertificateTemplate",
-	"Request.RawRequest",
-	"Request.RequestAttributes",
-}
+	pemTypeCertRequest    = "CERTIFICATE REQUEST"
+	pemTypeNewCertRequest = "NEW CERTIFICATE REQUEST"
+)
 
 // PendingRequest represents one pending row fetched from the AD CS database.
 type PendingRequest struct {
@@ -69,231 +58,6 @@ type DNSVerifier interface {
 	VerifyHostDNS(ctx context.Context, alias, canonicalHost string) error
 }
 
-// CSRAPendingStore adapts a CSRASession to PendingRequestStore.
-type CSRAPendingStore struct {
-	Session *CSRASession
-}
-
-// ListPending queries pending (Disposition == DBDispPending) requests from the CA.
-func (s *CSRAPendingStore) ListPending(ctx context.Context, limit uint32) ([]PendingRequest, error) {
-	if s == nil || s.Session == nil {
-		return nil, errors.New("CSRA session is required")
-	}
-	res, err := s.Session.ListRows(ctx, CSRAListOptions{
-		ColumnNames: pendingRowColumns,
-		Filters:     []CSRAFilter{CSRAIntFilter("Request.Disposition", DBDispPending)},
-		StartRow:    1,
-		Limit:       cmp.Or(limit, DefaultValidatorBatchLimit),
-		OldestFirst: true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list pending CSRA requests: %w", err)
-	}
-
-	out := make([]PendingRequest, 0, len(res.Rows))
-	for _, row := range res.Rows {
-		req, ok := decodePendingRow(row.Values)
-		if ok {
-			out = append(out, req)
-		}
-	}
-	return out, nil
-}
-
-// Approve calls ICertAdminD::ResubmitRequest on the CA.
-func (s *CSRAPendingStore) Approve(ctx context.Context, requestID uint32) (uint32, error) {
-	if s == nil || s.Session == nil {
-		return 0, errors.New("CSRA session is required")
-	}
-	return s.Session.ApproveRequest(ctx, requestID)
-}
-
-// Deny calls ICertAdminD::DenyRequest on the CA.
-func (s *CSRAPendingStore) Deny(ctx context.Context, requestID uint32) error {
-	if s == nil || s.Session == nil {
-		return errors.New("CSRA session is required")
-	}
-	return s.Session.DenyRequest(ctx, requestID)
-}
-
-func decodePendingRow(vals []any) (PendingRequest, bool) {
-	if len(vals) < len(pendingRowColumns) {
-		return PendingRequest{}, false
-	}
-	reqID, ok := valueAsUint32(vals[0])
-	if !ok || reqID == 0 {
-		return PendingRequest{}, false
-	}
-	return PendingRequest{
-		RequestID:           reqID,
-		RequesterName:       valueAsString(vals[1]),
-		CertificateTemplate: valueAsString(vals[2]),
-		RawRequest:          valueAsBytes(vals[3]),
-		RequestAttributes:   valueAsString(vals[4]),
-	}, true
-}
-
-func valueAsUint32(v any) (uint32, bool) {
-	switch n := v.(type) {
-	case uint32:
-		return n, true
-	case int32:
-		if n < 0 {
-			return 0, false
-		}
-		return uint32(n), true
-	case int64:
-		if n < 0 || n > int64(^uint32(0)) {
-			return 0, false
-		}
-		return uint32(n), true
-	default:
-		return 0, false
-	}
-}
-
-func valueAsString(v any) string {
-	switch s := v.(type) {
-	case string:
-		return s
-	case []byte:
-		return string(s)
-	default:
-		return ""
-	}
-}
-
-func valueAsBytes(v any) []byte {
-	switch b := v.(type) {
-	case []byte:
-		return b
-	case string:
-		return []byte(b)
-	default:
-		return nil
-	}
-}
-
-// ADComputerDirectory adapts an *adclient.Client to ComputerDirectory and
-// caches the domain's defaultNamingContext to avoid repeating RootDSE reads.
-// BaseDN may be pre-populated when the caller has already read RootDSE.
-type ADComputerDirectory struct {
-	Client   *adclient.Client
-	BaseDN   string
-	mu       sync.Mutex
-	baseDN   string
-	baseDNSF singleflight.Group
-}
-
-// LookupComputer fetches the computer account's SPN and DNS attributes from AD.
-func (d *ADComputerDirectory) LookupComputer(ctx context.Context, samAccountName string) (ComputerSPNInfo, error) {
-	if d == nil || d.Client == nil {
-		return ComputerSPNInfo{}, errors.New("AD client is required")
-	}
-	baseDN, err := d.resolveBaseDN(ctx)
-	if err != nil {
-		return ComputerSPNInfo{}, err
-	}
-	return fetchComputerSPNInfoWithBaseDN(ctx, d.Client, baseDN, samAccountName)
-}
-
-func (d *ADComputerDirectory) resolveBaseDN(ctx context.Context) (string, error) {
-	d.mu.Lock()
-	if d.baseDN != "" {
-		baseDN := d.baseDN
-		d.mu.Unlock()
-		return baseDN, nil
-	}
-	if preset := strings.TrimSpace(d.BaseDN); preset != "" {
-		d.baseDN = preset
-		d.mu.Unlock()
-		return preset, nil
-	}
-	d.mu.Unlock()
-
-	// Coalesce concurrent cold-start RootDSE reads across validator workers.
-	type rootDSEResult struct {
-		baseDN string
-		err    error
-	}
-	val, _, _ := d.baseDNSF.Do("rootdse", func() (any, error) {
-		root, readErr := directory.ReadRootDSE(ctx, d.Client)
-		if readErr != nil {
-			return rootDSEResult{err: fmt.Errorf("read RootDSE: %w", readErr)}, nil
-		}
-		if root.DefaultNamingContext == "" {
-			return rootDSEResult{err: errors.New("RootDSE missing defaultNamingContext")}, nil
-		}
-		d.mu.Lock()
-		if d.baseDN == "" {
-			d.baseDN = root.DefaultNamingContext
-		}
-		resolved := d.baseDN
-		d.mu.Unlock()
-		return rootDSEResult{baseDN: resolved}, nil
-	})
-	res, _ := val.(rootDSEResult)
-	return res.baseDN, res.err
-}
-
-// DefaultDNSVerifier checks that an alias DNS name either equals canonicalHost,
-// chains via CNAME to canonicalHost, or shares at least one resolved IP address.
-// Definitive mismatches wrap ErrCSRValidation; transient DNS lookup errors do not.
-type DefaultDNSVerifier struct {
-	Resolver *net.Resolver
-}
-
-// VerifyHostDNS verifies that alias resolves consistently with canonicalHost.
-func (v *DefaultDNSVerifier) VerifyHostDNS(ctx context.Context, alias, canonicalHost string) error {
-	ctx = safeContext(ctx)
-	a := normalizeFQDN(alias)
-	c := normalizeFQDN(canonicalHost)
-	if a == "" || c == "" {
-		return fmt.Errorf("%w: alias and canonical host are required for DNS verification", ErrCSRValidation)
-	}
-	if a == c {
-		return nil
-	}
-
-	var customResolver *net.Resolver
-	if v != nil {
-		customResolver = v.Resolver
-	}
-	for _, hop := range spn.ResolveCNAMEChainWithResolver(ctx, a, customResolver) {
-		if strings.EqualFold(strings.TrimSuffix(hop, "."), c) {
-			return nil
-		}
-	}
-
-	resolver := customResolver
-	if resolver == nil {
-		resolver = net.DefaultResolver
-	}
-	aliasIPs, err := resolver.LookupIPAddr(ctx, a)
-	if err != nil {
-		return fmt.Errorf("DNS lookup for alias %q failed: %w", a, err)
-	}
-	hostIPs, err := resolver.LookupIPAddr(ctx, c)
-	if err != nil {
-		return fmt.Errorf("DNS lookup for canonical host %q failed: %w", c, err)
-	}
-	if ipsOverlap(aliasIPs, hostIPs) {
-		return nil
-	}
-	return fmt.Errorf("%w: DNS alias %q does not CNAME to or share an IP with %q", ErrCSRValidation, a, c)
-}
-
-func ipsOverlap(left, right []net.IPAddr) bool {
-	for _, aip := range left {
-		for _, hip := range right {
-			if aip.IP.Equal(hip.IP) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // ValidatorConfig configures a Validator instance.
 type ValidatorConfig struct {
 	// Templates lists the allowed template identifiers (CNs and/or OIDs).
@@ -301,6 +65,13 @@ type ValidatorConfig struct {
 	Templates []string
 	// AllowedDomains restricts derived DNS SANs to strict subdomains of these zones.
 	AllowedDomains []string
+	// AllowedRequesterDomains optionally restricts the NetBIOS or DNS domain/realm
+	// portion of Request.RequesterName (for example, "CORP" or "corp.example.com").
+	// When non-empty, requests whose requester domain is missing or outside this
+	// set are rejected with ErrCSRValidation, preventing cross-domain sAMAccountName
+	// collisions in multi-domain forests. When empty, the validator assumes a
+	// single-domain CA deployment.
+	AllowedRequesterDomains []string
 	// AllowedServiceClasses restricts which SPN service classes contribute SANs.
 	// When empty, DefaultAllowedSPNServiceClasses() is used.
 	AllowedServiceClasses []string
@@ -333,12 +104,14 @@ type ValidationStats struct {
 // Validator evaluates pending AD CS certificate requests against Active Directory
 // computer SPNs and approves or denies them via MS-CSRA.
 type Validator struct {
-	store     PendingRequestStore
-	directory ComputerDirectory
-	dns       DNSVerifier
-	cfg       ValidatorConfig
-	templates map[string]struct{}
-	logger    *slog.Logger
+	store            PendingRequestStore
+	directory        ComputerDirectory
+	dns              DNSVerifier
+	cfg              ValidatorConfig
+	spnPolicy        SPNSANPolicy
+	templates        map[string]struct{}
+	requesterDomains map[string]struct{}
+	logger           *slog.Logger
 }
 
 // NewValidator constructs a Validator with the provided dependencies and config.
@@ -353,7 +126,8 @@ func NewValidator(store PendingRequestStore, dir ComputerDirectory, dnsVerifier 
 	if len(tplSet) == 0 {
 		return nil, errors.New("at least one allowed template CN or OID is required")
 	}
-	if len(normalizeAllowedDomains(cfg.AllowedDomains)) == 0 {
+	normalizedDomains := normalizeAllowedDomains(cfg.AllowedDomains)
+	if len(normalizedDomains) == 0 {
 		return nil, errors.New("at least one allowed DNS domain is required")
 	}
 	if cfg.VerifyDNS && dnsVerifier == nil {
@@ -363,13 +137,28 @@ func NewValidator(store PendingRequestStore, dir ComputerDirectory, dnsVerifier 
 	if logger == nil {
 		logger = discardLogger
 	}
+
+	// Clone caller-supplied slices so post-construction mutations cannot race
+	// with concurrent ProcessOnce workers.
+	cfgCopy := cfg
+	cfgCopy.Templates = slices.Clone(cfg.Templates)
+	cfgCopy.AllowedDomains = normalizedDomains
+	cfgCopy.AllowedRequesterDomains = slices.Clone(cfg.AllowedRequesterDomains)
+	cfgCopy.AllowedServiceClasses = slices.Clone(cfg.AllowedServiceClasses)
+
 	return &Validator{
 		store:     store,
 		directory: dir,
 		dns:       dnsVerifier,
-		cfg:       cfg,
-		templates: tplSet,
-		logger:    logger,
+		cfg:       cfgCopy,
+		spnPolicy: SPNSANPolicy{
+			AllowedDomains:                normalizedDomains,
+			AllowedServiceClasses:         cfgCopy.AllowedServiceClasses,
+			IncludeAdditionalDNSHostNames: cfgCopy.IncludeAdditionalDNSHostNames,
+		},
+		templates:        tplSet,
+		requesterDomains: buildLowerSet(cfgCopy.AllowedRequesterDomains),
+		logger:           logger,
 	}, nil
 }
 
@@ -408,6 +197,9 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 		return stats, errors.New("validator is not initialized")
 	}
 	ctx = safeContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return stats, fmt.Errorf("validation canceled: %w", err)
+	}
 	pending, err := v.store.ListPending(ctx, cmp.Or(v.cfg.BatchLimit, DefaultValidatorBatchLimit))
 	if err != nil {
 		return stats, fmt.Errorf("fetch pending requests: %w", err)
@@ -416,7 +208,7 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 
 	matched := make([]PendingRequest, 0, len(pending))
 	for _, req := range pending {
-		if !v.matchesTemplate(req.CertificateTemplate) {
+		if _, ok := v.templates[strings.ToLower(strings.TrimSpace(req.CertificateTemplate))]; !ok {
 			stats.Skipped++
 			continue
 		}
@@ -457,17 +249,16 @@ func (v *Validator) evaluateBatch(ctx context.Context, matched []PendingRequest,
 		return results
 	}
 
-	jobs := make(chan int, len(matched))
-	for i := range matched {
-		jobs <- i
-	}
-	close(jobs)
-
+	var nextIdx atomic.Int64
 	var wg sync.WaitGroup
 	for range workers {
 		wg.Go(func() {
-			for idx := range jobs {
+			for {
 				if ctx.Err() != nil {
+					return
+				}
+				idx := int(nextIdx.Add(1) - 1)
+				if idx >= len(matched) {
 					return
 				}
 				results[idx] = v.evaluateRequestSafe(ctx, matched[idx], cache)
@@ -491,11 +282,6 @@ func (v *Validator) evaluateRequestSafe(ctx context.Context, req PendingRequest,
 	return out
 }
 
-func (v *Validator) matchesTemplate(tpl string) bool {
-	_, ok := v.templates[strings.ToLower(strings.TrimSpace(tpl))]
-	return ok
-}
-
 func (v *Validator) applyEvaluation(ctx context.Context, item evaluatedRequest, stats *ValidationStats) {
 	if item.err != nil {
 		if errors.Is(item.err, ErrCSRValidation) {
@@ -515,9 +301,14 @@ func (v *Validator) applyEvaluation(ctx context.Context, item evaluatedRequest, 
 }
 
 func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cache *cycleCache) (CSRValidationResult, error) {
-	_, sam, ok := ParseRequesterComputerSAM(req.RequesterName)
+	domain, sam, ok := ParseRequesterComputerSAM(req.RequesterName)
 	if !ok {
 		return CSRValidationResult{}, fmt.Errorf("%w: requester %q is not an AD computer account", ErrCSRValidation, req.RequesterName)
+	}
+	if len(v.requesterDomains) > 0 {
+		if _, allowed := v.requesterDomains[strings.ToLower(domain)]; !allowed {
+			return CSRValidationResult{}, fmt.Errorf("%w: requester domain %q is not in allowed requester domains", ErrCSRValidation, domain)
+		}
 	}
 
 	compInfo, err := v.lookupComputerCached(ctx, sam, cache)
@@ -531,11 +322,7 @@ func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cac
 		return CSRValidationResult{}, fmt.Errorf("%w: computer account %q is disabled in AD", ErrCSRValidation, sam)
 	}
 
-	allowedFQDNs := ExtractAllowedFQDNs(compInfo, SPNSANPolicy{
-		AllowedDomains:                v.cfg.AllowedDomains,
-		AllowedServiceClasses:         v.cfg.AllowedServiceClasses,
-		IncludeAdditionalDNSHostNames: v.cfg.IncludeAdditionalDNSHostNames,
-	})
+	allowedFQDNs := ExtractAllowedFQDNs(compInfo, v.spnPolicy)
 	rawDER, err := decodeRawRequestDER(req.RawRequest)
 	if err != nil {
 		return CSRValidationResult{}, fmt.Errorf("%w: invalid CSR encoding: %w", ErrCSRValidation, err)
@@ -658,8 +445,20 @@ func (v *Validator) handleApproval(ctx context.Context, req PendingRequest, res 
 		stats.Errors++
 		v.logger.Error("failed to approve validated request",
 			"request_id", req.RequestID,
-			"requester", req.RequesterName,
 			"err", err,
+		)
+		return
+	}
+	// MS-CSRA §3.1.4.1.1: ResubmitRequest can return S_OK with a non-issued
+	// disposition (e.g. CR_DISP_DENIED or CR_DISP_ERROR) when the CA policy
+	// module rejects issuance. Only count actual issuance as Approved.
+	if disp != CRDispIssued && disp != CRDispIssuedOutOfBand {
+		stats.Errors++
+		v.logger.Warn("CA did not issue approved certificate request",
+			"request_id", req.RequestID,
+			"requester", req.RequesterName,
+			"template", req.CertificateTemplate,
+			"disposition", DispositionName(disp),
 		)
 		return
 	}
@@ -684,8 +483,42 @@ func decodeRawRequestDER(raw []byte) ([]byte, error) {
 	if raw[0] == asn1SequenceTag {
 		return raw, nil
 	}
-	if block, _ := pem.Decode(raw); block != nil && len(block.Bytes) > 0 {
-		return block.Bytes, nil
+	if block, rest := pem.Decode(raw); block != nil {
+		return decodePEMRequestBlock(block, rest)
+	}
+	cleaned := stripASCIIWhitespace(raw)
+	if len(cleaned) == 0 {
+		return nil, errors.New("empty base64 CSR")
+	}
+	decoded := make([]byte, base64.StdEncoding.DecodedLen(len(cleaned)))
+	n, err := base64.StdEncoding.Decode(decoded, cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("decode base64 CSR: %w", err)
+	}
+	if n == 0 {
+		return nil, errors.New("empty decoded base64 CSR")
+	}
+	return decoded[:n], nil
+}
+
+// decodePEMRequestBlock validates a decoded PEM block per RFC 7468 §7: only
+// PKCS#10 CSR labels are accepted and trailing non-whitespace data is rejected.
+func decodePEMRequestBlock(block *pem.Block, rest []byte) ([]byte, error) {
+	if block.Type != pemTypeCertRequest && block.Type != pemTypeNewCertRequest {
+		return nil, fmt.Errorf("unexpected PEM block type %q", block.Type)
+	}
+	if len(block.Bytes) == 0 {
+		return nil, errors.New("empty PEM CSR block")
+	}
+	if len(bytes.TrimSpace(rest)) > 0 {
+		return nil, errors.New("trailing data after PEM CSR block")
+	}
+	return block.Bytes, nil
+}
+
+func stripASCIIWhitespace(raw []byte) []byte {
+	if !bytes.ContainsAny(raw, " \t\r\n") {
+		return raw
 	}
 	cleaned := make([]byte, 0, len(raw))
 	for _, b := range raw {
@@ -693,10 +526,5 @@ func decodeRawRequestDER(raw []byte) ([]byte, error) {
 			cleaned = append(cleaned, b)
 		}
 	}
-	decoded := make([]byte, base64.StdEncoding.DecodedLen(len(cleaned)))
-	n, err := base64.StdEncoding.Decode(decoded, cleaned)
-	if err != nil {
-		return nil, fmt.Errorf("decode base64 CSR: %w", err)
-	}
-	return decoded[:n], nil
+	return cleaned
 }
