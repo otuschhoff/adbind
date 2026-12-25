@@ -363,3 +363,42 @@ func TestNativeSIDAliasNameWireTypeDoesNotChangeUnixIDBatchType(t *testing.T) {
 		t.Fatalf("alias type leaked into POSIX ID batch: %q", reply[4008:])
 	}
 }
+
+func TestNativeSIDBatchMemoizationAndControlCharRejection(t *testing.T) {
+	responder, backend := mustResponder(t, "debian12-amd64")
+
+	// Control characters inside batch elements must be rejected.
+	for _, bad := range [][]byte{
+		[]byte("S-1-5-21-5-7-6-1000\x1b\n\x00"),
+		[]byte("S-1-5-21-5-7-6-\t1000\n\x00"),
+		[]byte("S-1-5-21-5-7-6-1000\x7f\n\x00"),
+	} {
+		if _, err := nativeLines(bad); identityquery.CodeOf(err) != identityquery.InvalidRequest {
+			t.Fatalf("nativeLines(%q) = %v, want InvalidRequest", bad, err)
+		}
+	}
+
+	// Duplicate SIDs in one LOOKUPSIDS batch should be memoized rather than
+	// re-querying the backend for every repetition.
+	singleReq := fixtureRequest(t, responder.profile, protocol.CmdNameLookupSIDs, "", 0)
+	singleReq.Domain = "EXAMPLE"
+	singleReq.Extra = []byte(fixtureSID + "-1000\n\x00")
+	backend.Calls.Store(0)
+	_ = successReply(t, responder, singleReq)
+	singleCalls := backend.Calls.Load()
+
+	dupReq := fixtureRequest(t, responder.profile, protocol.CmdNameLookupSIDs, "", 0)
+	dupReq.Domain = "EXAMPLE"
+	dupReq.Extra = []byte(strings.Repeat(fixtureSID+"-1000\n", 8) + "\x00")
+	backend.Calls.Store(0)
+	reply := successReply(t, responder, dupReq)
+	dupCalls := backend.Calls.Load()
+
+	want := "1\n" + fixtureSID + " EXAMPLE\n8\n" + strings.Repeat("0 1 alice\n", 8) + "\x00"
+	if string(reply[4008:]) != want {
+		t.Fatalf("memoized LOOKUPSIDS output = %q, want %q", reply[4008:], want)
+	}
+	if dupCalls != singleCalls {
+		t.Fatalf("duplicate LOOKUPSIDS batch made %d backend calls, want %d (memoized)", dupCalls, singleCalls)
+	}
+}

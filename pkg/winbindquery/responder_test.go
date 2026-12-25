@@ -339,7 +339,7 @@ func TestWinbindHardeningGuardsAndBatchCancellation(t *testing.T) {
 	if _, checkErr := encodeNativeSIDBatch(canceled, service, protocol.CmdNameSIDsToXIDs, "", []string{"S-1-5-21-5-7-6-1001"}, []string{"U20001"}); !errors.Is(checkErr, context.Canceled) {
 		t.Fatalf("encodeNativeSIDBatch(canceled) = %v, want context.Canceled", checkErr)
 	}
-	if _, _, checkErr := lookupBatch(canceled, service, protocol.CmdNameLookupSIDs, fixtureRequest(t, responder.profile, protocol.CmdNameLookupSIDs, "", 0), []string{"S-1-5-21-5-7-6-1001"}); !errors.Is(checkErr, context.Canceled) {
+	if _, _, checkErr := lookupBatch(canceled, service, protocol.CmdNameLookupSIDs, fixtureRequest(t, responder.profile, protocol.CmdNameLookupSIDs, "", 0), "", []string{"S-1-5-21-5-7-6-1001"}); !errors.Is(checkErr, context.Canceled) {
 		t.Fatalf("lookupBatch(canceled) = %v, want context.Canceled", checkErr)
 	}
 
