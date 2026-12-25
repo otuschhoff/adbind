@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/ldap/v3"
 )
@@ -229,5 +231,67 @@ func TestSourceEntriesStayWithinExactDomainAuthority(t *testing.T) {
 		} else if len(records) != 0 || !errors.Is(err, ldapattr.ErrInvalidMapping) {
 			t.Fatal("foreign domain returned records or absence", test, records, err)
 		}
+	}
+}
+
+type sourceEntry struct {
+	Definition
+	DN, GUID, USN string
+}
+
+func parseEntries(entries []*ldap.Entry, base *ldap.DN, profile directoryquery.Profile) ([]sourceEntry, error) {
+	result := make([]sourceEntry, 0, len(entries))
+	dns := make(map[string]bool, len(entries))
+	guids := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		id, err := directoryquery.ValidateEntry(entry, base, profile)
+		if err != nil {
+			return nil, fmt.Errorf("validate netgroup source identity: %w", err)
+		}
+		if dns[id.DN] || guids[id.GUID] {
+			return nil, invalid("duplicate netgroup source identity")
+		}
+		dns[id.DN], guids[id.GUID] = true, true
+		definition, err := projectDefinition(entry)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, sourceEntry{Definition: definition, DN: id.DN, GUID: id.GUID, USN: id.USN})
+	}
+	slices.SortFunc(result, func(a, b sourceEntry) int { return strings.Compare(a.DN, b.DN) })
+	return result, nil
+}
+
+func TestReadPreFlightGuardsAndProjectDefinitionBounds(t *testing.T) {
+	retired := &fixtureSession{
+		retired: true,
+		search:  func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return terminal(), nil },
+	}
+	if _, err := Read(t.Context(), nil, retired, sourceBase, "root"); err == nil || retired.calls != 0 {
+		t.Fatalf("retired session should fail pre-flight without LDAP calls: err=%v calls=%d", err, retired.calls)
+	}
+	live := &fixtureSession{
+		search: func(*ldap.SearchRequest) (*ldap.SearchResult, error) { return terminal(), nil },
+	}
+	if _, err := Read(t.Context(), nil, live, "OU=Netgroups\x1b,DC=example,DC=test", "root"); !errors.Is(err, ldapattr.ErrInvalidMapping) || live.calls != 0 {
+		t.Fatalf("control char baseDN should fail pre-flight: err=%v calls=%d", err, live.calls)
+	}
+
+	if _, err := projectDefinition(nil); !errors.Is(err, ldapattr.ErrInvalidMapping) {
+		t.Fatalf("projectDefinition(nil) = %v, want ErrInvalidMapping", err)
+	}
+	tooManyTriples := make([]string, MaxBytes/tripleOverheadBytes+1)
+	for i := range tooManyTriples {
+		tooManyTriples[i] = "(,,)"
+	}
+	if _, err := projectDefinition(sourceRecord("root", 1, tooManyTriples, nil)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("projectDefinition(oversized triples) = %v, want ErrTooLarge", err)
+	}
+	tooManyMembers := make([]string, MaxBytes/memberOverheadBytes+1)
+	for i := range tooManyMembers {
+		tooManyMembers[i] = "child"
+	}
+	if _, err := projectDefinition(sourceRecord("root", 1, nil, tooManyMembers)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("projectDefinition(oversized members) = %v, want ErrTooLarge", err)
 	}
 }

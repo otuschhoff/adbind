@@ -9,8 +9,8 @@ func sourceProfile() directoryquery.Profile {
 	return directoryquery.Profile{
 		Class: "nisNetgroup", ClassOID: "1.3.6.1.1.1.2.8",
 		Attributes: map[string]string{
-			"nisNetgroupTriple": "1.3.6.1.1.1.1.14",
-			"memberNisNetgroup": "1.3.6.1.1.1.1.13",
+			attrNetgroupTriple: "1.3.6.1.1.1.1.14",
+			attrMemberNetgroup: "1.3.6.1.1.1.1.13",
 		},
 	}
 }
