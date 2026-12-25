@@ -6,6 +6,38 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.97 - 2026-12-25
+
+Tags: `v0.23.97` (application), `pki/v0.2.18` (PKI module; AD SDK remains `ad/v0.65.34`).
+
+CLI development defaults advance to `v0.23.97+dev`; release builds inject `v0.23.97`.
+
+- **Identity query, SSSD responder & PKI spec-conformity hardening (`pkg/identityquery`, `pkg/sssdquery`, `pki`)**:
+  - `pkg/identityquery`: Guarded zero-value `&Enumeration{}` (`e.owner == nil`)
+    in `Enumeration.page` and zero-value `&Service{}` (`len(s.scopes) == 0`) in
+    `execute`; added per-record `ctx.Err()` checks in `encodeEnumerationRecords`;
+    precomputed immutable `Service.allScopes` for zero-allocation `parseName`
+    and `all()` lookups; removed redundant `strings.Clone` and `strings.Contains`
+    scans; rejected all `unicode.IsControl` runes across domain/alias/account
+    names; and named MS-SAMR `SID_NAME_USE` constants in `NativeSIDNameType`.
+  - `pkg/sssdquery`: Extracted shared preallocated `encodeRecordPage`,
+    preallocated `membershipResponse` and `databaseLookupReply` buffers,
+    guarded nil user/group entries in `appendUser`/`appendGroup`, and enforced
+    consistent `called` + `ctx.Err()` borrow checks across `handleLookup` and
+    `databaseLookup`.
+  - `pki`: Closed the MS-WCCE §3.2.1.4.2.1.4.1 `SAN=` ESC6 bypass in
+    `hasRequestAttributeSAN`; enforced RFC 2986 §4.1 (PKCS#10 v1), RFC 2985
+    §5.4.2 (single-valued `extensionRequest`), RFC 5280 §4.2 (no duplicate CSR
+    extension OIDs), RFC 5280 §4.2.1.6 (strict printable IA5 raw SAN `dNSName`
+    bytes), dual-CN RDN rejection, and RFC 7468 §7 PEM CSR block validation;
+    added `ValidatorConfig.AllowedRequesterDomains` and MS-CSRA §3.1.4.1.1
+    `ResubmitRequest` disposition checks; split concrete validator adapters into
+    `validator_adapters.go` with `singleflight` RootDSE coalescing and custom
+    `Resolver` CNAME support (`ResolveCNAMEChainWithResolver`); guarded nil RPC
+    responses and truncated DCOM `pResults` across WCCE/CSRA/ICPR/OCSPA; and
+    fixed `math.MinInt64` and `time.Duration` overflow edge cases in
+    `DecodeADInterval` and `FormatCompactDuration`.
+
 ## 0.23.96 - 2026-12-25
 
 Tags: `v0.23.96` (application; AD SDK remains `ad/v0.65.34`, PKI module remains `pki/v0.2.17`).
