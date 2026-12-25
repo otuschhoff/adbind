@@ -12,6 +12,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+const (
+	// POSIX / Linux AF_INET and AF_INET6 wire address families expected by nss-pam-ldapd.
+	nslcdAFInet  uint32 = 2
+	nslcdAFInet6 uint32 = 10
+
+	// nss-pam-ldapd network responses encode a single network address per entry.
+	nslcdNetworkAddressCount uint32 = 1
+)
+
 func databaseKind(command string) identityquery.DatabaseKind {
 	if strings.HasPrefix(command, "HOST_") {
 		return identityquery.HostsDatabase
@@ -23,9 +32,16 @@ func databaseKind(command string) identityquery.DatabaseKind {
 }
 
 func (e *encoder) address(address netip.Addr) {
-	family := uint32(10)
+	if e.err != nil {
+		return
+	}
+	if !address.IsValid() {
+		e.err = queryError(identityquery.InvalidMapping, "nslcd address record is invalid")
+		return
+	}
+	family := nslcdAFInet6
 	if address.Is4() {
-		family = 2
+		family = nslcdAFInet
 	}
 	e.word(family)
 	raw := address.AsSlice()
@@ -50,7 +66,7 @@ func appendNetwork(record nssdb.Network) ([]byte, error) {
 	e.word(protocol.NSLCDResultBegin)
 	e.text(record.Name)
 	e.texts(record.Aliases)
-	e.word(1)
+	e.word(nslcdNetworkAddressCount)
 	e.address(record.Address)
 	return e.body, e.err
 }

@@ -520,3 +520,28 @@ func FuzzUserDBSemanticRequest(f *testing.F) {
 		}
 	})
 }
+
+func TestUserDBGroupMemberCancellationAndErrorParamsJSON(t *testing.T) {
+	service, _ := querytest.New(t)
+	t.Cleanup(service.Retire)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := groupRecord(canceled, service, &ldapattr.GroupInfo{
+		Name:    "devs",
+		Domain:  "example.test",
+		GID:     21001,
+		Members: []string{"alice"},
+	}, protocol.UserDBService); !errors.Is(err, context.Canceled) {
+		t.Fatalf("groupRecord(canceled) = %v, want context.Canceled", err)
+	}
+
+	reply, err := errorReply(applicationError("NoRecordFound"))
+	if err == nil || !bytes.Contains(reply, []byte(`"parameters":{}`)) {
+		t.Fatalf("errorReply(NoRecordFound) = (%q, %v), want explicit empty parameters object", reply, err)
+	}
+	paramReply, paramErr := errorReply(invalidParameter("uid"))
+	if paramErr == nil || !bytes.Contains(paramReply, []byte(`"parameter":"uid"`)) {
+		t.Fatalf("errorReply(invalidParameter) = (%q, %v), want parameter field", paramReply, paramErr)
+	}
+}

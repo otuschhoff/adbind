@@ -42,6 +42,9 @@ func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder
 		if e.err != nil {
 			return e.err
 		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("nslcd group member lookup canceled: %w", err)
+		}
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
 			return fmt.Errorf("resolve nslcd group member: %w", err)
@@ -100,23 +103,34 @@ func appendMembership(ctx context.Context, service *identityquery.Service, e *en
 	if len(membership.Supplementary) >= identityquery.EnumerationMaxRecords {
 		return queryError(identityquery.TooLarge, "nslcd supplementary group count exceeds budget")
 	}
-	// Only the client knows its caller-supplied primary/skipgroup.
-	gids := append([]uint32{membership.Primary}, membership.Supplementary...)
-	for _, gid := range gids {
-		sid, err := service.UnixIDToSID(ctx, identityquery.UnixID{Kind: identityquery.Group, Value: gid})
-		if err != nil {
-			return fmt.Errorf("resolve membership GID to SID: %w", err)
-		}
-		account, err := service.LookupSID(ctx, sid)
-		if err != nil {
-			return fmt.Errorf("look up membership account by SID: %w", err)
-		}
-		group := &ldapattr.GroupInfo{Name: account.Name, Domain: account.Domain, GID: gid}
-		if err := appendGroup(ctx, service, e, group); err != nil {
+	// Only the client knows its caller-supplied primary/skipgroup. Emit the
+	// primary group first, followed by supplementary groups, without allocating
+	// a combined GID slice.
+	if err := appendMembershipGID(ctx, service, e, membership.Primary); err != nil {
+		return err
+	}
+	for _, gid := range membership.Supplementary {
+		if err := appendMembershipGID(ctx, service, e, gid); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func appendMembershipGID(ctx context.Context, service *identityquery.Service, e *encoder, gid uint32) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("nslcd membership lookup canceled: %w", err)
+	}
+	sid, err := service.UnixIDToSID(ctx, identityquery.UnixID{Kind: identityquery.Group, Value: gid})
+	if err != nil {
+		return fmt.Errorf("resolve membership GID to SID: %w", err)
+	}
+	account, err := service.LookupSID(ctx, sid)
+	if err != nil {
+		return fmt.Errorf("look up membership account by SID: %w", err)
+	}
+	group := ldapattr.GroupInfo{Name: account.Name, Domain: account.Domain, GID: gid}
+	return appendGroup(ctx, service, e, &group)
 }
 
 func (r *Responder) enumerate(ctx context.Context, service *identityquery.Service, command string) ([]byte, error) {
@@ -155,7 +169,11 @@ func (r *Responder) enumerate(ctx context.Context, service *identityquery.Servic
 	if err != nil {
 		return nil, fmt.Errorf("read nslcd enumeration page: %w", err)
 	}
-	var e encoder
+	total := 0
+	for _, record := range records {
+		total += len(record.Data)
+	}
+	e := encoder{body: make([]byte, 0, min(total, maxBodySize))}
 	for _, record := range records {
 		e.append(record.Data)
 	}

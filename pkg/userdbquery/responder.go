@@ -132,8 +132,14 @@ func applicationError(name string) error {
 	return &wireError{name: protocol.UserDBInterface + "." + name}
 }
 
+// emptyVarlinkParams is a shared read-only empty map so Varlink error replies
+// without parameters preserve `"parameters":{}` without a per-error allocation.
+//
+//nolint:gochecknoglobals // Shared immutable empty map for zero-parameter Varlink error replies.
+var emptyVarlinkParams = map[string]string{}
+
 func invalidParameter(name string) error {
-	return &wireError{name: "org.varlink.service.InvalidParameter", parameter: "parameter", value: name}
+	return &wireError{name: protocol.UserDBCoreInterface + ".InvalidParameter", parameter: "parameter", value: name}
 }
 
 type selectors struct {
@@ -239,7 +245,7 @@ func (r *Responder) respondToSelection(ctx context.Context, more bool, method st
 	}
 	partialMembership := method == methodGetMemberships && (selected.name == "" || selected.group == "")
 	if !more && (all || partialMembership) {
-		return errorReply(&wireError{name: "org.varlink.service.ExpectedMore"})
+		return errorReply(&wireError{name: protocol.UserDBCoreInterface + ".ExpectedMore"})
 	}
 	return r.respondWithRecords(ctx, method, selected)
 }
@@ -258,12 +264,12 @@ func isRecordMethod(qualified, method string) bool {
 
 func unknownMethodReply(method string) ([]byte, error) {
 	if strings.HasPrefix(method, protocol.UserDBInterface+".") {
-		return errorReply(&wireError{"org.varlink.service.MethodNotFound", "method", method})
+		return errorReply(&wireError{protocol.UserDBCoreInterface + ".MethodNotFound", "method", method})
 	}
 	if before := strings.LastIndex(method, "."); before >= 0 {
 		method = method[:before]
 	}
-	return errorReply(&wireError{"org.varlink.service.InterfaceNotFound", paramInterface, method})
+	return errorReply(&wireError{protocol.UserDBCoreInterface + ".InterfaceNotFound", paramInterface, method})
 }
 
 func (r *Responder) respondWithRecords(ctx context.Context, method string, selected selectors) ([]byte, error) {
@@ -348,9 +354,9 @@ func errorReply(err error) ([]byte, error) {
 		}
 		wire = &wireError{name: protocol.UserDBInterface + "." + name}
 	}
-	parameters := make(map[string]string)
+	parameters := emptyVarlinkParams
 	if wire.parameter != "" {
-		parameters[wire.parameter] = wire.value
+		parameters = map[string]string{wire.parameter: wire.value}
 	}
 	reply, marshalErr := json.Marshal(struct {
 		Error      string            `json:"error"`

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/nssdb"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -336,6 +338,33 @@ func TestNSLCDRequestDeadlineIncludesStalledWriter(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("stalled response outlived request deadline")
+	}
+}
+
+func TestNSLCDInvalidAddressAndLoopCancellation(t *testing.T) {
+	if _, err := appendHost(nssdb.Host{Name: "web.example.test", Addresses: []netip.Addr{{}}}); identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("appendHost(invalid addr) = %v, want InvalidMapping", err)
+	}
+	if _, err := appendNetwork(nssdb.Network{Name: "corp", Address: netip.Addr{}}); identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("appendNetwork(invalid addr) = %v, want InvalidMapping", err)
+	}
+
+	service, _ := querytest.New(t)
+	t.Cleanup(service.Retire)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var e encoder
+	if err := appendGroup(canceled, service, &e, &ldapattr.GroupInfo{
+		Name:    "devs",
+		Domain:  "example.test",
+		GID:     21001,
+		Members: []string{"alice"},
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("appendGroup(canceled) = %v, want context.Canceled", err)
+	}
+	if err := appendMembershipGID(canceled, service, &e, 21001); !errors.Is(err, context.Canceled) {
+		t.Fatalf("appendMembershipGID(canceled) = %v, want context.Canceled", err)
 	}
 }
 

@@ -3,7 +3,7 @@ package userdbquery
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -18,7 +18,7 @@ func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
 	for key := range request.Parameters {
 		keys = append(keys, key)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	for _, key := range keys {
 		if method != methodGetInterfaceDescription || key != paramInterface {
 			return errorReply(invalidParameter(key))

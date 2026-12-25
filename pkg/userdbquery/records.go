@@ -41,7 +41,7 @@ func user(ctx context.Context, service *identityquery.Service, name string, id *
 	switch {
 	case publicName(name):
 		byName, nameErr = service.UserByName(ctx, name)
-		if nameErr == nil && canonicalName(byName.Username, byName.Domain) != name {
+		if nameErr == nil && (byName == nil || canonicalName(byName.Username, byName.Domain) != name) {
 			byName, nameErr = nil, absence()
 		}
 	case name != "":
@@ -78,7 +78,7 @@ func group(ctx context.Context, service *identityquery.Service, name string, id 
 	switch {
 	case publicName(name):
 		byName, nameErr = service.NativeGroupByName(ctx, name)
-		if nameErr == nil && canonicalName(byName.Name, byName.Domain) != name {
+		if nameErr == nil && (byName == nil || canonicalName(byName.Name, byName.Domain) != name) {
 			byName, nameErr = nil, absence()
 		}
 	case name != "":
@@ -184,6 +184,9 @@ func groupRecord(ctx context.Context, service *identityquery.Service, info *ldap
 	}
 	size := len(base)
 	for _, member := range info.Members {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("userdb group member lookup canceled: %w", err)
+		}
 		value, encodedLen, err := resolveGroupMemberName(ctx, service, member)
 		if err != nil {
 			return nil, err
