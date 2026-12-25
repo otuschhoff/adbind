@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -16,13 +15,14 @@ import (
 )
 
 const (
-	maxSASLFrame         = 1 << 20
-	saslLengthPrefixSize = 4
-	saslStepFirst        = 1
-	saslStepSecond       = 2
-	saslStepThird        = 3
-	saslMechGSSAPI       = "GSSAPI"
-	saslMechExternal     = "EXTERNAL"
+	maxSASLFrame            = 1 << 20
+	maxPooledSealedWriteBuf = 64 << 10
+	saslLengthPrefixSize    = 4
+	saslStepFirst           = 1
+	saslStepSecond          = 2
+	saslStepThird           = 3
+	saslMechGSSAPI          = "GSSAPI"
+	saslMechExternal        = "EXTERNAL"
 )
 
 // RFC 4120 section 5.5.1 APOptions bit 2 requests mutual authentication.
@@ -50,25 +50,36 @@ func (e *SASLResultError) Error() string {
 func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.Conn, error) {
 	token, more, err := client.InitSecContextWithOptions(spn, nil, []int{apOptionMutualRequired})
 	if err != nil || !more {
+		clear(token)
 		return nil, errors.Join(err, errors.New("sealed LDAP requires mutual context establishment"))
 	}
 	reply, err := saslExchange(conn, saslStepFirst, token, ldapResultSASLInProg)
+	clear(token)
 	if err != nil {
+		clear(reply)
 		return nil, err
 	}
 	token, more, err = client.InitSecContextWithOptions(spn, reply, []int{apOptionMutualRequired})
+	clear(reply)
 	if err != nil || more {
+		clear(token)
 		return nil, errors.Join(err, errors.New("sealed LDAP mutual context did not complete"))
 	}
 	offer, err := saslExchange(conn, saslStepSecond, token, ldapResultSASLInProg)
+	clear(token)
 	if err != nil {
+		clear(offer)
 		return nil, err
 	}
 	selection, err := client.NegotiateSaslAuth(offer, "")
+	clear(offer)
 	if err != nil {
+		clear(selection)
 		return nil, err //nolint:wrapcheck // Expose the SASL client's typed negotiation error unchanged.
 	}
-	if _, exchangeErr := saslExchange(conn, saslStepThird, selection, ldapResultSuccess); exchangeErr != nil {
+	_, exchangeErr := saslExchange(conn, saslStepThird, selection, ldapResultSuccess)
+	clear(selection)
+	if exchangeErr != nil {
 		return nil, exchangeErr
 	}
 	send, receive, err := client.SealLimits()
@@ -195,6 +206,7 @@ type sealedConn struct {
 	readMu        sync.Mutex
 	writeMu       sync.Mutex
 	pending       []byte
+	writeBuf      []byte
 	closed        atomic.Bool
 	closeOnce     sync.Once
 	closeErr      error
@@ -206,6 +218,10 @@ func (c *sealedConn) Close() error {
 	clear(c.pending)
 	c.pending = nil
 	c.readMu.Unlock()
+	c.writeMu.Lock()
+	clear(c.writeBuf)
+	c.writeBuf = nil
+	c.writeMu.Unlock()
 	return err
 }
 
@@ -237,6 +253,11 @@ func (c *sealedConn) Read(p []byte) (int, error) {
 	n := copy(p, c.pending)
 	clear(c.pending[:n])
 	c.pending = c.pending[n:]
+	if len(c.pending) == 0 {
+		// Release the backing array immediately once drained so idle sessions do
+		// not pin large decrypted records in heap memory.
+		c.pending = nil
+	}
 	return n, nil
 }
 
@@ -275,18 +296,31 @@ func (c *sealedConn) Write(p []byte) (int, error) {
 		token, err := c.client.Wrap(p[:size])
 		length := len(token)
 		if err != nil || length == 0 || length > maxSASLFrame {
-			_ = c.Close()
+			clear(token)
+			_ = c.closeTransport()
 			return written, &ProtectionError{Err: errors.Join(err, errors.New("sealed LDAP record encryption failed"))}
 		}
-		var header [saslLengthPrefixSize]byte
-		binary.BigEndian.PutUint32(header[:], uint32(length))
-		record := slices.Concat(header[:], token)
-		if n, err := c.Conn.Write(record); err != nil || n != len(record) {
-			_ = c.Close()
-			if err == nil {
-				err = io.ErrShortWrite
+		// Reuse c.writeBuf (serialized by c.writeMu) to prepend the 4-byte SASL
+		// length prefix in one atomic Write without per-write slices.Concat allocations.
+		c.writeBuf = append(c.writeBuf[:0], 0, 0, 0, 0)
+		binary.BigEndian.PutUint32(c.writeBuf[:saslLengthPrefixSize], uint32(length))
+		c.writeBuf = append(c.writeBuf, token...)
+		clear(token)
+		n, writeErr := c.Conn.Write(c.writeBuf)
+		recordLen := len(c.writeBuf)
+		clear(c.writeBuf)
+		if cap(c.writeBuf) <= maxPooledSealedWriteBuf {
+			c.writeBuf = c.writeBuf[:0]
+		} else {
+			c.writeBuf = nil
+		}
+		if writeErr != nil || n != recordLen {
+			c.writeBuf = nil
+			_ = c.closeTransport()
+			if writeErr == nil {
+				writeErr = io.ErrShortWrite
 			}
-			return written, err
+			return written, writeErr
 		}
 		written += size
 		p = p[size:]

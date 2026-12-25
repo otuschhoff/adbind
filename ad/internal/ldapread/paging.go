@@ -11,7 +11,10 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
-const maxPagingCookieBytes = 4096
+const (
+	maxPagingCookieBytes = 4096
+	baseObjectSizeLimit  = 2
+)
 
 // ErrMalformed indicates an invalid search request or response.
 var ErrMalformed = errors.New("malformed LDAP search result")
@@ -41,8 +44,8 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 	}
 	request := *searchRequest
 	baseObject := options.Strict && request.Scope == ldap.ScopeBaseObject
-	if baseObject && (request.SizeLimit == 0 || request.SizeLimit > 2) {
-		request.SizeLimit = 2
+	if baseObject && (request.SizeLimit == 0 || request.SizeLimit > baseObjectSizeLimit) {
+		request.SizeLimit = baseObjectSizeLimit
 	}
 	pagingControl, _, err := preparePaging(&request, options, baseObject)
 	if err != nil {

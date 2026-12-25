@@ -32,6 +32,9 @@ type MutationTracker struct {
 
 // Begin resets the tracker for one mutation and its permitted response controls.
 func (tracker *MutationTracker) Begin(request, response ber.Tag, controls map[string]struct{}) {
+	if tracker == nil {
+		return
+	}
 	tracker.writeMu.Lock()
 	defer tracker.writeMu.Unlock()
 	tracker.mu.Lock()
@@ -63,6 +66,9 @@ func (tracker *MutationTracker) responseNodes(nodes int) int {
 
 // Finish joins the pending write and returns the observed mutation outcome.
 func (tracker *MutationTracker) Finish() (bool, bool, uint16, error) {
+	if tracker == nil {
+		return false, false, 0, nil
+	}
 	tracker.writeMu.Lock()
 	defer tracker.writeMu.Unlock()
 	tracker.mu.Lock()
@@ -74,7 +80,7 @@ func (tracker *MutationTracker) Finish() (bool, bool, uint16, error) {
 
 // RecordError retains causes the wire dependency otherwise flattens to strings.
 func (tracker *MutationTracker) RecordError(err error) {
-	if err == nil {
+	if tracker == nil || err == nil {
 		return
 	}
 	tracker.mu.Lock()
@@ -111,13 +117,23 @@ func (tracker *MutationTracker) write(connection net.Conn, body []byte) (int, er
 		return connection.Write(body) //nolint:wrapcheck // An inactive tracker is a transparent write adapter.
 	}
 	packet, err := ber.DecodePacketErr(body)
-	if err != nil || packet == nil || len(packet.Children) < 2 {
+	if err != nil || packet == nil || !universalConstructed(packet, ber.TagSequence) || len(packet.Children) < 2 {
 		return 0, ErrProxyProtocol
 	}
-	if packet.Children[1].Tag == ldap.ApplicationUnbindRequest {
+	op := packet.Children[1]
+	if op.ClassType != ber.ClassApplication {
+		return 0, ErrProxyProtocol
+	}
+	if op.Tag == ldap.ApplicationUnbindRequest {
 		return connection.Write(body) //nolint:wrapcheck // Unbind is not a mutation; preserve the transport error.
 	}
-	if packet.Children[1].Tag != request {
+	// Per RFC 4511 §4.8, DelRequest is [APPLICATION 10] LDAPDN (primitive),
+	// whereas Add/Modify/ModifyDN requests are constructed sequences.
+	wantTagType := ber.TypeConstructed
+	if request == ldap.ApplicationDelRequest {
+		wantTagType = ber.TypePrimitive
+	}
+	if op.TagType != wantTagType || op.Tag != request {
 		return 0, ErrProxyProtocol
 	}
 	id, ok := packet.Children[0].Value.(int64)
@@ -243,3 +259,38 @@ var (
 	// ErrMutationReferral indicates a referral instead of a local mutation result.
 	ErrMutationReferral = errors.New("LDAP mutation referral rejected")
 )
+
+func universalConstructed(p *ber.Packet, tag ber.Tag) bool {
+	return p.ClassType == ber.ClassUniversal && p.TagType == ber.TypeConstructed && p.Tag == tag
+}
+
+func ldapOctet(p *ber.Packet) bool {
+	_, ok := p.Value.(string)
+	return ok && p.ClassType == ber.ClassUniversal && p.TagType == ber.TypePrimitive && p.Tag == ber.TagOctetString
+}
+
+func ldapBoolean(p *ber.Packet) bool {
+	_, ok := p.Value.(bool)
+	return ok && p.ClassType == ber.ClassUniversal && p.TagType == ber.TypePrimitive && p.Tag == ber.TagBoolean
+}
+
+func allLDAPOctets(values []*ber.Packet) bool {
+	for _, value := range values {
+		if !ldapOctet(value) {
+			return false
+		}
+	}
+	return true
+}
+
+func ldapResultCode(op *ber.Packet) (uint16, bool) {
+	if len(op.Children) < 3 || op.Children[0].ClassType != ber.ClassUniversal ||
+		op.Children[0].TagType != ber.TypePrimitive || op.Children[0].Tag != ber.TagEnumerated {
+		return 0, false
+	}
+	code, ok := op.Children[0].Value.(int64)
+	if !ok || code < 0 || code > math.MaxUint16 {
+		return 0, false
+	}
+	return uint16(code), ldapOctet(op.Children[1]) && ldapOctet(op.Children[2])
+}

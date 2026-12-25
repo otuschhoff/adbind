@@ -13,8 +13,10 @@ const (
 	defaultMaxBERNodes = 8192
 	maxBERDepth        = 8
 	berMinHeaderBytes  = 2
-	berLengthMask      = 127
-	berLongLengthBit   = 128
+	berTagNumberMask   = 0x1f
+	berConstructedBit  = 0x20
+	berLengthMask      = 0x7f
+	berLongLengthBit   = 0x80
 	berMaxLengthWidth  = 4
 	berOctetBits       = 8
 )
@@ -34,7 +36,11 @@ func Bounded(body []byte) error {
 
 // BoundedWithLimit validates a BER body with a caller-selected node budget.
 func BoundedWithLimit(body []byte, maxNodes int) error {
-	stack := [][]byte{body}
+	// Nesting is capped at maxBERDepth (8), so a fixed stack array avoids up to
+	// 4 slice-growth heap allocations per LDAP response frame.
+	var stackBuf [maxBERDepth][]byte
+	stackBuf[0] = body
+	stack := stackBuf[:1]
 	nodes := 0
 	for len(stack) != 0 {
 		index := len(stack) - 1
@@ -43,7 +49,7 @@ func BoundedWithLimit(body []byte, maxNodes int) error {
 			stack = stack[:index]
 			continue
 		}
-		if len(input) < berMinHeaderBytes || input[0]&31 == 31 {
+		if len(input) < berMinHeaderBytes || input[0]&berTagNumberMask == berTagNumberMask {
 			return errors.New("invalid bounded upstream BER tag")
 		}
 		nodes++
@@ -55,7 +61,7 @@ func BoundedWithLimit(body []byte, maxNodes int) error {
 			return err
 		}
 		stack[index] = input[end:]
-		if input[0]&32 != 0 {
+		if input[0]&berConstructedBit != 0 {
 			if len(stack) >= maxBERDepth {
 				return errors.New("upstream LDAP BER nesting exceeds eight")
 			}

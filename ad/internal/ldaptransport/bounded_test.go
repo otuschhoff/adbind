@@ -92,10 +92,10 @@ func TestProxyFramesRejectLengthsNestingAndMalformedResponse(t *testing.T) {
 		p.Data.Write(inner)
 		inner = p.Bytes()
 	}
-	if boundedBER(inner) == nil {
+	if berwire.Bounded(inner) == nil {
 		t.Fatal("upstream BER nesting was unbounded")
 	}
-	if boundedBER(bytes.Repeat([]byte{4, 0}, 8192)) != nil || boundedBER(bytes.Repeat([]byte{4, 0}, 8193)) == nil {
+	if berwire.Bounded(bytes.Repeat([]byte{4, 0}, 8192)) != nil || berwire.Bounded(bytes.Repeat([]byte{4, 0}, 8193)) == nil {
 		t.Fatal("upstream node threshold mismatch")
 	}
 }
@@ -108,7 +108,7 @@ func FuzzProxyResponseBounds(f *testing.F) {
 			return
 		}
 		frame, header, err := readLDAPEnvelope(bytes.NewReader(input), ProxyFrameLimit)
-		if err == nil && boundedBER(frame[header:]) == nil {
+		if err == nil && berwire.Bounded(frame[header:]) == nil {
 			_ = proxyResponseShape(frame)
 		}
 	})

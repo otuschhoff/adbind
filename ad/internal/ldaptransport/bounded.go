@@ -4,16 +4,27 @@ package ldaptransport
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
-
-	ber "github.com/go-asn1-ber/asn1-ber"
+	"sync"
 
 	"github.com/otuschhoff/adbind/ad/internal/berwire"
 	"github.com/otuschhoff/ldap/v3"
 )
 
 // ProxyFrameLimit is the default maximum size of a bounded LDAP frame.
-const ProxyFrameLimit = berwire.SnapshotLimit
+const (
+	ProxyFrameLimit        = berwire.SnapshotLimit
+	defaultMaxBERNodes     = 8192
+	maxPagingValueBytes    = 8192
+	maxPagingCookieBytes   = 4096
+	berTagNumberMask       = 0x1f
+	berClassConstructMask  = 0xe0
+	berAppConstructedClass = 0x60
+	berTagBooleanByte      = 0x01
+	berTagSetByte          = 0x31
+	maxBERIntBytes         = 8
+)
 
 // ValidateBER bounds a complete BER snapshot before a dependency decoder can
 // allocate or recurse. It also permits concatenated LDAP messages.
@@ -26,10 +37,16 @@ var (
 	ErrProxyProtocol = errors.New("invalid bounded LDAP protocol")
 	// ErrUnsupportedResponseControl indicates a response control outside the operation's policy.
 	ErrUnsupportedResponseControl = errors.New("unsupported LDAP response control")
+
+	errInvalidResponseShape    = errors.New("invalid bounded upstream LDAP response shape")
+	errMalformedPagingReceipt  = fmt.Errorf("%w: malformed paging receipt", errInvalidResponseShape)
+	errDuplicatePagingReceipts = fmt.Errorf("%w: duplicate or unexpected paging receipts", errInvalidResponseShape)
+	errOversizedPagingCookie   = fmt.Errorf("%w: oversized paging cookie", errInvalidResponseShape)
 )
 
 type boundedLDAPConn struct {
 	net.Conn
+	readMu         sync.Mutex
 	frame          []byte
 	administrative bool
 	maxFrameBytes  int
@@ -47,6 +64,9 @@ func profileFrames(conn net.Conn, maxFrameBytes, maxNodes int, frameError func(e
 }
 
 func (c *boundedLDAPConn) Write(body []byte) (int, error) {
+	if c == nil || c.Conn == nil {
+		return 0, net.ErrClosed
+	}
 	if c.mutation != nil {
 		return c.mutation.write(c.Conn, body)
 	}
@@ -59,7 +79,28 @@ func AdministrativeFrames(conn net.Conn) net.Conn {
 	return &boundedLDAPConn{Conn: conn, administrative: true}
 }
 
+// Close closes the underlying connection first (unblocking any active Read)
+// and then releases any buffered frame bytes under readMu.
+func (c *boundedLDAPConn) Close() error {
+	if c == nil {
+		return nil
+	}
+	var err error
+	if c.Conn != nil {
+		err = c.Conn.Close()
+	}
+	c.readMu.Lock()
+	c.frame = nil
+	c.readMu.Unlock()
+	return err //nolint:wrapcheck // Preserve the underlying socket close error.
+}
+
 func (c *boundedLDAPConn) Read(output []byte) (int, error) {
+	if c == nil || c.Conn == nil {
+		return 0, net.ErrClosed
+	}
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
 	if len(output) == 0 {
 		return 0, nil
 	}
@@ -68,6 +109,11 @@ func (c *boundedLDAPConn) Read(output []byte) (int, error) {
 	}
 	n := copy(output, c.frame)
 	c.frame = c.frame[n:]
+	if len(c.frame) == 0 {
+		// Release the backing array immediately so idle pooled sessions do not pin
+		// multi-MiB response frames in memory between reads.
+		c.frame = nil
+	}
 	return n, nil
 }
 
@@ -91,11 +137,11 @@ func (c *boundedLDAPConn) ensureFrame() error {
 
 func (c *boundedLDAPConn) readFrame() ([]byte, error) {
 	limit, nodes := c.maxFrameBytes, c.maxNodes
-	if limit == 0 {
+	if limit <= 0 {
 		limit = ProxyFrameLimit
 	}
-	if nodes == 0 {
-		nodes = 8192
+	if nodes <= 0 {
+		nodes = defaultMaxBERNodes
 	}
 	frame, header, err := readLDAPEnvelope(c.Conn, limit)
 	if err != nil {
@@ -127,139 +173,212 @@ func proxyResponseShape(frame []byte) error {
 	return boundedResponseShape(frame, false)
 }
 
+// boundedResponseShape validates the LDAPMessage envelope, protocolOp, and
+// optional paging control directly on raw BER bytes so search-entry reads avoid
+// allocating a second *ber.Packet tree ahead of go-ldap's decoder.
 func boundedResponseShape(frame []byte, administrative bool) error {
-	packet, err := ber.DecodePacketErr(frame)
-	invalid := errors.New("invalid bounded upstream LDAP response shape")
-	if err != nil || packet == nil || len(packet.Children) < 2 || len(packet.Children) > 3 {
-		return invalid
+	tag, body, trailing, ok := takeRawBER(frame)
+	if !ok || tag != berTagSequence || len(trailing) != 0 {
+		return errInvalidResponseShape
 	}
-	id, op := packet.Children[0], packet.Children[1]
-	messageID, ok := id.Value.(int64)
-	if !ok || messageID < 0 || messageID > 0x7fffffff || id.ClassType != ber.ClassUniversal || id.TagType != ber.TypePrimitive || id.Tag != ber.TagInteger || op.ClassType != ber.ClassApplication || op.TagType != ber.TypeConstructed {
-		return invalid
+	idTag, idBody, rest, ok := takeRawBER(body)
+	if !ok || idTag != berTagInteger {
+		return errInvalidResponseShape
 	}
-	if !validBoundedResponseOp(op, administrative) {
-		return invalid
+	messageID, ok := parseRawBERInt(idBody)
+	if !ok || messageID < 0 || messageID > math.MaxInt32 {
+		return errInvalidResponseShape
 	}
-	if len(packet.Children) == ldapEnvelopeNoCtrl {
+	opTagByte, opBody, ctrlRest, ok := takeRawBER(rest)
+	if !ok || opTagByte&berClassConstructMask != berAppConstructedClass {
+		return errInvalidResponseShape
+	}
+	opTag := uint64(opTagByte & berTagNumberMask)
+	if !validBoundedResponseOpRaw(opTag, opBody, administrative) {
+		return errInvalidResponseShape
+	}
+	if len(ctrlRest) == 0 {
 		return nil
 	}
-	if op.Tag != ldap.ApplicationSearchResultDone {
-		return invalid
+	if opTag != ldap.ApplicationSearchResultDone {
+		return errInvalidResponseShape
 	}
-	return boundedPagingReceipt(packet.Children[2], invalid)
+	ctrlTag, ctrlBody, afterCtrl, ok := takeRawBER(ctrlRest)
+	if !ok || ctrlTag != berTagControls || len(afterCtrl) != 0 {
+		return errInvalidResponseShape
+	}
+	return boundedPagingReceiptRaw(ctrlBody)
 }
 
-func validBoundedResponseOp(op *ber.Packet, administrative bool) bool {
+func validBoundedResponseOpRaw(opTag uint64, opBody []byte, administrative bool) bool {
 	// Application tag numbers are a different namespace from BER's universal tags.
-	switch uint64(op.Tag) {
+	switch opTag {
 	case ldap.ApplicationAddResponse, ldap.ApplicationModifyResponse:
-		_, valid := ldapResultCode(op)
-		return administrative && len(op.Children) == 3 && valid
+		if !administrative {
+			return false
+		}
+		rest, ok := validRawLDAPResultPrefix(opBody)
+		return ok && len(rest) == 0
 	case ldap.ApplicationSearchResultEntry:
-		return validSearchEntry(op)
+		return validRawSearchEntry(opBody)
 	case ldap.ApplicationBindResponse, ldap.ApplicationSearchResultDone, ldap.ApplicationExtendedResponse:
-		_, valid := ldapResultCode(op)
-		return valid
+		_, ok := validRawLDAPResultPrefix(opBody)
+		return ok
 	case ldap.ApplicationSearchResultReference:
-		return len(op.Children) != 0 && allLDAPOctets(op.Children)
+		return len(opBody) != 0 && allRawOctetStrings(opBody)
 	default:
 		return false
 	}
 }
 
-func validSearchEntry(op *ber.Packet) bool {
-	if len(op.Children) != 2 || !ldapOctet(op.Children[0]) || !universalConstructed(op.Children[1], ber.TagSequence) {
+func validRawLDAPResultPrefix(body []byte) ([]byte, bool) {
+	codeTag, codeBody, rest, ok := takeRawBER(body)
+	if !ok || codeTag != berTagEnumerated {
+		return nil, false
+	}
+	code, ok := parseRawBERInt(codeBody)
+	if !ok || code < 0 || code > math.MaxUint16 {
+		return nil, false
+	}
+	dnTag, _, rest, ok := takeRawBER(rest)
+	if !ok || dnTag != berTagOctetString {
+		return nil, false
+	}
+	msgTag, _, rest, ok := takeRawBER(rest)
+	if !ok || msgTag != berTagOctetString {
+		return nil, false
+	}
+	return rest, true
+}
+
+func validRawSearchEntry(body []byte) bool {
+	dnTag, _, rest, ok := takeRawBER(body)
+	if !ok || dnTag != berTagOctetString {
 		return false
 	}
-	for _, attr := range op.Children[1].Children {
-		if !universalConstructed(attr, ber.TagSequence) || len(attr.Children) != 2 || !ldapOctet(attr.Children[0]) ||
-			!universalConstructed(attr.Children[1], ber.TagSet) || !allLDAPOctets(attr.Children[1].Children) {
+	attrsTag, attrsBody, trailing, ok := takeRawBER(rest)
+	if !ok || attrsTag != berTagSequence || len(trailing) != 0 {
+		return false
+	}
+	for len(attrsBody) > 0 {
+		attrTag, attrBody, nextAttrs, ok := takeRawBER(attrsBody)
+		if !ok || attrTag != berTagSequence {
 			return false
 		}
+		nameTag, _, valRest, ok := takeRawBER(attrBody)
+		if !ok || nameTag != berTagOctetString {
+			return false
+		}
+		setTag, setBody, afterSet, ok := takeRawBER(valRest)
+		if !ok || setTag != berTagSetByte || len(afterSet) != 0 || !allRawOctetStrings(setBody) {
+			return false
+		}
+		attrsBody = nextAttrs
 	}
 	return true
 }
 
-func boundedPagingReceipt(controls *ber.Packet, invalid error) error {
-	if controls.ClassType != ber.ClassContext || controls.Tag != 0 || controls.TagType != ber.TypeConstructed {
-		return invalid
+func allRawOctetStrings(body []byte) bool {
+	for len(body) > 0 {
+		tag, _, rest, ok := takeRawBER(body)
+		if !ok || tag != berTagOctetString {
+			return false
+		}
+		body = rest
 	}
-	if len(controls.Children) > 1 {
-		return fmt.Errorf("%w: duplicate or unexpected paging receipts", invalid)
-	}
-	malformed := fmt.Errorf("%w: malformed paging receipt", invalid)
-	if len(controls.Children) == 0 {
-		return malformed
-	}
-	control := controls.Children[0]
-	if !universalConstructed(control, ber.TagSequence) || len(control.Children) < 1 || len(control.Children) > 3 || !ldapOctet(control.Children[0]) {
-		return malformed
-	}
-	if control.Children[0].Value != ldap.ControlTypePaging {
-		return ErrUnsupportedResponseControl
-	}
-	if len(control.Children) < 2 || (len(control.Children) == 3 && !ldapBoolean(control.Children[1])) {
-		return malformed
-	}
-	return boundedPagingValue(control.Children[len(control.Children)-1], invalid, malformed)
+	return true
 }
 
-const maxPagingCookieBytes = 4096
+func boundedPagingReceiptRaw(controlsBody []byte) error {
+	if len(controlsBody) == 0 {
+		return errMalformedPagingReceipt
+	}
+	ctrlTag, ctrlBody, extra, ok := takeRawBER(controlsBody)
+	if !ok {
+		return errMalformedPagingReceipt
+	}
+	if len(extra) > 0 {
+		return errDuplicatePagingReceipts
+	}
+	if ctrlTag != berTagSequence {
+		return errMalformedPagingReceipt
+	}
+	oidTag, oidBody, rest, ok := takeRawBER(ctrlBody)
+	if !ok || oidTag != berTagOctetString {
+		return errMalformedPagingReceipt
+	}
+	if string(oidBody) != ldap.ControlTypePaging {
+		return ErrUnsupportedResponseControl
+	}
+	if len(rest) == 0 {
+		return errMalformedPagingReceipt
+	}
+	nextTag, nextBody, tail, ok := takeRawBER(rest)
+	if !ok {
+		return errMalformedPagingReceipt
+	}
+	if nextTag == berTagBooleanByte {
+		if len(nextBody) != 1 || len(tail) == 0 {
+			return errMalformedPagingReceipt
+		}
+		nextTag, nextBody, tail, ok = takeRawBER(tail)
+		if !ok {
+			return errMalformedPagingReceipt
+		}
+	}
+	if len(tail) != 0 || nextTag != berTagOctetString {
+		return errMalformedPagingReceipt
+	}
+	return boundedPagingValueRaw(nextBody)
+}
 
-func boundedPagingValue(value *ber.Packet, invalid, malformed error) error {
-	if !ldapOctet(value) || len(value.ByteValue) > 8192 || boundedBER(value.ByteValue) != nil {
-		return malformed
+func boundedPagingValueRaw(value []byte) error {
+	if len(value) > maxPagingValueBytes || berwire.Bounded(value) != nil {
+		return errMalformedPagingReceipt
 	}
-	page, err := ber.DecodePacketErr(value.ByteValue)
-	if err != nil || page == nil || !universalConstructed(page, ber.TagSequence) || len(page.Children) != 2 ||
-		page.Children[0].Tag != ber.TagInteger || page.Children[0].TagType != ber.TypePrimitive || !ldapOctet(page.Children[1]) {
-		return malformed
+	seqTag, seqBody, afterSeq, ok := takeRawBER(value)
+	if !ok || seqTag != berTagSequence || len(afterSeq) != 0 {
+		return errMalformedPagingReceipt
 	}
-	if len(page.Children[1].ByteValue) > maxPagingCookieBytes {
-		return fmt.Errorf("%w: oversized paging cookie", invalid)
+	estTag, estBody, rest, ok := takeRawBER(seqBody)
+	if !ok || estTag != berTagInteger {
+		return errMalformedPagingReceipt
 	}
-	if estimate, ok := page.Children[0].Value.(int64); !ok || estimate < 0 || estimate > 0x7fffffff || page.Children[0].ClassType != ber.ClassUniversal {
-		return malformed
+	estimate, ok := parseRawBERInt(estBody)
+	if !ok || estimate < 0 || estimate > math.MaxInt32 {
+		return errMalformedPagingReceipt
+	}
+	cookieTag, cookieBody, afterCookie, ok := takeRawBER(rest)
+	if !ok || cookieTag != berTagOctetString || len(afterCookie) != 0 {
+		return errMalformedPagingReceipt
+	}
+	if len(cookieBody) > maxPagingCookieBytes {
+		return errOversizedPagingCookie
 	}
 	return nil
 }
 
-func universalConstructed(p *ber.Packet, tag ber.Tag) bool {
-	return p.ClassType == ber.ClassUniversal && p.TagType == ber.TypeConstructed && p.Tag == tag
-}
-
-func ldapOctet(p *ber.Packet) bool {
-	_, ok := p.Value.(string)
-	return ok && p.ClassType == ber.ClassUniversal && p.TagType == ber.TypePrimitive && p.Tag == ber.TagOctetString
-}
-
-func ldapBoolean(p *ber.Packet) bool {
-	_, ok := p.Value.(bool)
-	return ok && p.ClassType == ber.ClassUniversal && p.TagType == ber.TypePrimitive && p.Tag == ber.TagBoolean
-}
-
-func allLDAPOctets(values []*ber.Packet) bool {
-	for _, value := range values {
-		if !ldapOctet(value) {
-			return false
-		}
+func takeRawBER(input []byte) (byte, []byte, []byte, bool) {
+	if len(input) < berMinHeaderBytes || input[0]&berTagNumberMask == berTagNumberMask {
+		return 0, nil, nil, false
 	}
-	return true
+	length, header, err := elementLengthLimit(input, len(input))
+	if err != nil || length > len(input)-header {
+		return 0, nil, nil, false
+	}
+	return input[0], input[header : header+length], input[header+length:], true
 }
 
-func ldapResultCode(op *ber.Packet) (uint16, bool) {
-	if len(op.Children) < 3 || op.Children[0].ClassType != ber.ClassUniversal ||
-		op.Children[0].TagType != ber.TypePrimitive || op.Children[0].Tag != ber.TagEnumerated {
+func parseRawBERInt(body []byte) (int64, bool) {
+	if len(body) == 0 || len(body) > maxBERIntBytes {
 		return 0, false
 	}
-	code, ok := op.Children[0].Value.(int64)
-	if !ok || code < 0 || code > 65535 {
-		return 0, false
+	var value int64
+	if body[0]&berLongLengthBit != 0 {
+		value = -1
 	}
-	return uint16(code), ldapOctet(op.Children[1]) && ldapOctet(op.Children[2])
-}
-
-func boundedBER(body []byte) error {
-	return berwire.Bounded(body) //nolint:wrapcheck // Retain the BER validator's error identity.
+	for _, b := range body {
+		value = (value << berOctetBits) | int64(b)
+	}
+	return value, true
 }

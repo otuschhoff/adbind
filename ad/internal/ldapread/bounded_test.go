@@ -143,3 +143,14 @@ func TestBoundedSearchNoFollowStillRejectsFinalErrorsAndReferenceFloods(t *testi
 		}
 	}
 }
+
+func TestSearchBoundedNilContextAndConnGuards(t *testing.T) {
+	request := ldap.NewSearchRequest("DC=example", 2, 0, 0, 0, false, "(cn=*)", []string{"cn"}, nil)
+	var nilCtx context.Context
+	if _, err := SearchBounded(nilCtx, referenceSearcher{&referenceResponse{}}, request, 1024); err == nil {
+		t.Fatal("expected error for nil context")
+	}
+	if _, err := SearchBounded(t.Context(), nil, request, 1024); err == nil {
+		t.Fatal("expected error for nil connection")
+	}
+}

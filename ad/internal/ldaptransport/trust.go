@@ -10,8 +10,17 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/otuschhoff/adbind/ad/internal/fileguard"
+)
+
+const (
+	protectionUnsupportedTLSGSSSeal = "tls_gss_seal"
+	revocationNone                  = "none"
+	revocationStrict                = "strict"
+	pemCertBeginHeader              = "-----BEGIN CERTIFICATE-----"
+	pemCertBlockType                = "CERTIFICATE"
 )
 
 var (
@@ -46,6 +55,7 @@ type Policy struct {
 // chain-building material, never automatically promoted to trust anchors.
 type Trust struct {
 	roots                *x509.CertPool
+	tlsRoots             *x509.CertPool
 	machineRoots         []*x509.Certificate
 	machineIntermediates []*x509.Certificate
 	nativeRoots          [][]byte
@@ -65,13 +75,13 @@ type systemTrust struct {
 
 // ValidatePolicy checks that the requested protection and revocation modes are supported.
 func ValidatePolicy(policy Policy) error {
-	if policy.Protection == "tls_gss_seal" {
+	if policy.Protection == protectionUnsupportedTLSGSSSeal {
 		return fmt.Errorf("%w: Active Directory does not permit SASL sign/seal over TLS; select tls or gss_seal", ErrUnsupportedProtection)
 	}
 	if policy.Protection != "" && policy.Protection != protectionTLS && policy.Protection != protectionGSSSeal {
 		return fmt.Errorf("%w: %s", ErrUnsupportedProtection, policy.Protection)
 	}
-	if policy.Revocation != "" && policy.Revocation != "none" && policy.Revocation != "strict" {
+	if policy.Revocation != "" && policy.Revocation != revocationNone && policy.Revocation != revocationStrict {
 		return errors.New("ldap.tls_revocation must be none or strict")
 	}
 	return nil
@@ -127,12 +137,31 @@ func NewTrustFromPEMWithDiagnostics(policy Policy, body []byte, diagnostic Diagn
 			return nil, loadErr
 		}
 	}
+	// Pre-build the combined TLS handshake CertPool once on this immutable
+	// snapshot so per-dial TLSConfig calls only clone rather than re-indexing
+	// intermediates and additional CAs on every connection.
+	t.tlsRoots = buildTLSRootPool(t.roots, t.machineIntermediates, t.additional)
 	hash := sha256.New()
 	hash.Write(host.fingerprint[:])
 	hash.Write(body)
 	hash.Write([]byte(t.revocation))
 	copy(t.fingerprint[:], hash.Sum(nil))
 	return t, nil
+}
+
+func buildTLSRootPool(roots *x509.CertPool, intermediates, additional []*x509.Certificate) *x509.CertPool {
+	var pool *x509.CertPool
+	if roots != nil {
+		pool = roots.Clone()
+	} else {
+		pool = x509.NewCertPool()
+	}
+	for _, certificates := range [][]*x509.Certificate{intermediates, additional} {
+		for _, certificate := range certificates {
+			pool.AddCert(certificate)
+		}
+	}
+	return pool
 }
 
 func (t *Trust) loadAdditionalCAs(body []byte) error {
@@ -160,11 +189,11 @@ func (t *Trust) loadAdditionalCAs(body []byte) error {
 }
 
 func decodeAdditionalCA(body []byte) (*x509.Certificate, []byte, error) {
-	if !bytes.HasPrefix(body, []byte("-----BEGIN CERTIFICATE-----")) {
+	if !bytes.HasPrefix(body, []byte(pemCertBeginHeader)) {
 		return nil, nil, errors.New("LDAP CA bundle contains non-certificate data")
 	}
 	block, rest := pem.Decode(body)
-	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
+	if block == nil || block.Type != pemCertBlockType || len(block.Headers) != 0 {
 		return nil, nil, errors.New("LDAP CA bundle contains invalid PEM")
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
@@ -186,13 +215,23 @@ func isSelfSignedCA(cert *x509.Certificate) bool {
 }
 
 // Fingerprint identifies the host trust, supplied CA bytes and revocation mode.
-func (t *Trust) Fingerprint() [32]byte { return t.fingerprint }
+func (t *Trust) Fingerprint() [32]byte {
+	if t == nil {
+		return [32]byte{}
+	}
+	return t.fingerprint
+}
 
 // Matches reports whether the snapshot was configured with policy.
 func (t *Trust) Matches(policy Policy) bool { return t != nil && t.policy == policy }
 
 // Policy returns the policy associated with the snapshot.
-func (t *Trust) Policy() Policy { return t.policy }
+func (t *Trust) Policy() Policy {
+	if t == nil {
+		return Policy{}
+	}
+	return t.policy
+}
 
 // WithProtection retains the exact validated trust generation for independent
 // machine channels. Password channels still use its verified TLS configuration.
@@ -212,15 +251,19 @@ func (t *Trust) WithProtection(protection string) (*Trust, error) {
 
 // TLSConfig creates a TLS configuration that verifies the specified LDAP host.
 func (t *Trust) TLSConfig(host string) (*tls.Config, error) {
-	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
-	if t == nil || host == "" || strings.ContainsAny(host, "\x00\r\n/@") {
+	if strings.ContainsFunc(host, unicode.IsControl) {
 		return nil, errors.New("LDAP TLS requires a validated server hostname")
 	}
-	pool := t.roots.Clone()
-	for _, certificates := range [][]*x509.Certificate{t.machineIntermediates, t.additional} {
-		for _, certificate := range certificates {
-			pool.AddCert(certificate)
-		}
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if t == nil || (t.tlsRoots == nil && t.roots == nil) || host == "" ||
+		strings.ContainsAny(host, "/@") || strings.ContainsFunc(host, unicode.IsSpace) {
+		return nil, errors.New("LDAP TLS requires a validated server hostname")
+	}
+	var pool *x509.CertPool
+	if t.tlsRoots != nil {
+		pool = t.tlsRoots.Clone()
+	} else {
+		pool = buildTLSRootPool(t.roots, t.machineIntermediates, t.additional)
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12, ServerName: host, RootCAs: pool,

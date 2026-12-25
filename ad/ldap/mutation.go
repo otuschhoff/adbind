@@ -249,11 +249,17 @@ func prepareMutationWithMode(input MutationRequest, profile ReadProfile, buildWi
 	}
 	switch input.Operation {
 	case MutationAdd:
+		if hasModifyDNFields(input) {
+			return prepared, ErrInvalidMutation
+		}
 		err = prepared.prepareAdd(input, controls, &budget, buildWire)
 	case MutationModify:
+		if hasModifyDNFields(input) {
+			return prepared, ErrInvalidMutation
+		}
 		err = prepared.prepareModify(input, controls, &budget, buildWire)
 	case MutationDelete:
-		if len(input.Attributes) != 0 || len(input.Changes) != 0 {
+		if len(input.Attributes) != 0 || len(input.Changes) != 0 || hasModifyDNFields(input) {
 			return prepared, ErrInvalidMutation
 		}
 		if buildWire {
@@ -267,6 +273,10 @@ func prepareMutationWithMode(input MutationRequest, profile ReadProfile, buildWi
 		return prepared, ErrInvalidMutation
 	}
 	return prepared, err
+}
+
+func hasModifyDNFields(input MutationRequest) bool {
+	return input.NewRDN != "" || input.NewSuperior != "" || input.DeleteOldRDN
 }
 
 func (prepared *preparedMutation) prepareModifyDN(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget, buildWire bool) error {
@@ -347,7 +357,7 @@ func (prepared *preparedMutation) prepareAdd(input MutationRequest, controls []l
 	}
 	seen := make(map[string]struct{}, len(input.Attributes))
 	for _, attribute := range input.Attributes {
-		name := strings.ToLower(attribute.Name)
+		name := lowerASCIIIfNeeded(attribute.Name)
 		if _, duplicate := seen[name]; duplicate {
 			return ErrInvalidMutation
 		}
@@ -365,6 +375,15 @@ func (prepared *preparedMutation) prepareAdd(input MutationRequest, controls []l
 		prepared.run = func(connection *ldapwire.Conn) error { return connection.Add(request) }
 	}
 	return nil
+}
+
+func lowerASCIIIfNeeded(s string) string {
+	for i := range len(s) {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			return strings.ToLower(s)
+		}
+	}
+	return s
 }
 
 func (prepared *preparedMutation) prepareModify(input MutationRequest, controls []ldapwire.Control, budget *mutationBudget, buildWire bool) error {
@@ -438,6 +457,9 @@ func (client *Client) Mutate(ctx context.Context, request MutationRequest) (resu
 }
 
 func (client *Client) executeMutation(ctx context.Context, prepared preparedMutation, started time.Time) (MutationResult, error) {
+	if client.mutation == nil || client.session == nil {
+		return MutationResult{Outcome: MutationNotSent}, ErrClosed
+	}
 	client.mutation.Begin(prepared.request, prepared.response, prepared.controls)
 	stop := conn.CloseOnCancel(ctx, client.raw)
 	client.session.SetTimeout(0)

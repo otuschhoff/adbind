@@ -27,6 +27,9 @@ func SearchBoundedWithProfileObserved(ctx context.Context, conn AsyncSearcher, r
 }
 
 func searchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, maxBytes int, profile *Profile, started, replied func()) (*ldap.SearchResult, error) {
+	if ctx == nil || conn == nil {
+		return nil, errors.New("bounded LDAP search requires non-nil context and connection")
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if request == nil {
@@ -130,15 +133,18 @@ func boundedEntrySize(entry *ldap.Entry) (int, int, error) {
 }
 
 func (search *boundedSearch) addEntry(entry *ldap.Entry) error {
-	size, values, err := boundedEntrySize(entry)
+	var (
+		size, values int
+		err          error
+	)
+	// Walk attributes and values once using the active accounting model.
+	if search.profile != nil {
+		size, values, err = entryBytesAndValues(entry)
+	} else {
+		size, values, err = boundedEntrySize(entry)
+	}
 	if err != nil {
 		return err
-	}
-	if search.profile != nil {
-		size, err = entryBytes(entry)
-		if err != nil {
-			return err
-		}
 	}
 	search.bytes += size
 	search.values += values

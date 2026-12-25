@@ -73,7 +73,10 @@ func readLDAPFrame(reader io.Reader, limit int) ([]byte, error) {
 }
 
 func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
-	header := make([]byte, berMinHeaderBytes, berMaxHeaderBytes)
+	// Keep the 2..6-byte BER envelope header on the stack to avoid two tiny heap
+	// allocations on every LDAP response frame.
+	var headerBuf [berMaxHeaderBytes]byte
+	header := headerBuf[:berMinHeaderBytes]
 	if n, err := io.ReadFull(reader, header); err != nil {
 		if n != 0 {
 			return nil, 0, ErrProxyProtocol
@@ -88,7 +91,7 @@ func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
 		if width == 0 || width > berMaxLengthWidth {
 			return nil, 0, ErrProxyProtocol
 		}
-		header = append(header, make([]byte, width)...)
+		header = headerBuf[:berMinHeaderBytes+width]
 		if _, err := io.ReadFull(reader, header[berMinHeaderBytes:]); err != nil {
 			return nil, 0, ErrProxyProtocol
 		}

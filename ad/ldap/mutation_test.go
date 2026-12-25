@@ -682,4 +682,18 @@ func TestMutationModifyDNWire(t *testing.T) {
 	if res, err := client.Mutate(t.Context(), bad); !errors.Is(err, ErrInvalidMutation) || res.Outcome != MutationNotSent || seen.Load() != 1 {
 		t.Fatalf("multi-RDN NewRDN = (%+v, %v, seen=%d)", res, err, seen.Load())
 	}
+
+	// Reject stray ModifyDN fields on Add, Modify, and Delete before network I/O.
+	for _, op := range []MutationOperation{MutationAdd, MutationModify, MutationDelete} {
+		stray := mutationFixtureRequest(op)
+		stray.NewRDN = "CN=Stray"
+		if _, err := stray.Snapshot(DefaultReadProfile()); !errors.Is(err, ErrInvalidMutation) {
+			t.Fatalf("op=%d with stray NewRDN err = %v, want ErrInvalidMutation", op, err)
+		}
+		stray = mutationFixtureRequest(op)
+		stray.DeleteOldRDN = true
+		if _, err := stray.Snapshot(DefaultReadProfile()); !errors.Is(err, ErrInvalidMutation) {
+			t.Fatalf("op=%d with stray DeleteOldRDN err = %v, want ErrInvalidMutation", op, err)
+		}
+	}
 }

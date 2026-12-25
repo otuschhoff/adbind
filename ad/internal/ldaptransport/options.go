@@ -30,6 +30,9 @@ type optionsKey struct{}
 // WithOptions returns an operation context carrying transport adapters. Options
 // are scoped to this operation, never installed as process-wide defaults.
 func WithOptions(ctx context.Context, options Options) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	return context.WithValue(ctx, optionsKey{}, options)
 }
 

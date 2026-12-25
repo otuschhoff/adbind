@@ -286,3 +286,75 @@ func TestTrustInputAndPolicyAreStrict(t *testing.T) {
 		t.Fatal("mutable TLS config altered generation trust")
 	}
 }
+
+type staticConnDialer struct{ conn net.Conn }
+
+func (d staticConnDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	return d.conn, nil
+}
+
+func TestDialNilConnAndWrapperAndNilTrackerGuards(t *testing.T) {
+	trust, err := NewTrust(Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := trust.TLSConfig("dc.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, dialErr := Dial(t.Context(), "ldap://dc.example.test", config, failingDialer{nil}, nil); dialErr == nil {
+		t.Fatal("expected error when dialer returns (nil, nil)")
+	}
+
+	clientConn, serverConn := net.Pipe()
+	defer func() { _ = serverConn.Close() }()
+	if _, _, wrapErr := Dial(t.Context(), "ldap://dc.example.test", config, staticConnDialer{clientConn}, func(net.Conn) net.Conn { return nil }); wrapErr == nil {
+		t.Fatal("expected error when socket wrapper returns nil")
+	}
+
+	var nilTracker *MutationTracker
+	nilTracker.Begin(0, 0, nil)
+	nilTracker.RecordError(errors.New("ignored"))
+	if sent, replied, code, cause := nilTracker.Finish(); sent || replied || code != 0 || cause != nil {
+		t.Fatalf("nilTracker.Finish() = (%v, %v, %d, %v)", sent, replied, code, cause)
+	}
+
+	// Draining boundedLDAPConn releases c.frame so idle sessions do not pin large frames.
+	clientPipe, serverPipe := net.Pipe()
+	defer func() { _ = clientPipe.Close() }()
+	defer func() { _ = serverPipe.Close() }()
+	bc := &boundedLDAPConn{Conn: clientPipe, frame: []byte{1, 2, 3, 4}}
+	out := make([]byte, 4)
+	if n, readErr := bc.Read(out); readErr != nil || n != 4 || bc.frame != nil {
+		t.Fatalf("boundedLDAPConn.Read drained = (%d, %v, frame=%v)", n, readErr, bc.frame)
+	}
+
+	// Guard nil net.Conn on ProxyFrames, nil ctx on WithOptions, and nil/zero Trust.
+	nilFramed := ProxyFrames(nil)
+	if _, err := nilFramed.Read(out); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("ProxyFrames(nil).Read err = %v, want net.ErrClosed", err)
+	}
+	if _, err := nilFramed.Write(out); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("ProxyFrames(nil).Write err = %v, want net.ErrClosed", err)
+	}
+	if err := nilFramed.Close(); err != nil {
+		t.Fatalf("ProxyFrames(nil).Close err = %v, want nil", err)
+	}
+	var nilCtx context.Context
+	if WithOptions(nilCtx, Options{ProxyFrames: true}) == nil {
+		t.Fatal("WithOptions(nil) returned nil context")
+	}
+	var nilTrust *Trust
+	if nilTrust.Fingerprint() != ([32]byte{}) || nilTrust.Policy() != (Policy{}) {
+		t.Fatal("nil Trust accessors should return zero values")
+	}
+	if _, err := (&Trust{}).TLSConfig("dc.example.test"); err == nil {
+		t.Fatal("zero-value Trust.TLSConfig should fail without roots")
+	}
+	if _, err := trust.TLSConfig("dc\t.example.test"); err == nil {
+		t.Fatal("TLSConfig accepted control character in host")
+	}
+	if _, err := trust.TLSConfig("dc example.test"); err == nil {
+		t.Fatal("TLSConfig accepted space in host")
+	}
+}

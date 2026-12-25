@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"strings"
 	"sync"
 
 	"github.com/otuschhoff/ldap/v3"
@@ -30,15 +29,7 @@ func DialMachine(ctx context.Context, server string, trust *tls.Config, dialer D
 	if bind.NewContext == nil || bind.SPN == "" || (bind.Protection != protectionTLS && bind.Protection != protectionGSSSeal) {
 		return nil, nil, &ProtectionError{Err: errors.New("machine LDAP requires an exact SPN, context factory and explicit protection")}
 	}
-	return dialProxy(ctx, server, trust, dialer, wrap, nil, bind.Proxy, &bind)
-}
-
-func validateMachineSPN(spn, host string) error {
-	index := strings.LastIndexByte(spn, '@')
-	if index <= 0 || index == len(spn)-1 || !strings.EqualFold(spn[:index], "ldap/"+strings.TrimSuffix(host, ".")) {
-		return &ProtectionError{Host: host, Err: errors.New("machine LDAP SPN must identify the connected DC and target realm")}
-	}
-	return nil
+	return dialBounded(ctx, server, trust, dialer, wrap, dialConfig{machine: &bind, proxy: bind.Proxy})
 }
 
 func negotiateMachineBind(conn net.Conn, client MachineClient, spn, protection string) (_ net.Conn, err error) {
@@ -103,7 +94,7 @@ func finishMachineTokens(conn net.Conn, client MachineClient, id byte, output []
 	if err != nil {
 		return err //nolint:wrapcheck // Preserve the exact negotiator failure for protection classification.
 	}
-	_, err = saslExchange(conn, id+1, selection, 0)
+	_, err = saslExchange(conn, id+1, selection, ldapResultSuccess)
 	clear(selection)
 	if err != nil {
 		return err

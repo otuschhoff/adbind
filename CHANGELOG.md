@@ -6,6 +6,42 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.94 - 2026-12-25
+
+Tags: `v0.23.94` (application), `ad/v0.65.33` (AD SDK; PKI module remains `pki/v0.2.17`).
+
+CLI development defaults advance to `v0.23.94+dev`; release builds inject `v0.23.94`.
+
+- **Zero-allocation BER/LDAP framing, sealed-write reuse & transport hardening (`ad/internal/berwire`, `ad/internal/ldaptransport`, `ad/internal/ldapread`, `ad/ldap`)**:
+  - `ad/internal/berwire`: Replaced the heap-growing `[][]byte` depth stack in
+    `BoundedWithLimit` with a stack-allocated `[maxBERDepth][]byte` array and
+    promoted named BER bitmask constants (`berTagNumberMask`,
+    `berConstructedBit`).
+  - `ad/internal/ldaptransport`: Replaced `ber.DecodePacketErr` in
+    `boundedResponseShape` with zero-allocation raw-BER validation and
+    package-level error sentinels (eliminating the duplicate `*ber.Packet` tree
+    allocation on every LDAP search response frame), moved `*ber.Packet`
+    helpers into `mutation.go`, and added race-free `boundedLDAPConn.Close()`
+    plus drained-frame nil release (`c.frame = nil` / `c.pending = nil`) so
+    idle pooled sessions never pin multi-MiB frames; replaced per-frame BER
+    header heap slices in `readLDAPEnvelope` with a 6-byte stack array; reused
+    a mutex-serialized `writeBuf` in `sealedConn.Write` (clearing tokens and
+    buffers across `negotiateSealedBind`, `Write`, and `Close`); pre-built
+    immutable `Trust.tlsRoots` once per snapshot and guarded nil/zero-value
+    `Trust`, control/space characters in `TLSConfig(host)`, nil `WithOptions`
+    contexts, `(nil, nil)` dialer returns, nil socket wrappers, nil
+    `MutationTracker` receivers, and negative frame/node limits; unified SPN
+    validation into `validateLDAPSPN` (fixing `index <= 0`), enforced RFC 4511
+    §4.8 `TagSequence`/application tag checks in `MutationTracker.write`,
+    shared `defaultNetDialer`, removed thin `dial`/`dialProxy` wrappers, and
+    promoted named protocol constants.
+  - `ad/internal/ldapread` & `ad/ldap`: Combined profile byte and value
+    counting into single-pass `entryBytesAndValues`, guarded nil `ctx`/`conn`
+    in `searchBounded`, rejected stray `ModifyDN` fields on `Add`/`Modify`/
+    `Delete` mutations, guarded nil `client.mutation`/`client.session` in
+    `executeMutation`, and avoided unnecessary `strings.ToLower` allocations in
+    `prepareAdd`.
+
 ## 0.23.93 - 2026-12-24
 
 Tags: `v0.23.93` (application), `ad/v0.65.32` (AD SDK; PKI module remains `pki/v0.2.17`).
