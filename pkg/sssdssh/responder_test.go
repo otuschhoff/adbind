@@ -309,3 +309,16 @@ func TestSSHFailedSocketReturnsExactErrorThenClosesAndCounts(t *testing.T) {
 		t.Fatal("source denial not observable", before, after)
 	}
 }
+
+func TestSSHEmbeddedNULAndUninvokedBorrowGuards(t *testing.T) {
+	if _, err := encode(sshkeys.Record{Name: "al\x00ice", Keys: [][]byte{[]byte("ssh-ed25519 AAAA")}}); identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("encode(embedded NUL name) = %v, want InvalidMapping", err)
+	}
+
+	noop := &Responder{borrow: func(context.Context, func(context.Context, *identityquery.Service) error) error {
+		return nil
+	}}
+	if _, err := noop.handle(t.Context(), &protocol.SSSDRequest{Command: userKeys, Body: sshRequest(t, "alice", "", "")}); identityquery.CodeOf(err) != identityquery.Unavailable {
+		t.Fatalf("noop borrow SSH handle = %v, want Unavailable", err)
+	}
+}

@@ -22,13 +22,16 @@ import (
 )
 
 const (
-	cmdGetVersion       = 1
-	sudoProtocolVersion = 1
-	getRules            = 0xc1
-	getDefaults         = 0xc2
-	maxBody             = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
-	sudoWordBytes       = 4
-	invalidSudoUID      = ^uint32(0)
+	cmdGetVersion        = 1
+	sudoProtocolVersion  = 1
+	getRules             = 0xc1
+	getDefaults          = 0xc2
+	maxBody              = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+	sudoWordBytes        = 4
+	sudoMinRequestBytes  = sudoWordBytes + 2 // uid(uint32) + >=1 char + NUL
+	sudoAttrHeaderBytes  = sudoWordBytes + 1 // NUL after attr name + valueCount(uint32)
+	sudoReplyHeaderBytes = 9                 // errorCode(uint32) + domainNameNUL(1) + ruleCount(uint32)
+	invalidSudoUID       = ^uint32(0)
 
 	sudoErrnoNoEnt      uint32 = 2
 	sudoErrnoIO         uint32 = 5
@@ -96,7 +99,7 @@ func word(n uint32) []byte {
 }
 
 func parse(data []byte) (string, uint32, error) {
-	if len(data) < 6 || len(data) > sudoWordBytes+sudorules.MaxName+1 || data[len(data)-1] != 0 || bytes.IndexByte(data[sudoWordBytes:len(data)-1], 0) != -1 {
+	if len(data) < sudoMinRequestBytes || len(data) > sudoWordBytes+sudorules.MaxName+1 || data[len(data)-1] != 0 || bytes.IndexByte(data[sudoWordBytes:len(data)-1], 0) != -1 {
 		return "", 0, problem(identityquery.InvalidRequest, "sudo requires one uint32 UID and a bounded terminated name")
 	}
 	name := string(data[sudoWordBytes : len(data)-1])
@@ -113,11 +116,17 @@ func parse(data []byte) (string, uint32, error) {
 func ruleSize(record sudorules.Rule, budget int) (int, error) {
 	size := sudoWordBytes
 	for _, attr := range record.Attributes {
-		if len(attr.Name) > budget-size-5 {
+		if strings.IndexByte(attr.Name, 0) >= 0 {
+			return 0, problem(identityquery.InvalidMapping, "sudo attribute name contains embedded NUL")
+		}
+		if len(attr.Name) > budget-size-sudoAttrHeaderBytes {
 			return 0, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
 		}
-		size += len(attr.Name) + 5
+		size += len(attr.Name) + sudoAttrHeaderBytes
 		for _, value := range attr.Values {
+			if strings.IndexByte(value, 0) >= 0 {
+				return 0, problem(identityquery.InvalidMapping, "sudo attribute value contains embedded NUL")
+			}
 			if len(value) >= budget-size {
 				return 0, problem(identityquery.TooLarge, "sudo values exceed packet budget")
 			}
@@ -128,7 +137,7 @@ func ruleSize(record sudorules.Rule, budget int) (int, error) {
 }
 
 func encode(records []sudorules.Rule) ([]byte, error) {
-	size := 9
+	size := sudoReplyHeaderBytes
 	var ruleCount uint32
 	for _, record := range records {
 		if size > maxBody-sudoWordBytes {
@@ -157,7 +166,7 @@ func encode(records []sudorules.Rule) ([]byte, error) {
 
 func appendRule(body []byte, record sudorules.Rule) ([]byte, error) {
 	attributeCount := len(record.Attributes)
-	if attributeCount > maxBody/5 {
+	if attributeCount > maxBody/sudoAttrHeaderBytes {
 		return nil, problem(identityquery.TooLarge, "sudo attribute exceeds packet budget")
 	}
 	body = binary.LittleEndian.AppendUint32(body, uint32(attributeCount))
@@ -213,7 +222,9 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, s
 
 func (r *Responder) lookupSudoRules(ctx context.Context, name string, uid uint32, defaults bool) ([]byte, error) {
 	var body []byte
+	called := false
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
 		if service == nil {
 			return problem(identityquery.Unavailable, "sudo query generation unavailable")
 		}
@@ -224,7 +235,16 @@ func (r *Responder) lookupSudoRules(ctx context.Context, name string, uid uint32
 		body, queryErr = encode(records)
 		return queryErr
 	})
-	return body, err
+	if err != nil {
+		return nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("handle sudo request: %w", ctxErr)
+	}
+	if !called {
+		return nil, problem(identityquery.Unavailable, "sudo query generation unavailable")
+	}
+	return body, nil
 }
 
 func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, state *session) ([]byte, error) {

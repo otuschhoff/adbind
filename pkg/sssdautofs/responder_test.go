@@ -379,3 +379,19 @@ func TestAutofsTypedErrorStatusesAndConstructorGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestAutofsEmbeddedNULAndUninvokedBorrowGuards(t *testing.T) {
+	if _, err := encodeEntry(automountmap.Entry{Key: "al\x00ice", Information: "-rw nfs:/home/alice"}); identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("encodeEntry(embedded NUL key) = %v, want InvalidMapping", err)
+	}
+	if _, err := encodeEntry(automountmap.Entry{Key: "alice", Information: "-rw\x00nfs:/home/alice"}); identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("encodeEntry(embedded NUL info) = %v, want InvalidMapping", err)
+	}
+
+	noop := &Responder{borrow: func(context.Context, func(context.Context, *identityquery.Service) error) error {
+		return nil
+	}}
+	if _, err := noop.handle(t.Context(), &protocol.SSSDRequest{Command: setMap, Body: []byte("auto.home\x00")}, &session{}); identityquery.CodeOf(err) != identityquery.Unavailable {
+		t.Fatalf("noop borrow autofs handle = %v, want Unavailable", err)
+	}
+}

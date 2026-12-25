@@ -22,14 +22,16 @@ import (
 )
 
 const (
-	cmdGetVersion     = 1
-	userKeys          = 0xe1
-	hostKeys          = 0xe2
-	maxBody           = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
-	sshWordBytes      = 4
-	sshFlagAlias      = 1
-	sshFlagDomain     = 2
-	sshValidFlagsMask = sshFlagAlias | sshFlagDomain
+	cmdGetVersion          = 1
+	userKeys               = 0xe1
+	hostKeys               = 0xe2
+	maxBody                = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+	sshWordBytes           = 4
+	sshReplyHeaderBytes    = 8  // count(uint32) + reserved(uint32)
+	sshKeyEntryHeaderBytes = 12 // flags(uint32) + nameLen(uint32) + keyLen(uint32)
+	sshFlagAlias           = 1
+	sshFlagDomain          = 2
+	sshValidFlagsMask      = sshFlagAlias | sshFlagDomain
 
 	sshErrnoNoEnt      uint32 = 2
 	sshErrnoIO         uint32 = 5
@@ -148,13 +150,20 @@ func parse(data []byte, host bool) (string, string, string, error) {
 }
 
 func encode(record sshkeys.Record) ([]byte, error) {
-	size := 8
+	if strings.IndexByte(record.Name, 0) >= 0 {
+		return nil, problem(identityquery.InvalidMapping, "SSH record name contains embedded NUL")
+	}
+	nameSize := len(record.Name)
+	if nameSize > maxBody {
+		return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
+	}
+	size := sshReplyHeaderBytes
 	var keyCount uint32
 	for _, key := range record.Keys {
-		if len(record.Name) > maxBody || len(key) > maxBody {
+		if len(key) > maxBody {
 			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
 		}
-		n := 12 + len(record.Name) + 1 + len(key)
+		n := sshKeyEntryHeaderBytes + nameSize + 1 + len(key)
 		if n > maxBody-size {
 			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
 		}
@@ -165,8 +174,8 @@ func encode(record sshkeys.Record) ([]byte, error) {
 	data = binary.LittleEndian.AppendUint32(data, keyCount)
 	data = binary.LittleEndian.AppendUint32(data, 0)
 	for _, key := range record.Keys {
-		nameSize, keySize := len(record.Name), len(key)
-		if nameSize > maxBody || keySize > maxBody {
+		keySize := len(key)
+		if keySize > maxBody {
 			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
 		}
 		data = binary.LittleEndian.AppendUint32(data, 0)
@@ -207,7 +216,9 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 
 func (r *Responder) lookupSSHKeys(ctx context.Context, user bool, name, alias, domain string) ([]byte, error) {
 	var body []byte
+	called := false
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
 		if service == nil {
 			return problem(identityquery.Unavailable, "SSH query generation unavailable")
 		}
@@ -224,7 +235,16 @@ func (r *Responder) lookupSSHKeys(ctx context.Context, user bool, name, alias, d
 		body, queryErr = encode(record)
 		return queryErr
 	})
-	return body, err
+	if err != nil {
+		return nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("handle SSH request: %w", ctxErr)
+	}
+	if !called {
+		return nil, problem(identityquery.Unavailable, "SSH query generation unavailable")
+	}
+	return body, nil
 }
 
 func versionReply(body []byte) ([]byte, error) {

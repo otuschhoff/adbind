@@ -272,3 +272,23 @@ func FuzzSudoRequests(f *testing.F) {
 		}
 	})
 }
+
+func TestSudoEmbeddedNULAndUninvokedBorrowGuards(t *testing.T) {
+	if _, err := encode([]sudorules.Rule{{
+		Attributes: []sudorules.Attribute{{Name: "sudo\x00User", Values: []string{"alice"}}},
+	}}); identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("encode(embedded NUL attr name) = %v, want InvalidMapping", err)
+	}
+	if _, err := encode([]sudorules.Rule{{
+		Attributes: []sudorules.Attribute{{Name: "sudoUser", Values: []string{"al\x00ice"}}},
+	}}); identityquery.CodeOf(err) != identityquery.InvalidMapping {
+		t.Fatalf("encode(embedded NUL attr value) = %v, want InvalidMapping", err)
+	}
+
+	noop := &Responder{borrow: func(context.Context, func(context.Context, *identityquery.Service) error) error {
+		return nil
+	}}
+	if _, err := noop.handle(t.Context(), &protocol.SSSDRequest{Command: getRules, Body: requestBody("alice", 20001)}, &session{negotiated: true}); identityquery.CodeOf(err) != identityquery.Unavailable {
+		t.Fatalf("noop borrow sudo handle = %v, want Unavailable", err)
+	}
+}
