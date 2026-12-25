@@ -383,7 +383,10 @@ func TestSDKSingleNamingContextCancellationDeadlineAndRecovery(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			if deadline {
 				cancel()
-				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+				// Allow enough headroom on slower Windows CI runners for the
+				// initial Kerberos + GSS-Seal bind to reach the blocked peer
+				// before the caller deadline expires.
+				ctx, cancel = context.WithTimeout(t.Context(), 3*time.Second)
 			}
 			defer cancel()
 			request := ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,

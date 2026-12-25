@@ -475,7 +475,12 @@ func (owner *Credentials) discoverSource(ctx context.Context) (*Lease, error) {
 			return nil, fmt.Errorf("credential discovery stopped with pending native cleanup: %w", err)
 		}
 		if ctx.Err() != nil || errors.Is(err, ErrClosed) || errors.Is(err, ErrCapacity) {
-			return nil, err
+			// Preserve owner lifecycle cancellation if Close() closed the cache
+			// before the async context.AfterFunc propagated cancel() to ctx.
+			if errors.Is(err, ErrClosed) && owner.lifecycle != nil && owner.lifecycle.Err() != nil {
+				return nil, errors.Join(err, owner.lifecycle.Err())
+			}
+			return nil, errors.Join(err, ctx.Err())
 		}
 		causes = append(causes, fmt.Errorf("%s credential source: %w", source, err))
 	}
