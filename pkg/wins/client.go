@@ -10,10 +10,20 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
+
+// winsPacketPool reuses 8 KiB UDP receive buffers across concurrent WINS
+// queries. Buffers are only returned to the pool after the response payload
+// has been decoded into detached addresses or names.
+//
+//nolint:gochecknoglobals // Shared receive buffer pool avoids 8 KiB heap allocs per WINS query.
+var winsPacketPool = sync.Pool{
+	New: func() any { return new([MaxPacket + 1]byte) },
+}
 
 // Resolver performs bounded NetBIOS name-service lookups.
 type Resolver interface {
@@ -38,18 +48,23 @@ func New(config Config) (*Client, error) {
 
 // LookupName resolves a NetBIOS name through the configured WINS server.
 func (client *Client) LookupName(ctx context.Context, name string) ([]netip.Addr, error) {
-	if client == nil {
+	if client == nil || ctx == nil {
 		return nil, ErrInvalid
 	}
 	query, err := question(name, typeNB)
 	if err != nil {
 		return nil, err
 	}
-	data, err := client.lookup(ctx, client.config.Server, query)
+	var out []netip.Addr
+	err = client.lookup(ctx, client.config.Server, query, func(data []byte) error {
+		var decodeErr error
+		out, decodeErr = addresses(data)
+		return decodeErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	return addresses(data)
+	return out, nil
 }
 
 // LookupAddress resolves names from an explicitly permitted unicast IPv4 target.
@@ -64,11 +79,16 @@ func (client *Client) LookupAddress(ctx context.Context, address netip.Addr) ([]
 	if err != nil {
 		return nil, err
 	}
-	data, err := client.lookup(ctx, netip.AddrPortFrom(address, nodeStatusPort), query)
+	var out []string
+	err = client.lookup(ctx, netip.AddrPortFrom(address, nodeStatusPort), query, func(data []byte) error {
+		var decodeErr error
+		out, decodeErr = names(data)
+		return decodeErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	return names(data)
+	return out, nil
 }
 
 func networkFailure(ctx context.Context, err error) error {
@@ -83,34 +103,34 @@ func networkFailure(ctx context.Context, err error) error {
 	return errors.Join(ErrUnavailable, err)
 }
 
-func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query dnsmessage.Question) ([]byte, error) {
+func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query dnsmessage.Question, decode func([]byte) error) error {
 	if ctx == nil || client.dial == nil {
-		return nil, ErrInvalid
+		return ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, MaxQueryDuration)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("before querying WINS: %w", err)
+		return fmt.Errorf("before querying WINS: %w", err)
 	}
 	var random [2]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return nil, errors.Join(ErrUnavailable, err)
+		return errors.Join(ErrUnavailable, err)
 	}
 	id := binary.BigEndian.Uint16(random[:])
 	packet, err := request(id, query)
 	if err != nil {
-		return nil, errors.Join(ErrInvalid, err)
+		return errors.Join(ErrInvalid, err)
 	}
 	conn, dialErr := client.dial(ctx, "udp4", target.String())
 	if dialErr != nil {
-		return nil, networkFailure(ctx, fmt.Errorf("dial WINS server: %w", dialErr))
+		return networkFailure(ctx, fmt.Errorf("dial WINS server: %w", dialErr))
 	}
 	if conn == nil {
-		return nil, errors.Join(ErrUnavailable, errors.New("WINS dialer returned nil connection"))
+		return errors.Join(ErrUnavailable, errors.New("WINS dialer returned nil connection"))
 	}
 	closed := make(chan error, 1)
 	stop := context.AfterFunc(ctx, func() { closed <- conn.Close() })
-	reply, exchangeErr := exchange(ctx, conn, packet, id, query)
+	exchangeErr := exchange(ctx, conn, packet, id, query, decode)
 	var closeErr error
 	if stop() {
 		closeErr = conn.Close()
@@ -118,30 +138,39 @@ func (client *Client) lookup(ctx context.Context, target netip.AddrPort, query d
 		closeErr = <-closed
 	}
 	if closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
-		return nil, errors.Join(exchangeErr, ErrUnavailable, fmt.Errorf("close WINS connection: %w", closeErr))
+		return errors.Join(exchangeErr, ErrUnavailable, fmt.Errorf("close WINS connection: %w", closeErr))
 	}
-	return reply, exchangeErr
+	return exchangeErr
 }
 
-func exchange(ctx context.Context, conn net.Conn, packet []byte, id uint16, query dnsmessage.Question) ([]byte, error) {
+func exchange(ctx context.Context, conn net.Conn, packet []byte, id uint16, query dnsmessage.Question, decode func([]byte) error) error {
 	deadline, _ := ctx.Deadline()
 	if deadlineErr := conn.SetDeadline(deadline); deadlineErr != nil {
-		return nil, networkFailure(ctx, fmt.Errorf("set WINS connection deadline: %w", deadlineErr))
+		return networkFailure(ctx, fmt.Errorf("set WINS connection deadline: %w", deadlineErr))
 	}
 	count, err := conn.Write(packet)
 	if err != nil {
-		return nil, networkFailure(ctx, fmt.Errorf("write WINS query: %w", err))
+		return networkFailure(ctx, fmt.Errorf("write WINS query: %w", err))
 	}
 	if count != len(packet) {
-		return nil, errors.Join(ErrUnavailable, io.ErrShortWrite)
+		return errors.Join(ErrUnavailable, io.ErrShortWrite)
 	}
-	var buffer [MaxPacket + 1]byte
+	buffer, ok := winsPacketPool.Get().(*[MaxPacket + 1]byte)
+	if !ok || buffer == nil {
+		buffer = new([MaxPacket + 1]byte)
+	}
+	defer winsPacketPool.Put(buffer)
+
 	count, err = conn.Read(buffer[:])
 	if err != nil {
-		return nil, networkFailure(ctx, fmt.Errorf("read WINS reply: %w", err))
+		return networkFailure(ctx, fmt.Errorf("read WINS reply: %w", err))
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("after reading WINS reply: %w", err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("after reading WINS reply: %w", ctxErr)
 	}
-	return response(buffer[:count], id, query)
+	payload, err := response(buffer[:count], id, query)
+	if err != nil {
+		return err
+	}
+	return decode(payload)
 }

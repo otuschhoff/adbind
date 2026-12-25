@@ -74,7 +74,7 @@ func read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 		profile, nameAttribute, validate = hostProfile(), "dNSHostName", ValidateHosts
 	}
 	records, err := directoryquery.Read(ctx, appLogger, session, base, profile, func(entry *ldap.Entry) (projectedRecord, error) {
-		return projectRecord(entry, nameAttribute, host, validate)
+		return projectRecord(entry, nameAttribute, host)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read SSH key entries: %w", err)
@@ -93,7 +93,10 @@ type projectedRecord struct {
 	include bool
 }
 
-func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate func([]Record) ([]Record, error)) (projectedRecord, error) {
+func projectRecord(entry *ldap.Entry, nameAttribute string, host bool) (projectedRecord, error) {
+	if entry == nil {
+		return projectedRecord{}, ErrInvalid
+	}
 	// AD computer derives from user; never expose its keys as user keys.
 	if !host && slices.ContainsFunc(entry.GetEqualFoldAttributeValues(schema.AttrObjectClass), func(class string) bool {
 		return strings.EqualFold(class, "computer")
@@ -104,9 +107,15 @@ func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate 
 	if err != nil {
 		return projectedRecord{}, fmt.Errorf("read SSH key entry name: %w", err)
 	}
+	if !ValidName(name) || host && !ValidHost(name) {
+		return projectedRecord{}, ErrInvalid
+	}
 	item := Record{Name: name}
 	if host {
 		item.Aliases = entry.GetEqualFoldAttributeValues("msSFU30Aliases")
+		if len(item.Aliases) > MaxAliases {
+			return projectedRecord{}, ErrTooLarge
+		}
 	}
 	values := entry.GetEqualFoldAttributeValues("sshPublicKey")
 	if len(values) > MaxKeys {
@@ -120,9 +129,7 @@ func projectRecord(entry *ldap.Entry, nameAttribute string, host bool, validate 
 		}
 		item.Keys = append(item.Keys, key)
 	}
-	valid, err := validate([]Record{item})
-	if err != nil {
-		return projectedRecord{}, err
-	}
-	return projectedRecord{record: valid[0], include: true}, nil
+	// Full cross-record validation, deduplication, and sorting run once in
+	// read() after projection, avoiding redundant ssh.ParsePublicKey passes.
+	return projectedRecord{record: item, include: true}, nil
 }

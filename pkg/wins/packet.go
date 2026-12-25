@@ -15,10 +15,14 @@ const (
 	typeNBSTAT                dnsmessage.Type = 0x21
 	baseNameBytes                             = 15
 	headerBytes                               = 12
+	dnsQuestionFooterBytes                    = 4  // QTYPE(uint16) + QCLASS(uint16)
+	dnsRRHeaderBytes                          = 10 // TYPE(2) + CLASS(2) + TTL(4) + RDLENGTH(2)
+	dnsRRLengthOffset                         = 8
 	addressRecordBytes                        = 6
 	nodeNameBytes                             = 18
 	nodeStatisticsBytes                       = 46
 	nbnsEncodedNameBytes                      = 33
+	nbnsNibbleMask            byte            = 0x0f
 	nbnsSuffixServer          byte            = 0x20
 	nbnsLabelPointerMask                      = 0xc0
 	nbnsMaxLabelLen                           = 63
@@ -61,7 +65,7 @@ func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 	}
 	var encoded [nbnsEncodedNameBytes]byte
 	for index, value := range raw {
-		encoded[2*index], encoded[2*index+1] = 'A'+value>>4, 'A'+value&15
+		encoded[2*index], encoded[2*index+1] = 'A'+value>>4, 'A'+value&nbnsNibbleMask
 	}
 	encoded[nbnsEncodedNameBytes-1] = '.'
 	field, err := dnsmessage.NewName(string(encoded[:]))
@@ -118,12 +122,12 @@ func exactLength(packet []byte, questions, answers int) bool {
 		}
 		offset = end
 		if index < questions {
-			offset += 4
+			offset += dnsQuestionFooterBytes
 		} else {
-			if offset+10 > len(packet) {
+			if offset+dnsRRHeaderBytes > len(packet) {
 				return false
 			}
-			offset += 10 + int(binary.BigEndian.Uint16(packet[offset+8:]))
+			offset += dnsRRHeaderBytes + int(binary.BigEndian.Uint16(packet[offset+dnsRRLengthOffset:]))
 		}
 		if offset > len(packet) {
 			return false
@@ -264,6 +268,8 @@ func names(data []byte) ([]string, error) {
 		if err := ValidateName(base); err != nil {
 			return nil, ErrMalformed
 		}
+		// Preserve raw node-status table entries (including repeated names) to
+		// match Samba libnss_wins WINS_BY_IP semantics.
 		result = append(result, base)
 	}
 	return result, nil

@@ -68,28 +68,37 @@ func ValidHost(name string) bool {
 	if !ValidName(name) {
 		return false
 	}
-	if address, err := netip.ParseAddr(name); err == nil {
-		return address.Zone() == ""
-	}
-	name = strings.TrimSuffix(name, ".")
-	if len(name) == 0 || len(name) > maxHostNameLen {
+	trimmed := strings.TrimSuffix(name, ".")
+	if len(trimmed) == 0 || len(trimmed) > maxHostNameLen {
 		return false
 	}
-	for label := range strings.SplitSeq(name, ".") {
+	validLabels := true
+	for rest := trimmed; ; {
+		label, after, more := strings.Cut(rest, ".")
 		if !validHostLabel(label) {
-			return false
+			validLabels = false
+			break
 		}
+		if !more {
+			break
+		}
+		rest = after
 	}
-	return true
+	if validLabels {
+		return true
+	}
+	address, err := netip.ParseAddr(name)
+	return err == nil && address.Zone() == ""
 }
 
 func validHostLabel(label string) bool {
 	if len(label) == 0 || len(label) > maxHostLabelLen || label[0] == '-' || label[len(label)-1] == '-' {
 		return false
 	}
-	for _, r := range label {
+	for i := range len(label) {
+		c := label[i]
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
 		default:
 			return false
 		}
@@ -147,17 +156,13 @@ func Validate(records []Record) ([]Record, error) {
 	names := make(map[string]bool, len(records))
 	result := make([]Record, 0, len(records))
 	for _, record := range records {
-		if !ValidName(record.Name) {
-			return nil, ErrInvalid
-		}
 		if len(record.Aliases) > MaxAliases || len(record.Keys) > MaxKeys {
 			return nil, ErrTooLarge
 		}
-		item := Record{Name: strings.Clone(record.Name)}
 		if err := accountNames(record, names, &size); err != nil {
 			return nil, err
 		}
-		item.Aliases = slices.Clone(record.Aliases)
+		item := Record{Name: record.Name, Aliases: slices.Clone(record.Aliases)}
 		slices.SortFunc(item.Aliases, func(a, b string) int { return strings.Compare(ldapcache.EqualFoldKey(a), ldapcache.EqualFoldKey(b)) })
 		keys, err := validatedKeys(record.Keys, &size)
 		if err != nil {

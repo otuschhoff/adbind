@@ -140,3 +140,19 @@ func FuzzPublicKeyText(f *testing.F) {
 		}
 	})
 }
+
+func TestValidHostZeroAllocAndProjectRecordNilGuard(t *testing.T) {
+	if allocs := testing.AllocsPerRun(50, func() {
+		if !ValidHost("web01.corp.example.com") {
+			t.Fatal("expected valid host")
+		}
+	}); allocs != 0 {
+		t.Fatalf("ValidHost allocated %v times, want 0", allocs)
+	}
+	if !ValidHost("192.0.2.10") || !ValidHost("2001:db8::1") || ValidHost("fe80::1%eth0") {
+		t.Fatal("unexpected ValidHost IP handling")
+	}
+	if _, err := projectRecord(nil, "sAMAccountName", false); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("projectRecord(nil) = %v, want ErrInvalid", err)
+	}
+}
