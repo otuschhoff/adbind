@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
@@ -191,20 +193,11 @@ func ParseRequesterComputerSAM(requesterName string) (string, string, bool) {
 	}
 
 	var domain, sam string
-	switch {
-	case strings.Contains(raw, `\`):
-		var ok bool
-		domain, sam, ok = strings.Cut(raw, `\`)
-		if !ok {
-			return "", "", false
-		}
-	case strings.Contains(raw, "@"):
-		var ok bool
-		sam, domain, ok = strings.Cut(raw, "@")
-		if !ok {
-			return "", "", false
-		}
-	default:
+	if left, right, ok := strings.Cut(raw, `\`); ok {
+		domain, sam = left, right
+	} else if left, right, ok := strings.Cut(raw, "@"); ok {
+		sam, domain = left, right
+	} else {
 		sam = raw
 	}
 
@@ -213,7 +206,7 @@ func ParseRequesterComputerSAM(requesterName string) (string, string, bool) {
 	if len(sam) <= 1 || !strings.HasSuffix(sam, computerSAMAccountSuffix) {
 		return "", "", false
 	}
-	if strings.ContainsAny(sam, `/\@ `) {
+	if strings.ContainsAny(sam, `/\@ `) || strings.IndexFunc(sam, unicode.IsControl) >= 0 {
 		return "", "", false
 	}
 	return domain, sam, true
@@ -352,35 +345,51 @@ func isSafeDNSFQDN(name string) bool {
 	if name == "localhost" || strings.HasSuffix(name, ".localhost") || strings.Contains(name, "*") {
 		return false
 	}
-	if net.ParseIP(name) != nil {
+	labelCount := 0
+	hasAlpha := false
+	for rest := name; ; {
+		label, after, more := strings.Cut(rest, ".")
+		valid, labelAlpha := isValidDNSLabel(label)
+		if !valid {
+			return false
+		}
+		hasAlpha = hasAlpha || labelAlpha
+		labelCount++
+		if !more {
+			break
+		}
+		rest = after
+	}
+	if labelCount < minMultiLabelFQDNComponents {
 		return false
 	}
-	labels := strings.Split(name, ".")
-	if len(labels) < minMultiLabelFQDNComponents {
-		return false
-	}
-	for _, label := range labels {
-		if !isValidDNSLabel(label) {
+	// IPv6 literals fail isValidDNSLabel above; only all-numeric/hyphen names
+	// can be IPv4 literals, so skip ParseAddr (which allocates an error on
+	// non-IP hostnames) when the name contains at least one ASCII letter.
+	if !hasAlpha {
+		if _, err := netip.ParseAddr(name); err == nil {
 			return false
 		}
 	}
 	return true
 }
 
-func isValidDNSLabel(label string) bool {
+func isValidDNSLabel(label string) (bool, bool) {
 	if len(label) == 0 || len(label) > maxDNSLabelLength {
-		return false
+		return false, false
 	}
 	if label[0] == '-' || label[len(label)-1] == '-' {
-		return false
+		return false, false
 	}
+	hasAlpha := false
 	for i := range len(label) {
 		c := label[i]
 		isAlpha := c >= 'a' && c <= 'z'
 		isDigit := c >= '0' && c <= '9'
 		if !isAlpha && !isDigit && c != '-' {
-			return false
+			return false, false
 		}
+		hasAlpha = hasAlpha || isAlpha
 	}
-	return true
+	return true, hasAlpha
 }

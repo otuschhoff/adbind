@@ -138,6 +138,16 @@ func ResolveCNAMEChain(ctx context.Context, host string) []string {
 	return resolveCNAMEChainWithServers(ctx, host, servers, search, net.DefaultResolver)
 }
 
+// ResolveCNAMEChainWithResolver resolves CNAME targets for host using resolver
+// when non-nil (avoiding /etc/resolv.conf and net.DefaultResolver), or falls
+// back to ResolveCNAMEChain when resolver is nil.
+func ResolveCNAMEChainWithResolver(ctx context.Context, host string, resolver *net.Resolver) []string {
+	if resolver == nil {
+		return ResolveCNAMEChain(ctx, host)
+	}
+	return resolveCNAMEChainWithServers(ctx, host, nil, nil, resolver)
+}
+
 func resolveCNAMEChainWithServers(
 	ctx context.Context,
 	host string,

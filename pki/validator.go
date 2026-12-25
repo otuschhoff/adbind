@@ -25,9 +25,22 @@ const (
 	DefaultValidatorBatchLimit uint32 = 100
 
 	maxValidatorConcurrency = 4
+	maxCycleCachePrealloc   = 16
 
 	asn1SequenceTag byte = 0x30
 )
+
+// pendingRowColumns lists the AD CS database columns fetched for each pending
+// request. decodePendingRow relies on this exact column ordering.
+//
+//nolint:gochecknoglobals // Read-only column list shared across ListPending queries.
+var pendingRowColumns = []string{
+	"RequestID",
+	"Request.RequesterName",
+	"CertificateTemplate",
+	"Request.RawRequest",
+	"Request.RequestAttributes",
+}
 
 // PendingRequest represents one pending row fetched from the AD CS database.
 type PendingRequest struct {
@@ -67,13 +80,7 @@ func (s *CSRAPendingStore) ListPending(ctx context.Context, limit uint32) ([]Pen
 		return nil, errors.New("CSRA session is required")
 	}
 	res, err := s.Session.ListRows(ctx, CSRAListOptions{
-		ColumnNames: []string{
-			"RequestID",
-			"Request.RequesterName",
-			"CertificateTemplate",
-			"Request.RawRequest",
-			"Request.RequestAttributes",
-		},
+		ColumnNames: pendingRowColumns,
 		Filters:     []CSRAFilter{CSRAIntFilter("Request.Disposition", DBDispPending)},
 		StartRow:    1,
 		Limit:       cmp.Or(limit, DefaultValidatorBatchLimit),
@@ -110,7 +117,7 @@ func (s *CSRAPendingStore) Deny(ctx context.Context, requestID uint32) error {
 }
 
 func decodePendingRow(vals []any) (PendingRequest, bool) {
-	if len(vals) < 5 {
+	if len(vals) < len(pendingRowColumns) {
 		return PendingRequest{}, false
 	}
 	reqID, ok := valueAsUint32(vals[0])
@@ -171,10 +178,11 @@ func valueAsBytes(v any) []byte {
 // caches the domain's defaultNamingContext to avoid repeating RootDSE reads.
 // BaseDN may be pre-populated when the caller has already read RootDSE.
 type ADComputerDirectory struct {
-	Client *adclient.Client
-	BaseDN string
-	mu     sync.Mutex
-	baseDN string
+	Client   *adclient.Client
+	BaseDN   string
+	mu       sync.Mutex
+	baseDN   string
+	baseDNSF singleflight.Group
 }
 
 // LookupComputer fetches the computer account's SPN and DNS attributes from AD.
@@ -203,20 +211,29 @@ func (d *ADComputerDirectory) resolveBaseDN(ctx context.Context) (string, error)
 	}
 	d.mu.Unlock()
 
-	root, err := directory.ReadRootDSE(ctx, d.Client)
-	if err != nil {
-		return "", fmt.Errorf("read RootDSE: %w", err)
+	// Coalesce concurrent cold-start RootDSE reads across validator workers.
+	type rootDSEResult struct {
+		baseDN string
+		err    error
 	}
-	if root.DefaultNamingContext == "" {
-		return "", errors.New("RootDSE missing defaultNamingContext")
-	}
-	d.mu.Lock()
-	if d.baseDN == "" {
-		d.baseDN = root.DefaultNamingContext
-	}
-	baseDN := d.baseDN
-	d.mu.Unlock()
-	return baseDN, nil
+	val, _, _ := d.baseDNSF.Do("rootdse", func() (any, error) {
+		root, readErr := directory.ReadRootDSE(ctx, d.Client)
+		if readErr != nil {
+			return rootDSEResult{err: fmt.Errorf("read RootDSE: %w", readErr)}, nil
+		}
+		if root.DefaultNamingContext == "" {
+			return rootDSEResult{err: errors.New("RootDSE missing defaultNamingContext")}, nil
+		}
+		d.mu.Lock()
+		if d.baseDN == "" {
+			d.baseDN = root.DefaultNamingContext
+		}
+		resolved := d.baseDN
+		d.mu.Unlock()
+		return rootDSEResult{baseDN: resolved}, nil
+	})
+	res, _ := val.(rootDSEResult)
+	return res.baseDN, res.err
 }
 
 // DefaultDNSVerifier checks that an alias DNS name either equals canonicalHost,
@@ -238,16 +255,17 @@ func (v *DefaultDNSVerifier) VerifyHostDNS(ctx context.Context, alias, canonical
 		return nil
 	}
 
-	for _, hop := range spn.ResolveCNAMEChain(ctx, a) {
+	var customResolver *net.Resolver
+	if v != nil {
+		customResolver = v.Resolver
+	}
+	for _, hop := range spn.ResolveCNAMEChainWithResolver(ctx, a, customResolver) {
 		if strings.EqualFold(strings.TrimSuffix(hop, "."), c) {
 			return nil
 		}
 	}
 
-	var resolver *net.Resolver
-	if v != nil {
-		resolver = v.Resolver
-	}
+	resolver := customResolver
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
@@ -343,7 +361,7 @@ func NewValidator(store PendingRequestStore, dir ComputerDirectory, dnsVerifier 
 	}
 	logger := cfg.Logger
 	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
+		logger = discardLogger
 	}
 	return &Validator{
 		store:     store,
@@ -409,8 +427,8 @@ func (v *Validator) ProcessOnce(ctx context.Context) (ValidationStats, error) {
 	}
 
 	cache := &cycleCache{
-		computers: make(map[string]cachedComputerResult, min(len(matched), 16)),
-		dns:       make(map[dnsCacheKey]error, min(len(matched), 16)),
+		computers: make(map[string]cachedComputerResult, min(len(matched), maxCycleCachePrealloc)),
+		dns:       make(map[dnsCacheKey]error, min(len(matched), maxCycleCachePrealloc)),
 	}
 	results := v.evaluateBatch(ctx, matched, cache)
 
@@ -507,7 +525,7 @@ func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cac
 		if errors.Is(err, ErrComputerNotFound) {
 			return CSRValidationResult{}, fmt.Errorf("%w: computer account %q not found in AD", ErrCSRValidation, sam)
 		}
-		return CSRValidationResult{}, fmt.Errorf("lookup computer %q: %w", sam, err)
+		return CSRValidationResult{}, err
 	}
 	if !compInfo.Enabled {
 		return CSRValidationResult{}, fmt.Errorf("%w: computer account %q is disabled in AD", ErrCSRValidation, sam)
@@ -536,7 +554,7 @@ func (v *Validator) evaluateRequest(ctx context.Context, req PendingRequest, cac
 	if v.cfg.VerifyDNS && v.dns != nil {
 		for _, dnsName := range res.DNSNames {
 			if dnsErr := v.verifyDNSCached(ctx, dnsName, compInfo.DNSHostName, cache); dnsErr != nil {
-				return CSRValidationResult{}, fmt.Errorf("DNS verification failed for %q: %w", dnsName, dnsErr)
+				return CSRValidationResult{}, dnsErr
 			}
 		}
 	}

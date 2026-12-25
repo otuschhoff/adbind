@@ -241,6 +241,9 @@ func openDCOM(ctx context.Context, opts Options, clsid *dtyp.GUID, iids []*dcom.
 	if err != nil {
 		return nil, fmt.Errorf("IObjectExporter::ServerAlive2: %w", err)
 	}
+	if srv == nil {
+		return nil, errors.New("IObjectExporter::ServerAlive2 returned nil response")
+	}
 	act.srvAlive = srv
 	act.comVersion = srv.COMVersion
 
@@ -271,14 +274,21 @@ func activateDCOMClass(ctx context.Context, act *dcomActivation, clsid *dtyp.GUI
 	if err != nil {
 		return fmt.Errorf("IActivation::RemoteActivation: %w", err)
 	}
+	if resp == nil {
+		return errors.New("IActivation::RemoteActivation returned nil response")
+	}
 	if resp.HResult != 0 {
 		return fmt.Errorf("RemoteActivation HRESULT: %w", hresult.FromCode(uint32(resp.HResult))) //nolint:gosec // HRESULT is a 32-bit bitmask wire value.
 	}
 	if len(resp.InterfaceData) < len(iids) {
 		return fmt.Errorf("RemoteActivation returned %d interfaces, want %d", len(resp.InterfaceData), len(iids))
 	}
-	for i, hr := range resp.Results {
-		if hr != 0 {
+	// MS-DCOM §3.1.2.5.1.1: pResults MUST contain one HRESULT per requested IID.
+	if len(resp.Results) < len(iids) {
+		return fmt.Errorf("RemoteActivation returned %d interface results, want %d", len(resp.Results), len(iids))
+	}
+	for i := range iids {
+		if hr := resp.Results[i]; hr != 0 {
 			return fmt.Errorf("RemoteActivation interface[%d] HRESULT: %w", i, hresult.FromCode(uint32(hr))) //nolint:gosec // HRESULT is a 32-bit bitmask wire value.
 		}
 	}
@@ -288,7 +298,11 @@ func activateDCOMClass(ctx context.Context, act *dcomActivation, clsid *dtyp.GUI
 		if resp.InterfaceData[i] == nil {
 			return fmt.Errorf("RemoteActivation returned nil interface data at index %d", i)
 		}
-		act.ipids[i] = resp.InterfaceData[i].IPID()
+		ipid := resp.InterfaceData[i].IPID()
+		if ipid == nil {
+			return fmt.Errorf("RemoteActivation returned nil IPID at index %d", i)
+		}
+		act.ipids[i] = ipid
 	}
 
 	if resp.OXIDBindings == nil {

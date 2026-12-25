@@ -25,8 +25,12 @@ const (
 	oidMSAppPolicies      = "1.3.6.1.4.1.311.21.10"
 
 	oidEKUServerAuth = "1.3.6.1.5.5.7.3.1"
+	oidCommonName    = "2.5.4.3"
 
+	pkcs10VersionV1   = 0
 	generalNameTagDNS = 2
+	ia5PrintableMin   = 0x21
+	ia5PrintableMax   = 0x7e
 )
 
 // ErrCSRValidation is returned when a pending certificate request violates the
@@ -128,14 +132,17 @@ func ValidatePendingRequest(rawCSR []byte, requestAttrs string, policy CSRValida
 	}, nil
 }
 
+// hasRequestAttributeSAN checks AD CS Request.RequestAttributes for a SAN
+// attribute using either ":" or "=" separators (MS-WCCE §3.2.1.4.2.1.4.1),
+// defending against ESC6 requests such as "SAN:dns=..." or "SAN=dns=...".
 func hasRequestAttributeSAN(attrs string) bool {
 	for line := range strings.SplitSeq(attrs, "\n") {
 		trimmed := strings.TrimSpace(strings.TrimRight(line, "\r"))
 		if trimmed == "" {
 			continue
 		}
-		key, _, ok := strings.Cut(trimmed, ":")
-		if ok && strings.EqualFold(strings.TrimSpace(key), "san") {
+		sep := strings.IndexAny(trimmed, ":=")
+		if sep > 0 && strings.EqualFold(strings.TrimSpace(trimmed[:sep]), "san") {
 			return true
 		}
 	}
@@ -154,6 +161,18 @@ func validateParsedCSRFields(csr *x509.CertificateRequest, allowed map[string]st
 	}
 	if len(csr.DNSNames) == 0 {
 		return fmt.Errorf("%w: CSR must request at least one DNS SAN", ErrCSRValidation)
+	}
+
+	// Reject multiple CommonName RDNs: Go's pkix.Name.CommonName only reflects
+	// the last CN, whereas other parsers may inspect the first.
+	cnCount := 0
+	for _, attr := range csr.Subject.Names {
+		if attr.Type.String() == oidCommonName {
+			cnCount++
+			if cnCount > 1 {
+				return fmt.Errorf("%w: CSR must not contain multiple Subject CommonName RDNs", ErrCSRValidation)
+			}
+		}
 	}
 
 	cn := normalizeFQDN(csr.Subject.CommonName)
@@ -187,7 +206,11 @@ func validateRawPKCS10Extensions(rawCSR []byte, allowed map[string]struct{}, ser
 	if len(rest) > 0 {
 		return fmt.Errorf("%w: trailing bytes after PKCS#10 CSR", ErrCSRValidation)
 	}
+	if req.CertificationRequestInfo.Version != pkcs10VersionV1 {
+		return fmt.Errorf("%w: unsupported PKCS#10 version %d (want %d)", ErrCSRValidation, req.CertificationRequestInfo.Version, pkcs10VersionV1)
+	}
 
+	seenOIDs := make(map[string]struct{}, 8)
 	sawSAN := false
 	for _, rawAttr := range req.CertificationRequestInfo.RawAttributes {
 		var attr pkcs10Attribute
@@ -198,7 +221,11 @@ func validateRawPKCS10Extensions(rawCSR []byte, allowed map[string]struct{}, ser
 		if oid != oidPKCS9ExtensionRequest && oid != oidMSCertExtensions {
 			continue
 		}
-		hasSAN, err := validateExtensionRequestValues(attr.Values, allowed, serverAuthOnly)
+		// RFC 2985 §5.4.2 defines extensionRequest as a single-valued attribute.
+		if len(attr.Values) != 1 {
+			return fmt.Errorf("%w: CSR extensionRequest attribute must have exactly 1 value (got %d)", ErrCSRValidation, len(attr.Values))
+		}
+		hasSAN, err := validateExtensionRequestValues(attr.Values, seenOIDs, allowed, serverAuthOnly)
 		if err != nil {
 			return err
 		}
@@ -210,7 +237,7 @@ func validateRawPKCS10Extensions(rawCSR []byte, allowed map[string]struct{}, ser
 	return nil
 }
 
-func validateExtensionRequestValues(values []asn1.RawValue, allowed map[string]struct{}, serverAuthOnly bool) (bool, error) {
+func validateExtensionRequestValues(values []asn1.RawValue, seenOIDs map[string]struct{}, allowed map[string]struct{}, serverAuthOnly bool) (bool, error) {
 	sawSAN := false
 	for _, val := range values {
 		var exts []pkix.Extension
@@ -222,6 +249,12 @@ func validateExtensionRequestValues(values []asn1.RawValue, allowed map[string]s
 			return false, fmt.Errorf("%w: trailing bytes in CSR extensions", ErrCSRValidation)
 		}
 		for _, ext := range exts {
+			oid := ext.Id.String()
+			// RFC 5280 §4.2 forbids duplicate extension OIDs.
+			if _, dup := seenOIDs[oid]; dup {
+				return false, fmt.Errorf("%w: duplicate CSR extension OID %s", ErrCSRValidation, oid)
+			}
+			seenOIDs[oid] = struct{}{}
 			isSAN, err := validateSingleCSRExtension(ext, allowed, serverAuthOnly)
 			if err != nil {
 				return false, err
@@ -278,7 +311,12 @@ func validateRawSANExtension(der []byte, allowed map[string]struct{}) error {
 		if gn.Class != asn1.ClassContextSpecific || gn.Tag != generalNameTagDNS || gn.IsCompound {
 			return fmt.Errorf("%w: forbidden SAN GeneralName choice (class=%d tag=%d); only dNSName [2] is permitted", ErrCSRValidation, gn.Class, gn.Tag)
 		}
-		dnsName := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(string(gn.Bytes)), "."))
+		// RFC 5280 §4.2.1.6: dNSName is an IA5String with no whitespace or
+		// control characters; reject invalid bytes rather than silently trimming.
+		if !isStrictIA5DNSBytes(gn.Bytes) {
+			return fmt.Errorf("%w: raw SAN dNSName %q contains invalid characters", ErrCSRValidation, string(gn.Bytes))
+		}
+		dnsName := strings.ToLower(strings.TrimSuffix(string(gn.Bytes), "."))
 		if _, ok := allowed[dnsName]; !ok {
 			return fmt.Errorf("%w: raw SAN dNSName %q is not in allowed SPN DNS names", ErrCSRValidation, string(gn.Bytes))
 		}
@@ -288,6 +326,18 @@ func validateRawSANExtension(der []byte, allowed map[string]struct{}) error {
 		return fmt.Errorf("%w: SAN extension contains no dNSName entries", ErrCSRValidation)
 	}
 	return nil
+}
+
+func isStrictIA5DNSBytes(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	for _, b := range raw {
+		if b < ia5PrintableMin || b > ia5PrintableMax {
+			return false
+		}
+	}
+	return true
 }
 
 func validateServerAuthOnlyEKU(der []byte) error {

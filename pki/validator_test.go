@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -427,5 +428,143 @@ func TestBuildCSRARestrictions(t *testing.T) {
 	}
 	if res[2].ColumnIndex != 0 || res[2].SeekOperator != cvrSeekGE || res[2].SortOrder != cvrSortAscend {
 		t.Errorf("unexpected sort restriction: %+v", res[2])
+	}
+}
+
+func TestValidatePendingRequestSpecConformity(t *testing.T) {
+	t.Parallel()
+
+	policy := CSRValidationPolicy{
+		AllowedDNSNames:          []string{"app01.corp.example.com"},
+		RequireCNInAllowed:       true,
+		DenyRequestAttributesSAN: true,
+		AllowServerAuthEKUOnly:   true,
+	}
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	validCSR, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:  pkix.Name{CommonName: "app01.corp.example.com"},
+		DNSNames: []string{"app01.corp.example.com"},
+	}, key)
+	if err != nil {
+		t.Fatalf("CreateCertificateRequest: %v", err)
+	}
+
+	t.Run("rejects SAN equals separator ESC6", func(t *testing.T) {
+		t.Parallel()
+		for _, attrs := range []string{
+			"CertificateTemplate:WebServer\r\nSAN=dns=dc01.corp.example.com",
+			"san = dns=dc01.corp.example.com",
+			"SAN:dns=dc01.corp.example.com",
+		} {
+			if _, err := ValidatePendingRequest(validCSR, attrs, policy); !errors.Is(err, ErrCSRValidation) {
+				t.Errorf("RequestAttributes %q accepted (err=%v), want ErrCSRValidation", attrs, err)
+			}
+		}
+	})
+
+	t.Run("rejects multiple Subject CommonName RDNs", func(t *testing.T) {
+		t.Parallel()
+		dualCNCSR, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+			Subject: pkix.Name{
+				ExtraNames: []pkix.AttributeTypeAndValue{
+					{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "evil.corp.example.com"},
+					{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "app01.corp.example.com"},
+				},
+			},
+			DNSNames: []string{"app01.corp.example.com"},
+		}, key)
+		if err != nil {
+			t.Fatalf("CreateCertificateRequest dual CN: %v", err)
+		}
+		if _, err := ValidatePendingRequest(dualCNCSR, "", policy); !errors.Is(err, ErrCSRValidation) {
+			t.Fatalf("dual CN CSR accepted (err=%v), want ErrCSRValidation", err)
+		}
+	})
+
+	t.Run("rejects duplicate CSR extension OIDs", func(t *testing.T) {
+		t.Parallel()
+		sanVal, err := asn1.Marshal([]asn1.RawValue{{
+			Class: asn1.ClassContextSpecific,
+			Tag:   generalNameTagDNS,
+			Bytes: []byte("app01.corp.example.com"),
+		}})
+		if err != nil {
+			t.Fatalf("marshal SAN: %v", err)
+		}
+		dupSANCSR, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+			Subject: pkix.Name{CommonName: "app01.corp.example.com"},
+			ExtraExtensions: []pkix.Extension{
+				{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: sanVal},
+				{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: sanVal},
+			},
+		}, key)
+		if err != nil {
+			t.Fatalf("CreateCertificateRequest dup SAN: %v", err)
+		}
+		if _, err := ValidatePendingRequest(dupSANCSR, "", policy); !errors.Is(err, ErrCSRValidation) {
+			t.Fatalf("duplicate SAN extension CSR accepted (err=%v), want ErrCSRValidation", err)
+		}
+	})
+
+	t.Run("rejects whitespace and control bytes in raw SAN dNSName", func(t *testing.T) {
+		t.Parallel()
+		allowed := map[string]struct{}{"app01.corp.example.com": {}}
+		for _, raw := range []string{" app01.corp.example.com", "app01.corp.example.com\t", "app01.corp.example.com\x00", "app01.corp.example.com\xff"} {
+			sanVal, err := asn1.Marshal([]asn1.RawValue{{
+				Class: asn1.ClassContextSpecific,
+				Tag:   generalNameTagDNS,
+				Bytes: []byte(raw),
+			}})
+			if err != nil {
+				t.Fatalf("marshal SAN %q: %v", raw, err)
+			}
+			if err := validateRawSANExtension(sanVal, allowed); !errors.Is(err, ErrCSRValidation) {
+				t.Errorf("validateRawSANExtension(%q) = %v, want ErrCSRValidation", raw, err)
+			}
+		}
+	})
+}
+
+func TestParseRequesterControlCharsAndSafeFQDNAllocs(t *testing.T) {
+	for _, bad := range []string{`CORP\APP01` + "\x1b$", `CORP\APP` + "\t01$", `APP01` + "\x7f$@corp.example.com"} {
+		if _, _, ok := ParseRequesterComputerSAM(bad); ok {
+			t.Errorf("ParseRequesterComputerSAM(%q) succeeded, want false", bad)
+		}
+	}
+
+	if allocs := testing.AllocsPerRun(50, func() {
+		if !isSafeDNSFQDN("app01.corp.example.com") {
+			t.Fatal("expected valid FQDN")
+		}
+	}); allocs != 0 {
+		t.Fatalf("isSafeDNSFQDN allocated %v times, want 0", allocs)
+	}
+}
+
+func TestDefaultDNSVerifierUsesCustomResolver(t *testing.T) {
+	t.Parallel()
+
+	var dialCalls atomic.Int64
+	customErr := errors.New("custom resolver offline")
+	v := &DefaultDNSVerifier{
+		Resolver: &net.Resolver{
+			PreferGo: true,
+			Dial: func(context.Context, string, string) (net.Conn, error) {
+				dialCalls.Add(1)
+				return nil, customErr
+			},
+		},
+	}
+
+	err := v.VerifyHostDNS(t.Context(), "alias.corp.example.com", "host.corp.example.com")
+	if err == nil || errors.Is(err, ErrCSRValidation) {
+		t.Fatalf("VerifyHostDNS = %v, want transient custom resolver error", err)
+	}
+	if dialCalls.Load() == 0 {
+		t.Fatal("custom Resolver.Dial was never invoked")
 	}
 }
