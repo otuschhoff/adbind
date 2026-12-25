@@ -216,6 +216,9 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	defer cancel()
 	stop := context.AfterFunc(manager.lifecycle, cancel)
 	defer stop()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("wait for reload gate: %w", ctxErr)
+	}
 	select {
 	case manager.gate <- struct{}{}:
 		defer func() { <-manager.gate }()

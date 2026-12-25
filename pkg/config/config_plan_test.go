@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
@@ -444,5 +446,35 @@ func TestConfigValidationBootstrapBoundaries(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestPlanYAMLDepthAndOddMappingSafety(t *testing.T) {
+	// Construct a deeply nested YAML node beyond maxYAMLDepth and verify both
+	// alias/merge detection and plan traversal reject it without stack overflow.
+	root := &yaml.Node{Kind: yaml.MappingNode}
+	curr := root
+	for range maxYAMLDepth + 5 {
+		next := &yaml.Node{Kind: yaml.MappingNode}
+		curr.Content = append(curr.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "nested"}, next)
+		curr = next
+	}
+	if !containsYAMLAliasOrMerge(root, 0) {
+		t.Fatal("containsYAMLAliasOrMerge did not enforce maxYAMLDepth")
+	}
+	if err := visitPlanYAML(root, "runtime", 0); err == nil {
+		t.Fatal("visitPlanYAML did not reject depth beyond maxYAMLDepth")
+	}
+
+	// Odd-length mapping node content must not panic.
+	odd := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: "dangling"}}}
+	if yamlMappingHasKey(odd, "dangling") {
+		t.Fatal("yamlMappingHasKey matched dangling key without value")
+	}
+	if err := validateYAMLBackend(odd); err != nil {
+		t.Fatalf("validateYAMLBackend(odd) = %v", err)
+	}
+	if err := visitPlanYAMLMapping(odd, "runtime", 0); err != nil {
+		t.Fatalf("visitPlanYAMLMapping(odd) = %v", err)
 	}
 }

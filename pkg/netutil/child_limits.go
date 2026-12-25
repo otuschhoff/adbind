@@ -11,7 +11,7 @@ func ChildLimits(parent, child Limits) (Limits, error) {
 		return Limits{}, errors.New("aggregate limits must be non-negative")
 	}
 	parent = parent.WithDefaults()
-	for _, pair := range []struct{ value, cap int64 }{
+	for _, pair := range [...]struct{ value, cap int64 }{
 		{int64(child.MaxConnections), int64(parent.MaxConnections)},
 		{int64(child.MaxWorkers), int64(parent.MaxWorkers)},
 		{child.MaxBytes, parent.MaxBytes},

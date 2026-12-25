@@ -53,7 +53,10 @@ func fileSource(appLogger *logging.Logger, path string, override func(*config.Co
 		if err != nil {
 			return Snapshot{}, err
 		}
-		return snapshot, ctx.Err()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return Snapshot{}, fmt.Errorf("finish reload snapshot: %w", ctxErr)
+		}
+		return snapshot, nil
 	}
 }
 
@@ -158,27 +161,47 @@ func (inputs reloadInputs) hashFiles(ctx context.Context, cfg *config.Config, li
 			continue
 		}
 		seenPaths[filePath] = true
-		body, err := readReloadInput(ctx, filePath, linux, inputs.private[filePath])
+		nextCfg, nextCA, err := inputs.hashSingleFile(ctx, cfg, linux, filePath, digest, restartDigest)
 		if err != nil {
 			return nil, nil, err
 		}
-		fileHash := sha256.Sum256(body)
-		digest.Write(fileHash[:])
-		if inputs.restart[filePath] {
-			restartDigest.Write(fileHash[:])
+		cfg = nextCfg
+		if nextCA != nil {
+			caBody = nextCA
 		}
-		if filePath == cfg.LDAP.TLSCAFile {
-			caBody = bytes.Clone(body)
+	}
+	return cfg, caBody, nil
+}
+
+func (inputs reloadInputs) hashSingleFile(
+	ctx context.Context,
+	cfg *config.Config,
+	linux bool,
+	filePath string,
+	digest, restartDigest hash.Hash,
+) (*config.Config, []byte, error) {
+	body, err := readReloadInput(ctx, filePath, linux, inputs.private[filePath])
+	if err != nil {
+		return nil, nil, err
+	}
+	// Always wipe private keytab/TLS key bytes on every return path.
+	defer clear(body)
+	fileHash := sha256.Sum256(body)
+	digest.Write(fileHash[:])
+	if inputs.restart[filePath] {
+		restartDigest.Write(fileHash[:])
+	}
+	var caBody []byte
+	if filePath == cfg.LDAP.TLSCAFile {
+		caBody = bytes.Clone(body)
+	}
+	if isReloadKeytab(cfg, linux, filePath) {
+		resolved, identity, proxyErr := resolveReloadKeytab(cfg, body)
+		if proxyErr != nil {
+			return nil, nil, proxyErr
 		}
-		if isReloadKeytab(cfg, linux, filePath) {
-			resolved, identity, proxyErr := resolveReloadKeytab(cfg, body)
-			if proxyErr != nil {
-				return nil, nil, proxyErr
-			}
-			cfg = resolved
-			digest.Write(identity)
-		}
-		clear(body)
+		cfg = resolved
+		digest.Write(identity)
 	}
 	return cfg, caBody, nil
 }
@@ -217,9 +240,9 @@ func fingerprintReload(ctx context.Context, appLogger *logging.Logger, cfg *conf
 	}
 	var identity [32]byte
 	var restartIdentity [32]byte
-	copy(identity[:], hash.Sum(nil))
+	hash.Sum(identity[:0])
 	if len(inputs.restart) != 0 {
-		copy(restartIdentity[:], restartHash.Sum(nil))
+		restartHash.Sum(restartIdentity[:0])
 	}
 	return Snapshot{Config: cfg.Snapshot(), Fingerprint: identity, RestartFingerprint: restartIdentity}, nil
 }

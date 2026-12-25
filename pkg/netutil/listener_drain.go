@@ -2,6 +2,7 @@ package netutil
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -40,9 +41,14 @@ func (drain *ListenerDrain) Close(work *Work, serving *sync.WaitGroup, udp *net.
 	return err
 }
 
-func closeEndpoint(closer io.Closer) error {
-	if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-		return err //nolint:wrapcheck // Preserve underlying listener close error.
+func closeEndpoint(closer io.Closer) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("close listener panicked: %v", recovered)
+		}
+	}()
+	if closeErr := closer.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		return closeErr //nolint:wrapcheck // Preserve underlying listener close error.
 	}
 	return nil
 }

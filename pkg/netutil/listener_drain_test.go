@@ -120,3 +120,13 @@ func TestListenerDrainTimeoutRejoinsWithoutHidingCloseFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestListenerDrainRecoversClosePanic(t *testing.T) {
+	work := NewWork(Limits{ShutdownTimeout: time.Second})
+	var drain ListenerDrain
+	panicking := drainTestListener{close: func() error { panic("synthetic close panic") }}
+	err := drain.Close(work, nil, nil, panicking, nil)
+	if err == nil || !strings.Contains(err.Error(), "close listener panicked") {
+		t.Fatalf("drain.Close(panicking) = %v, want recovered panic error", err)
+	}
+}

@@ -431,3 +431,30 @@ func TestShutdownCancelsPreparationAndReportsBorrowedTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReloadPreCanceledContextNeverEntersGate(t *testing.T) {
+	var called atomic.Int32
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		called.Add(1)
+		return Candidate{Handler: &testHandler{}}, nil
+	})
+	defer func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	source := func(context.Context) (Snapshot, error) {
+		called.Add(1)
+		return Snapshot{}, nil
+	}
+	for range 20 {
+		if err := manager.Reload(ctx, source, false); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Reload(pre-canceled) = %v, want context.Canceled", err)
+		}
+	}
+	if called.Load() != 0 {
+		t.Fatalf("pre-canceled Reload invoked source/prepare %d times, want 0", called.Load())
+	}
+}

@@ -72,3 +72,32 @@ func TestLocalEndpointExclusionOwnershipAndWildcards(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopGuardMappedRegistrationUnspecifiedTargetAndSocketPathControls(t *testing.T) {
+	t.Parallel()
+
+	var guard LoopGuard
+	releaseMapped := guard.Register([]netip.AddrPort{netip.MustParseAddrPort("[::ffff:127.0.0.1]:19388")})
+	defer releaseMapped()
+	if guard.Control("tcp", "127.0.0.1:19388", nil) == nil {
+		t.Fatal("IPv4-mapped registration did not block IPv4 target")
+	}
+
+	releaseWildcard := guard.Register([]netip.AddrPort{
+		netip.MustParseAddrPort("0.0.0.0:19389"),
+		netip.MustParseAddrPort("[::]:19390"),
+	})
+	defer releaseWildcard()
+	if guard.Control("tcp", "0.0.0.0:19389", nil) == nil {
+		t.Fatal("IPv4 unspecified target escaped wildcard exclusion")
+	}
+	if guard.Control("tcp", "[::]:19390", nil) == nil {
+		t.Fatal("IPv6 unspecified target escaped wildcard exclusion")
+	}
+
+	for _, badPath := range []string{"/run/adbind\x00.sock", "/run/adbind\n.sock", "/run/adbind\r.sock", "/run/adbind\x1b.sock"} {
+		if err := ValidateUnixSocketPath(badPath); err == nil {
+			t.Fatalf("ValidateUnixSocketPath(%q) accepted control character", badPath)
+		}
+	}
+}

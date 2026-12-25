@@ -17,27 +17,47 @@ import (
 // ValidateOwnedParents rejects writable or redirected ancestors. A trusted
 // sticky directory permits private, unprivileged test instances under /tmp.
 func ValidateOwnedParents(path string) error {
+	return validateParents(path, false)
+}
+
+func validateParents(path string, rootOnly bool) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("owned input path must be absolute")
 	}
+	euid := int64(os.Geteuid())
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		info, err := os.Lstat(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("inspect owned input ancestor: %w", err)
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok ||
-			stat.Uid != 0 && int64(stat.Uid) != int64(os.Geteuid()) ||
-			info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
-			return fmt.Errorf("owned input requires trusted real directory ancestors: %s (%s)", dir, info.Mode())
+		if err := validateParentDir(dir, euid, rootOnly); err != nil {
+			return err
 		}
 		if dir == filepath.Dir(dir) {
 			return nil
 		}
 	}
+}
+
+func validateParentDir(dir string, euid int64, rootOnly bool) error {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) && !rootOnly {
+		return nil
+	}
+	if err != nil {
+		if rootOnly {
+			return fmt.Errorf("inspect root-controlled ancestor: %w", err)
+		}
+		return fmt.Errorf("inspect owned input ancestor: %w", err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok ||
+		info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		return fmt.Errorf("owned input requires trusted real directory ancestors: %s (%s)", dir, info.Mode())
+	}
+	if rootOnly && stat.Uid != 0 {
+		return errors.New("join identity directory ancestry must be controlled by root")
+	}
+	if !rootOnly && stat.Uid != 0 && int64(stat.Uid) != euid {
+		return fmt.Errorf("owned input requires trusted real directory ancestors: %s (%s)", dir, info.Mode())
+	}
+	return nil
 }
 
 func openControlledInput(path string) (*os.File, error) {
@@ -87,22 +107,7 @@ func openRootPrivateInput(path string) (*os.File, error) {
 // are real, root-owned directories. Group- or other-writable directories
 // must have the sticky bit set. It does not check the file itself.
 func ValidateRootControlledParents(path string) error {
-	if err := ValidateOwnedParents(path); err != nil {
-		return err
-	}
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return fmt.Errorf("inspect root-controlled ancestor: %w", err)
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || stat.Uid != 0 || info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
-			return errors.New("join identity directory ancestry must be controlled by root")
-		}
-		if dir == filepath.Dir(dir) {
-			return nil
-		}
-	}
+	return validateParents(path, true)
 }
 
 func openOwnedInput(path string, permissions os.FileMode) (*os.File, error) {

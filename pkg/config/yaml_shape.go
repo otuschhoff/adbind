@@ -3,11 +3,12 @@ package config
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
+
+const maxYAMLDepth = 64
 
 func validatePlanYAML(body []byte, c *Config) error {
 	var doc yaml.Node
@@ -19,12 +20,12 @@ func validatePlanYAML(body []byte, c *Config) error {
 	}
 	strict := c.IsProxyProfile() || c.HasLinuxRuntimeOptions()
 	profile := c.Profile()
-	if strict && containsYAMLAliasOrMerge(&doc) {
+	if strict && containsYAMLAliasOrMerge(&doc, 0) {
 		return fmt.Errorf("%s configuration does not allow YAML aliases or merges", profile)
 	}
 	fields := doc.Content[0].Content
 	useTLSConfigured := false
-	for i := 0; i < len(fields); i += 2 {
+	for i := 0; i+1 < len(fields); i += 2 {
 		explicitTLS, err := c.validatePlanYAMLField(fields[i].Value, fields[i+1], strict)
 		if err != nil {
 			return err
@@ -37,8 +38,19 @@ func validatePlanYAML(body []byte, c *Config) error {
 	return nil
 }
 
-func containsYAMLAliasOrMerge(node *yaml.Node) bool {
-	return node.Kind == yaml.AliasNode || node.Tag == "!!merge" || slices.ContainsFunc(node.Content, containsYAMLAliasOrMerge)
+func containsYAMLAliasOrMerge(node *yaml.Node, depth int) bool {
+	if node == nil {
+		return false
+	}
+	if depth > maxYAMLDepth || node.Kind == yaml.AliasNode || node.Tag == "!!merge" {
+		return true
+	}
+	for _, child := range node.Content {
+		if containsYAMLAliasOrMerge(child, depth+1) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Config) validatePlanYAMLField(key string, value *yaml.Node, strict bool) (bool, error) {
@@ -57,7 +69,7 @@ func (c *Config) validatePlanYAMLField(key string, value *yaml.Node, strict bool
 		}
 	}
 	if strict || alwaysValidateYAMLField(key) {
-		if err := visitPlanYAML(value, key); err != nil {
+		if err := visitPlanYAML(value, key, 0); err != nil {
 			return false, err
 		}
 	}
@@ -77,10 +89,10 @@ func alwaysValidateYAMLField(key string) bool {
 }
 
 func yamlMappingHasKey(node *yaml.Node, key string) bool {
-	if node.Kind != yaml.MappingNode {
+	if node == nil || node.Kind != yaml.MappingNode {
 		return false
 	}
-	for i := 0; i < len(node.Content); i += 2 {
+	for i := 0; i+1 < len(node.Content); i += 2 {
 		if node.Content[i].Value == key {
 			return true
 		}
@@ -89,14 +101,14 @@ func yamlMappingHasKey(node *yaml.Node, key string) bool {
 }
 
 func validateYAMLBackend(node *yaml.Node) error {
-	if node.Kind != yaml.MappingNode {
+	if node == nil || node.Kind != yaml.MappingNode {
 		return nil
 	}
-	for i := 0; i < len(node.Content); i += 2 {
+	for i := 0; i+1 < len(node.Content); i += 2 {
 		if node.Content[i].Value != "credential_backend" {
 			continue
 		}
-		if err := visitPlanYAML(node.Content[i+1], "kerberos.credential_backend"); err != nil {
+		if err := visitPlanYAML(node.Content[i+1], "kerberos.credential_backend", 0); err != nil {
 			return err
 		}
 	}
@@ -104,6 +116,9 @@ func validateYAMLBackend(node *yaml.Node) error {
 }
 
 func validateYAMLTransport(node *yaml.Node, isProxy bool) (bool, error) {
+	if node == nil {
+		return false, errors.New("ldap must be a YAML mapping")
+	}
 	// Legacy LDAP alone permits a mapping alias before checking transport keys.
 	if node.Kind == yaml.AliasNode && !isProxy && node.Alias != nil {
 		node = node.Alias
@@ -112,10 +127,10 @@ func validateYAMLTransport(node *yaml.Node, isProxy bool) (bool, error) {
 		return false, errors.New("ldap must be a YAML mapping")
 	}
 	useTLSConfigured := false
-	for i := 0; i < len(node.Content); i += 2 {
+	for i := 0; i+1 < len(node.Content); i += 2 {
 		switch key := node.Content[i].Value; key {
 		case "use_tls", "protection", "tls_revocation":
-			if err := visitPlanYAML(node.Content[i+1], "ldap."+key); err != nil {
+			if err := visitPlanYAML(node.Content[i+1], "ldap."+key, 0); err != nil {
 				return false, err
 			}
 			useTLSConfigured = useTLSConfigured || key == "use_tls"
@@ -125,7 +140,13 @@ func validateYAMLTransport(node *yaml.Node, isProxy bool) (bool, error) {
 }
 
 // Field-specific shape errors take precedence over generic checks and traversal.
-func visitPlanYAML(node *yaml.Node, path string) error {
+func visitPlanYAML(node *yaml.Node, path string, depth int) error {
+	if node == nil {
+		return nil
+	}
+	if depth > maxYAMLDepth {
+		return fmt.Errorf("%s exceeds maximum YAML nesting depth", path)
+	}
 	if err := validateYAMLFieldShape(node, path); err != nil {
 		return err
 	}
@@ -134,9 +155,9 @@ func visitPlanYAML(node *yaml.Node, path string) error {
 	}
 	switch node.Kind {
 	case yaml.MappingNode:
-		return visitPlanYAMLMapping(node, path)
+		return visitPlanYAMLMapping(node, path, depth+1)
 	case yaml.SequenceNode:
-		return visitPlanYAMLSequence(node, path)
+		return visitPlanYAMLSequence(node, path, depth+1)
 	case yaml.ScalarNode:
 		return validateYAMLScalar(node, path)
 	case yaml.DocumentNode, yaml.AliasNode:
@@ -146,25 +167,25 @@ func visitPlanYAML(node *yaml.Node, path string) error {
 	}
 }
 
-func visitPlanYAMLMapping(node *yaml.Node, path string) error {
-	for i := 0; i < len(node.Content); i += 2 {
+func visitPlanYAMLMapping(node *yaml.Node, path string, depth int) error {
+	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i]
 		if strings.HasPrefix(path, "automount_sync") && key.Tag == "!!merge" {
 			return fmt.Errorf("%s does not allow YAML merges", path)
 		}
-		if err := visitPlanYAML(node.Content[i+1], path+"."+key.Value); err != nil {
+		if err := visitPlanYAML(node.Content[i+1], path+"."+key.Value, depth); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func visitPlanYAMLSequence(node *yaml.Node, path string) error {
+func visitPlanYAMLSequence(node *yaml.Node, path string, depth int) error {
 	if path == "identity_queries.endpoints" || path == "identity_queries.wins.allowed_reverse_networks" || isYAMLUIDList(path) {
 		path += "[]"
 	}
 	for _, item := range node.Content {
-		if err := visitPlanYAML(item, path); err != nil {
+		if err := visitPlanYAML(item, path, depth); err != nil {
 			return err
 		}
 	}

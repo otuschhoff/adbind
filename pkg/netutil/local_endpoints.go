@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"sync"
 	"syscall"
 )
@@ -22,19 +21,24 @@ func (g *LoopGuard) Register(endpoints []netip.AddrPort) func() {
 	if g == nil || len(endpoints) == 0 {
 		return func() {}
 	}
-	endpoints = slices.Clone(endpoints)
+	// Normalize IPv4-mapped IPv6 addresses (e.g. [::ffff:127.0.0.1]:88) at
+	// registration time so they always match Unmap()ped targets in Control().
+	normalized := make([]netip.AddrPort, len(endpoints))
+	for i, endpoint := range endpoints {
+		normalized[i] = netip.AddrPortFrom(endpoint.Addr().Unmap(), endpoint.Port())
+	}
 	g.mu.Lock()
 	if g.refs == nil {
 		g.refs = make(map[netip.AddrPort]int)
 	}
-	for _, endpoint := range endpoints {
+	for _, endpoint := range normalized {
 		g.refs[endpoint]++
 	}
 	g.mu.Unlock()
 	return sync.OnceFunc(func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		for _, endpoint := range endpoints {
+		for _, endpoint := range normalized {
 			g.refs[endpoint]--
 			if g.refs[endpoint] == 0 {
 				delete(g.refs, endpoint)
@@ -72,26 +76,23 @@ func (g *LoopGuard) Control(_, address string, _ syscall.RawConn) error {
 }
 
 func (g *LoopGuard) matchRegistered(target netip.AddrPort) (bool, bool) {
-	var checkUnspecified bool
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	for endpoint := range g.refs {
-		if endpoint.Port() != target.Port() || endpoint.Addr().Is4() != target.Addr().Is4() {
-			continue
-		}
-		if endpoint.Addr().IsUnspecified() {
-			checkUnspecified = true
-			continue
-		}
-		if endpoint.Addr() == target.Addr() {
-			return true, false
-		}
+	if len(g.refs) == 0 {
+		return false, false
 	}
-	return false, checkUnspecified
+	if g.refs[target] > 0 {
+		return true, false
+	}
+	port := target.Port()
+	if target.Addr().Is4() {
+		return false, g.refs[netip.AddrPortFrom(netip.AddrFrom4([4]byte{}), port)] > 0
+	}
+	return false, g.refs[netip.AddrPortFrom(netip.IPv6Unspecified(), port)] > 0
 }
 
 func isLocalAddress(target netip.Addr) (bool, error) {
-	if target.IsLoopback() {
+	if target.IsLoopback() || target.IsUnspecified() {
 		return true, nil
 	}
 	addresses, err := net.InterfaceAddrs()
