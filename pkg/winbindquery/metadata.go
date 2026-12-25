@@ -67,6 +67,18 @@ const (
 	dsIsDNSName         = 0x20000
 	dsReturnDNSName     = 0x40000000
 	dsObservedFlags     = 0xe0000018 // LDAP/DS and DNS controller/domain/forest names.
+	dsInetAddress       = 1          // MS-NRPC §2.2.1.2.1 DS_INET_ADDRESS (also used for IPv6).
+
+	// Samba winbind_struct_protocol.h struct winbindd_response.data.dsgetdcname layout.
+	dsInfoDCUncOffset    = 0
+	dsInfoDCAddrOffset   = 256
+	dsInfoAddrTypeOffset = 512
+	dsInfoGUIDOffset     = 516
+	dsInfoDomainOffset   = 772
+	dsInfoForestOffset   = 1028
+	dsInfoFlagsOffset    = 1284
+	dsInfoDCSiteOffset   = 1288
+	dsInfoReplySize      = 7*fstringSize + 8
 )
 
 func nativeDCFlags(request *protocol.NativeWinbindRequest) (uint32, error) {
@@ -89,7 +101,7 @@ func nativeController(ctx context.Context, service *identityquery.Service, reque
 	if err != nil {
 		return nil, nil, err
 	}
-	fields := make([]string, 3)
+	var fields [3]string
 	for i := range fields {
 		fields[i], err = protocol.NativeWinbindString(request.Data[i*fstringSize : (i+1)*fstringSize])
 		if err != nil {
@@ -118,23 +130,23 @@ func nativeController(ctx context.Context, service *identityquery.Service, reque
 }
 
 func nativeControllerReply(info identityquery.ControllerInfo) ([]byte, []byte, error) {
-	data := make([]byte, 7*fstringSize+8)
-	for _, field := range []struct {
+	data := make([]byte, dsInfoReplySize)
+	for _, field := range [...]struct {
 		offset int
 		value  string
 	}{
-		{0, `\\` + info.Hostname},
-		{256, `\\` + info.Address.String()},
-		{516, info.DomainGUID},
-		{772, info.Domain},
-		{1028, info.Forest},
-		{1288, info.ServerSite},
+		{dsInfoDCUncOffset, `\\` + info.Hostname},
+		{dsInfoDCAddrOffset, `\\` + info.Address.String()},
+		{dsInfoGUIDOffset, info.DomainGUID},
+		{dsInfoDomainOffset, info.Domain},
+		{dsInfoForestOffset, info.Forest},
+		{dsInfoDCSiteOffset, info.ServerSite},
 	} {
 		if err := putString(data[field.offset:field.offset+fstringSize], field.value); err != nil {
 			return nil, nil, err
 		}
 	}
-	binary.LittleEndian.PutUint32(data[512:], 1) // DS_INET_ADDRESS, also for IPv6.
-	binary.LittleEndian.PutUint32(data[1284:], dsObservedFlags)
+	binary.LittleEndian.PutUint32(data[dsInfoAddrTypeOffset:], dsInetAddress)
+	binary.LittleEndian.PutUint32(data[dsInfoFlagsOffset:], dsObservedFlags)
 	return data, nil, nil
 }

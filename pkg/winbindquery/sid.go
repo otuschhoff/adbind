@@ -44,15 +44,15 @@ func nativeLines(extra []byte) ([]string, error) {
 	return lines, nil
 }
 
-func appendNativeLine(builder *strings.Builder, line string) error {
+func appendNativeLine(buf *bytes.Buffer, line string) error {
 	if !utf8.ValidString(line) || strings.ContainsAny(line, "\x00\r\n") {
 		return queryError(identityquery.InvalidMapping, "invalid native batch result")
 	}
-	if len(line) > protocol.NativeWinbindMaxExtra-builder.Len()-2 {
+	if len(line) > protocol.NativeWinbindMaxExtra-buf.Len()-2 {
 		return queryError(identityquery.TooLarge, "native batch response exceeds profile limit")
 	}
-	builder.WriteString(line)
-	builder.WriteByte('\n')
+	buf.WriteString(line)
+	buf.WriteByte('\n')
 	return nil
 }
 
@@ -158,17 +158,18 @@ func lookupUserSIDs(ctx context.Context, service *identityquery.Service, request
 }
 
 func nativeSIDSetResponse(sids []string) ([]byte, []byte, error) {
-	var builder strings.Builder
+	var buf bytes.Buffer
 	var count uint32
 	for _, sid := range sids {
-		if err := appendNativeLine(&builder, sid); err != nil {
+		if err := appendNativeLine(&buf, sid); err != nil {
 			return nil, nil, err
 		}
 		count++ // appendNativeLine bounds the payload and adds at least one byte per SID.
 	}
-	data := make([]byte, 4)
+	data := make([]byte, winbindWordBytes)
 	binary.LittleEndian.PutUint32(data, count)
-	return data, append([]byte(builder.String()), 0), nil
+	buf.WriteByte(0)
+	return data, buf.Bytes(), nil
 }
 
 func resolveNativeSID(ctx context.Context, service *identityquery.Service, sid string) (string, uint32, identityquery.DomainInfo, error) {
@@ -296,8 +297,11 @@ func encodeNativeSIDBatch(
 	lines []string,
 	results []string,
 ) ([]byte, error) {
-	var builder strings.Builder
+	var buf bytes.Buffer
 	for i, result := range results {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("winbind SID batch encoding canceled: %w", err)
+		}
 		if result != "" && domain != "" {
 			sid := result
 			if command == protocol.CmdNameSIDsToXIDs {
@@ -310,11 +314,12 @@ func encodeNativeSIDBatch(
 		if command == protocol.CmdNameXIDsToSIDs && result == "" {
 			result = "-"
 		}
-		if err := appendNativeLine(&builder, result); err != nil {
+		if err := appendNativeLine(&buf, result); err != nil {
 			return nil, err
 		}
 	}
-	return append([]byte(builder.String()), 0), nil
+	buf.WriteByte(0)
+	return buf.Bytes(), nil
 }
 
 func mapNativeSIDBatch(ctx context.Context, service *identityquery.Service, command string, lines []string) ([]string, error) {
@@ -385,7 +390,7 @@ func checkNativeSIDBatchDomain(ctx context.Context, service *identityquery.Servi
 func lookupBatch(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest, lines []string) ([]byte, []byte, error) {
 	var domains []identityquery.DomainInfo
 	domainIndexes := make(map[string]int)
-	var rows strings.Builder
+	var rows bytes.Buffer
 	var ridDomain identityquery.DomainInfo
 	if command == protocol.CmdNameLookupRIDs {
 		var err error
@@ -395,6 +400,9 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 		}
 	}
 	for _, token := range lines {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, fmt.Errorf("winbind SID lookup batch canceled: %w", err)
+		}
 		row, info, err := nativeSIDLookupRow(ctx, service, request.Domain, command, token, ridDomain.SID)
 		if err != nil {
 			return nil, nil, err
@@ -417,7 +425,8 @@ func lookupBatch(ctx context.Context, service *identityquery.Service, command st
 		if err := putString(data, ridDomain.NetbiosName); err != nil {
 			return nil, nil, err
 		}
-		return data, append([]byte(rows.String()), 0), nil
+		rows.WriteByte(0)
+		return data, rows.Bytes(), nil
 	}
 	extra, err := encodeNativeSIDLookup(domains, len(lines), &rows)
 	return nil, extra, err
@@ -469,22 +478,23 @@ func nativeSIDLookupRow(
 	return strconv.FormatUint(uint64(kind), 10) + " " + name, info, nil
 }
 
-func encodeNativeSIDLookup(domains []identityquery.DomainInfo, count int, rows *strings.Builder) ([]byte, error) {
-	var builder strings.Builder
-	if err := appendNativeLine(&builder, strconv.Itoa(len(domains))); err != nil {
+func encodeNativeSIDLookup(domains []identityquery.DomainInfo, count int, rows *bytes.Buffer) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := appendNativeLine(&buf, strconv.Itoa(len(domains))); err != nil {
 		return nil, err
 	}
 	for _, info := range domains {
-		if err := appendNativeLine(&builder, info.SID+" "+info.NetbiosName); err != nil {
+		if err := appendNativeLine(&buf, info.SID+" "+info.NetbiosName); err != nil {
 			return nil, err
 		}
 	}
-	if err := appendNativeLine(&builder, strconv.Itoa(count)); err != nil {
+	if err := appendNativeLine(&buf, strconv.Itoa(count)); err != nil {
 		return nil, err
 	}
-	if builder.Len()+rows.Len()+1 > protocol.NativeWinbindMaxExtra {
+	if buf.Len()+rows.Len()+1 > protocol.NativeWinbindMaxExtra {
 		return nil, queryError(identityquery.TooLarge, "native SID lookup batch exceeds profile limit")
 	}
-	builder.WriteString(rows.String())
-	return append([]byte(builder.String()), 0), nil
+	buf.Write(rows.Bytes())
+	buf.WriteByte(0)
+	return buf.Bytes(), nil
 }

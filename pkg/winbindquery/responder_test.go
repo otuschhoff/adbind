@@ -301,3 +301,54 @@ func TestNativeProviderRequestTimeout(t *testing.T) {
 		t.Fatal("native request deadline became identity success", err)
 	}
 }
+
+func TestWinbindHardeningGuardsAndBatchCancellation(t *testing.T) {
+	service, _ := newFixture(t)
+
+	// Uninvoked Borrow callback must fail with Unavailable instead of WINBINDD_OK.
+	noopBorrow := func(context.Context, func(context.Context, *identityquery.Service) error) error {
+		return nil
+	}
+	responder, err := NewWithEnumeration("debian12-amd64", noopBorrow, netutil.Limits{MaxBytes: EnumerationConnectionBytes}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, checkErr := responder.Respond(t.Context(), fixtureRequest(t, responder.profile, protocol.CmdNameGetPWName, "alice", 0)); identityquery.CodeOf(checkErr) != identityquery.Unavailable {
+		t.Fatalf("noop borrow Respond = %v, want Unavailable", checkErr)
+	}
+	var session identityquery.EnumerationSession
+	defer session.Close()
+	if _, _, checkErr := responder.enumerate(t.Context(), protocol.CmdNameSetPWEnt, fixtureRequest(t, responder.profile, protocol.CmdNameSetPWEnt, "", 0), &session); identityquery.CodeOf(checkErr) != identityquery.Unavailable {
+		t.Fatalf("noop borrow enumerate = %v, want Unavailable", checkErr)
+	}
+
+	// Nil user/group records and truncated group enumeration rows must fail cleanly without panicking.
+	if _, checkErr := nativeUserRecord(t.Context(), service, nil); identityquery.CodeOf(checkErr) != identityquery.InvalidMapping {
+		t.Fatalf("nativeUserRecord(nil) = %v, want InvalidMapping", checkErr)
+	}
+	if _, checkErr := nativeGroupRecord(t.Context(), service, nil); identityquery.CodeOf(checkErr) != identityquery.InvalidMapping {
+		t.Fatalf("nativeGroupRecord(nil) = %v, want InvalidMapping", checkErr)
+	}
+	if _, _, checkErr := appendNativeEnumerationPage(protocol.CmdNameGetGREnt, false, []identityquery.EnumerationRecord{{Data: make([]byte, 16)}}); identityquery.CodeOf(checkErr) != identityquery.InvalidMapping {
+		t.Fatalf("appendNativeEnumerationPage(truncated group) = %v, want InvalidMapping", checkErr)
+	}
+
+	// Canceled context must abort SID batch encoding and lookup loops immediately.
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, checkErr := encodeNativeSIDBatch(canceled, service, protocol.CmdNameSIDsToXIDs, "", []string{"S-1-5-21-5-7-6-1001"}, []string{"U20001"}); !errors.Is(checkErr, context.Canceled) {
+		t.Fatalf("encodeNativeSIDBatch(canceled) = %v, want context.Canceled", checkErr)
+	}
+	if _, _, checkErr := lookupBatch(canceled, service, protocol.CmdNameLookupSIDs, fixtureRequest(t, responder.profile, protocol.CmdNameLookupSIDs, "", 0), []string{"S-1-5-21-5-7-6-1001"}); !errors.Is(checkErr, context.Canceled) {
+		t.Fatalf("lookupBatch(canceled) = %v, want context.Canceled", checkErr)
+	}
+
+	// Verify NUL-terminated single-buffer SID set encoding.
+	data, extra, err := nativeSIDSetResponse([]string{"S-1-5-21-5-7-6-1001", "S-1-5-21-5-7-6-2001"})
+	if err != nil {
+		t.Fatalf("nativeSIDSetResponse: %v", err)
+	}
+	if binary.LittleEndian.Uint32(data) != 2 || !bytes.Equal(extra, []byte("S-1-5-21-5-7-6-1001\nS-1-5-21-5-7-6-2001\n\x00")) {
+		t.Fatalf("unexpected nativeSIDSetResponse output: count=%d extra=%q", binary.LittleEndian.Uint32(data), extra)
+	}
+}

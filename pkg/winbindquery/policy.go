@@ -14,7 +14,20 @@ type CommandPolicy struct {
 	Reason    string
 }
 
+func isEnumerationCommand(name string) bool {
+	switch name {
+	case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt,
+		protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
+		return true
+	default:
+		return false
+	}
+}
+
 func commandPolicy(name string) (bool, string) {
+	if isEnumerationCommand(name) {
+		return true, "bounded source-fenced per-connection enumeration"
+	}
 	switch name {
 	case protocol.CmdNameInterfaceVersion, protocol.CmdNameInfo, protocol.CmdNamePing,
 		protocol.CmdNameGetPWName, protocol.CmdNameGetPWUID, protocol.CmdNameGetPWSID, protocol.CmdNameGetGRName, protocol.CmdNameGetGRGID, protocol.CmdNameGetGroups,
@@ -22,8 +35,6 @@ func commandPolicy(name string) (bool, string) {
 		protocol.CmdNameGetUserSIDs, protocol.CmdNameGetUserDomGroups, protocol.CmdNameGetSIDAliases, protocol.CmdNameDomainName, protocol.CmdNameNetBIOSName, protocol.CmdNameDomainInfo,
 		protocol.CmdNameGetDCName, protocol.CmdNameDSGetDCName, protocol.CmdNameWINSByName, protocol.CmdNameWINSByIP:
 		return true, "read-only public query; requested facts and flags must be available"
-	case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
-		return true, "bounded source-fenced per-connection enumeration"
 	case protocol.CmdNamePingDC, "DC_INFO":
 		return false, "matching active DC status/inventory provider is unavailable"
 	default:
@@ -68,15 +79,11 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	}
 	var result []string
 	for _, policy := range policies {
-		switch policy.Name {
-		case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
-			if !options.Enumeration {
-				continue
-			}
-		case protocol.CmdNameWINSByName, protocol.CmdNameWINSByIP:
-			if options.WINS == nil {
-				continue
-			}
+		if isEnumerationCommand(policy.Name) && !options.Enumeration {
+			continue
+		}
+		if (policy.Name == protocol.CmdNameWINSByName || policy.Name == protocol.CmdNameWINSByIP) && options.WINS == nil {
+			continue
 		}
 		if policy.Supported {
 			result = append(result, policy.Name)

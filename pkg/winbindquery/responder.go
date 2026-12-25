@@ -3,6 +3,7 @@
 package winbindquery
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -33,6 +34,24 @@ const (
 	fromNSS                  = 0x20000
 	wbFlagRecursiveBootstrap = 0x800
 	winbindWordBytes         = 4
+
+	// Samba winbind_struct_protocol.h struct winbindd_pw layout (1,288 bytes).
+	winbindPWNameOffset   = 0
+	winbindPWPasswdOffset = 256
+	winbindPWUIDOffset    = 512
+	winbindPWGIDOffset    = 516
+	winbindPWGecosOffset  = 520
+	winbindPWDirOffset    = 776
+	winbindPWShellOffset  = 1032
+	winbindPWRecordSize   = 1288
+
+	// Samba winbind_struct_protocol.h struct winbindd_gr layout (524 bytes).
+	winbindGRNameOffset       = 0
+	winbindGRPasswdOffset     = 256
+	winbindGRGIDOffset        = 512
+	winbindGRNumMembersOffset = 516
+	winbindGRMemOffset        = 520
+	winbindGRRecordSize       = 524
 )
 
 // Responder serves public native-winbind queries from a source-profiled identity service.
@@ -159,8 +178,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.NativeWinbind
 	}
 	if enumeration != nil && request != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
 		command, _ := r.profile.Command(request.Command)
-		switch command {
-		case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
+		if isEnumerationCommand(command) {
 			// Stock NSS treats every native ERROR as EOF. Close the session
 			// instead so provider/policy failures remain transport failures.
 			return nil, err
@@ -197,14 +215,15 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 }
 
 func (r *Responder) dispatch(ctx context.Context, command string, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, []byte, error) {
-	switch command {
-	case protocol.CmdNameWINSByName, protocol.CmdNameWINSByIP:
-		return r.winsQuery(ctx, command, request)
-	case protocol.CmdNameSetPWEnt, protocol.CmdNameGetPWEnt, protocol.CmdNameEndPWEnt, protocol.CmdNameSetGREnt, protocol.CmdNameGetGREnt, protocol.CmdNameEndGREnt, protocol.CmdNameGetGRLst:
+	if isEnumerationCommand(command) {
 		if len(request.Extra) != 0 || request.Domain != "" {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected enumeration selector or extra data")
 		}
 		return r.enumerate(ctx, command, request, enumeration)
+	}
+	switch command {
+	case protocol.CmdNameWINSByName, protocol.CmdNameWINSByIP:
+		return r.winsQuery(ctx, command, request)
 	case protocol.CmdNameInterfaceVersion, protocol.CmdNameInfo, protocol.CmdNamePing:
 		return r.bootstrapReply(command, request.Extra)
 	case protocol.CmdNameGetPWName, protocol.CmdNameGetPWUID, protocol.CmdNameGetPWSID, protocol.CmdNameGetGRName, protocol.CmdNameGetGRGID, protocol.CmdNameGetGroups:
@@ -266,7 +285,9 @@ func nativeVersionReply(version int) ([]byte, []byte, error) {
 
 func (r *Responder) borrowIdentityReply(ctx context.Context, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
 	var data, extra []byte
+	called := false
 	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
 		if service == nil {
 			return queryError(identityquery.Unavailable, "identity query service is not ready")
 		}
@@ -283,7 +304,16 @@ func (r *Responder) borrowIdentityReply(ctx context.Context, command string, req
 			return err
 		})
 	})
-	return data, extra, err
+	if err != nil {
+		return nil, nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, fmt.Errorf("winbind identity query canceled: %w", ctxErr)
+	}
+	if !called {
+		return nil, nil, queryError(identityquery.Unavailable, "identity query service is not ready")
+	}
+	return data, extra, nil
 }
 
 func putString(field []byte, value string) error {
@@ -405,51 +435,64 @@ func nativeGroupReply(ctx context.Context, service *identityquery.Service, comma
 }
 
 func nativeUserRecord(ctx context.Context, service *identityquery.Service, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+	if user == nil {
+		return identityquery.EnumerationRecord{}, queryError(identityquery.InvalidMapping, "user lookup returned no identity")
+	}
 	name, err := nativeName(ctx, service, user.Domain, user.Username)
 	if err != nil {
 		return identityquery.EnumerationRecord{}, err
 	}
-	data := make([]byte, 1288)
-	for _, field := range []struct {
+	data := make([]byte, winbindPWRecordSize)
+	for _, field := range [...]struct {
 		offset int
 		text   string
 	}{
-		{0, name}, {256, "*"}, {520, user.Gecos}, {776, user.HomeDirectory}, {1032, user.Shell},
+		{winbindPWNameOffset, name},
+		{winbindPWPasswdOffset, "*"},
+		{winbindPWGecosOffset, user.Gecos},
+		{winbindPWDirOffset, user.HomeDirectory},
+		{winbindPWShellOffset, user.Shell},
 	} {
 		if err := putString(data[field.offset:field.offset+fstringSize], field.text); err != nil {
 			return identityquery.EnumerationRecord{}, err
 		}
 	}
-	binary.LittleEndian.PutUint32(data[512:], user.UID)
-	binary.LittleEndian.PutUint32(data[516:], user.GID)
+	binary.LittleEndian.PutUint32(data[winbindPWUIDOffset:], user.UID)
+	binary.LittleEndian.PutUint32(data[winbindPWGIDOffset:], user.GID)
 	return identityquery.EnumerationRecord{Data: data}, nil
 }
 
 func nativeGroupRecord(ctx context.Context, service *identityquery.Service, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
+	if group == nil {
+		return identityquery.EnumerationRecord{}, queryError(identityquery.InvalidMapping, "group lookup returned no identity")
+	}
 	name, err := nativeName(ctx, service, group.Domain, group.Name)
 	if err != nil {
 		return identityquery.EnumerationRecord{}, err
 	}
-	data := make([]byte, 524)
-	if err := putString(data[:256], name); err != nil {
+	data := make([]byte, winbindGRRecordSize)
+	if err := putString(data[winbindGRNameOffset:winbindGRNameOffset+fstringSize], name); err != nil {
 		return identityquery.EnumerationRecord{}, err
 	}
-	if err := putString(data[256:512], "*"); err != nil {
+	if err := putString(data[winbindGRPasswdOffset:winbindGRPasswdOffset+fstringSize], "*"); err != nil {
 		return identityquery.EnumerationRecord{}, err
 	}
-	binary.LittleEndian.PutUint32(data[512:], group.GID)
+	binary.LittleEndian.PutUint32(data[winbindGRGIDOffset:], group.GID)
 	members, memberCount, memberErr := nativeGroupMembers(ctx, service, group.Members)
 	if memberErr != nil {
 		return identityquery.EnumerationRecord{}, memberErr
 	}
-	binary.LittleEndian.PutUint32(data[516:], memberCount)
+	binary.LittleEndian.PutUint32(data[winbindGRNumMembersOffset:], memberCount)
 	return identityquery.EnumerationRecord{Data: data, Extra: members}, nil
 }
 
 func nativeGroupMembers(ctx context.Context, service *identityquery.Service, names []string) ([]byte, uint32, error) {
-	var members strings.Builder
+	var members bytes.Buffer
 	var memberCount uint32
 	for i, member := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, fmt.Errorf("winbind group member lookup canceled: %w", err)
+		}
 		user, err := service.UserByName(ctx, member)
 		if err != nil {
 			return nil, 0, fmt.Errorf("resolve winbind group member: %w", err)
@@ -474,7 +517,8 @@ func nativeGroupMembers(ctx context.Context, service *identityquery.Service, nam
 		members.WriteString(qualified)
 		memberCount++
 	}
-	return append([]byte(members.String()), 0), memberCount, nil
+	members.WriteByte(0)
+	return members.Bytes(), memberCount, nil
 }
 
 func checkDomain(ctx context.Context, service *identityquery.Service, selector, actual string) error {
