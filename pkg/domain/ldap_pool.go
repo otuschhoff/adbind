@@ -389,10 +389,6 @@ func healthRank(status dcrouter.HealthStatus) int {
 	return 2
 }
 
-func isRetryableLDAPError(err error) bool {
-	return dcrouter.Retryable(err)
-}
-
 func logLDAPQueryFailure(appLogger *logging.Logger, d *Domain, opName string, target string, fqdn string, err error) {
 	appLogger.Warnf("[DOMAIN] %s failed domain=%s target=%s dc=%s kind=%s err=%v", opName, d.dnsDomain, target, fqdn, dcrouter.ClassifyError(err), err)
 }
@@ -457,7 +453,7 @@ func hedgeLDAPReads[T any](
 			return run(ctx)
 		}, true
 	}
-	result, err := netutil.Hedge(ctx, admit, delay, isRetryableLDAPError, nil)
+	result, err := netutil.Hedge(ctx, admit, delay, dcrouter.Retryable, nil)
 	// The runner joins workers before we inspect which reservations were claimed.
 	for _, cleanup := range checks {
 		cleanup()

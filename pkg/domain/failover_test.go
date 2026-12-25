@@ -38,8 +38,8 @@ func TestIsRetryableLDAPError(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isRetryableLDAPError(tc.err); got != tc.want {
-				t.Fatalf("isRetryableLDAPError(%v) = %v, want %v", tc.err, got, tc.want)
+			if got := dcrouter.Retryable(tc.err); got != tc.want {
+				t.Fatalf("dcrouter.Retryable(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
 	}

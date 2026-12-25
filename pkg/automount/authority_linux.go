@@ -13,6 +13,12 @@ import (
 // CheckRuntimeAuthority requires root in the host mount namespace, an
 // installed systemd verifier, and a readable systemd manager inventory.
 func CheckRuntimeAuthority(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("automount authority check requires context")
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("check automount runtime authority: %w", err)
+	}
 	if os.Geteuid() != 0 {
 		return errors.New("automount sync requires explicit root authority")
 	}

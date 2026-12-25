@@ -23,7 +23,11 @@ import (
 
 // MaxMountPairs bounds the compiled targets, each rendered as a mount and an
 // automount unit.
-const MaxMountPairs = 10000
+const (
+	MaxMountPairs         = 10000
+	maxProtectedPaths     = 64
+	maxAutomountPathBytes = 4096
+)
 
 // Provenance identifies the directory map, entry, and key that supplied a record.
 type Provenance struct {
@@ -82,7 +86,7 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 	if !policy.Enabled {
 		return nil, errors.New("automount compilation requires enabled policy")
 	}
-	if len(protectedPaths) > 64 {
+	if len(protectedPaths) > maxProtectedPaths {
 		return nil, ErrLimit
 	}
 	if verifier == nil {
@@ -141,7 +145,7 @@ func resolveProtectedPaths(paths []string) error {
 }
 
 func canonicalAbsolute(value string) bool {
-	return text(value, 4096, false) && path.IsAbs(value) && value != "/" && path.Clean(value) == value
+	return text(value, maxAutomountPathBytes, false) && path.IsAbs(value) && value != "/" && path.Clean(value) == value
 }
 
 func within(value, root string) bool { return value == root || strings.HasPrefix(value, root+"/") }
@@ -183,7 +187,7 @@ func (c *Compiler) masterBase(dn, value string) error {
 }
 
 func validateKey(dn, key string, direct bool) error {
-	if !text(key, 4096, false) {
+	if !text(key, maxAutomountPathBytes, false) {
 		return parseError(dn, ErrSyntax, "invalid explicit key", 0)
 	}
 	if strings.ContainsAny(key, "*$`") || strings.HasPrefix(key, "+") || key == "-hosts" {
@@ -201,7 +205,8 @@ func validateKey(dn, key string, direct bool) error {
 
 func resolveReference(dn string, token Token, names, dns map[string]int, master int) (int, error) {
 	ref := token.Text
-	for i, ch := range []byte(ref) {
+	for i := range len(ref) {
+		ch := ref[i]
 		if (ch == '$' || ch == '`' || ch == '*') && !token.Escaped[i] {
 			return 0, parseError(dn, ErrUnsupported, "dynamic map-reference expansion", token.offset(i))
 		}

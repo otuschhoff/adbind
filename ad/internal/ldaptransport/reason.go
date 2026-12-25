@@ -36,7 +36,7 @@ func ObserveError(err error) error {
 // ResultCodeReason returns a redacted, low-cardinality RFC 4511 result name
 // for an LDAP result code.
 func ResultCodeReason(code uint16) string {
-	if reason := standardLDAPResultReason(code); reason != "" {
+	if reason := standardLDAPResultReasons[code]; reason != "" {
 		return reason
 	}
 	if reason := clientLDAPResultReason(code); reason != "" {
@@ -84,10 +84,6 @@ var standardLDAPResultReasons = map[uint16]string{
 	ldapwire.LDAPResultObjectClassModsProhibited:    "objectClassModsProhibited",
 	ldapwire.LDAPResultAffectsMultipleDSAs:          "affectsMultipleDSAs",
 	ldapwire.LDAPResultOther:                        "other",
-}
-
-func standardLDAPResultReason(code uint16) string {
-	return standardLDAPResultReasons[code]
 }
 
 func clientLDAPResultReason(code uint16) string {

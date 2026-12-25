@@ -32,6 +32,16 @@ func TestStartTLSResponseParserIsStrictAndBounded(t *testing.T) {
 			t.Fatalf("malformed StartTLS response accepted: %x", invalid)
 		}
 	}
+	// Short-form BER lengths must also honor elementLengthLimit.
+	if _, _, limitErr := elementLengthLimit([]byte{berTagSequence, 50}, 10); limitErr == nil {
+		t.Fatal("short-form BER length bypassed elementLengthLimit")
+	}
+	if _, _, envErr := readLDAPEnvelope(nil, maxStartTLSResponse); !errors.Is(envErr, ErrProxyProtocol) {
+		t.Fatalf("readLDAPEnvelope(nil) err = %v, want ErrProxyProtocol", envErr)
+	}
+	if nilErr := negotiateStartTLS(nil); !errors.Is(nilErr, net.ErrClosed) {
+		t.Fatalf("negotiateStartTLS(nil) err = %v, want net.ErrClosed", nilErr)
+	}
 }
 
 func TestTLSHandshakeEOFRemainsAnOrdinaryOutage(t *testing.T) {

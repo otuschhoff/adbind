@@ -3,6 +3,7 @@
 package automount
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -186,5 +187,29 @@ func TestCleanupPreflightsWholeOwnedSetAndPreservesResources(t *testing.T) {
 				t.Fatal("repeated cleanup was not a no-op", result, err, h.calls)
 			}
 		})
+	}
+}
+
+func TestAutomountAdminNilAndCanceledContextGuards(t *testing.T) {
+	var nilCtx context.Context
+	if err := CheckRuntimeAuthority(nilCtx); err == nil {
+		t.Fatal("expected error for nil context in CheckRuntimeAuthority")
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := CheckRuntimeAuthority(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CheckRuntimeAuthority(canceled) = %v, want context.Canceled", err)
+	}
+	if _, err := openInspectionPublisher(nilCtx, publisherPaths{}); err == nil {
+		t.Fatal("expected error for nil context in openInspectionPublisher")
+	}
+	if _, err := openInspectionPublisher(canceled, publisherPaths{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("openInspectionPublisher(canceled) = %v, want context.Canceled", err)
+	}
+	if _, err := livePlanPaths(nilCtx, nil, nil, publisherPaths{}); err == nil {
+		t.Fatal("expected error for nil context in livePlanPaths")
+	}
+	if _, err := livePlanPaths(t.Context(), nil, nil, publisherPaths{}); err == nil {
+		t.Fatal("expected error for nil opener in livePlanPaths")
 	}
 }

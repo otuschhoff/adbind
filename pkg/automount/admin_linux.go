@@ -32,9 +32,17 @@ func hostPublisherPaths() publisherPaths {
 	return publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: pathProcMountInfo, fstab: pathEtcFstab}
 }
 
+const automountManifestVersion = 1
+
 // openInspectionPublisher deliberately does not acquire/create a lock, create
 // directories, recover a journal, sync files or clean temporary artifacts.
 func openInspectionPublisher(ctx context.Context, paths publisherPaths) (_ *Publisher, err error) {
+	if ctx == nil {
+		return nil, errors.New("automount inspection requires context")
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("start automount inspection: %w", ctxErr)
+	}
 	p := &Publisher{paths: paths, credentials: verifyCredentials}
 	defer func() {
 		if err != nil {
@@ -59,7 +67,7 @@ func openInspectionPublisher(ctx context.Context, paths publisherPaths) (_ *Publ
 	}
 	p.state, _, err = p.directory(ctx, paths.state, false, true)
 	if errors.Is(err, unix.ENOENT) {
-		p.current = Manifest{Version: 1}
+		p.current = Manifest{Version: automountManifestVersion}
 		return p, nil
 	}
 	if err != nil {
@@ -125,6 +133,15 @@ func (p *Publisher) inspectDirectories(ctx context.Context) error {
 
 func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context) (LifecycleManager, error), paths publisherPaths) (_ LivePlanResult, err error) {
 	result := LivePlanResult{Additions: []string{}, Changes: []string{}, Removals: []string{}, PendingTargets: []string{}}
+	if ctx == nil {
+		return result, errors.New("live automount planning requires context")
+	}
+	if open == nil {
+		return result, errors.New("live planning manager opener is missing")
+	}
+	if g == nil {
+		return result, ErrLimit
+	}
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
 	if validateGenerationErr := validateGeneration(ctx, g); validateGenerationErr != nil {
@@ -202,8 +219,14 @@ func (p *Publisher) verifyInspectionState(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	before, _ := digest(p.current)
-	after, _ := digest(current)
+	before, err := digest(p.current)
+	if err != nil {
+		return fmt.Errorf("hash initial automount manifest: %w", err)
+	}
+	after, err := digest(current)
+	if err != nil {
+		return fmt.Errorf("hash refreshed automount manifest: %w", err)
+	}
 	journal, _, err := p.loadJournal(ctx)
 	if err != nil {
 		return err

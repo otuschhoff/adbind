@@ -273,10 +273,19 @@ func (d *Domain) startDNSAMVerificationLoop() {
 			case <-d.lifecycleCtx.Done():
 				return
 			case <-ticker.C:
-				d.runDNIndexVerificationBatch(dnIndexVerifyBatchSize)
+				d.runDNIndexVerificationBatchSafe(dnIndexVerifyBatchSize)
 			}
 		}
 	})
+}
+
+func (d *Domain) runDNIndexVerificationBatchSafe(limit int) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			d.errorf("[DOMAIN] DN index verification batch panicked domain=%s: %v", d.dnsDomain, recovered)
+		}
+	}()
+	d.runDNIndexVerificationBatch(limit)
 }
 
 func (d *Domain) scheduleDNIndexVerification(ctx context.Context, dn string) {

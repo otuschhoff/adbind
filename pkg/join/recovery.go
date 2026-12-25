@@ -17,6 +17,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+const (
+	recoveryRecordVersion      = 1
+	recoveryTokenBytes         = 16
+	modeGroupWorldWritableMask = 0o022
+	joinIdentitySuffix         = ".identity.json"
+	joinPendingSuffix          = ".join-pending.json"
+	joinLockSuffix             = ".adbind-join.lock"
+	joinTempPrefix             = ".adjoin-"
+)
+
 // ErrRecoveryRequired marks a mutation that must be recovered from its durable journal before retrying.
 var ErrRecoveryRequired = errors.New("host join or SPN recovery required")
 
@@ -95,7 +105,7 @@ func beginJoinTransaction(ctx context.Context, operation, principal, keytabPath,
 	tx := &joinTransaction{
 		marker: keytabutil.JoinPendingPath(keytabPath),
 		record: recoveryRecord{
-			Version: 1, Operation: operation, Principal: principal, Stage: "prepared",
+			Version: recoveryRecordVersion, Operation: operation, Principal: principal, Stage: "prepared",
 			Keytab: keytabPath, Krb5Conf: confPath, Identity: keytabutil.JoinIdentityPath(keytabPath),
 		},
 	}
@@ -134,9 +144,9 @@ func joinArtifactPaths(keytabPath, confPath string) (string, string, []string, e
 		}
 	}
 	for _, path := range []string{keytabPath, confPath} {
-		if path != "" && (strings.HasSuffix(path, ".identity.json") ||
-			strings.HasSuffix(path, ".join-pending.json") || strings.HasSuffix(path, ".adbind-join.lock") ||
-			strings.HasPrefix(filepath.Base(path), ".adjoin-")) {
+		if path != "" && (strings.HasSuffix(path, joinIdentitySuffix) ||
+			strings.HasSuffix(path, joinPendingSuffix) || strings.HasSuffix(path, joinLockSuffix) ||
+			strings.HasPrefix(filepath.Base(path), joinTempPrefix)) {
 			return "", "", nil, errors.New("artifact destination uses the reserved join recovery namespace")
 		}
 	}
@@ -167,15 +177,15 @@ func (tx *joinTransaction) preflightArtifact(path string) error {
 	}
 	dir := filepath.Dir(path)
 	parent, err := os.Lstat(dir)
-	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 {
+	if err != nil || !parent.IsDir() || parent.Mode().Perm()&modeGroupWorldWritableMask != 0 {
 		return errors.Join(errors.New("join artifact's direct parent must not be group/world writable, including sticky directories"), err)
 	}
-	lock, err := lockJoinArtifact(path + ".adbind-join.lock")
+	lock, err := lockJoinArtifact(path + joinLockSuffix)
 	if err != nil {
 		return err
 	}
 	tx.locks = append(tx.locks, lock)
-	probe, err := os.CreateTemp(dir, ".adjoin-preflight-*")
+	probe, err := os.CreateTemp(dir, joinTempPrefix+"preflight-*")
 	if err != nil {
 		return fmt.Errorf("create join preflight probe: %w", err)
 	}
@@ -189,11 +199,11 @@ func (tx *joinTransaction) createRecoveryDirectory(keytabPath string) error {
 	if pendingErr := keytabutil.CheckJoinPending(keytabPath); pendingErr != nil {
 		return fmt.Errorf("check for pending join publication: %w", pendingErr)
 	}
-	var token [16]byte
+	var token [recoveryTokenBytes]byte
 	if _, readErr := rand.Read(token[:]); readErr != nil {
 		return fmt.Errorf("generate recovery directory token: %w", readErr)
 	}
-	dir := filepath.Join(filepath.Dir(keytabPath), ".adjoin-recovery-"+hex.EncodeToString(token[:]))
+	dir := filepath.Join(filepath.Dir(keytabPath), joinTempPrefix+"recovery-"+hex.EncodeToString(token[:]))
 	if mkdirErr := os.Mkdir(dir, modePrivateDir); mkdirErr != nil {
 		return fmt.Errorf("create join recovery directory: %w", mkdirErr)
 	}

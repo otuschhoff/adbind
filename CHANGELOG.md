@@ -6,6 +6,45 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.23.95 - 2026-12-25
+
+Tags: `v0.23.95` (application), `ad/v0.65.34` (AD SDK; PKI module remains `pki/v0.2.17`).
+
+CLI development defaults advance to `v0.23.95+dev`; release builds inject `v0.23.95`.
+
+- **StartTLS, host-trust, domain proxy, automount & join hardening (`ad/internal/ldaptransport`, `pkg/ldaptransport`, `pkg/domain`, `pkg/automount`, `pkg/join`)**:
+  - `ad/internal/ldaptransport` & `pkg/ldaptransport`: Replaced dynamic
+    `ber.NewSequence` allocation in `negotiateStartTLS` with a precomputed
+    31-byte `startTLSRequestBER` wire frame (removing the `asn1-ber` import
+    from `starttls.go`); enforced `length > limit` uniformly for short-form
+    BER lengths in `elementLengthLimit`; guarded nil `conn` / `reader` /
+    invalid limits in `negotiateStartTLS` and `readLDAPEnvelope`; skipped
+    dangling symlinks in default (non-explicit) Unix CA directories with an
+    optional diagnostic warning while keeping `SSL_CERT_DIR` strict; removed
+    unused `ldapEnvelopeNoCtrl` and the 1-line `standardLDAPResultReason`
+    wrapper; promoted `maxSerializedCertBytes` / `maxMachineStoreSnapshotBytes`
+    in `trust_windows.go`; and reused a shared `defaultTransportDialer` when
+    `LoopGuard == nil` in `pkg/ldaptransport`.
+  - `pkg/domain`: Added `recover()` panic isolation to concurrent
+    `probeProxyBindCandidate` workers and the background DN-verification
+    ticker (`runDNIndexVerificationBatchSafe`); guarded nil receivers and nil
+    contexts across `ProxyUserSession`, `ProxyBindCandidate`,
+    `ProxyReadSession`, `MachineReadSession`, `ProxyReadCacheGeneration`,
+    `ResolveProxyBindIdentity`, `ProxyBindCandidates`, and
+    `QueryDirectoryCheckpoint`; rewrote `ProxyReadCacheGeneration` to stream
+    directly into `sha256.New()` using stack `uint64` buffers; replaced
+    `strings.Split` with zero-allocation `strings.Cut` and rejected all
+    control characters (`unicode.IsControl`) in `proxyIdentityQuery`; removed
+    the 1-line `isRetryableLDAPError` wrapper; and promoted named constants
+    for timeouts, limits, SID/GUID bounds, and LDAP filters/attributes.
+  - `pkg/automount` & `pkg/join`: Checked and returned `digest` errors in
+    `Publisher.verifyInspectionState`; guarded nil/canceled contexts and nil
+    inputs across `CheckRuntimeAuthority`, `openInspectionPublisher`,
+    `livePlanPaths`, `runJoinOperation`, `operationDirectory.{Add,Modify}`,
+    and `closeDirectoryOnExit`; eliminated the `[]byte(ref)` copy in
+    `resolveReference`; and promoted named path, manifest, and recovery
+    constants.
+
 ## 0.23.94 - 2026-12-25
 
 Tags: `v0.23.94` (application), `ad/v0.65.33` (AD SDK; PKI module remains `pki/v0.2.17`).

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-
-	ber "github.com/go-asn1-ber/asn1-ber"
 )
 
 const (
@@ -24,7 +22,6 @@ const (
 	berTagOctetString    = 0x04
 	berTagEnumerated     = 0x0a
 	berTagControls       = 0xa0
-	berTagExtendedReq    = 23
 	berTagExtendedResp   = 0x78
 	berTagExtendedOID    = 0x8a
 	berTagBindResp       = 0x61
@@ -35,25 +32,42 @@ const (
 	ldapResultSASLInProg = 14
 	ldapResultSuccess    = 0
 	ldapResultFields     = 3
-	ldapEnvelopeNoCtrl   = 2
 	ldapEnvelopeWithCtrl = 3
 )
+
+// startTLSRequestBER is the invariant RFC 4511 §4.14 StartTLS ExtendedRequest:
+//
+//	SEQUENCE (0x30, len 0x1d) {
+//	  INTEGER (0x02, len 0x01) = 1
+//	  [APPLICATION 23] CONSTRUCTED (0x77, len 0x18) {
+//	    [CONTEXT 0] PRIMITIVE (0x80, len 0x16) = "1.3.6.1.4.1.1466.20037"
+//	  }
+//	}
+//
+// Precomputing this fixed 31-byte frame avoids 5+ per-dial BER heap allocations
+// and removes the asn1-ber dependency from StartTLS negotiation.
+//
+//nolint:gochecknoglobals // Immutable RFC 4511 StartTLS wire frame.
+var startTLSRequestBER = [31]byte{
+	0x30, 0x1d,
+	0x02, 0x01, 0x01,
+	0x77, 0x18,
+	0x80, 0x16,
+	'1', '.', '3', '.', '6', '.', '1', '.', '4', '.', '1', '.', '1', '4', '6', '6', '.', '2', '0', '0', '3', '7',
+}
 
 // Negotiate before creating the LDAP client so TLS and IO errors keep their
 // original types; the LDAP dependency erases handshake causes in StartTLS.
 func negotiateStartTLS(conn net.Conn) (resultErr error) {
-	request := ber.NewSequence("LDAPMessage")
-	request.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 1, "messageID"))
-	extended := ber.Encode(ber.ClassApplication, ber.TypeConstructed, berTagExtendedReq, nil, "ExtendedRequest")
-	extended.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, startTLSOID, "requestName"))
-	request.AppendChild(extended)
-	body := request.Bytes()
+	if conn == nil {
+		return net.ErrClosed
+	}
 	finish := startExchange(conn, "start_tls")
 	response := false
 	defer func() { finish(response, resultErr) }()
-	if written, err := conn.Write(body); err != nil {
+	if written, err := conn.Write(startTLSRequestBER[:]); err != nil {
 		return err //nolint:wrapcheck // Preserve the wire error for outage classification.
-	} else if written != len(body) {
+	} else if written != len(startTLSRequestBER) {
 		return io.ErrShortWrite
 	}
 	body, err := readLDAPFrame(conn, maxStartTLSResponse)
@@ -73,6 +87,9 @@ func readLDAPFrame(reader io.Reader, limit int) ([]byte, error) {
 }
 
 func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
+	if reader == nil || limit < berMinHeaderBytes {
+		return nil, 0, ErrProxyProtocol
+	}
 	// Keep the 2..6-byte BER envelope header on the stack to avoid two tiny heap
 	// allocations on every LDAP response frame.
 	var headerBuf [berMaxHeaderBytes]byte
@@ -131,6 +148,9 @@ func elementLengthLimit(body []byte, limit int) (int, int, error) {
 			return 0, 0, errors.New("LDAP BER length exceeds bounded frame limit")
 		}
 		length = int(bounded)
+	}
+	if length > limit {
+		return 0, 0, errors.New("LDAP BER length exceeds bounded frame limit")
 	}
 	return length, header, nil
 }

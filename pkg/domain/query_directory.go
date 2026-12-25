@@ -10,15 +10,26 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
+const directoryCheckpointMaxBytes = 4096
+
 // QueryDirectoryCheckpoint retains only source tokens, never a client lease.
 // A DC-wide USN change conservatively requires restarting the enumeration.
 func (d *Domain) QueryDirectoryCheckpoint(ctx context.Context) (func(context.Context) error, error) {
+	if d == nil {
+		return nil, errors.New("directory checkpoint requires domain")
+	}
+	if ctx == nil {
+		return nil, errors.New("directory checkpoint requires context")
+	}
 	generation := d.ProxyReadCacheGeneration()
 	checkpoint, err := d.readDirectoryCheckpoint(ctx, generation)
 	if err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context) error {
+		if ctx == nil {
+			return errors.New("directory checkpoint validation requires context")
+		}
 		if generation != d.ProxyReadCacheGeneration() {
 			return identityChanged()
 		}
@@ -44,7 +55,7 @@ func (d *Domain) readDirectoryCheckpoint(ctx context.Context, generation string)
 	}
 	defer session.Close()
 	result, err := session.SearchBounded(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
-		"(objectClass=*)", []string{attrHighestCommittedUSN}, nil), 4096)
+		"(objectClass=*)", []string{attrHighestCommittedUSN}, nil), directoryCheckpointMaxBytes)
 	if err != nil {
 		return directoryCheckpoint{}, err
 	}

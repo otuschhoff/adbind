@@ -3,10 +3,11 @@ package domain
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
-	"fmt"
+	"reflect"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -14,6 +15,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/ldap/v3"
+)
+
+const (
+	maxProxyReadSessions = 2
+	maxMachineReadBytes  = 32 << 20
 )
 
 // ProxyReadSession leases a protected machine LDAP client on one controller.
@@ -37,6 +43,9 @@ func (d *Domain) ProxyReadHedgeEnabled() bool {
 // ProxyReadCacheGeneration returns an opaque cache key for the current domain,
 // machine identity, LDAP topology and clients, and stopped status.
 func (d *Domain) ProxyReadCacheGeneration() string {
+	if d == nil {
+		return ""
+	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	hosts := make([]string, 0, len(d.dcClients))
@@ -44,24 +53,58 @@ func (d *Domain) ProxyReadCacheGeneration() string {
 		hosts = append(hosts, host)
 	}
 	slices.Sort(hosts)
-	var state strings.Builder
-	fmt.Fprintf(&state, "%s:%s:%s:%d", d.dnsDomain, d.cfg.CredentialBackend, d.cfg.KerberosPrincipal, d.ldapTopologyGeneration)
+
+	// Hash state directly into sha256 using stack buffers for uint64 fields so
+	// hot-path cache checks avoid strings.Builder, fmt.Fprintf, and []byte copies.
+	hasher := sha256.New()
+	var numBuf [8]byte
+	writeSep := []byte{0}
+	_, _ = hasher.Write([]byte(d.dnsDomain))
+	_, _ = hasher.Write(writeSep)
+	_, _ = hasher.Write([]byte(d.cfg.CredentialBackend))
+	_, _ = hasher.Write(writeSep)
+	_, _ = hasher.Write([]byte(d.cfg.KerberosPrincipal))
+	_, _ = hasher.Write(writeSep)
+	binary.BigEndian.PutUint64(numBuf[:], d.ldapTopologyGeneration)
+	_, _ = hasher.Write(numBuf[:])
 	for _, host := range hosts {
-		fmt.Fprintf(&state, "\x00%s:%p:%d", host, d.dcClients[host], d.ldapGeneration[host])
+		_, _ = hasher.Write(writeSep)
+		_, _ = hasher.Write([]byte(host))
+		_, _ = hasher.Write(writeSep)
+		var ptr uint64
+		if client := d.dcClients[host]; client != nil {
+			ptr = uint64(reflect.ValueOf(client).Pointer())
+		}
+		binary.BigEndian.PutUint64(numBuf[:], ptr)
+		_, _ = hasher.Write(numBuf[:])
+		binary.BigEndian.PutUint64(numBuf[:], d.ldapGeneration[host])
+		_, _ = hasher.Write(numBuf[:])
 	}
 	select {
 	case <-d.stopCh:
-		state.WriteString("\x00stopped")
+		_, _ = hasher.Write([]byte("\x00stopped"))
 	default:
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(state.String())))
+	var sum [sha256.Size]byte
+	hasher.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
 }
 
 // DC returns the FQDN of the controller pinned by the lease.
-func (s *ProxyReadSession) DC() string { return s.candidate.fqdn }
+func (s *ProxyReadSession) DC() string {
+	if s == nil {
+		return ""
+	}
+	return s.candidate.fqdn
+}
 
 // Identity returns the configured machine Kerberos principal, not a user identity.
-func (s *ProxyReadSession) Identity() string { return s.domain.cfg.KerberosPrincipal }
+func (s *ProxyReadSession) Identity() string {
+	if s == nil || s.domain == nil {
+		return ""
+	}
+	return s.domain.cfg.KerberosPrincipal
+}
 
 // IsMachine reports that the session reads under machine credentials.
 func (s *ProxyReadSession) IsMachine() bool { return true }
@@ -69,10 +112,14 @@ func (s *ProxyReadSession) IsMachine() bool { return true }
 // Current reports whether the open lease still points to a registered client
 // that is ready for protected reads on a running domain.
 func (s *ProxyReadSession) Current() bool {
-	return s != nil && !s.closed.Load() && s.sameGeneration() && s.candidate.client.ProxyReadReady()
+	return s != nil && s.domain != nil && s.candidate.client != nil &&
+		!s.closed.Load() && s.sameGeneration() && s.candidate.client.ProxyReadReady()
 }
 
 func (s *ProxyReadSession) sameGeneration() bool {
+	if s == nil || s.domain == nil {
+		return false
+	}
 	select {
 	case <-s.domain.stopCh:
 		return false
@@ -85,7 +132,7 @@ func (s *ProxyReadSession) sameGeneration() bool {
 
 // Close releases the lease once. It also accepts a nil receiver.
 func (s *ProxyReadSession) Close() {
-	if s != nil && s.closed.CompareAndSwap(false, true) {
+	if s != nil && s.closed.CompareAndSwap(false, true) && s.release != nil {
 		s.release()
 	}
 }
@@ -97,7 +144,10 @@ func (s *ProxyReadSession) Search(ctx context.Context, request *ldap.SearchReque
 }
 
 func (s *ProxyReadSession) search(ctx context.Context, request *ldap.SearchRequest, machine bool, maxBytes int) (*ldap.SearchResult, error) {
-	if !s.Current() {
+	if ctx == nil {
+		return nil, errors.New("proxy read requires context")
+	}
+	if s == nil || s.domain == nil || s.candidate.client == nil || !s.Current() {
 		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: ErrProxyEligibility}
 	}
 	attempt, admitted := s.domain.router.BeginAttempt(s.DC(), dcrouter.DCRoleLDAP)
@@ -108,7 +158,7 @@ func (s *ProxyReadSession) search(ctx context.Context, request *ldap.SearchReque
 		}
 		return nil, &ldap.Error{ResultCode: ldap.LDAPResultBusy, Err: errors.New("owning DC is in connectivity backoff")}
 	}
-	attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	attemptCtx, cancel := context.WithTimeout(ctx, proxySearchTimeout)
 	defer cancel()
 	read := s.candidate.client.ProxyReadContext
 	if machine {
@@ -135,7 +185,7 @@ func proxyReadFeedback(ctx context.Context, current bool, err error) error {
 // BorrowProxyReadSessions leases at most two already authenticated machine
 // connections from shared discovery/health ordering. It never opens a user bind.
 func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
-	return d.borrowReadSessions(2)
+	return d.borrowReadSessions(maxProxyReadSessions)
 }
 
 // MachineReadSession provides bounded machine LDAP reads on a pinned
@@ -143,16 +193,27 @@ func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
 type MachineReadSession struct{ *ProxyReadSession }
 
 // Metrics returns the collector used for the pinned directory session.
-func (s *MachineReadSession) Metrics() *stats.Collector { return s.domain.cfg.Metrics }
+func (s *MachineReadSession) Metrics() *stats.Collector {
+	if s == nil || s.ProxyReadSession == nil || s.domain == nil {
+		return nil
+	}
+	return s.domain.cfg.Metrics
+}
 
 // Search runs a bounded machine LDAP read with a 32 MiB response limit.
 func (s *MachineReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return s.search(ctx, request, true, 32<<20)
+	if s == nil || s.ProxyReadSession == nil {
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: ErrProxyEligibility}
+	}
+	return s.search(ctx, request, true, maxMachineReadBytes)
 }
 
 // SearchBounded runs a machine LDAP read with a caller-supplied response limit
 // between 1 byte and 32 MiB, inclusive.
 func (s *MachineReadSession) SearchBounded(ctx context.Context, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
+	if s == nil || s.ProxyReadSession == nil {
+		return nil, &ldap.Error{ResultCode: ldap.LDAPResultUnavailable, Err: ErrProxyEligibility}
+	}
 	return s.search(ctx, request, true, maxBytes)
 }
 

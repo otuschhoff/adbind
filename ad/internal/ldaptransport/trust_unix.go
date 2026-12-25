@@ -51,11 +51,13 @@ func systemRoots(diagnostic Diagnostic) (systemTrust, error) {
 		return systemTrust{}, err
 	}
 	directories := []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
+	explicitDir := false
 	if value := os.Getenv("SSL_CERT_DIR"); value != "" {
 		directories = strings.Split(value, ":")
+		explicitDir = true
 	}
 	for _, directory := range directories {
-		if err := loadHostCADirectory(directory, diagnostic, add); err != nil {
+		if err := loadHostCADirectory(directory, explicitDir, diagnostic, add); err != nil {
 			return systemTrust{}, err
 		}
 	}
@@ -80,12 +82,12 @@ func loadHostCABundle(add func(string, bool) error) error {
 	return nil
 }
 
-func loadHostCADirectory(directory string, diagnostic Diagnostic, add func(string, bool) error) error {
+func loadHostCADirectory(directory string, explicitDir bool, diagnostic Diagnostic, add func(string, bool) error) error {
 	entries, err := os.ReadDir(directory)
-	if errors.Is(err, os.ErrNotExist) && os.Getenv("SSL_CERT_DIR") == "" {
+	if errors.Is(err, os.ErrNotExist) && !explicitDir {
 		return nil
 	}
-	if errors.Is(err, os.ErrPermission) && os.Getenv("SSL_CERT_DIR") == "" {
+	if errors.Is(err, os.ErrPermission) && !explicitDir {
 		if diagnostic != nil {
 			diagnostic("[LDAP-TRUST] optional host CA directory %s is unreadable; using readable host CAs and ldap.tls_ca_file: %v", directory, err)
 		}
@@ -101,16 +103,24 @@ func loadHostCADirectory(directory string, diagnostic Diagnostic, add func(strin
 		if entry.IsDir() {
 			continue
 		}
-		if addErr := loadHostCAEntry(filepath.Join(directory, entry.Name()), add); addErr != nil {
+		if addErr := loadHostCAEntry(filepath.Join(directory, entry.Name()), explicitDir, diagnostic, add); addErr != nil {
 			return addErr
 		}
 	}
 	return nil
 }
 
-func loadHostCAEntry(name string, add func(string, bool) error) error {
+func loadHostCAEntry(name string, explicitDir bool, diagnostic Diagnostic, add func(string, bool) error) error {
 	info, err := os.Stat(name) //nolint:gosec // Host trust configuration deliberately allows system CA directories and symlink targets.
 	if err != nil {
+		// Skip dangling symlinks in default system CA directories (such as
+		// /etc/ssl/certs) so one stale link does not break host TLS trust loading.
+		if errors.Is(err, os.ErrNotExist) && !explicitDir {
+			if diagnostic != nil {
+				diagnostic("[LDAP-TRUST] skipping dangling host CA entry %s: %v", name, err)
+			}
+			return nil
+		}
 		return fmt.Errorf("inspect host CA input %s: %w", name, err)
 	}
 	if !info.Mode().IsRegular() {
@@ -124,7 +134,7 @@ func (t *Trust) verify(state tls.ConnectionState, host string) error {
 	if err != nil {
 		return err
 	}
-	if t.revocation != "strict" {
+	if t.revocation != revocationStrict {
 		return nil
 	}
 	chain := chains[0]

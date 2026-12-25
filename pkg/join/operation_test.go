@@ -269,6 +269,23 @@ func TestAdminBindCancellationJoinsConnection(t *testing.T) {
 	}
 }
 
+func TestJoinOperationNilAndPreCanceledGuards(t *testing.T) {
+	var dir operationDirectory
+	if err := dir.Add(nil); err == nil {
+		t.Fatal("expected error from nil Add")
+	}
+	if err := dir.Modify(nil); err == nil {
+		t.Fatal("expected error from nil Modify")
+	}
+	closeDirectoryOnExit(t.Context(), nil, nil)()
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := runJoinOperation(canceled, nil, Options{}, joinOperationDependencies{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("runJoinOperation(canceled) = %v, want context.Canceled", err)
+	}
+}
+
 func TestAdministrativeBindDiagnosticCannotReflectPassword(t *testing.T) {
 	server := ldaptest.Start(nil, t, "127.0.0.1", func(packet *ber.Packet) []byte {
 		return ldaptest.ResultWithDiagnostic(packet, ldap.ApplicationBindResponse, ldap.LDAPResultInvalidCredentials, "fixture admin secret")

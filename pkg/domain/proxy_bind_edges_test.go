@@ -73,3 +73,70 @@ func TestWritableDCRequiresUniqueGuidAndExplicitFalseCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyIdentityControlCharsAndNilGuards(t *testing.T) {
+	for _, bad := range []string{
+		"alice\nbob",
+		"alice\rbob",
+		"alice\x1bbob",
+		`testdomain.local\alice\extra`,
+		"alice@bad@testdomain.local",
+	} {
+		if _, _, _, err := proxyIdentityQuery(bad, "testdomain.local", "DC=testdomain,DC=local"); err == nil {
+			t.Fatalf("proxyIdentityQuery(%q) unexpectedly succeeded", bad)
+		}
+	}
+	if _, _, filter, err := proxyIdentityQuery(`testdomain.local\alice`, "testdomain.local", "DC=testdomain,DC=local"); err != nil || !strings.Contains(filter, "sAMAccountName=alice") {
+		t.Fatalf("domain\\user query = (%q, %v)", filter, err)
+	}
+	if _, _, filter, err := proxyIdentityQuery("alice@testdomain.local", "testdomain.local", "DC=testdomain,DC=local"); err != nil || !strings.Contains(filter, "userPrincipalName=alice@testdomain.local") {
+		t.Fatalf("UPN query = (%q, %v)", filter, err)
+	}
+
+	var nilCtx context.Context
+	var nilDomain *Domain
+	if nilDomain.ProxyReadCacheGeneration() != "" {
+		t.Fatal("nil Domain.ProxyReadCacheGeneration should return empty string")
+	}
+	if _, _, err := nilDomain.ResolveProxyBindIdentity(t.Context(), "alice"); err == nil {
+		t.Fatal("expected error from nil Domain.ResolveProxyBindIdentity")
+	}
+	if _, _, err := nilDomain.ResolveProxyBindIdentity(nilCtx, "alice"); err == nil {
+		t.Fatal("expected error for nil context on ResolveProxyBindIdentity")
+	}
+	if _, _, err := nilDomain.ProxyBindCandidates(nilCtx, 1); err == nil {
+		t.Fatal("expected error for nil context on ProxyBindCandidates")
+	}
+	if _, err := nilDomain.QueryDirectoryCheckpoint(t.Context()); err == nil {
+		t.Fatal("expected error from nil Domain.QueryDirectoryCheckpoint")
+	}
+
+	var nilUserSess *ProxyUserSession
+	if nilUserSess.Current() {
+		t.Fatal("nil ProxyUserSession.Current must be false")
+	}
+	if _, err := nilUserSess.Search(nilCtx, nil); err == nil {
+		t.Fatal("expected error from nil ProxyUserSession.Search")
+	}
+	if _, err := (ProxyBindCandidate{}).Bind(nilCtx, "id", "CN=x", nil); err == nil {
+		t.Fatal("expected error from Bind with nil context")
+	}
+
+	var nilReadSess *ProxyReadSession
+	if nilReadSess.DC() != "" || nilReadSess.Identity() != "" || nilReadSess.Current() {
+		t.Fatal("nil ProxyReadSession accessors should return zero values")
+	}
+	if _, err := nilReadSess.Search(nilCtx, nil); err == nil {
+		t.Fatal("expected error from nil ProxyReadSession.Search")
+	}
+	var nilMachineSess *MachineReadSession
+	if nilMachineSess.Metrics() != nil {
+		t.Fatal("nil MachineReadSession.Metrics must be nil")
+	}
+	if _, err := nilMachineSess.Search(t.Context(), nil); err == nil {
+		t.Fatal("expected error from nil MachineReadSession.Search")
+	}
+	if _, err := nilMachineSess.SearchBounded(t.Context(), nil, 1024); err == nil {
+		t.Fatal("expected error from nil MachineReadSession.SearchBounded")
+	}
+}

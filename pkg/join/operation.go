@@ -133,6 +133,9 @@ func (d operationDirectory) Search(request *ldap.SearchRequest) (*ldap.SearchRes
 }
 
 func (d operationDirectory) Add(request *ldap.AddRequest) error {
+	if request == nil || d.conn == nil || d.tx == nil {
+		return errors.New("join directory add requires request, connection, and transaction")
+	}
 	d.tx.record.ObjectDN = request.DN
 	for _, attribute := range request.Attributes {
 		if attribute.Type == "description" && len(attribute.Vals) == 1 {
@@ -149,6 +152,9 @@ func (d operationDirectory) Add(request *ldap.AddRequest) error {
 }
 
 func (d operationDirectory) Modify(request *ldap.ModifyRequest) error {
+	if request == nil || d.conn == nil || d.tx == nil {
+		return errors.New("join directory modify requires request, connection, and transaction")
+	}
 	if after, ok := strings.CutPrefix(request.DN, "<GUID="); ok {
 		d.tx.record.ObjectGUID = strings.TrimSuffix(after, ">")
 	}
@@ -189,6 +195,9 @@ func closeOnCancel(ctx context.Context, conn *ldap.Conn) func() error {
 
 // closeDirectoryOnExit starts watching ctx now. Defer its returned cleanup.
 func closeDirectoryOnExit(ctx context.Context, conn *ldap.Conn, resultErr *error) func() {
+	if conn == nil {
+		return func() {}
+	}
 	stopCancel := closeOnCancel(ctx, conn)
 	return func() {
 		cancelCloseErr := stopCancel()
@@ -196,7 +205,7 @@ func closeDirectoryOnExit(ctx context.Context, conn *ldap.Conn, resultErr *error
 		if closeErr != nil {
 			closeErr = fmt.Errorf("close join LDAP connection: %w", closeErr)
 		}
-		if cleanupErr := errors.Join(cancelCloseErr, closeErr); cleanupErr != nil {
+		if cleanupErr := errors.Join(cancelCloseErr, closeErr); cleanupErr != nil && resultErr != nil {
 			*resultErr = errors.Join(*resultErr, cleanupErr)
 		}
 	}

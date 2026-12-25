@@ -65,6 +65,9 @@ var (
 	errDialRequiresContext = errors.New("LDAP dial requires context")
 )
 
+//nolint:gochecknoglobals // Shared default dialer avoids per-dial net.Dialer allocations when LoopGuard is unset.
+var defaultTransportDialer = net.Dialer{Timeout: defaultDialTimeout}
+
 // Transport applies a runtime's loop guard to protected LDAP dials. Its zero
 // value is suitable for standalone callers.
 type Transport struct {
@@ -73,12 +76,15 @@ type Transport struct {
 
 func (t Transport) socketDialer(dialer Dialer, wrap func(net.Conn) net.Conn) sdkldap.SocketDialer {
 	if dialer == nil {
-		dialer = &net.Dialer{Timeout: defaultDialTimeout, Control: t.LoopGuard.Control}
+		if t.LoopGuard == nil {
+			dialer = &defaultTransportDialer
+		} else {
+			dialer = &net.Dialer{Timeout: defaultDialTimeout, Control: t.LoopGuard.Control}
+		}
 	}
-	return sdkldap.SocketDialer{
-		Dialer: dialer,
-		Wrap:   wrap,
-		CheckRemote: func(conn net.Conn) error {
+	var checkRemote func(net.Conn) error
+	if t.LoopGuard != nil {
+		checkRemote = func(conn net.Conn) error {
 			if conn == nil {
 				return nil
 			}
@@ -86,7 +92,12 @@ func (t Transport) socketDialer(dialer Dialer, wrap func(net.Conn) net.Conn) sdk
 				return t.LoopGuard.Control("tcp", remote.String(), nil)
 			}
 			return nil
-		},
+		}
+	}
+	return sdkldap.SocketDialer{
+		Dialer:      dialer,
+		Wrap:        wrap,
+		CheckRemote: checkRemote,
 		WrapWrite: func(conn net.Conn) net.Conn {
 			return &netutil.WriteDeadlineConn{Conn: conn, Timeout: defaultWriteTimeout}
 		},

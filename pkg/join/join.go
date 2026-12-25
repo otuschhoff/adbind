@@ -107,6 +107,9 @@ func runJoinOperation(ctx context.Context, appLogger *logging.Logger, opts Optio
 	}
 	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("start host join: %w", err)
+	}
 	resolved, identityPath, err := prepareJoinOptions(ctx, appLogger, opts)
 	if err != nil {
 		return nil, err

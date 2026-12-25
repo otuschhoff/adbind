@@ -49,4 +49,21 @@ func TestFreshHostBundleAndDirectoryTrustAreAdditive(t *testing.T) {
 	if _, err := NewTrust(Policy{}); err == nil {
 		t.Fatal("missing explicit host trust input silently fell back")
 	}
+
+	// Dangling symlinks in default (non-explicit) CA directories are skipped with a diagnostic,
+	// while explicit SSL_CERT_DIR remains strict.
+	dangling := filepath.Join(directory, "broken.pem")
+	if err := os.Symlink(filepath.Join(root, "nonexistent.pem"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	warned := false
+	if err := loadHostCAEntry(dangling, false, func(string, ...any) { warned = true }, func(string, bool) error {
+		t.Fatal("dangling symlink must not be passed to add")
+		return nil
+	}); err != nil || !warned {
+		t.Fatalf("default-dir dangling symlink = (%v, warned=%v), want (nil, true)", err, warned)
+	}
+	if err := loadHostCAEntry(dangling, true, nil, func(string, bool) error { return nil }); err == nil {
+		t.Fatal("explicit SSL_CERT_DIR must reject dangling symlink")
+	}
 }

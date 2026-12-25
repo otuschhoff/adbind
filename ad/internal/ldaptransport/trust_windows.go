@@ -23,6 +23,8 @@ const (
 	revocationAccumulativeTimeout = 0x08000000
 	certificateContextFlag        = 1 << 1
 	ldapCertEncoding              = windows.X509_ASN_ENCODING | windows.PKCS_7_ASN_ENCODING
+	maxSerializedCertBytes        = 1 << 20
+	maxMachineStoreSnapshotBytes  = 64 << 20
 )
 
 // CERT_CHAIN_ENGINE_CONFIG layout from the Windows SDK. Exclusive roots keep
@@ -75,7 +77,7 @@ func serializeContext(context *windows.CertContext) ([]byte, error) {
 	if ok == 0 {
 		return nil, fmt.Errorf("measure Windows certificate properties: %w", err)
 	}
-	if size == 0 || size > 1<<20 {
+	if size == 0 || size > maxSerializedCertBytes {
 		return nil, errors.New("Windows certificate properties exceed bounded snapshot size") //nolint:staticcheck // Preserve the existing diagnostic text.
 	}
 	body := make([]byte, size)
@@ -153,7 +155,7 @@ func snapshotMachineStore(store windows.Handle, name string, diagnostic Diagnost
 			return nil, serializeErr
 		}
 		total += len(serialized)
-		if total > 64<<20 {
+		if total > maxMachineStoreSnapshotBytes {
 			return nil, errors.New("machine certificate properties exceed bounded snapshot size")
 		}
 		certs = append(certs, storedCertificate{certificate: cert, serialized: serialized})
