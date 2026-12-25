@@ -23,7 +23,7 @@ type Query struct {
 }
 
 func trustedLocal(bound netip.Addr, peer net.Addr, enabled bool) bool {
-	if !enabled || !bound.IsLoopback() {
+	if !enabled || !bound.IsLoopback() || peer == nil {
 		return false
 	}
 	host, _, err := net.SplitHostPort(peer.String())
@@ -76,7 +76,7 @@ func query(data []byte) (Query, error) {
 
 func parseSearchLimits(rest []byte, q *Query) ([]byte, error) {
 	const enumLimitFieldCount = 2
-	fields := []*int32{&q.Scope, &q.Deref, &q.Size, &q.Time}
+	fields := [...]*int32{&q.Scope, &q.Deref, &q.Size, &q.Time}
 	for index, field := range fields {
 		tag := byte(berTagInteger)
 		if index < enumLimitFieldCount {

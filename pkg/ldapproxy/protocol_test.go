@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -258,5 +259,67 @@ func FuzzBoundedLDAPMessage(f *testing.F) {
 func TestReadFrameTruncationKeepsIOCause(t *testing.T) {
 	if _, err := readFrame(bytes.NewReader([]byte{0x30, 2, 1})); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal("truncated frame lost IO error", err)
+	}
+}
+
+func TestSearchResultNilGuardsMultiControlAndPageControlBooleanConformity(t *testing.T) {
+	// searchResult must reject nil result, nil entry, nil attribute, and >1 controls.
+	if _, err := searchResult(1, nil, nil); err == nil {
+		t.Fatal("searchResult(nil) succeeded")
+	}
+	if _, err := searchResult(1, &ldap.SearchResult{Entries: []*ldap.Entry{nil}}, nil); err == nil {
+		t.Fatal("searchResult(nil entry) succeeded")
+	}
+	if _, err := searchResult(1, &ldap.SearchResult{Entries: []*ldap.Entry{{DN: "CN=a,DC=test", Attributes: []*ldap.EntryAttribute{nil}}}}, nil); err == nil {
+		t.Fatal("searchResult(nil attr) succeeded")
+	}
+	multiCtrl := &ldap.SearchResult{
+		Controls: []ldap.Control{ldap.NewControlPaging(10), ldap.NewControlPaging(10)},
+	}
+	if _, err := searchResult(1, multiCtrl, nil); err == nil {
+		t.Fatal("searchResult(>1 controls) silently dropped trailing controls")
+	}
+
+	// trustedLocal must safely return false for nil peer.
+	if trustedLocal(netip.MustParseAddr("127.0.0.1"), nil, true) {
+		t.Fatal("trustedLocal(nil peer) returned true")
+	}
+
+	// pageControl must enforce RFC 4511 / X.690 1-byte BER BOOLEAN for criticality.
+	buildPageControl := func(critBytes []byte) []byte {
+		ctrl := ber.NewSequence("control")
+		ctrl.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, ldap.ControlTypePaging, "oid"))
+		if critBytes != nil {
+			b := ber.Encode(ber.ClassUniversal, ber.TypePrimitive, ber.TagBoolean, nil, "criticality")
+			b.Data.Write(critBytes)
+			ctrl.AppendChild(b)
+		}
+		valSeq := ber.NewSequence("paging")
+		valSeq.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(100), "size"))
+		valSeq.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "cookie"))
+		ctrl.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, string(valSeq.Bytes()), "value"))
+		return ctrl.Bytes()
+	}
+	if pr, err := pageControl(buildPageControl([]byte{0xff})); err != nil || pr.Size != 100 {
+		t.Fatalf("pageControl(1-byte bool) = (%+v, %v), want Size=100", pr, err)
+	}
+	if _, err := pageControl(buildPageControl([]byte{})); err == nil {
+		t.Fatal("pageControl accepted 0-byte BOOLEAN criticality")
+	}
+	if _, err := pageControl(buildPageControl([]byte{0xff, 0x00})); err == nil {
+		t.Fatal("pageControl accepted 2-byte BOOLEAN criticality")
+	}
+
+	// queryKey streaming SHA-256 must be deterministic and attribute-order invariant.
+	filter, err := ldap.CompileFilter("(cn=alice)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q1 := Query{BaseDN: "DC=example,DC=test", Scope: 2, Size: 500, Time: 5, Attributes: []string{"uid", "cn"}, Filter: filter.Bytes()}
+	q2 := Query{BaseDN: "DC=example,DC=test", Scope: 2, Size: 500, Time: 5, Attributes: []string{"cn", "uid"}, Filter: filter.Bytes()}
+	q3 := Query{BaseDN: "DC=example,DC=test", Scope: 2, Size: 500, Time: 5, TypesOnly: true, Attributes: []string{"cn", "uid"}, Filter: filter.Bytes()}
+	k1, k2, k3 := queryKey(q1), queryKey(q2), queryKey(q3)
+	if k1 == ([32]byte{}) || k1 != k2 || k1 == k3 {
+		t.Fatalf("queryKey invariance failed: k1=%x k2=%x k3=%x", k1, k2, k3)
 	}
 }

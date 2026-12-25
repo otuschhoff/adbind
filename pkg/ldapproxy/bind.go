@@ -15,7 +15,11 @@ func (c *connection) passwordBind(id int32, name string, password []byte) bool {
 	if b == nil || b.resolveIdentity == nil || b.bindCandidates == nil {
 		return c.write(result(id, berTagBindResponse, ldapResultUnavail, "protected user authentication backend is unavailable", ""))
 	}
-	host, _, err := net.SplitHostPort(c.raw.RemoteAddr().String())
+	remoteAddr := c.raw.RemoteAddr()
+	if remoteAddr == nil {
+		return c.write(result(id, berTagBindResponse, ldapResultUnavail, "caller identity unavailable", ""))
+	}
+	host, _, err := net.SplitHostPort(remoteAddr.String())
 	address, parseErr := netip.ParseAddr(host)
 	if err != nil || parseErr != nil {
 		return c.write(result(id, berTagBindResponse, ldapResultUnavail, "caller identity unavailable", ""))

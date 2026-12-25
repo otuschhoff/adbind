@@ -25,13 +25,21 @@ func proxyError(err error) (uint16, string) {
 }
 
 func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, error) {
-	const berTagSearchResultEntry = 4
+	if result == nil {
+		return nil, denied(ldapResultUnavail, "upstream LDAP search returned nil result")
+	}
 	var output []byte
 	for _, entry := range result.Entries {
-		op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, berTagSearchResultEntry, nil, "SearchResultEntry")
+		if entry == nil {
+			return nil, denied(ldapResultUnavail, "upstream LDAP search returned nil entry")
+		}
+		op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, berAppTagSearchEntry, nil, "SearchResultEntry")
 		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, entry.DN, "objectName"))
 		list := ber.NewSequence("attributes")
 		for _, attr := range entry.Attributes {
+			if attr == nil {
+				return nil, denied(ldapResultUnavail, "upstream LDAP search returned nil attribute")
+			}
 			attribute := ber.NewSequence("attribute")
 			attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, attr.Name, "type"))
 			values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
@@ -48,7 +56,10 @@ func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, e
 		}
 	}
 	done := resultPacket(id, berTagSearchDone, ldapResultSuccess, "", "")
-	if len(result.Controls) != 0 {
+	if len(result.Controls) > 1 {
+		return nil, denied(ldapResultCritExt, "unsupported upstream response controls")
+	}
+	if len(result.Controls) == 1 {
 		page, ok := result.Controls[0].(*ldap.ControlPaging)
 		if !ok || page == nil {
 			return nil, denied(ldapResultCritExt, "unsupported upstream response controls")
