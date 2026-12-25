@@ -48,6 +48,9 @@ func Read(ctx context.Context, appLogger *logging.Logger, session Session, baseD
 }
 
 func projectDefinition(entry *ldap.Entry) (Definition, error) {
+	if entry == nil {
+		return Definition{}, invalid("netgroup entry")
+	}
 	name, err := ldapattr.SingleAttribute(entry, "cn")
 	if err != nil {
 		return Definition{}, fmt.Errorf("read netgroup name: %w", err)

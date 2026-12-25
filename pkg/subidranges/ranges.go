@@ -96,7 +96,7 @@ func Validate(records []Record) ([]Record, error) {
 }
 
 func canonicalOwner(record Record, owners map[string]bool) (string, error) {
-	if len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || !record.UID.Valid() || !record.GID.Valid() {
+	if len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsFunc(record.OwnerDN, unicode.IsControl) || !record.UID.Valid() || !record.GID.Valid() {
 		return "", ErrInvalid
 	}
 	dn, err := adldap.ParseDN(record.OwnerDN)
@@ -108,7 +108,7 @@ func canonicalOwner(record Record, owners map[string]bool) (string, error) {
 		return "", ErrInvalid
 	}
 	owners[key] = true
-	owner := strings.Clone(dn.String())
+	owner := dn.String()
 	if len(owner) > directoryquery.MaxDNBytes {
 		return "", ErrInvalid
 	}

@@ -106,7 +106,7 @@ func Validate(maps []Map) ([]Map, error) {
 			return nil, err
 		}
 		size = nextSize
-		result = append(result, Map{Name: strings.Clone(m.Name), Entries: entries})
+		result = append(result, Map{Name: m.Name, Entries: entries})
 	}
 	slices.SortFunc(result, func(a, b Map) int { return strings.Compare(a.Name, b.Name) })
 	return result, nil
@@ -131,7 +131,7 @@ func validateEntries(entries []Entry, size int) ([]Entry, int, error) {
 			return nil, 0, ErrTooLarge
 		}
 		keys[entry.Key] = true
-		result = append(result, Entry{Key: strings.Clone(entry.Key), Information: strings.Clone(entry.Information)})
+		result = append(result, Entry{Key: entry.Key, Information: entry.Information})
 	}
 	// Empty maps still consume budget through their names and overhead.
 	if size > MaxBytes {

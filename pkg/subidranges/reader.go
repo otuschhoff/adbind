@@ -40,8 +40,9 @@ func subIDProfile() directoryquery.Profile {
 
 // Read loads and validates the complete subordinate ID inventory beneath base.
 func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery.Session, base string) ([]Record, error) {
+	baseDomain := ldapcache.DomainForDN(base)
 	records, err := directoryquery.Read(ctx, appLogger, session, base, subIDProfile(), func(entry *ldap.Entry) (Record, error) {
-		return parseRecord(entry, base)
+		return parseRecord(entry, baseDomain)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read subordinate id census: %w", err)
@@ -49,12 +50,15 @@ func Read(ctx context.Context, appLogger *logging.Logger, session directoryquery
 	return Validate(records)
 }
 
-func parseRecord(entry *ldap.Entry, base string) (Record, error) {
+func parseRecord(entry *ldap.Entry, baseDomain string) (Record, error) {
+	if entry == nil {
+		return Record{}, ErrInvalid
+	}
 	owner, err := ldapattr.SingleAttribute(entry, "ipaOwner")
 	if err != nil {
 		return Record{}, fmt.Errorf("read subordinate id owner: %w", err)
 	}
-	if validationErr := directoryquery.ValidateBase(owner, ldapcache.DomainForDN(base)); validationErr != nil {
+	if validationErr := directoryquery.ValidateBase(owner, baseDomain); validationErr != nil {
 		return Record{}, ErrInvalid
 	}
 	var values [4]uint32
@@ -74,9 +78,10 @@ func parseRecord(entry *ldap.Entry, base string) (Record, error) {
 		UID:     Range{Start: values[0], Count: values[1]},
 		GID:     Range{Start: values[2], Count: values[3]},
 	}
-	valid, err := Validate([]Record{record})
-	if err != nil {
-		return Record{}, err
+	if !record.UID.Valid() || !record.GID.Valid() {
+		return Record{}, ErrInvalid
 	}
-	return valid[0], nil
+	// Full DN canonicalization, overlap detection, and sorting run once in
+	// Validate(records) in Read().
+	return record, nil
 }

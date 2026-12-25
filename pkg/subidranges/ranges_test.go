@@ -126,3 +126,18 @@ func FuzzSubIDRangeValidation(f *testing.F) {
 		}
 	})
 }
+
+func TestValidateRejectsControlCharsAndNilEntry(t *testing.T) {
+	for _, dn := range []string{
+		"CN=alice\t,DC=example,DC=test",
+		"CN=alice\x1b,DC=example,DC=test",
+		"CN=alice\x7f,DC=example,DC=test",
+	} {
+		if _, err := Validate([]Record{{OwnerDN: dn, UID: Range{100000, 65536}, GID: Range{100000, 65536}}}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("Validate(OwnerDN=%q) = %v, want ErrInvalid", dn, err)
+		}
+	}
+	if _, err := parseRecord(nil, "example.test"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("parseRecord(nil) = %v, want ErrInvalid", err)
+	}
+}

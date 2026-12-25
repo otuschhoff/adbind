@@ -43,6 +43,9 @@ func networkProfile() directoryquery.Profile {
 }
 
 func entryNames(entry *ldap.Entry) (string, []string, error) {
+	if entry == nil {
+		return "", nil, ErrInvalid
+	}
 	name, err := ldapattr.SingleAttribute(entry, "cn")
 	if err != nil {
 		return "", nil, fmt.Errorf("read directory record name: %w", err)
@@ -95,7 +98,8 @@ func projectServiceEntry(entry *ldap.Entry) ([]Service, error) {
 	for _, protocol := range protocols {
 		result = append(result, Service{Name: name, Aliases: aliases, Port: uint16(port), Protocol: protocol})
 	}
-	return ValidateServices(result)
+	// Full cross-entry validation and deduplication run once in ReadServices.
+	return result, nil
 }
 
 // ReadHosts reads and validates all hosts beneath base from one protected census.
@@ -114,7 +118,7 @@ func ReadHosts(ctx context.Context, appLogger *logging.Logger, session directory
 			}
 			record.Addresses = append(record.Addresses, address)
 		}
-		slices.SortFunc(record.Addresses, func(a, b netip.Addr) int { return a.Compare(b) })
+		slices.SortFunc(record.Addresses, netip.Addr.Compare)
 		return record, nil
 	})
 	if err != nil {

@@ -191,3 +191,9 @@ func TestServiceProtocolExpansionIsBoundedBeforeAllocation(t *testing.T) {
 		t.Fatal(records, err)
 	}
 }
+
+func TestEntryNamesNilEntryGuard(t *testing.T) {
+	if _, _, err := entryNames(nil); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("entryNames(nil) = %v, want ErrInvalid", err)
+	}
+}
