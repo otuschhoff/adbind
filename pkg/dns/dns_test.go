@@ -958,3 +958,30 @@ func BenchmarkRemoveServers(b *testing.B) {
 		removeServers(source, remove)
 	}
 }
+
+func TestZeroValueWireCacheStoreAndResolverNilSafety(t *testing.T) {
+	var nilCache *wireCache
+	nilCache.removeName("example.test")
+	if msg, ok := nilCache.get("k"); msg != nil || ok {
+		t.Fatalf("nil wireCache.get = (%v, %t), want (nil, false)", msg, ok)
+	}
+	nilCache.put("k", nil, time.Minute)
+
+	var emptyStore wireStore
+	if _, err := emptyStore.GetCBOR("k", new(wireEntry)); err == nil {
+		t.Fatal("zero wireStore.GetCBOR succeeded")
+	}
+	if err := emptyStore.DeletePrefix(wirePrefix); err == nil {
+		t.Fatal("zero wireStore.DeletePrefix succeeded")
+	}
+	if err := emptyStore.SetCBORBounded("k", wirePrefix, wireEntry{}, time.Now().Add(time.Minute), 1, 1024); err == nil {
+		t.Fatal("zero wireStore.SetCBORBounded succeeded")
+	}
+
+	var zeroResolver CachingResolver
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := zeroResolver.resolveName(ctx, "example.test", 1); err == nil {
+		t.Fatal("zero CachingResolver.resolveName(canceled) succeeded")
+	}
+}

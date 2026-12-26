@@ -60,3 +60,37 @@ func TestLDAPWrapperPreservesTypedTransportTimeout(t *testing.T) {
 		t.Fatalf("wrapped timeout classified as %s", got)
 	}
 }
+
+type nestedJoinError struct {
+	children []error
+}
+
+func (e nestedJoinError) Error() string   { return "joined" }
+func (e nestedJoinError) Unwrap() []error { return e.children }
+
+func TestClassifyErrorTypedNilAndDeepJoinSafety(t *testing.T) {
+	var nilLDAP *ldap.Error
+	var nilKRB *messages.KRBError
+	var nilDNS *net.DNSError
+	var nilOp *net.OpError
+
+	for name, err := range map[string]error{
+		"nil-ldap": nilLDAP,
+		"nil-krb":  nilKRB,
+		"nil-dns":  nilDNS,
+		"nil-op":   nilOp,
+	} {
+		if got := ClassifyError(err); got != FailureOther {
+			t.Fatalf("ClassifyError(%s) = %s, want FailureOther", name, got)
+		}
+	}
+
+	// Build a deeply nested Unwrap() []error chain exceeding maxClassifyDepth.
+	deep := errors.New("leaf")
+	for range maxClassifyDepth + 10 {
+		deep = nestedJoinError{children: []error{deep}}
+	}
+	if got := ClassifyError(deep); got != FailureOther {
+		t.Fatalf("ClassifyError(deep) = %s, want FailureOther", got)
+	}
+}

@@ -67,6 +67,9 @@ type wireCache struct {
 type wireStore struct{ db *persist.Store }
 
 func (store wireStore) GetCBOR(key string, value any) (bool, error) {
+	if store.db == nil {
+		return false, persist.ErrUnavailable
+	}
 	found, err := store.db.GetCBOR(key, value)
 	if err != nil {
 		return found, fmt.Errorf("read persisted DNS wire entry: %w", err)
@@ -75,6 +78,9 @@ func (store wireStore) GetCBOR(key string, value any) (bool, error) {
 }
 
 func (store wireStore) DeletePrefix(prefix string) error {
+	if store.db == nil {
+		return persist.ErrUnavailable
+	}
 	if err := store.db.DeletePrefix(prefix); err != nil {
 		return fmt.Errorf("delete persisted DNS wire entries: %w", err)
 	}
@@ -82,6 +88,9 @@ func (store wireStore) DeletePrefix(prefix string) error {
 }
 
 func (store wireStore) SetCBORBounded(key, prefix string, value any, expiry time.Time, entries, bytes int) error {
+	if store.db == nil {
+		return persist.ErrUnavailable
+	}
 	if err := store.db.SetCBORBounded(key, prefix, value, expiry, entries, bytes); err != nil {
 		return fmt.Errorf("write bounded DNS wire entry: %w", err)
 	}
@@ -132,6 +141,9 @@ func negativeCacheable(err error) bool { return core.NegativeCacheable(err) }
 
 // activeCore pins one store for a lookup and discards the old in-memory view on rotation.
 func (cache *wireCache) activeCore() *core.Cache {
+	if cache == nil {
+		return nil
+	}
 	if cache.owner == nil {
 		return cache.core
 	}
@@ -143,13 +155,24 @@ func (cache *wireCache) activeCore() *core.Cache {
 	return cache.core
 }
 
-func (cache *wireCache) removeName(name string) { cache.activeCore().Invalidate(name) }
+func (cache *wireCache) removeName(name string) {
+	if c := cache.activeCore(); c != nil {
+		c.Invalidate(name)
+	}
+}
+
 func (cache *wireCache) get(key string, limits ...time.Duration) (*dnsmessage.Message, bool) {
-	return cache.activeCore().Get(key, limits...)
+	c := cache.activeCore()
+	if c == nil {
+		return nil, false
+	}
+	return c.Get(key, limits...)
 }
 
 func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Duration) {
-	cache.activeCore().Put(key, message, ttl)
+	if c := cache.activeCore(); c != nil {
+		c.Put(key, message, ttl)
+	}
 }
 
 func (r *CachingResolver) dialUpstream(ctx context.Context, network, address string) (net.Conn, error) {
@@ -173,6 +196,9 @@ func (r *CachingResolver) dnsCore() *core.Resolver {
 	return &core.Resolver{
 		Cache: r.wire.activeCore(), Fallback: r.fallback, NegativeTTL: r.negTTL, Dial: r.dialUpstream,
 		Plan: func(name string) ([]string, []string) {
+			if r.tiers == nil {
+				return nil, nil
+			}
 			preferred, fallback, _ := r.tiers.LookupPlanWithReason(normalizeDomainKey(name))
 			return filterDialableDNSServersWithProbe(preferred, r.hasIPv6), filterDialableDNSServersWithProbe(fallback, r.hasIPv6)
 		},
