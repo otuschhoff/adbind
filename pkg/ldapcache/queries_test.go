@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/ldap/v3"
 )
 
@@ -223,5 +224,74 @@ func TestZeroValueQueryCacheDoesNotPanic(t *testing.T) {
 	}
 	if _, _, err := zero.Put([32]byte{1}, [32]byte{1}, querySnapshot("CN=alice,DC=example,DC=test"), time.Minute, 0); err == nil {
 		t.Fatal("zero cache Put succeeded")
+	}
+}
+
+func TestCanonicalDNKeyParityNilSafetyCloneAndCBORMapBounds(t *testing.T) {
+	t.Parallel()
+
+	// Single-valued, multi-valued (reordered), and case-folded DNs must produce
+	// byte-for-byte identical keys across CanonicalDNKey and CanonicalSDKDNKey.
+	for _, pair := range [][2]string{
+		{"CN=alice,OU=Users,DC=example,DC=test", "cn=ALICE,ou=users,dc=EXAMPLE,dc=TEST"},
+		{"CN=alice+UID=1001,DC=example,DC=test", "uid=1001+cn=ALICE,DC=example,DC=test"},
+	} {
+		leftV3, err := ldap.ParseDN(pair[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		rightV3, err := ldap.ParseDN(pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		leftSDK, err := adldap.ParseDN(pair[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		rightSDK, err := adldap.ParseDN(pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		k1, k2 := CanonicalDNKey(leftV3), CanonicalDNKey(rightV3)
+		s1, s2 := CanonicalSDKDNKey(leftSDK), CanonicalSDKDNKey(rightSDK)
+		if k1 == "" || k1 != k2 || k1 != s1 || s1 != s2 {
+			t.Fatalf("canonical key mismatch for %q vs %q: v3=(%q,%q) sdk=(%q,%q)", pair[0], pair[1], k1, k2, s1, s2)
+		}
+	}
+
+	// Nil RDN and nil AttributeTypeAndValue elements must not panic.
+	malformedDN := &ldap.DN{RDNs: []*ldap.RelativeDN{
+		nil,
+		{Attributes: []*ldap.AttributeTypeAndValue{nil}},
+		{Attributes: []*ldap.AttributeTypeAndValue{nil, {Type: "cn", Value: "alice"}}},
+	}}
+	if got := CanonicalDNKey(malformedDN); got == "" {
+		t.Fatal("CanonicalDNKey(malformedDN) returned empty key")
+	}
+
+	// CloneResult with Values-only attributes produces detached ByteValues.
+	src := &ldap.SearchResult{
+		Entries: []*ldap.Entry{{
+			DN:         "CN=alice,DC=example,DC=test",
+			Attributes: []*ldap.EntryAttribute{{Name: "cn", Values: []string{"alice", "ALICE"}}},
+		}},
+	}
+	cloned := CloneResult(src)
+	if len(cloned.Entries) != 1 || len(cloned.Entries[0].Attributes) != 1 ||
+		len(cloned.Entries[0].Attributes[0].ByteValues) != 2 ||
+		!bytes.Equal(cloned.Entries[0].Attributes[0].ByteValues[0], []byte("alice")) {
+		t.Fatalf("unexpected Values-only CloneResult: %+v", cloned)
+	}
+
+	// CBOR map with declared count exceeding remaining bytes must fail fast.
+	// 0xbb followed by uint64 max = map of 2^64-1 entries with 0 trailing bytes.
+	oversizedMap := []byte{0xbb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	var expiry identityAttrExpiry
+	if err := expiry.UnmarshalCBOR(oversizedMap); err == nil {
+		t.Fatal("identityAttrExpiry.UnmarshalCBOR accepted oversized map count")
+	}
+	var vals identityAttrValues
+	if err := vals.UnmarshalCBOR(oversizedMap); err == nil {
+		t.Fatal("identityAttrValues.UnmarshalCBOR accepted oversized map count")
 	}
 }

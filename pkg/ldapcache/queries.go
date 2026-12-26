@@ -3,8 +3,8 @@ package ldapcache
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -211,19 +211,28 @@ func CloneResult(result *ldap.SearchResult) *ldap.SearchResult {
 			if attribute == nil {
 				continue
 			}
-			raw := rawValues(attribute)
-			attr := &ldap.EntryAttribute{
-				Name:       attribute.Name,
-				ByteValues: make([][]byte, 0, len(raw)),
-			}
-			for _, value := range raw {
-				attr.ByteValues = append(attr.ByteValues, bytes.Clone(value))
-			}
-			cloned.Attributes = append(cloned.Attributes, attr)
+			cloned.Attributes = append(cloned.Attributes, cloneEntryAttribute(attribute))
 		}
 		clonedResult.Entries = append(clonedResult.Entries, cloned)
 	}
 	return clonedResult
+}
+
+func cloneEntryAttribute(attribute *ldap.EntryAttribute) *ldap.EntryAttribute {
+	attr := &ldap.EntryAttribute{Name: attribute.Name}
+	if len(attribute.ByteValues) != 0 {
+		attr.ByteValues = make([][]byte, 0, len(attribute.ByteValues))
+		for _, value := range attribute.ByteValues {
+			attr.ByteValues = append(attr.ByteValues, bytes.Clone(value))
+		}
+		return attr
+	}
+	// Copy directly from Values without an intermediate rawValues slice.
+	attr.ByteValues = make([][]byte, 0, len(attribute.Values))
+	for _, value := range attribute.Values {
+		attr.ByteValues = append(attr.ByteValues, []byte(value))
+	}
+	return attr
 }
 
 func rawValues(attribute *ldap.EntryAttribute) [][]byte {
@@ -283,6 +292,64 @@ func equalAttributes(left, right *ldap.Entry, projection, other []string) bool {
 	return true
 }
 
+// appendLenPrefixed writes "<len(s)>:<s...>" into b using a stack buffer.
+func appendLenPrefixed(b *strings.Builder, s string) {
+	var numBuf [20]byte
+	b.Write(strconv.AppendInt(numBuf[:0], int64(len(s)), 10))
+	b.WriteByte(':')
+	b.WriteString(s)
+}
+
+func appendCanonicalAttr(b *strings.Builder, attrType, attrValue string) {
+	name, value := EqualFoldKey(attrType), EqualFoldKey(attrValue)
+	appendLenPrefixed(b, name)
+	appendLenPrefixed(b, value)
+}
+
+func decimalLen(n int) int {
+	digits := 1
+	for n >= 10 {
+		n /= 10
+		digits++
+	}
+	return digits
+}
+
+// appendCanonicalRDN encodes one RDN into key, fast-pathing the common
+// single-attribute RDN without intermediate slice or fmt.Sprintf allocations.
+func appendCanonicalRDN(key *strings.Builder, count int, at func(int) (string, string, bool)) {
+	if count == 1 {
+		attrType, attrValue, ok := at(0)
+		if ok {
+			name, value := EqualFoldKey(attrType), EqualFoldKey(attrValue)
+			encodedLen := decimalLen(len(name)) + 1 + len(name) + decimalLen(len(value)) + 1 + len(value)
+			var numBuf [20]byte
+			key.Write(strconv.AppendInt(numBuf[:0], int64(encodedLen), 10))
+			key.WriteByte(':')
+			appendLenPrefixed(key, name)
+			appendLenPrefixed(key, value)
+		}
+		key.WriteByte(0)
+		return
+	}
+	attributes := make([]string, 0, count)
+	var attrBuf strings.Builder
+	for i := range count {
+		attrType, attrValue, ok := at(i)
+		if !ok {
+			continue
+		}
+		attrBuf.Reset()
+		appendCanonicalAttr(&attrBuf, attrType, attrValue)
+		attributes = append(attributes, attrBuf.String())
+	}
+	slices.Sort(attributes)
+	for _, attr := range attributes {
+		appendLenPrefixed(key, attr)
+	}
+	key.WriteByte(0)
+}
+
 // CanonicalDNKey preserves LDAP EqualFold equivalence, including multi-valued
 // RDN ordering, without Unicode lowercasing collisions.
 func CanonicalDNKey(dn *ldap.DN) string {
@@ -291,16 +358,16 @@ func CanonicalDNKey(dn *ldap.DN) string {
 	}
 	var key strings.Builder
 	for _, rdn := range dn.RDNs {
-		attributes := make([]string, 0, len(rdn.Attributes))
-		for _, attr := range rdn.Attributes {
-			name, value := EqualFoldKey(attr.Type), EqualFoldKey(attr.Value)
-			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
+		if rdn == nil {
+			continue
 		}
-		slices.Sort(attributes)
-		for _, attr := range attributes {
-			fmt.Fprintf(&key, "%d:%s", len(attr), attr)
-		}
-		key.WriteByte(0)
+		attrs := rdn.Attributes
+		appendCanonicalRDN(&key, len(attrs), func(i int) (string, string, bool) {
+			if attrs[i] == nil {
+				return "", "", false
+			}
+			return attrs[i].Type, attrs[i].Value, true
+		})
 	}
 	return key.String()
 }
@@ -351,16 +418,10 @@ func CanonicalSDKDNKey(dn *adldap.DN) string {
 	}
 	var key strings.Builder
 	for _, rdn := range dn.RDNs() {
-		attributes := make([]string, 0, len(rdn.Attributes))
-		for _, attr := range rdn.Attributes {
-			name, value := EqualFoldKey(attr.Type), EqualFoldKey(attr.Value)
-			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
-		}
-		slices.Sort(attributes)
-		for _, attr := range attributes {
-			fmt.Fprintf(&key, "%d:%s", len(attr), attr)
-		}
-		key.WriteByte(0)
+		attrs := rdn.Attributes
+		appendCanonicalRDN(&key, len(attrs), func(i int) (string, string, bool) {
+			return attrs[i].Type, attrs[i].Value, true
+		})
 	}
 	return key.String()
 }

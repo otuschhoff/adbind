@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -83,7 +84,8 @@ func (e *identityAttrExpiry) UnmarshalCBOR(data []byte) error {
 		return nil
 	}
 	major, count, rest, err := cborReadHead(data)
-	if err != nil || major != cborMajorMap {
+	// Every CBOR map entry requires at least 2 bytes (key head + value head).
+	if err != nil || major != cborMajorMap || count > uint64(len(rest))/2 {
 		return errInvalidCBOR
 	}
 	var tracker cborKeyTracker
@@ -143,7 +145,8 @@ func (a *identityAttrValues) UnmarshalCBOR(data []byte) error {
 		return nil
 	}
 	major, count, rest, err := cborReadHead(data)
-	if err != nil || major != cborMajorMap {
+	// Every CBOR map entry requires at least 2 bytes (key head + value head).
+	if err != nil || major != cborMajorMap || count > uint64(len(rest))/2 {
 		return errInvalidCBOR
 	}
 	var tracker cborKeyTracker
@@ -185,7 +188,7 @@ func (a *identityAttrValues) decodeSlot(slot int, data []byte) ([]byte, error) {
 	if err != nil || major != cborMajorArray || n > uint64(len(rest)) {
 		return nil, errInvalidCBOR
 	}
-	dst := a.values[slot][:0]
+	dst := slices.Grow(a.values[slot][:0], int(n)) //nolint:gosec // n <= uint64(len(rest)) checked above.
 	for range n {
 		elem, next, err := cborReadStringBytes(rest)
 		if err != nil {
