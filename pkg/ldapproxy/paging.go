@@ -44,9 +44,15 @@ func (c *connection) takePage(q *Query) (*pagePin, bool, error) {
 	pin.timer.Stop()
 	c.mu.Unlock()
 	c.work.Release(pageCredit)
-	if !pin.result.lease.Current() {
-		pin.result.close()
+	if pin.result == nil || pin.result.lease == nil || !pin.result.lease.Current() {
+		if pin.result != nil {
+			pin.result.close()
+		}
 		return nil, false, denied(ldapResultUnavail, "paging owner is no longer available")
+	}
+	if pin.result.result == nil {
+		pin.result.close()
+		return nil, false, denied(ldapResultCritExt, "upstream did not return bounded paging state")
 	}
 	page, ok := ldap.FindControl(pin.result.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
 	if !ok || page == nil {
@@ -58,6 +64,9 @@ func (c *connection) takePage(q *Query) (*pagePin, bool, error) {
 }
 
 func (c *connection) pinPageLocked(q Query, read *readResult, total int) ([]byte, error) {
+	if q.Page == nil || read == nil || read.result == nil {
+		return nil, nil
+	}
 	page, ok := ldap.FindControl(read.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
 	if !ok || page == nil || len(page.Cookie) == 0 || q.Page.Size == 0 {
 		return nil, nil

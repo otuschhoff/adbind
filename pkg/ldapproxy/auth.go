@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +17,11 @@ import (
 	"github.com/otuschhoff/ldap/v3"
 )
 
-const authStateLimit = 8192
+const (
+	authStateLimit        = 8192
+	authRateEntryTTL      = 5 * time.Minute
+	authRateSweepInterval = time.Minute
+)
 
 type bindCandidate struct {
 	dc   string
@@ -37,6 +42,7 @@ type authenticator struct {
 	mu          sync.Mutex
 	active      int
 	rates       map[[32]byte]authRate
+	lastSweep   time.Time
 	stats       authCounters
 	credentials *credentialStore
 }
@@ -73,6 +79,9 @@ func (a *authenticator) snapshot() AuthStats {
 
 // AuthSnapshot returns a point-in-time copy of backend authentication counters.
 func (b *Backend) AuthSnapshot() AuthStats {
+	if b == nil {
+		return AuthStats{}
+	}
 	b.authMu.Lock()
 	defer b.authMu.Unlock()
 	if b.auth == nil {
@@ -157,19 +166,34 @@ func newAuthenticator(appLogger *logging.Logger, policy config.EffectiveAuth) (*
 	return auth, nil
 }
 
+func authRateKey(namespace, value string) [32]byte {
+	hasher := sha256.New()
+	_, _ = io.WriteString(hasher, namespace)
+	_, _ = hasher.Write([]byte{0})
+	_, _ = io.WriteString(hasher, value)
+	var sum [32]byte
+	hasher.Sum(sum[:0])
+	return sum
+}
+
 func (a *authenticator) rateLocked(namespace, value string, rate int, account bool) ([32]byte, bool) {
 	now := a.now()
-	for key, state := range a.rates {
-		if !state.active && !now.Before(state.expires) {
-			delete(a.rates, key)
+	// Sweep expired rate entries periodically or when at capacity rather than
+	// scanning up to authStateLimit entries under a.mu on every Bind.
+	if len(a.rates) >= authStateLimit || a.lastSweep.IsZero() || now.Sub(a.lastSweep) >= authRateSweepInterval {
+		for key, state := range a.rates {
+			if !state.active && !now.Before(state.expires) {
+				delete(a.rates, key)
+			}
 		}
+		a.lastSweep = now
 	}
-	key := sha256.Sum256([]byte(namespace + "\x00" + value))
+	key := authRateKey(namespace, value)
 	state, exists := a.rates[key]
 	if now.Before(state.next) || account && state.active || !exists && len(a.rates) >= authStateLimit {
 		return key, false
 	}
-	a.rates[key] = authRate{next: now.Add(time.Second / time.Duration(rate)), expires: now.Add(5 * time.Minute), active: account}
+	a.rates[key] = authRate{next: now.Add(time.Second / time.Duration(rate)), expires: now.Add(authRateEntryTTL), active: account}
 	return key, true
 }
 
@@ -200,12 +224,16 @@ func (a *authenticator) account(identity string) (func(), bool) {
 		a.stats.rejected.Add(1)
 		return nil, false
 	}
+	var once sync.Once
 	return func() {
-		a.mu.Lock()
-		state := a.rates[key]
-		state.active = false
-		a.rates[key] = state
-		a.mu.Unlock()
+		once.Do(func() {
+			a.mu.Lock()
+			if state, exists := a.rates[key]; exists {
+				state.active = false
+				a.rates[key] = state
+			}
+			a.mu.Unlock()
+		})
 	}, true
 }
 

@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,7 +95,18 @@ func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byt
 		return [32]byte{}, "", 0, err
 	}
 	revision := b.cacheState.QueryRevision()
-	scope := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%d", generation, options.generation, identity, revision)))
+	hasher := sha256.New()
+	var numBuf [20]byte
+	var nul [1]byte
+	_, _ = io.WriteString(hasher, generation)
+	_, _ = hasher.Write(nul[:])
+	_, _ = hasher.Write(strconv.AppendUint(numBuf[:0], options.generation, 10))
+	_, _ = hasher.Write(nul[:])
+	_, _ = io.WriteString(hasher, identity)
+	_, _ = hasher.Write(nul[:])
+	_, _ = hasher.Write(strconv.AppendUint(numBuf[:0], revision, 10))
+	var scope [32]byte
+	hasher.Sum(scope[:0])
 	return scope, generation, revision, nil
 }
 
@@ -161,6 +174,9 @@ func objectPredicate(q Query) ([]string, func(*ldap.Entry) (bool, bool)) {
 
 func matchObjectDN(attribute string, expectedDN *ldap.DN) func(*ldap.Entry) (bool, bool) {
 	return func(entry *ldap.Entry) (bool, bool) {
+		if entry == nil {
+			return false, false
+		}
 		values := entry.GetRawAttributeValues(attribute)
 		if attribute == attrKeyDistinguishedName {
 			values = [][]byte{[]byte(entry.DN)}
